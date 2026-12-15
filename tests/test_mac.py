@@ -14,7 +14,7 @@ def test_fingerprint(ver, model, im, fp, monkeypatch):
         pytest.skip("model files not here")
     from ilogs.mac import coder as MC, iv2
     from ilogs.versions import VERSIONS
-    monkeypatch.setattr(MC.selfcheck, "load", lambda path, log=None: (iv2.load_model(path, "cpu"), 0.0))
+    monkeypatch.setattr(MC.selfcheck, "load", lambda path, log=None, device="mps": (iv2.load_model(path, "cpu"), 0.0))
     c = MC.MacCoder(model, **dict(VERSIONS[ver]["coder"], int_model=im, segment=8192))
     assert c.fp.hex() == fp, c.config
 

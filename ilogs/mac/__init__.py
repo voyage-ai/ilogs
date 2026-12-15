@@ -14,3 +14,12 @@ def available():
     except ImportError:
         return False
     return bool(torch.backends.mps.is_available() and hasattr(torch.mps, "compile_shader"))
+
+
+def cpu_available():
+    """The CPU engine (cpu.py) runs wherever torch imports (Linux, Intel or Apple Mac); slow but exact."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return True

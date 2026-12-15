@@ -22,7 +22,7 @@ from . import iv2
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF_FILE = os.path.join(HERE, "selfcheck_ref.json")
 ROWS, T = 4, 40
-CODE = ("iv2.py", "iv3.py", "intops.py", "metal.py", "mps_kernels.py", "selfcheck.py")
+CODE = ("iv2.py", "iv3.py", "intops.py", "metal.py", "mps_kernels.py", "cpu.py", "selfcheck.py")
 
 
 class SelfCheckFailed(RuntimeError):
@@ -62,9 +62,8 @@ def run_path(m, path, tokens):
     B, n = tok.shape
     nxt = torch.roll(tok, -1, 1)
     out = []
-    if path == "metal":
-        from . import metal
-        e = metal.IV2Metal(m)
+    if path in ("metal", "cpu"):
+        e = engine_for(m)
         c = e.new_rcache(B, n + 1)
         slots = torch.arange(B)
         for t in range(n):
@@ -84,6 +83,15 @@ def run_path(m, path, tokens):
     return torch.stack(out, 1).cpu()
 
 
+def engine_for(m):
+    """The rows engine of m's device: Metal (mps) or the CPU engine (cpu.py)."""
+    if m.dev.type == "cpu":
+        from . import cpu
+        return cpu.IV2CPU(m)
+    from . import metal
+    return metal.IV2Metal(m)
+
+
 def digest(r):
     return hashlib.sha256(r.numpy().astype("<i8").tobytes()).hexdigest()
 
@@ -101,7 +109,9 @@ def make_ref(model, tokens):
 
 def setup_key(model_sha, dev):
     d = dict(model=model_sha, os=platform.system(), release=platform.release(), machine=platform.machine(),
-             python=platform.python_version(), torch=torch.__version__, device=str(dev), path="metal", code=code_hash())
+             python=platform.python_version(), torch=torch.__version__, device=str(dev),
+             path="cpu" if torch.device(dev).type == "cpu" else "metal", code=code_hash(),
+             threads=torch.get_num_threads() if torch.device(dev).type == "cpu" else None)
     return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:24], d
 
 
@@ -120,8 +130,9 @@ def check(m, model_sha, force=False, log=None):
         raise SelfCheckFailed(f"(cached) {cache[key]['error']}")
     t0 = time.time()
     try:
-        got = digest(run_path(m, "metal", ref["tokens"]))
-        err = None if got == ref["steps"] else f"Metal path on {m.dev}: steps {got[:16]} != reference {ref['steps'][:16]}"
+        path = "cpu" if m.dev.type == "cpu" else "metal"
+        got = digest(run_path(m, path, ref["tokens"]))
+        err = None if got == ref["steps"] else f"{path} path on {m.dev}: steps {got[:16]} != reference {ref['steps'][:16]}"
     except SelfCheckFailed as e:
         err = str(e)
     dt = time.time() - t0
@@ -134,12 +145,15 @@ def check(m, model_sha, force=False, log=None):
     return dt
 
 
-def load(model, force=False, log=None):
-    """-> (model on MPS, self-check seconds). Refuses (SelfCheckFailed) when this Mac does not reproduce the reference."""
-    if not (torch.backends.mps.is_available() and platform.machine() == "arm64" and hasattr(torch.mps, "compile_shader")):
+def load(model, force=False, log=None, device="mps"):
+    """-> (model on `device`, self-check seconds). device "mps": the Metal engine (Apple silicon); "cpu": the CPU engine (any
+    machine). Refuses (SelfCheckFailed) when this machine does not reproduce the reference."""
+    if device == "mps" and not (torch.backends.mps.is_available() and platform.machine() == "arm64" and hasattr(torch.mps, "compile_shader")):
         raise SelfCheckFailed("the Mac backend needs Apple silicon, MPS and torch >= 2.6 (torch.mps.compile_shader)")
+    if device not in ("mps", "cpu"):
+        raise ValueError(f"device {device!r}: mps or cpu")
     sha = file_sha256(model)
-    m = iv2.load_model(model, "mps")
+    m = iv2.load_model(model, device)
     return m, check(m, sha, force, log)
 
 

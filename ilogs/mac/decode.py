@@ -16,6 +16,11 @@ from . import metal, nmix
 ORDERS = (32, 16, 8, 4, 2, 1)   # ilogs.engine.vllm_coder _NgramDrafter.ORDERS (any drafter gives the same bytes)
 
 
+def _sync(e):
+    if e.dev.type == "mps":
+        torch.mps.synchronize()
+
+
 def bstar(win):
     """win float64 [n, 2] = (width, position) of each decoder -> int64 b* = max{b in [0, 2^30): (b / 2^30) * w < pos + 1}
     (scaled(b, w) <= pos with range.c's float64 scaled; scaled(0) = 0 <= pos and scaled(2^30) = w > pos)."""
@@ -174,7 +179,7 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
             raise ValueError("range decoder rejected a searched interval: GPU search and CPU arithmetic disagree")
         steps += 1
         if steps == 1:
-            torch.mps.synchronize(); first_step_s = time.time() - t0
+            _sync(e); first_step_s = time.time() - t0
         if steps % 512 == 0:
             trace.append([steps, round(time.time() - t0, 2), len(ids), tok_total, len(order) - q,
                           round(sum(len(act[i]["toks"]) + act[i]["nm"] for i in ids) / max(len(ids), 1))])   # mean cache position
@@ -189,7 +194,7 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
                 free.append(a["slot"]); del act[i]
                 if on_done is not None:                  # streaming unzip: the input's CPU tail starts once its segments are in
                     on_done(i, out[i])
-    torch.mps.synchronize()
+    _sync(e)
     if log is not None:
         log.append(dict(slots=slots, spec=D, steps=steps, rows=rows_total, tokens=tok_total,
                         tokens_per_step=round(tok_total / max(steps, 1), 2), s=round(time.time() - t0, 2),

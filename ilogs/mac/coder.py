@@ -119,7 +119,7 @@ class MacEng:
         """The Metal engine under the current vocabulary: the packed present ids, else (token pairs) every id and pair, else
         the full vocabulary, as EngineCoder's engine for the same archive."""
         if self._metal is None:
-            self._metal = metal.IV2Metal(self.m)
+            self._metal = selfcheck.engine_for(self.m)          # Metal on mps, the CPU engine (cpu.py) on cpu
         e = self._metal
         if self.present is not None:
             e.set_vpack(self.present)
@@ -137,7 +137,7 @@ class MacCoder(ZipFraming, vc.VllmCoder):
 
     def __init__(self, model, segment=2048, dedup=0, dedup_near=None, dedup_min=0.05, dedup_window=0, hoist=0, dedup_cols=False,
                  frame2=False, spec=0, windows=None, int_model=None, portable=False, head_windows=None, k4=False, n3=0.0,
-                 zip_slots=None, unzip_slots=None, log=None, **unused):
+                 zip_slots=None, unzip_slots=None, log=None, device="mps", **unused):
         bad = {k: v for k, v in unused.items() if k in ("vocab", "attn_split", "fuse", "split_gemm", "cdf_tile", "prime", "kv") and v not in (None, 0, False, "bf16")}
         if not (int_model and portable) or k4 or n3 or bad:
             raise ValueError(f"Mac backend: portable int-v3 coders only (not ported: {dict(bad, k4=k4, n3=n3) if (k4 or n3 or bad) else 'not portable'})")
@@ -147,7 +147,8 @@ class MacCoder(ZipFraming, vc.VllmCoder):
         if fast is not None and fast.normalizer is not None and os.environ.get("ILOGS_TOK_NORM", "0") != "1":
             fast.normalizer = None                              # as EngineCoder (v17)
         self.start = self.tok.convert_tokens_to_ids("<|endoftext|>")
-        self.m, self.selfcheck_s = selfcheck.load(int_model, log=log)
+        self.device = device
+        self.m, self.selfcheck_s = selfcheck.load(int_model, log=log, device=device)
         self.eng = MacEng(self.m)
         cfg = json.load(open(os.path.join(model, "config.json")))
         win, nsink = layer_windows(cfg, windows, 4)
@@ -196,6 +197,9 @@ class MacCoder(ZipFraming, vc.VllmCoder):
             return int(want)
         e = self.eng.engine()
         per = e.new_rcache(1, T, E).bytes_per_slot()
+        if self.device == "cpu":
+            from . import cpu
+            return max(1, min(cap, int(cpu.mem_gb() * 2**30 // per)))
         gb = float(os.environ.get("ILOGS_MAC_KV_GB") or 0.4 * torch.mps.recommended_max_memory() / 2**30)
         return max(8, min(cap, int(gb * 2**30 // per)))
 
@@ -205,8 +209,10 @@ class MacCoder(ZipFraming, vc.VllmCoder):
         mixture (self._nmix) the mixed bounds, derived from the plain ones."""
         t0 = time.time()
         e = self.eng.engine()
-        T = max([len(s) for s in segs] + [1]) + ZIP_ROWS + 1
-        lohi = teacher_bounds(e, segs, self.start, self._slots(self.zip_slots, T, ZIP_ROWS, 768))
+        rows = getattr(e, "zip_rows", ZIP_ROWS)
+        T = max([len(s) for s in segs] + [1]) + rows + 1
+        cap = getattr(e, "zip_slots_cap", 768)
+        lohi = teacher_bounds(e, segs, self.start, self._slots(self.zip_slots, T, rows, cap), rows)
         self.stats["zip_metal_s"] = self.stats.get("zip_metal_s", 0.0) + time.time() - t0
         if self._nmix is not None:
             mixed = self._mixed(e, segs, lohi)
@@ -303,7 +309,7 @@ class MacCoder(ZipFraming, vc.VllmCoder):
         nm = dict(lam=self._nmix, segment=self.segment) if self._nmix is not None else None
         T = max(n + (len(mks[k]) if mks is not None else 0) for k, (n, _, _) in enumerate(segs)) + SPEC + 2
         log = []
-        parts = D.decode_spec(e, vc._native, segs, self.start, self._slots(self.unzip_slots, T, SPEC + 1, 1024), SPEC, log, True,
+        parts = D.decode_spec(e, vc._native, segs, self.start, self._slots(self.unzip_slots, T, SPEC + 1, getattr(e, "unzip_slots_cap", 1024)), SPEC, log, True,
                               mks, self.marker if mks is not None else None, None, None, nm)
         for (i, *_r), p in zip(jobs, parts):
             out.setdefault(i, []).append(np.asarray(p, dtype=np.int64) if self._np_log else list(p))
