@@ -4,8 +4,8 @@ title: Guide
 
 # ilogs
 
-ilogs is a lossless compressor for text and logs. A small language model predicts each next token on an NVIDIA GPU,
-and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
+ilogs is a lossless compressor for text and logs. A small language model predicts each next token (on an NVIDIA GPU, an
+Apple-silicon Mac or the CPU), and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
 compression ratio of about 12.7, against 3.8 for gzip -9 and 5.4 for xz -9e. Decompression restores the input byte for byte.
 
 Reference: [command line](cli.html) and [Python API](python.html). Background and benchmarks:
@@ -13,15 +13,15 @@ Reference: [command line](cli.html) and [Python API](python.html). Background an
 
 ## Install
 
-Requirements: Linux, Python 3.11+, a C compiler and an NVIDIA GPU of compute capability 8.0 or newer (A100, H100 and
-later) with at least 12 GB free; ilogs checks both before it starts.
+Requirements: Python 3.11+ and a C compiler, on Linux or macOS, and one of the engines below (ilogs picks the
+fastest one present and checks it before it starts).
 
 ```bash
-pip install --pre ilogs   # builds three small C extensions (needs a C compiler)
+pip install ilogs         # builds three small C extensions (needs a C compiler)
 ilogs --doctor            # checks the machine, downloads the weights, runs the self-test
 ```
 
-`--pre` is needed while ilogs is a release candidate. To work on ilogs itself, install from a clone instead:
+To work on ilogs itself, install from a clone instead:
 `git clone https://github.com/voyage-ai/ilogs && cd ilogs && pip install -e ".[dev]"`.
 
 The weights download from the Hugging Face Hub on first use (a pinned revision, checked by sha256).
@@ -31,14 +31,21 @@ On a machine that has the weights, write a bundle with `python -m ilogs.bundle` 
 `ILOGS_HOME` at it. ilogs then never downloads anything, and archives are byte-identical either way.
 </details>
 
-<details><summary>Platforms and Mac support</summary>
+## Hardware
 
-- This release runs on Linux with an NVIDIA GPU (tested on H100s). Without a CUDA GPU, `ilogs -l` and `ilogs.info()`
-  still read archive headers.
-- Macs are not supported by this release. The model runs in integer arithmetic, so its results do not depend on the
-  hardware: a research build of the same model writes and reads byte-identical archives on an Apple M5 Max laptop, about
-  11x slower than on an H100 (see the [blog post](https://voyage-ai.github.io/ilogs/research/compress_v1/)).
-</details>
+ilogs runs the same integer model on three engines. Archives are byte-identical whichever engine writes them, and any
+engine decompresses archives written by any other.
+
+| Engine | Picked when | Speed per GB (default model) |
+|---|---|---|
+| NVIDIA GPU (CUDA) | an NVIDIA GPU of compute capability 8.0+ (A100, H100 and later) with 12 GB free | about 8 min to compress, 15 min to decompress (H100) |
+| Apple-silicon Mac (Metal) | no NVIDIA GPU, on an Apple-silicon Mac | about 1.5-2 h to compress, 2.2-2.7 h to decompress (M5 Max) |
+| CPU | neither GPU is present, on Linux or macOS | very slow: about 20-45 min per MB each way on 16 threads |
+
+`--long` is several times slower on every engine. Set `ILOGS_DEVICE` to `cuda`, `mps` or `cpu` to choose an engine
+yourself. On the CPU the first run checks the machine (about 2 min) and `OMP_NUM_THREADS` sets the number of threads.
+`ilogs --doctor` shows which engine this machine uses.
+
 
 ## Quickstart
 

@@ -11,7 +11,7 @@
   <a href="#research-side-projects">🧪 research</a>
 </p>
 <p align="center">
-  <a href="https://pypi.org/project/ilogs/"><img src="https://img.shields.io/pypi/v/ilogs?include_prereleases&color=blue"></a>
+  <a href="https://pypi.org/project/ilogs/"><img src="https://img.shields.io/pypi/v/ilogs?color=blue"></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <img src="https://img.shields.io/badge/python-%E2%89%A53.11-blue">
   <img src="https://img.shields.io/badge/torch-%E2%89%A52.5-blue">
@@ -29,10 +29,10 @@ LLMs are great at compressing text but slow. ilogs makes that **way faster** ([b
 
 ## Quickstart
 
-Needs Linux, Python 3.11+, a C compiler and an NVIDIA GPU with about 12 GB free.
+Needs Python 3.11+ and a C compiler, on Linux or macOS. Runs on an NVIDIA GPU (about 12 GB free), an Apple-silicon Mac's GPU, or the CPU, with byte-identical archives on all three; the CPU is exact but very slow.
 
 ```bash
-pip install --pre ilogs
+pip install ilogs
 ilogs app.log                    # writes app.log.ilog, keeps app.log
 ilogs --decompress app.log.ilog  # restores app.log byte for byte
 ilogs --long app.log             # higher ratio (14.6 vs 12.7), about 7x slower

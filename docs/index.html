@@ -5,21 +5,21 @@
 </head><body>
 <header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
 <img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html" class=on>Guide</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
-<span class="ver">ilogs 0.1.0rc1 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
-<div class="layout"><aside class="side"><ul><li class="h2"><a href="#install">Install</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#models">Models</a></li><li class="h2"><a href="#speed-and-compression-ratio">Speed and compression ratio</a></li><li class="h2"><a href="#input-types">Input types</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#troubleshooting">Troubleshooting</a></li></ul></aside><main><h1 id="ilogs">ilogs</h1>
-<p>ilogs is a lossless compressor for text and logs. A small language model predicts each next token on an NVIDIA GPU,
-and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
+<span class="ver">ilogs 0.1.1 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
+<div class="layout"><aside class="side"><ul><li class="h2"><a href="#install">Install</a></li><li class="h2"><a href="#hardware">Hardware</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#models">Models</a></li><li class="h2"><a href="#speed-and-compression-ratio">Speed and compression ratio</a></li><li class="h2"><a href="#input-types">Input types</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#troubleshooting">Troubleshooting</a></li></ul></aside><main><h1 id="ilogs">ilogs</h1>
+<p>ilogs is a lossless compressor for text and logs. A small language model predicts each next token (on an NVIDIA GPU, an
+Apple-silicon Mac or the CPU), and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
 compression ratio of about 12.7, against 3.8 for gzip -9 and 5.4 for xz -9e. Decompression restores the input byte for byte.</p>
 <p>Reference: <a href="cli.html">command line</a> and <a href="python.html">Python API</a>. Background and benchmarks:
 <a href="https://voyage-ai.github.io/ilogs/research/compress_v1/">blog post</a>.</p>
 <h2 id="install">Install</h2>
-<p>Requirements: Linux, Python 3.11+, a C compiler and an NVIDIA GPU of compute capability 8.0 or newer (A100, H100 and
-later) with at least 12 GB free; ilogs checks both before it starts.</p>
-<div class="hl"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>ilogs<span class="w">   </span><span class="c1"># builds three small C extensions (needs a C compiler)</span>
+<p>Requirements: Python 3.11+ and a C compiler, on Linux or macOS, and one of the engines below (ilogs picks the
+fastest one present and checks it before it starts).</p>
+<div class="hl"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>ilogs<span class="w">         </span><span class="c1"># builds three small C extensions (needs a C compiler)</span>
 ilogs<span class="w"> </span>--doctor<span class="w">            </span><span class="c1"># checks the machine, downloads the weights, runs the self-test</span>
 </code></pre></div>
 
-<p><code>--pre</code> is needed while ilogs is a release candidate. To work on ilogs itself, install from a clone instead:
+<p>To work on ilogs itself, install from a clone instead:
 <code>git clone https://github.com/voyage-ai/ilogs &amp;&amp; cd ilogs &amp;&amp; pip install -e ".[dev]"</code>.</p>
 <p>The weights download from the Hugging Face Hub on first use (a pinned revision, checked by sha256).</p>
 <details><summary>Offline machines</summary>
@@ -28,15 +28,38 @@ On a machine that has the weights, write a bundle with `python -m ilogs.bundle` 
 `ILOGS_HOME` at it. ilogs then never downloads anything, and archives are byte-identical either way.
 </details>
 
-<details><summary>Platforms and Mac support</summary>
-
-- This release runs on Linux with an NVIDIA GPU (tested on H100s). Without a CUDA GPU, `ilogs -l` and `ilogs.info()`
-  still read archive headers.
-- Macs are not supported by this release. The model runs in integer arithmetic, so its results do not depend on the
-  hardware: a research build of the same model writes and reads byte-identical archives on an Apple M5 Max laptop, about
-  11x slower than on an H100 (see the [blog post](https://voyage-ai.github.io/ilogs/research/compress_v1/)).
-</details>
-
+<h2 id="hardware">Hardware</h2>
+<p>ilogs runs the same integer model on three engines. Archives are byte-identical whichever engine writes them, and any
+engine decompresses archives written by any other.</p>
+<table>
+<thead>
+<tr>
+<th>Engine</th>
+<th>Picked when</th>
+<th>Speed per GB (default model)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NVIDIA GPU (CUDA)</td>
+<td>an NVIDIA GPU of compute capability 8.0+ (A100, H100 and later) with 12 GB free</td>
+<td>about 8 min to compress, 15 min to decompress (H100)</td>
+</tr>
+<tr>
+<td>Apple-silicon Mac (Metal)</td>
+<td>no NVIDIA GPU, on an Apple-silicon Mac</td>
+<td>about 1.5-2 h to compress, 2.2-2.7 h to decompress (M5 Max)</td>
+</tr>
+<tr>
+<td>CPU</td>
+<td>neither GPU is present, on Linux or macOS</td>
+<td>very slow: about 20-45 min per MB each way on 16 threads</td>
+</tr>
+</tbody>
+</table>
+<p><code>--long</code> is several times slower on every engine. Set <code>ILOGS_DEVICE</code> to <code>cuda</code>, <code>mps</code> or <code>cpu</code> to choose an engine
+yourself. On the CPU the first run checks the machine (about 2 min) and <code>OMP_NUM_THREADS</code> sets the number of threads.
+<code>ilogs --doctor</code> shows which engine this machine uses.</p>
 <h2 id="quickstart">Quickstart</h2>
 <div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>app.log<span class="w">                 </span><span class="c1"># writes app.log.ilog, keeps app.log</span>
 ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog<span class="w">         </span><span class="c1"># restores app.log byte for byte</span>
@@ -146,7 +169,7 @@ The Hugging Face cache must be writable (set `HF_HOME` to a writable directory).
 Run `ilogs --doctor` and read the failing line: it names the package version, compiler, GPU or weights problem. The
 self-test failing means this machine would not reproduce archives exactly, so ilogs will not run there.
 </details></main></div>
-<footer>ilogs 0.1.0rc1 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
+<footer>ilogs 0.1.1 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
 <script>
 document.querySelectorAll("pre").forEach(function (pre) {
   if (pre.closest(".sig") || pre.closest("details.doc")) return;

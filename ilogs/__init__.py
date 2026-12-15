@@ -4,7 +4,7 @@
     blob = ilogs.compress(b"...")
     assert ilogs.decompress(blob) == b"..."
 """
-__version__ = "0.1.0rc1"
+__version__ = "0.1.1"
 
 import os as _os
 
