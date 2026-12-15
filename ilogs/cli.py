@@ -143,7 +143,8 @@ def main(argv=None):
         except Exception:  # noqa: BLE001  (the call below reports a bad ILOGS_DEVICE)
             cpu = False
         if cpu:
-            print(f"ilogs: no GPU found, using the CPU: exact but very slow ({api.CPU_SPEED})", file=sys.stderr)
+            why = "ILOGS_DEVICE=cpu" if os.environ.get("ILOGS_DEVICE", "").strip().lower() == "cpu" else "no GPU found"
+            print(f"ilogs: {why}, using the CPU: exact but very slow ({api.CPU_SPEED})", file=sys.stderr)
     rc = 0
     for f in files:
         bar = Bar(f"ilogs: {'stdin' if f == '-' else f}", sys.stderr.isatty() and not a.quiet and not a.list)

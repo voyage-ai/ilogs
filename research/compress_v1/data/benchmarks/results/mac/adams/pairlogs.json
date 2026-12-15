@@ -1,0 +1,162 @@
+{
+ "method": "Adams et al. 2026, Transformers engine + O2 + O3 (multistream pipelined numba AC, target-interval encoding; authors' code, one GPU)",
+ "paper": "arXiv 2610.17586",
+ "code": "github.com/utndatasystems/compression-economics@ (branch tensorrtv3, MIT)",
+ "commit": "f24746b",
+ "model": "Qwen/Qwen2.5-0.5B, bf16 (dtype auto; paper's model)",
+ "config": "engine transformer + KV cache, batch 256, context 256 retain 100, global vocab mask, AC_TARGET_INTERVAL, numba_packed, pipeline_encoding; Mac: MPS, float64 intervals on the CPU",
+ "hardware": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+ "torch": "2.15.0",
+ "set": "pairlogs",
+ "files": {
+  "entire-5e823f0d2fde4dff.jsonl": {
+   "mode": "exact",
+   "bytes": 997450,
+   "tokens": 318077,
+   "size": 151013,
+   "ratio": 6.605060491480866,
+   "zip_s": 32.10286145796999,
+   "unzip_s": 82.59024874999886,
+   "zip_wall_s": 32.31134545797249,
+   "unzip_wall_s": 82.80210558301769,
+   "model_load_s": [
+    0.20848400000249967,
+    0.21185683301882818
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 31.75946012500208,
+   "their_decomp_time_s": 82.79373408301035,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 19.99077376
+  },
+  "entire-962c011007c81d7c.jsonl": {
+   "mode": "exact",
+   "bytes": 995311,
+   "tokens": 343418,
+   "size": 156365,
+   "ratio": 6.365305535126147,
+   "zip_s": 34.42073887499282,
+   "unzip_s": 85.73890699999174,
+   "zip_wall_s": 34.628788416972384,
+   "unzip_wall_s": 85.94771249999758,
+   "model_load_s": [
+    0.2080495419795625,
+    0.20880550000583753
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 34.06814658403164,
+   "their_decomp_time_s": 85.9382468329859,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 27.775401984
+  },
+  "entire-97a8457ea218b225.jsonl": {
+   "mode": "exact",
+   "bytes": 993366,
+   "tokens": 329248,
+   "size": 126943,
+   "ratio": 7.825291666338435,
+   "zip_s": 33.405292959010694,
+   "unzip_s": 84.52798312500818,
+   "zip_wall_s": 33.61177104199305,
+   "unzip_wall_s": 84.73773437499767,
+   "model_load_s": [
+    0.2064780829823576,
+    0.20975124998949468
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 33.06518729199888,
+   "their_decomp_time_s": 84.72834054200212,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 27.775401984
+  },
+  "entire-9eb064acd0634165.jsonl": {
+   "mode": "exact",
+   "bytes": 984919,
+   "tokens": 253749,
+   "size": 121526,
+   "ratio": 8.104594901502558,
+   "zip_s": 25.73579766601324,
+   "unzip_s": 63.80275829194579,
+   "zip_wall_s": 25.944181916012894,
+   "unzip_wall_s": 64.00924537499668,
+   "model_load_s": [
+    0.20838424999965355,
+    0.20648708305088803
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 25.434484375000466,
+   "their_decomp_time_s": 64.00004370801616,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 27.775401984
+  },
+  "entire-e389a4297c937e50.jsonl": {
+   "mode": "exact",
+   "bytes": 994056,
+   "tokens": 321597,
+   "size": 122615,
+   "ratio": 8.10713208008808,
+   "zip_s": 32.728315333952196,
+   "unzip_s": 82.64656600001035,
+   "zip_wall_s": 32.94119579199469,
+   "unzip_wall_s": 82.85521562502254,
+   "model_load_s": [
+    0.21288045804249123,
+    0.20864962501218542
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 32.39405399997486,
+   "their_decomp_time_s": 82.84574587497627,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 27.775401984
+  },
+  "entire-f509303d3b318fe5.jsonl": {
+   "mode": "exact",
+   "bytes": 995940,
+   "tokens": 363893,
+   "size": 159599,
+   "ratio": 6.240264663312427,
+   "zip_s": 37.54353829199681,
+   "unzip_s": 90.96808054100256,
+   "zip_wall_s": 37.75314841698855,
+   "unzip_wall_s": 91.17732808296569,
+   "model_load_s": [
+    0.20961012499174103,
+    0.20924754196312279
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 37.19304745900445,
+   "their_decomp_time_s": 91.16785033303313,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 27.775401984
+  }
+ },
+ "load_s_jobs": {
+  "mac": 5.338101667002775
+ },
+ "platform": "mac",
+ "decode_path_only": false,
+ "load_s": 5.338101667002775,
+ "ratio_gm": 7.161429039010771,
+ "ratio": 7.161429039010771,
+ "ratio_pooled": 7.112897509847135,
+ "n_files": 6,
+ "n_files_set": 6,
+ "n_exact": 6,
+ "ratio_from": "all files",
+ "ratio_gm_exact": 7.161429039010771,
+ "zip_s_per_MB": 32.86951250870834,
+ "unzip_s_per_MB": 82.24645015216426,
+ "zip_s_per_GB": 32874.85061037534,
+ "unzip_s_per_GB": 82251.78825383126,
+ "roundtrip": true,
+ "tok_per_s_zip": 9850.035908810414,
+ "tok_per_s_unzip": 3936.5331624267137,
+ "times_from": "all files, each zipped and unzipped",
+ "done": true
+}

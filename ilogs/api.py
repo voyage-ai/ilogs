@@ -113,6 +113,13 @@ SELFTEST = {
                                                    "f9f31d62b55928c6", "00fe6e631fad48e2", "8e91c2fd9ce9e3e4",
                                                    "98959f584965383d")),  # xz text: the engine copies the repeats, model wins
 }
+# CPU mode's first-load check (the table above takes about 100 min on CPU; the release gate runs all of it there): the
+# engine's own load-time check (ilogs/mac/selfcheck.py), then one archive of the first CPU_SELFTEST_CHARS characters of
+# _selftest_text() on the smallest tier (variant 0 of _selftest_hashes: model, token pairs, packed vocabulary, mixture
+# wrapper), about 1-2 min. coder -> (_identity, sha256 prefix), recorded on H100 and reproduced on CPU.
+CPU_SELFTEST_CHARS = 3000
+CPU_SELFTEST = {"ilogs-gpu-v21.1": ("f6750a102b8032f0", "7ef761c30374342d"),  # H100 and CPU (16 threads: 99 s / 135 s)
+                "ilogs-gpu-v21-long-window": ("3c3fa8bb899a29d1", "259f1de351eef924")}
 MODEL, STORED, LZMA2, MODEL_PUA = 0, 2, 3, 4  # MODEL_PUA: model frame of the PUA text of non-UTF-8 data (_pua)
 MODELS = (MODEL, MODEL_PUA)
 _L2 = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME}]
@@ -129,7 +136,7 @@ class CoderMismatch(RuntimeError):
 # --------------------------------------------------------------------------- the coder (one per process, loaded on first use)
 _lock = threading.RLock()
 _cur = None  # (coder name, EngineCoder, archive options, pid)
-CPU_SPEED = "100-200 tokens/s, about 20-45 min per MB each way with 16 threads"  # CPU mode (ilogs/mac cpu engine)
+CPU_SPEED = "100-200 tokens/s, about 20-45 min per MB each way with 16 threads; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
 _kv_scale = [1.0]  # halved after a CUDA out-of-memory error (KV slots do not change archive bytes)
 _orphans = []  # coders inherited through fork: kept alive, since collecting one would run the parent's cleanup
 
@@ -380,16 +387,21 @@ def _selftest_xz_text():
     return "\n".join([blk[j:j + 80] for j in range(0, len(blk), 80)] * 3) + "\n"
 
 
-def _selftest_hashes(coder, opts):
-    """sha256 prefixes of the self-test archives of a loaded coder (None when a round trip differs)"""
+def _selftest_hashes(coder, opts, only=None, text=None):
+    """sha256 prefixes of the self-test archives of a loaded coder (None when a round trip differs); only: the index of
+    the one archive to make (CPU mode), returned as a one-element list; text: instead of _selftest_text()"""
     from ilogs.archive import gb as gb_archive
-    text = _selftest_text()
+    text = _selftest_text() if text is None else text
     base = {k: v for k, v in opts.items() if k != "size_tiers" and k not in API_OPTS}  # each size tier forced (its bytes do not depend on the
     variants = [dict(base, size_tiers=[(1 << 62, t)]) for _, t in sorted(opts.get("size_tiers") or [], key=lambda x: x[0])]
     variants.append(base)  # limit), then the default path that the largest inputs take
     if base.get("nmix_probe"):  # a per-archive mixture choice may drop the n-gram mixture on this text: code every path
         variants += [dict(o, nmix_probe=False) for o in list(variants)]  # again with the mixture forced on
     got = []
+    if only is not None and only >= len(variants):  # the xz-text archive
+        variants, opts = [], opts
+    elif only is not None:
+        variants, opts = [variants[only]], {k: v for k, v in opts.items() if k != "xz_pick"}
     for o in variants:  # each archive path: the small-input tier, and the default path that larger inputs take
         blob = gb_archive.compress_archive(coder, [text], **o)
         (back,) = gb_archive.decompress_archive(coder, blob)
@@ -411,9 +423,14 @@ def _selftest(name, coder, opts):
     key = f"{name}|{_env_text()}|cuda {torch.version.cuda}|{SELFTEST.get(name)}|{_identity(name)}"
     if _cache("selftest.json").get(key) == "ok":
         return
-    got = _selftest_hashes(coder, opts)
-    entry = SELFTEST.get(name)
-    want = entry[1] if entry and entry[0] == _identity(name) else None
+    if _backend() == "cpu":
+        got = _selftest_hashes(coder, opts, 0, _selftest_text()[:CPU_SELFTEST_CHARS])
+        entry = CPU_SELFTEST.get(name)
+        want = (entry[1],) if entry and entry[0] == _identity(name) else None
+    else:
+        got = _selftest_hashes(coder, opts)
+        entry = SELFTEST.get(name)
+        want = entry[1] if entry and entry[0] == _identity(name) else None
     if got is None or (want is not None and tuple(got) != tuple(want)):
         why = "round trip differs" if got is None else f"archives {got} != expected {list(want)}"
         raise RuntimeError(f"ilogs self-test failed for {coder_label(name)} on this machine ({_env_text()}): {why}; archives written "

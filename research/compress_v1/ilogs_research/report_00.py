@@ -972,7 +972,7 @@ def values(series=None, segment_k=8):
         zip_time=duration(zip_s), unzip_time=duration(unzip_s), zip_vs_v1=v1_zip / zip_s, unzip_vs_v1=v1_unzip / unzip_s,
         small_zip_s=small_times[0], small_unzip_s=small_times[1],
         pairlogs_ratio=parts["pairlogs"][0], enwik8_ratio=parts["enwik8"][0],
-        zstd_space_pct=100 * rows["zstd -19 --long"][0] / ratio, n_steps=S3.accounting(skip=("v19.9",))[2] - 1, duration=duration)
+        zstd_space_pct=100 * rows["zstd -19 --long"][0] / ratio, fig1_anim=__import__("ilogs_research.fig1_anim", fromlist=["script"]).script(overview), n_steps=S3.accounting(skip=("v19.9",))[2] - 1, duration=duration)
     nums.update(analysis(overview, ratio, zip_s, unzip_s, small_times))
     import long_bench_table as _lbt
     cal = {k: tuple(c * f for c, f in zip((_lbt.ZIP_CAL, _lbt.UNZIP_CAL), _lbt.final_recal(k))) for k in ("v21gb", "v21lgb")}
@@ -1350,6 +1350,7 @@ def page(series=None, segment_k=8):
 {SIDE_TOC_JS}
 {CARD_JS % json.dumps({k: v for k, v in CARDS.items() if k != "gpu"})}
 {REVEAL}
+{nums["fig1_anim"]}
 </body></html>
 """
 

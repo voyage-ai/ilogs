@@ -27,8 +27,8 @@ Numbers: version, ratio, ratio_gain, speedup, best_neural_ratio, fastest_neural_
 LLMs are excellent at compressing text data, but doing so has been prohibitively slow/costly.
 To remedy this, we built `ilogs`, which co-optimizes a small LM & a compression engine for lossless text compression, using techniques like model pruning & speculative unzipping.
 
-- {{speed_hi:.0f}}x speedup with a {{1+gain_lo/100:.1f}}x higher compression ratio against the best baseline (paq8px -8) on coding-agent logs & Wikipedia
-- Works across devices (tested on Linux & Mac)
+- {{speed_hi:.0f}}x speedup & {{1+gain_lo/100:.1f}}x better compression than the best baseline (paq8px -8) on agent logs & Wikipedia
+- Works across devices (tested on Linux & Mac), with checks for guaranteed lossless compression
 
 ::: figure fig-1 hero
 **Fig. 1.** Compression ratio versus compression time on the `ilogs` eval set (agent logs & Wikipedia).
@@ -106,7 +106,7 @@ Wikipedia it wins on speed but less so on compression ratio.
 When testing on the [Loghub](https://arxiv.org/abs/2008.06448) dataset (which are numerical & fairly distinct from agent logs), we find that `ilogs` is even outperformed by bespoke solutions for compressing numerical systems logs.
 
 **Cross-platform.** The model runs in integer arithmetic, so the zipped file is exactly the same on every operating system:
-an archive zipped on a GPU server unzips on a laptop, & vice versa. On an M5 Max this is about {{mac_slower:.0f}}x slower than on the H100 but still faster
+an archive zipped on a GPU server unzips on a laptop, & vice versa. We checked this with the released package on an M5 Max: in all 7 test cases (both models, on code, multilingual text & 64 MB of agent logs), its archives matched the H100's byte for byte & unzipped exactly. On an M5 Max this is about {{mac_slower:.0f}}x slower than on the H100 but still faster
 than paq8px on the same laptop.
 Zipping on a cheap GPU (like a Mac GPU) is likely the most cost-effective solution.
 
@@ -273,7 +273,7 @@ Please cite `ilogs` if you use it in an academic work :)
 
 ```bibtex
 @software{
-	singh2026ilogs,
+	voyage2026ilogs,
 	title        = {ilogs: A package for interpreting enormous AI logs},
 	year         = {2026},
 	author       = {{bib_author}},

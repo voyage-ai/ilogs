@@ -1066,7 +1066,7 @@ def fig1_mac(pts):
         tz_own[part] = bool(h) and nb(g) >= nb(h) > 0
         r = g["ratio_gm"] if tz_own[part] or not h else h["ratio_gm"]
         mac.setdefault(("tufazip", "tufazip v2"), {})[part] = (r, g["zip_s_per_GB"], g["unzip_s_per_GB"], g.get("roundtrip", False))
-    mac_dp, mac_base, mac_est = set(), [], set()  # Mac baselines (ilogs-mac: copies of xplat/results/mac_baselines/<kind>/<part>[_<tag>].json, Linux schema)
+    mac_dp, mac_base, mac_est, mac_cfg = set(), [], set(), {}  # Mac baselines (ilogs-mac: copies of xplat/results/mac_baselines/<kind>/<part>[_<tag>].json, Linux schema)
     for kd in sorted(q for q in MAC.iterdir() if q.is_dir() and q.name not in ("tufazip", "v05")) if MAC.exists() else []:
         for f in sorted(kd.glob("*.json")):
             m = re.match(r"^(enwik8|pairlogs)(?:_(\w+))?$", f.stem)
@@ -1091,6 +1091,8 @@ def fig1_mac(pts):
                     key = (kd.name, labs[0])
             z = g.get("zip_s_per_GB_workers", g["zip_s_per_GB"]); u = g.get("unzip_s_per_GB_workers", g["unzip_s_per_GB"])
             mac.setdefault(key, {})[m[1]] = (g.get("ratio", g["ratio_gm"]), z, u, bool(g.get("roundtrip")))
+            if kd.name == "adams" and g.get("config"):  # the Mac run's own settings (its context differs from the H100 row's)
+                mac_cfg[key] = g["config"]
             if g.get("decode_path_only"):
                 mac_dp.add(key)
             if g.get("unzip_measured") is False:  # unzip estimated (LMIC): hollow in the unzip panel through the Linux point's uest, and said in the tip
@@ -1112,6 +1114,8 @@ def fig1_mac(pts):
                    "tufazip": ", " + ("the Mac's own" if all(tz_own.values()) else "from the H100 runs (the Mac coded a small slice)")}.get(kind, ", of the Mac archives")
             tip = (f"Mac ({MAC_HW}), {lab}: ratio {r:.2f}{src}, zip about {fmt(z)} and unzip about {fmt(u)} per GB "
                    f"(H100 / Linux row: zip {fmt(pt['zip'])}, unzip {fmt(pt['unzip'])}); " + "; ".join(f"{PART_NAME[p]}: ratio {d[p][0]:.2f}" for p in PARTS))
+            if (kind, lab) in mac_cfg:
+                tip += f"; Mac settings: {mac_cfg[(kind, lab)]}"
             if (kind, lab) in mac_est:
                 tip += "; the Mac unzip time is an estimate (as on Linux), the round trip checked on a 2 KB slice"
             if (kind, lab) in mac_dp:  # only the token-by-token decode path round-trips on MPS: hollow, as ilogs-v0.5

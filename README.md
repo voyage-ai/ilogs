@@ -33,10 +33,10 @@ Needs Linux, Python 3.11+, a C compiler and an NVIDIA GPU with about 12 GB free.
 
 ```bash
 pip install --pre ilogs
-ilogs app.log                 # writes app.log.ilog, keeps app.log
-ilogs -d app.log.ilog         # restores app.log byte for byte
-ilogs --long app.log          # higher ratio (14.6 vs 12.7), about 7x slower
-ilogs -l app.log.ilog         # model, sizes and ratio
+ilogs app.log                    # writes app.log.ilog, keeps app.log
+ilogs --decompress app.log.ilog  # restores app.log byte for byte
+ilogs --long app.log             # higher ratio (14.6 vs 12.7), about 7x slower
+ilogs --list app.log.ilog        # model, sizes and ratio
 ```
 
 ```python
@@ -76,7 +76,7 @@ Please cite ilogs if you use it in an academic work :)
 
 ```bibtex
 @software{
-	singh2026ilogs,
+	voyage2026ilogs,
 	title        = {ilogs: A package for interpreting enormous AI logs},
 	year         = {2026},
 	author       = {{Voyage AI team}},
