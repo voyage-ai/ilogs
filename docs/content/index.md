@@ -40,7 +40,7 @@ engine decompresses archives written by any other.
 |---|---|---|
 | NVIDIA GPU (CUDA) | an NVIDIA GPU of compute capability 8.0+ (A100, H100 and later) with 12 GB free | about 8 min to compress, 15 min to decompress (H100) |
 | Apple-silicon Mac (Metal) | no NVIDIA GPU, on an Apple-silicon Mac | about 1.5-2 h to compress, 2.2-2.7 h to decompress (M5 Max) |
-| CPU | neither GPU is present, on Linux or macOS | very slow: about 20-45 min per MB each way on 16 threads |
+| CPU | neither GPU is present, on Linux or macOS | very slow: about 40 min per MB to compress, 2.5 h per MB to decompress (32 threads, Xeon 8468V); for small files |
 
 `--long` is several times slower on every engine. Set `ILOGS_DEVICE` to `cuda`, `mps` or `cpu` to choose an engine
 yourself. On the CPU the first run checks the machine (about 2 min) and `OMP_NUM_THREADS` sets the number of threads.
