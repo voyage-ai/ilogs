@@ -5,7 +5,7 @@
 </head><body>
 <header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
 <img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html" class=on>Guide</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
-<span class="ver">ilogs 0.1.1 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
+<span class="ver">ilogs 0.1.2 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
 <div class="layout"><aside class="side"><ul><li class="h2"><a href="#install">Install</a></li><li class="h2"><a href="#hardware">Hardware</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#models">Models</a></li><li class="h2"><a href="#speed-and-compression-ratio">Speed and compression ratio</a></li><li class="h2"><a href="#input-types">Input types</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#troubleshooting">Troubleshooting</a></li></ul></aside><main><h1 id="ilogs">ilogs</h1>
 <p>ilogs is a lossless compressor for text and logs. A small language model predicts each next token (on an NVIDIA GPU, an
 Apple-silicon Mac or the CPU), and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
@@ -53,7 +53,7 @@ engine decompresses archives written by any other.</p>
 <tr>
 <td>CPU</td>
 <td>neither GPU is present, on Linux or macOS</td>
-<td>very slow: about 40 min per MB to compress, 2.5 h per MB to decompress (32 threads, Xeon 8468V); for small files</td>
+<td>very slow: about 40-70 min per MB to compress, 2.5-6 h per MB to decompress (32 threads, Xeon 8468V; default model on code to <code>--long</code>); for small files</td>
 </tr>
 </tbody>
 </table>
@@ -137,7 +137,7 @@ Every frame stores its length and a CRC32, which decompression checks.
 </details>
 
 <h2 id="environment-variables">Environment variables</h2>
-<table><thead><tr><th>variable</th><th>effect</th></tr></thead><tbody><tr id="env-ILOGS_CPU_RAM_GB"><td><code>ILOGS_CPU_RAM_GB</code></td><td>CPU mode only: cap, in GB, on the RAM used for the KV cache. Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_DEVICE"><td><code>ILOGS_DEVICE</code></td><td>Which engine runs the model: <code>auto</code> (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), <code>cuda</code>, <code>mps</code> or <code>cpu</code>. All give byte-identical archives; the CPU is exact but very slow (about 40 min per MB to compress and 2.5 h per MB to decompress on 32 threads).</td></tr><tr id="env-ILOGS_GPU_GB"><td><code>ILOGS_GPU_GB</code></td><td>Cap, in GB, on one process's KV cache on the GPU. Default 40. Lower it to run several ilogs processes on one GPU. Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_HOME"><td><code>ILOGS_HOME</code></td><td>Directory of a model bundle (default <code>~/.cache/ilogs</code>). If set, ilogs loads weights from it and never downloads. Write a bundle on a machine that has the weights with <code>python -m ilogs.bundle</code>. Archives are byte-identical either way.</td></tr><tr id="env-ILOGS_MAC_CACHE"><td><code>ILOGS_MAC_CACHE</code></td><td>Mac only: directory where the Metal backend caches its load-time check of the GPU kernels (default <code>~/.cache/ilogs/mac</code>).</td></tr><tr id="env-ILOGS_MAC_KV_GB"><td><code>ILOGS_MAC_KV_GB</code></td><td>Mac only: cap, in GB, on the KV cache of the Metal backend. Default 40% of the GPU working set (<code>torch.mps.recommended_max_memory()</code>). Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_RESEARCH"><td><code>ILOGS_RESEARCH</code></td><td>Set to <code>1</code> to allow research coders and research flags (<code>ILOGS_*</code> variables that change archive bytes). Without it, ilogs refuses them, so normal installs never write archives other installs cannot read.</td></tr></tbody></table>
+<table><thead><tr><th>variable</th><th>effect</th></tr></thead><tbody><tr id="env-ILOGS_CPU_RAM_GB"><td><code>ILOGS_CPU_RAM_GB</code></td><td>CPU mode only: cap, in GB, on the RAM used for the KV cache. Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_DEVICE"><td><code>ILOGS_DEVICE</code></td><td>Which engine runs the model: <code>auto</code> (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), <code>cuda</code>, <code>mps</code> or <code>cpu</code>. All give byte-identical archives; the CPU is exact but very slow (about 40-70 min per MB to compress and 2.5-6 h per MB to decompress on 32 threads).</td></tr><tr id="env-ILOGS_GPU_GB"><td><code>ILOGS_GPU_GB</code></td><td>Cap, in GB, on one process's KV cache on the GPU. Default 40. Lower it to run several ilogs processes on one GPU. Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_HOME"><td><code>ILOGS_HOME</code></td><td>Directory of a model bundle (default <code>~/.cache/ilogs</code>). If set, ilogs loads weights from it and never downloads. Write a bundle on a machine that has the weights with <code>python -m ilogs.bundle</code>. Archives are byte-identical either way.</td></tr><tr id="env-ILOGS_MAC_CACHE"><td><code>ILOGS_MAC_CACHE</code></td><td>Mac only: directory where the Metal backend caches its load-time check of the GPU kernels (default <code>~/.cache/ilogs/mac</code>).</td></tr><tr id="env-ILOGS_MAC_KV_GB"><td><code>ILOGS_MAC_KV_GB</code></td><td>Mac only: cap, in GB, on the KV cache of the Metal backend. Default 40% of the GPU working set (<code>torch.mps.recommended_max_memory()</code>). Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_RESEARCH"><td><code>ILOGS_RESEARCH</code></td><td>Set to <code>1</code> to allow research coders and research flags (<code>ILOGS_*</code> variables that change archive bytes). Without it, ilogs refuses them, so normal installs never write archives other installs cannot read.</td></tr></tbody></table>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <details><summary><code>FormatError</code>: not an ilogs archive, or truncated / corrupted</summary>
 
@@ -169,7 +169,7 @@ The Hugging Face cache must be writable (set `HF_HOME` to a writable directory).
 Run `ilogs --doctor` and read the failing line: it names the package version, compiler, GPU or weights problem. The
 self-test failing means this machine would not reproduce archives exactly, so ilogs will not run there.
 </details></main></div>
-<footer>ilogs 0.1.1 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
+<footer>ilogs 0.1.2 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
 <script>
 document.querySelectorAll("pre").forEach(function (pre) {
   if (pre.closest(".sig") || pre.closest("details.doc")) return;

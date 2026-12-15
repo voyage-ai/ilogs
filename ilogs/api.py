@@ -136,7 +136,7 @@ class CoderMismatch(RuntimeError):
 # --------------------------------------------------------------------------- the coder (one per process, loaded on first use)
 _lock = threading.RLock()
 _cur = None  # (coder name, EngineCoder, archive options, pid)
-CPU_SPEED = "about 40 min per MB to compress and 2.5 h per MB to decompress on 32 threads; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
+CPU_SPEED = "about 40-70 min per MB to compress and 2.5-6 h per MB to decompress on 32 threads; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
 _kv_scale = [1.0]  # halved after a CUDA out-of-memory error (KV slots do not change archive bytes)
 _orphans = []  # coders inherited through fork: kept alive, since collecting one would run the parent's cleanup
 
@@ -1121,7 +1121,7 @@ def doctor(coder="default", selftest=True):
             gb = torch.mps.recommended_max_memory() / 2**30
             return True, f"{_mac_chip()} (Metal), {gb:.0f} GB GPU working set; Mac backend, about 13x slower than an H100"
         if backend == "cpu":
-            return True, (f"none used: CPU mode on {_cpu_name()}, {torch.get_num_threads()} threads (exact, very slow: about "
+            return True, (f"none used: CPU mode on {_cpu_name()}, {torch.get_num_threads()} threads (exact, very slow: "
                           f"{CPU_SPEED}; set OMP_NUM_THREADS for more threads)")
         if backend is None:
             return False, f"ILOGS_DEVICE={os.environ.get('ILOGS_DEVICE')} is not usable here"
