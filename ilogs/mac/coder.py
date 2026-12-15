@@ -307,9 +307,10 @@ class MacCoder(ZipFraming, vc.VllmCoder):
                 m = np.asarray(self._mk[i], dtype=np.int64)
                 mks.append(m[(m >= a) & (m < a + n)] - a)
         nm = dict(lam=self._nmix, segment=self.segment) if self._nmix is not None else None
-        T = max(n + (len(mks[k]) if mks is not None else 0) for k, (n, _, _) in enumerate(segs)) + SPEC + 2
+        sp = getattr(e, "spec", SPEC)                           # drafts per step: the engine's (CPU: 2), else SPEC
+        T = max(n + (len(mks[k]) if mks is not None else 0) for k, (n, _, _) in enumerate(segs)) + sp + 2
         log = []
-        parts = D.decode_spec(e, vc._native, segs, self.start, self._slots(self.unzip_slots, T, SPEC + 1, getattr(e, "unzip_slots_cap", 1024)), SPEC, log, True,
+        parts = D.decode_spec(e, vc._native, segs, self.start, self._slots(self.unzip_slots, T, sp + 1, getattr(e, "unzip_slots_cap", 1024)), sp, log, True,
                               mks, self.marker if mks is not None else None, None, None, nm)
         for (i, *_r), p in zip(jobs, parts):
             out.setdefault(i, []).append(np.asarray(p, dtype=np.int64) if self._np_log else list(p))

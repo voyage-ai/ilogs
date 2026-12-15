@@ -1,0 +1,33 @@
+{
+ "v21_api_x2_multiling": {
+  "version": "ilogs-gpu-v21.1",
+  "set": "x2_multiling",
+  "api": true,
+  "segment": null,
+  "inputs": 4,
+  "bytes": 1048584,
+  "ratio": 8.9636,
+  "fp": "c58980362f1a75c3",
+  "zip_identical": true,
+  "exact": true,
+  "archive_sha16": "a9082cbeb3dc8d84",
+  "ref_sha16": "a9082cbeb3dc8d84",
+  "load_s": 15.8,
+  "selfcheck_s": 12.8,
+  "zip_s": 3379.5,
+  "unzip_s": 14950.1,
+  "zip_h_per_gb": 895.26,
+  "unzip_h_per_gb": 3960.39,
+  "nmix_probe": {
+   "segs": 37,
+   "bytes_plain": 116713,
+   "bytes_mixed": 116929,
+   "keep": false,
+   "s": 3378.652
+  },
+  "torch": "2.15.0+cu132",
+  "device": "cpu",
+  "threads": 32,
+  "when": "2026-12-15 18:29:49"
+ }
+}

@@ -85,6 +85,7 @@ class IV2CPU:
     zip_rows = ZIP_ROWS
     zip_slots_cap = 16          # zip rows per step <= 16 x 128
     unzip_slots_cap = 64
+    spec = 2                    # drafts per unzip step (128 KB x1_code, 32 threads: SPEC 1 / 2 / 3 = 1280 / 1296 / 1370 s)
 
     def __init__(self, m):
         assert m.dev.type == "cpu", m.dev
@@ -179,6 +180,44 @@ class IV2CPU:
             outs.append(o.view(HK, G, Tc, HD).permute(2, 0, 1, 3).reshape(Tc, H * HD))
         return torch.cat(outs) if len(outs) > 1 else outs[0]
 
+    def _attend_batch(self, l, Q, SH, U, idx, pad, ps, c):
+        """All slots of a step at once: U int64 [u] slots, idx int64 [u, T] their rows (padded), pad bool [u, T] (padding:
+        sees no key, output dropped), ps int64 [u, T] positions -> o int64 [u, T, H * 128]. The same integers as _attend
+        per slot (each row's sums run over its own slot's keys)."""
+        m = self.m
+        H, HK = m.nh, c.hk[l]
+        G = H // HK
+        win = m.win[l]
+        u, T = idx.shape
+        if c.ring[l]:
+            n = c.n[l]
+        else:
+            n = int(ps.max()) + 1
+        hw = (getattr(m, "head_win", None) or {}).get(l)
+        wh = torch.tensor([hw.get(h, win)[0] for h in range(HK)])[None, :, None, None] if hw else None
+        step = max(1, ATT_ELEMS // max(1, H * T * n))
+        outs = []
+        for a in range(0, u, step):
+            sl = U[a:a + step]; b = sl.shape[0]
+            Kt, Vv, kp = c.Kt[l][sl, :, :, :n], c.V[l][sl, :, :n], c.kpos[l][sl, :n]          # [b, HK, 128, n] ...
+            p = torch.where(pad[a:a + step], torch.full_like(ps[a:a + step], -1), ps[a:a + step])[:, :, None]   # [b, T, 1]
+            k_ = kp[:, None, :]                                                                 # [b, 1, n]
+            vis = (k_ >= 0) & (k_ <= p)                                                         # [b, T, n]
+            if win is not None:
+                if hw:
+                    vis = vis[:, None] & ((k_[:, None] >= p[:, None] - (wh - 1)) | (k_[:, None] < win[1]))   # [b, HK, T, n]
+                    vis = vis.repeat(1, 1, G, 1)
+                else:
+                    vis = (vis & ((k_ >= p - (win[0] - 1)) | (k_ < win[1]))).repeat(1, G, 1)[:, None]
+            else:
+                vis = vis.repeat(1, G, 1)[:, None]
+            r = idx[a:a + step].reshape(-1)
+            qg = Q[r].reshape(b, T, HK, G, HD).permute(0, 2, 3, 1, 4).reshape(b, HK, G * T, HD)
+            shg = SH[r].reshape(b, T, HK, G, 1).permute(0, 2, 3, 1, 4).reshape(b, HK, G * T, 1)
+            o = m._softmax_pv(m._scores(qg, Kt), vis, Vv, n, shg)                               # [b, HK, G T, 128]
+            outs.append(o.view(b, HK, G, T, HD).permute(0, 3, 1, 2, 4).reshape(b, T, H * HD))
+        return torch.cat(outs) if len(outs) > 1 else outs[0]
+
     @torch.no_grad()
     def step_rows(self, tok, rslot, rpos, cache):
         """tok, rslot, rpos int64 [R] -> the final residual int64 [R, dm] (head_cdf's input). A slot's rows of one step have
@@ -188,7 +227,17 @@ class IV2CPU:
         R, H = tok.shape[0], m.nh
         x = m.embed(tok).view(R, m.dm)
         sl_np = rslot.numpy()
-        groups = [(int(s), torch.from_numpy(np.flatnonzero(sl_np == s))) for s in np.unique(sl_np)]
+        U_np, inv_np, cnt = np.unique(sl_np, return_inverse=True, return_counts=True)
+        T = int(cnt.max())
+        order = np.argsort(inv_np, kind="stable")
+        start = np.concatenate([[0], np.cumsum(cnt)[:-1]])
+        col = np.arange(R) - np.repeat(start, cnt)                                  # row's index within its slot
+        idx_np = np.zeros((len(U_np), T), np.int64); pad_np = np.ones((len(U_np), T), bool)
+        idx_np[inv_np[order], col] = order; pad_np[inv_np[order], col] = False
+        U, idx, pad = torch.from_numpy(U_np.astype(np.int64)), torch.from_numpy(idx_np), torch.from_numpy(pad_np)
+        ps = rpos[idx]
+        sel = ~pad.reshape(-1)
+        dest = idx.reshape(-1)[sel]
         for l, p in enumerate(m.layers):
             s1, s2, sa, sd = p["static"]
             X1 = m.norm8s(x, p["G1"], *p["n1"]) if s1 else m.norm8(x, p["G1"])
@@ -203,9 +252,9 @@ class IV2CPU:
             c.Kt[l][rslot, :, :, cs] = k.to(F32)
             c.V[l][rslot, :, cs, :] = v.to(F32)
             c.kpos[l][rslot, cs] = rpos
+            ob = self._attend_batch(l, q, SH, U, idx, pad, ps, c).reshape(-1, H * HD)
             o = torch.empty(R, H * HD, dtype=I64)
-            for sl, rows in groups:
-                o[rows] = self._attend(l, q, SH, rows, sl, rpos[rows], c)
+            o[dest] = ob[sel]
             x = (x + p["o"](*m.site8(o << p["ev"], sa, p["sa"]))).clamp(-SAT, SAT)
             X2 = m.norm8s(x, p["G2"], *p["n2"]) if s2 else m.norm8(x, p["G2"])
             gg, u = p["gu"](*X2).chunk(2, -1)

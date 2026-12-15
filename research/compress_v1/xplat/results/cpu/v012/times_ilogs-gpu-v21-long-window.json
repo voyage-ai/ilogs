@@ -1,0 +1,76 @@
+{
+ "name": "ilogs-gpu-v21-long-window",
+ "threads": 16,
+ "rows": [
+  {
+   "i": 0,
+   "variant": "tier0",
+   "chars": 19695,
+   "zip_s": 97.9,
+   "unzip_s": 647.2,
+   "hash": "a46d0f421aae2927",
+   "want": "a46d0f421aae2927",
+   "ok": true
+  },
+  {
+   "i": 1,
+   "variant": "tier1",
+   "chars": 19695,
+   "zip_s": 133.8,
+   "unzip_s": 1157.1,
+   "hash": "39131fdfa89a1909",
+   "want": "39131fdfa89a1909",
+   "ok": true
+  },
+  {
+   "i": 2,
+   "variant": "default",
+   "chars": 19695,
+   "zip_s": 133.9,
+   "unzip_s": 1165.8,
+   "hash": "e7a3f2eb9e2bf678",
+   "want": "e7a3f2eb9e2bf678",
+   "ok": true
+  },
+  {
+   "i": 3,
+   "variant": "tier0+nmix",
+   "chars": 19695,
+   "zip_s": 97.8,
+   "unzip_s": 648.4,
+   "hash": "f9f31d62b55928c6",
+   "want": "f9f31d62b55928c6",
+   "ok": true
+  },
+  {
+   "i": 4,
+   "variant": "tier1+nmix",
+   "chars": 19695,
+   "zip_s": 132.9,
+   "unzip_s": 1159.6,
+   "hash": "00fe6e631fad48e2",
+   "want": "00fe6e631fad48e2",
+   "ok": true
+  },
+  {
+   "i": 5,
+   "variant": "default+nmix",
+   "chars": 19695,
+   "zip_s": 134.3,
+   "unzip_s": 1164.2,
+   "hash": "8e91c2fd9ce9e3e4",
+   "want": "8e91c2fd9ce9e3e4",
+   "ok": true
+  },
+  {
+   "i": 6,
+   "variant": "xz_text",
+   "chars": 194400,
+   "zip_s": 915.7,
+   "unzip_s": 3515.7,
+   "hash": "98959f584965383d",
+   "want": "98959f584965383d",
+   "ok": true
+  }
+ ]
+}
