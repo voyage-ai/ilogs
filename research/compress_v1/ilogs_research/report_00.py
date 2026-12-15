@@ -17,6 +17,7 @@ GPTZIP = "https://github.com/jxmorris12/gptzip"
 TUFA = "https://tufalabs.ai/research/tufazip/"
 sys.path.insert(0, str(ROOT / "data" / "benchmarks"))
 AUTHORS = ("Chandan Singh", "Sahil Verma")
+AUTHOR_URLS = {"Chandan Singh": "https://x.com/csinva", "Sahil Verma": "https://x.com/Sahil1V"}  # their X profiles (user, 2026-12-15)
 REPO = "voyage-ai/ilogs"
 GITHUB_MARK = ('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 '
                '0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 '
@@ -42,7 +43,7 @@ def byline():
     from zoneinfo import ZoneInfo
     day = datetime.now(ZoneInfo("America/New_York"))
     name, url = AFFILIATION
-    return (f'<p class="byline"><span class="authors">{" &amp; ".join(E(a) for a in AUTHORS)}</span>'
+    return (f'<p class="byline"><span class="authors">{" &amp; ".join(f'<a href="{AUTHOR_URLS[a]}">{E(a)}</a>' if a in AUTHOR_URLS else E(a) for a in AUTHORS)}</span>'
             f'<a class="affil" href="{url}" aria-label="{name}">{LOGO}</a>'
             f'<time datetime="{day:%Y-%m-%d}">{day:%b} {day.day}, {day.year}</time>'
             f'<a class="gh" href="https://github.com/{REPO}">{GITHUB_MARK}<span>Code</span><span class="repo">{REPO}</span></a></p>')
@@ -855,6 +856,7 @@ article details.more {margin-block:.7rem}
   border-radius:10px; background:#f6f9fa; }
 .byline {display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .9rem; margin:.5rem 0 .2rem; font-size:.92rem; color:var(--text-2)}
 .byline .authors {color:#182e3b; font-weight:600}
+.byline .authors a {color:inherit}
 .byline .affil {display:inline-flex; align-items:center; gap:4px; color:#182e3b; text-decoration:none; line-height:1}
 .byline .affil svg {height:17px; width:auto}
 .byline .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
@@ -1304,7 +1306,8 @@ addEventListener('resize',()=>{place();mark();}); addEventListener('scroll',mark
 })();</script>"""
 
 
-POST_URL = "https://voyage-ai.github.io/ilogs/research/compress_v1/"
+POST_URL = "https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/"  # where the post is published (user, 2026-12-15)
+PAGES_URL = "https://voyage-ai.github.io/ilogs/research/compress_v1/"  # this build's GitHub Pages copy, which serves the card image
 
 
 def social_tags(title, abstract):
@@ -1314,7 +1317,7 @@ def social_tags(title, abstract):
     m = re.search(r'<p class="?box"?[^>]*>(.*?)</p>', abstract, re.S)
     text = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", "", m.group(1) if m else ""))).strip()
     desc = text if len(text) <= 200 else text[:200].rsplit(" ", 1)[0].rstrip(",;:") + "..."
-    t, d, img = _h.escape(title, quote=True), _h.escape(desc, quote=True), POST_URL + "media/og_card.png"
+    t, d, img = _h.escape(title, quote=True), _h.escape(desc, quote=True), PAGES_URL + "media/og_card.png"
     return (f'<meta name="description" content="{d}">\n'
             f'<meta property="og:type" content="article"><meta property="og:url" content="{POST_URL}">\n'
             f'<meta property="og:title" content="{t}"><meta property="og:description" content="{d}">\n'

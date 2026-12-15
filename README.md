@@ -5,10 +5,9 @@
 </picture>
 </p>
 <p align="center">
-  <a href="https://voyage-ai.github.io/ilogs/research/compress_v1/">📝 blog post</a> •
+  <a href="https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/">📝 blog post</a> •
   <a href="https://voyage-ai.github.io/ilogs/docs/">📖 docs</a> •
-  <a href="#quickstart">🚀 quickstart</a> •
-  <a href="#research-side-projects">🧪 research</a>
+  <a href="#quickstart">🚀 quickstart</a>
 </p>
 <p align="center">
   <a href="https://pypi.org/project/ilogs/"><img src="https://img.shields.io/pypi/v/ilogs?color=blue"></a>
@@ -24,7 +23,7 @@ We will soon be swamped with agent logs, like agent traces recording how swarms 
 # Step 1: Compression
 <!-- user-written:end -->
 
-LLMs are great at compressing text but slow. ilogs makes that **way faster** ([blog post](https://voyage-ai.github.io/ilogs/research/compress_v1/)) & makes it work across machines.
+LLMs are great at compressing text but slow. ilogs makes that **way faster** ([blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/)) & makes it work across machines.
 
 
 ## Quickstart
@@ -59,7 +58,7 @@ troubleshooting.
 ## Research mini projects
 
 - **Further compression speedups** ([`research/compress_v1/`](https://github.com/voyage-ai/ilogs/tree/main/research/compress_v1/)): the finetuning, benchmarks and reports behind ilogs
-  (see the [blog post](https://voyage-ai.github.io/ilogs/research/compress_v1/)).
+  (see the [blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/)).
 - **Congruent decoding** ([`research/congruent_decoding/`](https://github.com/voyage-ai/ilogs/tree/main/research/congruent_decoding)): steering an agent's
   generation so its logs come out cheaper to compress.
 - **Hutter Prize** ([`research/hutter_prize/`](https://github.com/voyage-ai/ilogs/tree/main/research/hutter_prize/)): ongoing attempt to improve the current best solutions on the hutter prize.

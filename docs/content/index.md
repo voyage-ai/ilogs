@@ -9,7 +9,7 @@ Apple-silicon Mac or the CPU), and an arithmetic coder spends fewer bits on toke
 compression ratio of about 12.7, against 3.8 for gzip -9 and 5.4 for xz -9e. Decompression restores the input byte for byte.
 
 Reference: [command line](cli.html) and [Python API](python.html). Background and benchmarks:
-[blog post](https://voyage-ai.github.io/ilogs/research/compress_v1/).
+[blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/).
 
 ## Install
 
