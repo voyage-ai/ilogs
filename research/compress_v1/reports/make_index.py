@@ -24,8 +24,12 @@ CARDS = {
         "bound, integer everything else) so a file zipped on Linux or Mac, CPU, CUDA or MPS unzips identically on any of them.",
     "../../congruent_decoding/reports/01_congruent_gpt2.html": "Congruent decoding at small scale: GPT-2-XL's nucleus with GPT-2 choosing the token, on SWE-bench "
         "Verified issue prompts and LAMBADA; compression under GPT-2 coding against degeneration and accuracy.",
+    "../../aug-linear/reports/01_auglinear_vs_luxical.html": "Aug-Linear (summed LM embeddings of word n-grams + linear model) as a "
+        "baseline for Luxical 2.0 on its 8 classification tasks: accuracy with voyage-4-nano, Qwen3-Embedding-0.6B and ModernBERT, "
+        "off the shelf and fine-tuned, and CPU/GPU throughput.",
 }
-SERIES = {"../../hutter_prize/reports": "Hutter Prize", "../../congruent_decoding/reports": "Congruent decoding"}  # folder (relative to reports/) -> heading on the index
+SERIES = {"../../hutter_prize/reports": "Hutter Prize", "../../congruent_decoding/reports": "Congruent decoding",
+          "../../aug-linear/reports": "Aug-Linear vs Luxical"}  # folder (relative to reports/) -> heading on the index
 
 
 def date(path):
