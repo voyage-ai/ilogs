@@ -29,7 +29,7 @@ article details.more {margin-block:.7rem}
 .byline .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
 .byline .affil .leaf {color:#00a35c}
 .byline > * + * {padding-left:.9rem; border-left:1px solid #cbd8de}
-.byline > .gh {margin-left:auto; border-left:0; padding:.3rem .7rem; font-size:.82rem; gap:.45rem}
+.byline > .gh {margin-left:0; border-left:0; padding:.3rem .7rem; font-size:.82rem; gap:.45rem}
 .byline > .gh svg {width:15px; height:15px}
 .byline > .gh .repo {font-size:.74rem; padding-left:.45rem}
 html.toc-side .abstract .cta-row {display:none}
@@ -134,10 +134,26 @@ table.abl tr.ref td {color:var(--text-2); font-style:italic}
 table.abl td.note {text-align:left; color:var(--text-2); white-space:normal}
 table.abl td.grp {font-weight:600}
 table.abl tr.gstart td {border-top:1px solid var(--border, #ddd)}
-.side-toc {position:fixed; top:5.5rem; width:205px; max-height:calc(100vh - 7rem); overflow-y:auto; display:none;
-  font-size:.82rem; line-height:1.35; z-index:5}
-html.toc-side .side-toc {display:block}
-html.toc-side .cta-row .contents {display:none}
+/* wide screens: a left column (authors, affiliation, date; then the Code button & contents, sticky while scrolling), as on
+   the published post; narrow screens keep the byline & contents in the abstract */
+.side-col {display:none}
+.side-toc {font-size:.82rem; line-height:1.35; margin-top:1.4rem}
+@media (min-width:1180px) {
+  body {max-width:1400px; padding-inline:1.5rem}
+  .layout {display:grid; grid-template-columns:minmax(210px, 1fr) minmax(0, 82ch) minmax(0, 1fr); column-gap:44px}
+  .layout > article {max-width:none; margin:0; min-width:0}
+  .side-col {display:block; padding-top:1.2rem}
+  .side-sticky {position:sticky; top:1.5rem; max-height:calc(100vh - 3rem); overflow-y:auto; padding-right:.5rem}
+  .abstract .byline, .abstract .cta-row {display:none}
+}
+.side-col .side-byline {display:flex; flex-direction:column; align-items:flex-start; gap:.35rem; font-size:.9rem; color:var(--text-2)}
+.side-col .side-byline .authors {color:#182e3b; font-weight:600} .side-col .side-byline .authors a {color:inherit}
+.side-col .affil {display:inline-flex; align-items:center; gap:4px; color:#182e3b; text-decoration:none; line-height:1}
+.side-col .affil svg {height:17px; width:auto}
+.side-col .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
+.side-col .affil .leaf {color:#00a35c}
+.side-sticky .gh {margin-top:1rem; padding:.35rem .75rem; font-size:.82rem; gap:.45rem; white-space:nowrap}
+.side-sticky .gh svg {width:15px; height:15px} .side-sticky .gh .repo {font-size:.74rem; padding-left:.45rem}
 .side-toc-title {font-weight:700; color:#182e3b; text-transform:uppercase; letter-spacing:.06em; font-size:.72rem; margin:0 0 .5rem .8rem}
 .side-toc ol {list-style:none; margin:0; padding:0; border-left:2px solid #dbe4e8}
 .side-toc li {margin:0}
@@ -147,7 +163,9 @@ html.toc-side .cta-row .contents {display:none}
 .side-toc a:hover {color:#1864ab}
 .side-toc a.active {color:#1864ab; border-left-color:#1864ab; font-weight:600}
 
-</style></head><body><article>
+</style></head><body><div class="layout">
+<aside class="side-col"><div class="side-byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a> &amp; <a href="https://x.com/Sahil1V">Sahil Verma</a></span><a class="affil" href="https://www.voyageai.com/" aria-label="Voyage AI"><svg class="leafmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 -0.5 17 39" aria-hidden="true"><path class="leaf" d="M11.5031 4.00254C9.99594 2.21432 8.6981 0.398158 8.43296 0.020956C8.40505 -0.00698532 8.36317 -0.00698532 8.33526 0.020956C8.07012 0.398158 6.77224 2.21432 5.26509 4.00254C-7.67155 20.5017 7.30256 31.6361 7.30256 31.6361L7.42814 31.72C7.53979 33.4383 7.8189 35.9111 7.8189 35.9111H8.37713H8.93533C8.93533 35.9111 9.21447 33.4523 9.32609 31.72L9.4517 31.6222C9.46562 31.6222 24.4398 20.5017 11.5031 4.00254ZM8.37713 31.3847C8.37713 31.3847 7.70728 30.8119 7.52584 30.5185V30.4906L8.33526 12.5245C8.33526 12.4686 8.419 12.4686 8.419 12.5245L9.22839 30.4906V30.5185C9.04699 30.8119 8.37713 31.3847 8.37713 31.3847Z" fill="currentColor"></svg><span class="affil-name">Voyage AI</span></a><time datetime="2026-12-15">Dec 15, 2026</time></div><div class="side-sticky"><a class="gh" href="https://github.com/voyage-ai/ilogs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code</span><span class="repo">voyage-ai/ilogs</span></a><nav class="side-toc" aria-label="Table of contents"><div class="side-toc-title">Contents</div><ol><li><a href="#sec-1">1. Introduction</a></li><li><a href="#sec-2">2. Results</a></li><li><a href="#sec-3">3. Methods</a></li><li class="sub"><a href="#sec-3-1">3.1. An optimized LM</a></li><li class="sub"><a href="#sec-3-2">3.2. Compression engine: copies, drafts &amp; segments</a></li><li class="sub"><a href="#sec-3-3">3.3. Kernel work</a></li><li><a href="#sec-4">4. Conclusion</a></li></ol></nav></div></aside>
+<article>
 <!-- Generated by ilogs_research/report_00.py from reports/00_index.md: edit the markdown, not this file. -->
 <header class="abstract" aria-label="Abstract">
 <h1>Way faster lossless compression with LLMs</h1>
@@ -374,12 +392,12 @@ This is the start a bigger open-source agent monitorability project to hopefully
 
 
 </article>
-<nav class="side-toc" aria-label="Table of contents"><div class="side-toc-title">Contents</div><ol><li><a href="#sec-1">1. Introduction</a></li><li><a href="#sec-2">2. Results</a></li><li><a href="#sec-3">3. Methods</a></li><li class="sub"><a href="#sec-3-1">3.1. An optimized LM</a></li><li class="sub"><a href="#sec-3-2">3.2. Compression engine: copies, drafts &amp; segments</a></li><li class="sub"><a href="#sec-3-3">3.3. Kernel work</a></li><li><a href="#sec-4">4. Conclusion</a></li></ol></nav>
+<div></div></div>
 <script>(function(){
-const nav=document.querySelector('.side-toc'), art=document.querySelector('article'); if(!nav||!art) return;
+const nav=document.querySelector('.side-toc'); if(!nav) return;
 const links=[...nav.querySelectorAll('a')], heads=links.map(a=>document.getElementById(a.getAttribute('href').slice(1)));
-function place(){const left=art.getBoundingClientRect().left, w=nav.offsetWidth||205, fits=left>=w+32;
-  document.documentElement.classList.toggle('toc-side',fits); if(fits) nav.style.left=(left-w-24)+'px';}
+const wide=matchMedia('(min-width:1180px)');
+function place(){document.documentElement.classList.toggle('toc-side',wide.matches);}
 function mark(){let k=-1; const y=innerHeight*0.3; heads.forEach((h,i)=>{if(h&&h.getBoundingClientRect().top<y) k=i;});
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2) k=heads.length-1;
   links.forEach((a,i)=>a.classList.toggle('active',i===k));}

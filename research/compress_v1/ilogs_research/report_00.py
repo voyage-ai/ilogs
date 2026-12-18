@@ -37,12 +37,20 @@ LOGO = (f'<svg class="leafmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 -0
         '<span class="affil-name">Voyage AI</span>')  # the leaf, then the name set in the page's Lato (the wordmark's own lettering looked off)
 
 
-def byline():
-    """The line under the title: authors, affiliation (the Voyage AI wordmark) and the date (ET)."""
+def byline(side=False):
+    """The line under the title: authors, affiliation (the Voyage AI wordmark), the date (ET) and the Code button, all left-aligned.
+    side=True: the same for the left column on wide screens (authors, affiliation, date; then the Code button, which stays in
+    view with the contents while scrolling, as on the published post)."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    day = datetime.now(ZoneInfo("America/New_York"))
+    pub = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", POST_URL)  # the published post's date, not the build date
+    day = datetime(*map(int, pub.groups())) if pub else datetime.now(ZoneInfo("America/New_York"))
     name, url = AFFILIATION
+    if side:
+        return (f'<div class="side-byline"><span class="authors">{" &amp; ".join(f'<a href="{AUTHOR_URLS[a]}">{E(a)}</a>' if a in AUTHOR_URLS else E(a) for a in AUTHORS)}</span>'
+                f'<a class="affil" href="{url}" aria-label="{name}">{LOGO}</a>'
+                f'<time datetime="{day:%Y-%m-%d}">{day:%b} {day.day}, {day.year}</time></div>',
+                f'<a class="gh" href="https://github.com/{REPO}">{GITHUB_MARK}<span>Code</span><span class="repo">{REPO}</span></a>')
     return (f'<p class="byline"><span class="authors">{" &amp; ".join(f'<a href="{AUTHOR_URLS[a]}">{E(a)}</a>' if a in AUTHOR_URLS else E(a) for a in AUTHORS)}</span>'
             f'<a class="affil" href="{url}" aria-label="{name}">{LOGO}</a>'
             f'<time datetime="{day:%Y-%m-%d}">{day:%b} {day.day}, {day.year}</time>'
@@ -862,7 +870,7 @@ article details.more {margin-block:.7rem}
 .byline .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
 .byline .affil .leaf {color:#00a35c}
 .byline > * + * {padding-left:.9rem; border-left:1px solid #cbd8de}
-.byline > .gh {margin-left:auto; border-left:0; padding:.3rem .7rem; font-size:.82rem; gap:.45rem}
+.byline > .gh {margin-left:0; border-left:0; padding:.3rem .7rem; font-size:.82rem; gap:.45rem}
 .byline > .gh svg {width:15px; height:15px}
 .byline > .gh .repo {font-size:.74rem; padding-left:.45rem}
 html.toc-side .abstract .cta-row {display:none}
@@ -1280,10 +1288,26 @@ table.abl tr.ref td {color:var(--text-2); font-style:italic}
 table.abl td.note {text-align:left; color:var(--text-2); white-space:normal}
 table.abl td.grp {font-weight:600}
 table.abl tr.gstart td {border-top:1px solid var(--border, #ddd)}
-.side-toc {position:fixed; top:5.5rem; width:205px; max-height:calc(100vh - 7rem); overflow-y:auto; display:none;
-  font-size:.82rem; line-height:1.35; z-index:5}
-html.toc-side .side-toc {display:block}
-html.toc-side .cta-row .contents {display:none}
+/* wide screens: a left column (authors, affiliation, date; then the Code button & contents, sticky while scrolling), as on
+   the published post; narrow screens keep the byline & contents in the abstract */
+.side-col {display:none}
+.side-toc {font-size:.82rem; line-height:1.35; margin-top:1.4rem}
+@media (min-width:1180px) {
+  body {max-width:1400px; padding-inline:1.5rem}
+  .layout {display:grid; grid-template-columns:minmax(210px, 1fr) minmax(0, 82ch) minmax(0, 1fr); column-gap:44px}
+  .layout > article {max-width:none; margin:0; min-width:0}
+  .side-col {display:block; padding-top:1.2rem}
+  .side-sticky {position:sticky; top:1.5rem; max-height:calc(100vh - 3rem); overflow-y:auto; padding-right:.5rem}
+  .abstract .byline, .abstract .cta-row {display:none}
+}
+.side-col .side-byline {display:flex; flex-direction:column; align-items:flex-start; gap:.35rem; font-size:.9rem; color:var(--text-2)}
+.side-col .side-byline .authors {color:#182e3b; font-weight:600} .side-col .side-byline .authors a {color:inherit}
+.side-col .affil {display:inline-flex; align-items:center; gap:4px; color:#182e3b; text-decoration:none; line-height:1}
+.side-col .affil svg {height:17px; width:auto}
+.side-col .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
+.side-col .affil .leaf {color:#00a35c}
+.side-sticky .gh {margin-top:1rem; padding:.35rem .75rem; font-size:.82rem; gap:.45rem; white-space:nowrap}
+.side-sticky .gh svg {width:15px; height:15px} .side-sticky .gh .repo {font-size:.74rem; padding-left:.45rem}
 .side-toc-title {font-weight:700; color:#182e3b; text-transform:uppercase; letter-spacing:.06em; font-size:.72rem; margin:0 0 .5rem .8rem}
 .side-toc ol {list-style:none; margin:0; padding:0; border-left:2px solid #dbe4e8}
 .side-toc li {margin:0}
@@ -1295,10 +1319,10 @@ html.toc-side .cta-row .contents {display:none}
 """
 
 SIDE_TOC_JS = """<script>(function(){
-const nav=document.querySelector('.side-toc'), art=document.querySelector('article'); if(!nav||!art) return;
+const nav=document.querySelector('.side-toc'); if(!nav) return;
 const links=[...nav.querySelectorAll('a')], heads=links.map(a=>document.getElementById(a.getAttribute('href').slice(1)));
-function place(){const left=art.getBoundingClientRect().left, w=nav.offsetWidth||205, fits=left>=w+32;
-  document.documentElement.classList.toggle('toc-side',fits); if(fits) nav.style.left=(left-w-24)+'px';}
+const wide=matchMedia('(min-width:1180px)');
+function place(){document.documentElement.classList.toggle('toc-side',wide.matches);}
 function mark(){let k=-1; const y=innerHeight*0.3; heads.forEach((h,i)=>{if(h&&h.getBoundingClientRect().top<y) k=i;});
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2) k=heads.length-1;
   links.forEach((a,i)=>a.classList.toggle('active',i===k));}
@@ -1331,6 +1355,7 @@ def page(series=None, segment_k=8):
     nums, graphics, tables = values(series, segment_k)
     title, abstract, body = render_markdown(SRC.read_text(encoding="utf-8"), nums, graphics, tables)
     plain = re.sub(r"<[^>]+>", "", title)
+    side_b = byline(side=True)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{plain}</title>
@@ -1339,7 +1364,9 @@ def page(series=None, segment_k=8):
 {FONT}
 <style>
 {CSS}{FONT_CSS}{CARD_CSS}{BIB_CSS}{MATH_CSS}{SIDE_TOC_CSS}
-</style></head><body><article>
+</style></head><body><div class="layout">
+<aside class="side-col">{side_b[0]}<div class="side-sticky">{side_b[1]}{side_contents(body)}</div></aside>
+<article>
 <!-- Generated by ilogs_research/report_00.py from reports/00_index.md: edit the markdown, not this file. -->
 <header class="abstract" aria-label="Abstract">
 <h1>{title}</h1>
@@ -1349,7 +1376,7 @@ def page(series=None, segment_k=8):
 </header>
 {body}
 </article>
-{side_contents(body)}
+<div></div></div>
 {SIDE_TOC_JS}
 {CARD_JS % json.dumps({k: v for k, v in CARDS.items() if k != "gpu"})}
 {REVEAL}

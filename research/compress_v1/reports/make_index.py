@@ -24,12 +24,11 @@ CARDS = {
         "bound, integer everything else) so a file zipped on Linux or Mac, CPU, CUDA or MPS unzips identically on any of them.",
     "../../congruent_decoding/reports/01_congruent_gpt2.html": "Congruent decoding at small scale: GPT-2-XL's nucleus with GPT-2 choosing the token, on SWE-bench "
         "Verified issue prompts and LAMBADA; compression under GPT-2 coding against degeneration and accuracy.",
-    "../../aug-linear/reports/01_auglinear_vs_luxical.html": "Aug-Linear (summed LM embeddings of word n-grams + linear model) as a "
-        "baseline for Luxical 2.0 on its 8 classification tasks: accuracy with voyage-4-nano, Qwen3-Embedding-0.6B and ModernBERT, "
-        "off the shelf and fine-tuned, and CPU/GPU throughput.",
+    "../../aug-linear/index.html": "Aug-Linear (a linear model on LLM embeddings of word n-grams, run as a dictionary of n-gram "
+        "scores) against Luxical 2.0 on its 8 classification tasks: accuracy, CPU throughput and fit time of every method (blog post).",
 }
 SERIES = {"../../hutter_prize/reports": "Hutter Prize", "../../congruent_decoding/reports": "Congruent decoding",
-          "../../aug-linear/reports": "Aug-Linear vs Luxical"}  # folder (relative to reports/) -> heading on the index
+          "../../aug-linear/index.html": "Aug-Linear vs Luxical"}  # folder or single page (relative to reports/) -> heading on the index
 
 
 def date(path):
@@ -60,7 +59,8 @@ FRONT = os.path.normpath(os.path.join(REP, "..", "index.html"))  # the blog post
 
 def main():
     reps = sorted(glob.glob(os.path.join(REP, "[0-9]*.html")), reverse=True) + ([FRONT] if os.path.exists(FRONT) else [])
-    series = {d: sorted(glob.glob(os.path.join(REP, d, "[0-9]*.html")), reverse=True) for d in SERIES}
+    series = {d: ([os.path.normpath(os.path.join(REP, d))] if d.endswith(".html") and os.path.exists(os.path.join(REP, d))
+                  else sorted(glob.glob(os.path.join(REP, d, "[0-9]*.html")), reverse=True)) for d in SERIES}
     extra = "".join(f"<h2>{SERIES[d]}</h2>\n" + "".join(card(p) for p in ps) for d, ps in series.items() if ps)
     now = subprocess.run(["date", "+%Y-%m-%d %H:%M"], capture_output=True, text=True,
                          env={**os.environ, "TZ": "America/New_York"}).stdout.strip()
@@ -75,7 +75,66 @@ def main():
 """
     open(os.path.join(REP, "index.html"), "w").write(page)
     print("wrote", os.path.join(REP, "index.html"), len(reps) + sum(map(len, series.values())), "reports")
+    posts_page()
 
+
+
+POSTS = ["../../compress_v1/index.html", "../../aug-linear/index.html"]  # research/index.html lists these posts (relative to reports/)
+
+
+def posts_page():
+    """research/index.html: one card per post (title, authors, date, summary box and bullets, read from the post itself)."""
+    out = os.path.normpath(os.path.join(REP, "..", "..", "index.html"))
+    cards = []
+    for rel in POSTS:
+        path = os.path.normpath(os.path.join(REP, rel))
+        if not os.path.exists(path):
+            continue
+        s = open(path, encoding="utf-8").read()
+        g = lambda pat: (re.search(pat, s, re.S) or [None, ""])[1]
+        title = re.sub(r"<[^>]+>", "", g(r"<h1[^>]*>(.*?)</h1>")).strip()
+        authors = re.sub(r"<[^>]+>", "", g(r'<span class="?authors"?>(.*?)</span>')).strip()
+        day = g(r"<time[^>]*>(.*?)</time>")
+        box = g(r'<p class="?box"?>(.*?)</p>')
+        bullets = g(r'</p>\s*<ul>(.*?)</ul>')
+        img = os.path.join(os.path.dirname(path), "media", "og_card.png")
+        thumb = (f'<img class="thumb" src="{os.path.relpath(img, os.path.dirname(out))}" alt="" loading="lazy">'
+                 if os.path.exists(img) else "")
+        href = os.path.relpath(path, os.path.dirname(out))
+        cards.append(f'<article class="post">{thumb}<div class="body"><h2><a href="{href}">{title}</a></h2>'
+                     f'<p class="meta">{authors} &middot; {day}</p><p>{box}</p><ul>{bullets}</ul>'
+                     f'<a class="read" href="{href}">Read the post &rarr;</a></div></article>')
+    page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ilogs research</title>
+<link rel="stylesheet" href="compress_v1/reports/theme.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
+<style>
+body {{font-family:Lato, system-ui, sans-serif; padding-block:2rem 3rem}}
+main {{max-width:82ch; margin-inline:auto}}
+header h1 {{font-size:clamp(1.6rem,3.4vw,2rem); letter-spacing:-.03em; color:#182e3b; margin:0 0 .3rem}}
+header p {{color:var(--text-2); margin:0 0 1.6rem}}
+a, a:hover {{text-decoration:none}} :root {{--accent:#1864ab}}
+.post {{display:grid; grid-template-columns:1fr; border:1px solid #cbd8de; border-radius:10px; background:#f6f9fa; overflow:hidden; margin:0 0 1.4rem}}
+.post .thumb {{width:100%; aspect-ratio:1200/630; object-fit:cover; border-bottom:1px solid #cbd8de; background:white}}
+.post .body {{padding:1rem 1.3rem 1.1rem}}
+.post h2 {{font-size:1.3rem; letter-spacing:-.02em; margin:0 0 .25rem; border:0; padding:0}} .post h2 a {{color:#182e3b}} .post h2 a:hover {{color:#1864ab}}
+.post .meta {{font-size:.88rem; color:var(--text-2); margin:0 0 .6rem}}
+.post p {{line-height:1.5; text-align:justify; hyphens:auto}} .post li {{line-height:1.5}}
+.post ul {{padding-left:1.2em; margin:.4em 0 .8em}} .post li::marker {{color:#1864ab}} .post li + li {{margin-top:.25em}}
+.post .read {{display:inline-block; font-weight:700; color:#1864ab}}
+.post table, .post figure {{display:none}}
+footer {{font-size:.88rem; color:var(--text-2)}}
+@media (min-width:900px) {{.post {{grid-template-columns:minmax(0,1fr)}}}}
+</style></head><body><main>
+<!-- Generated by compress_v1/reports/make_index.py (posts_page): edit the script, not this file. -->
+<header><h1>ilogs research</h1><p>Posts on fast text compression and classification with language models. Every number in them is
+generated from the results in this repository; the full set of reports is on the <a href="compress_v1/reports/index.html">reports page</a>.</p></header>
+{"".join(cards)}
+<footer>Code: <a href="https://github.com/voyage-ai/ilogs">voyage-ai/ilogs</a> &middot; <a href="https://github.com/csinva/imodelsX">csinva/imodelsX</a></footer>
+</main></body></html>
+"""
+    open(out, "w").write(page)
+    print("wrote", out, len(cards), "posts")
 
 if __name__ == "__main__":
     main()
