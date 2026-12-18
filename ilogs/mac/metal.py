@@ -3119,9 +3119,9 @@ K4P = 0               # K4 scores with both q heads packed in one int32 lane
 WIDE_S = 0           # scores with 8 lanes per key (scores_wide): exact, not faster (s1 is ALU-bound): off
 EMB8 = 1            # one embed8 kernel for the int-v3 embedding rows (0: the torch ops of iv3.embed)
 HCDF2 = 0          # int-v3 head CDF with coalesced 1,024-key tiles (head_cdf2); 0: head_cdf
-FUSEDX = 0         # FUSEDOWN + NORMI static norm: the residual add in mpp_i8b's epilogue (no int64 P); res_norm8b norm-only
-FUSEO = 0           # MPP8 + NORMI static norm: o GEMM (one int32 run) + residual add fused (mpp_i8o); res_norm8 norm-only
-FUSEGU = 0         # MPP8 + block-scaled D8: gate / up GEMM fused with gu_silub (mpp_i8gu: no fp32 [R, 2F] partials)
+FUSEDX = 1         # FUSEDOWN + NORMI static norm: the residual add in mpp_i8b's epilogue (no int64 P); res_norm8b norm-only
+FUSEO = 1           # MPP8 + NORMI static norm: o GEMM (one int32 run) + residual add fused (mpp_i8o); res_norm8 norm-only
+FUSEGU = 1         # MPP8 + block-scaled D8: gate / up GEMM fused with gu_silub (mpp_i8gu: no fp32 [R, 2F] partials)
 FUSEDOWN = 1     # MPP8 + block-scaled D8: down GEMM and block sum fused (mpp_i8b -> int64 P)
 GO32 = 0            # gemm_out: native 32 x 32 -> 64 multiply under static norms when m fits int32 (same integers; experiment)
 PRMB = 0            # kernel parameter blocks as Python int lists (bytes at dispatch) instead of cached int64 device tensors: no upload for new tuples (same values)
@@ -3136,7 +3136,7 @@ def _mgrid(N, M, z):
 
 MPPTN = 64         # MPP tile width (64 x MPPTN; t167 sweep: 64 x 64 about 9% faster than 64 x 32 at M = 490)
 MPP8 = 1            # layer / head GEMMs as int8 x int8 -> int32 on the neural accelerators (exact)
-ATTP = 0            # attn_rv: paired head reductions (one barrier pair for two maxima / sums; same integers)
+ATTP = 1            # attn_rv: paired head reductions (one barrier pair for two maxima / sums; same integers)
 ATTI = 1            # attn_rv: native int reductions and int P math (same integers; n < 2^19 keys)
 QKVI = 1            # qkv_post_r: native int reductions, s / R once per (row, head) (same integers)
 NORMI = 1          # res_norm8 / res_norm8b static norm (mode 2) in int arithmetic (same integers)

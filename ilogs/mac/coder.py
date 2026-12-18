@@ -24,7 +24,7 @@ from ilogs.engine.framing import ZipFraming
 from ilogs.engine.vllm_coder import _varint
 
 from . import decode as D
-from . import metal, selfcheck
+from . import selfcheck
 
 TOTAL = 1 << 30
 SPEC = 3            # drafts per unzip step (Mac sweeps: 3 best with the Metal engine; the bytes do not depend on it)
