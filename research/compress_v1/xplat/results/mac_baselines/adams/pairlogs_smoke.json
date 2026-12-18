@@ -1,0 +1,57 @@
+{
+ "method": "Adams et al. 2026, Transformers engine + O2 + O3 (multistream pipelined numba AC, target-interval encoding; authors' code, one GPU)",
+ "paper": "arXiv 2610.17586",
+ "code": "github.com/utndatasystems/compression-economics@ (branch tensorrtv3, MIT)",
+ "commit": "f24746b",
+ "model": "Qwen/Qwen2.5-0.5B, bf16 (dtype auto; paper's model)",
+ "config": "engine transformer + KV cache, batch 256, context 256 retain 100, global vocab mask, AC_TARGET_INTERVAL, numba_packed, pipeline_encoding; Mac: MPS, float64 intervals on the CPU",
+ "hardware": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+ "torch": "2.15.0",
+ "set": "pairlogs",
+ "files": {
+  "entire-5e823f0d2fde4dff.jsonl": {
+   "mode": "exact",
+   "bytes": 59156,
+   "tokens": 15754,
+   "size": 20865,
+   "ratio": 2.8351785286364724,
+   "zip_s": 1.1898154999944381,
+   "unzip_s": 3.6974484160309657,
+   "zip_wall_s": 1.3989629169809632,
+   "unzip_wall_s": 3.9031491660280153,
+   "model_load_s": [
+    0.20914741698652506,
+    0.20570074999704957
+   ],
+   "roundtrip": true,
+   "their_comp_time_s": 1.0833522499888204,
+   "their_decomp_time_s": 3.8954033330082893,
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.2.1",
+   "peak_gpu_gb": 3.347775488
+  }
+ },
+ "load_s_jobs": {
+  "mac": 5.726406375004444
+ },
+ "platform": "mac",
+ "decode_path_only": false,
+ "load_s": 5.726406375004444,
+ "ratio_gm": 2.835178528636472,
+ "ratio": 2.835178528636472,
+ "ratio_pooled": 2.8351785286364724,
+ "n_files": 1,
+ "n_files_set": 6,
+ "n_exact": 1,
+ "ratio_from": "subset: 1 of 6 files (entire-5e823f0d2fde4dff.jsonl); the other files were not run",
+ "ratio_gm_exact": 2.835178528636472,
+ "zip_s_per_MB": 20.113183785151772,
+ "unzip_s_per_MB": 62.50335411506805,
+ "zip_s_per_GB": 20118.91019152678,
+ "unzip_s_per_GB": 62509.08052144305,
+ "roundtrip": true,
+ "tok_per_s_zip": 13240.70832836994,
+ "tok_per_s_unzip": 4260.7761427301175,
+ "times_from": "subset: 1 of 6 files zipped and unzipped exactly; per-MB / per-GB times extrapolated from them",
+ "done": false
+}

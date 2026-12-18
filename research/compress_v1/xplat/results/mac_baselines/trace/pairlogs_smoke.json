@@ -1,0 +1,52 @@
+{
+ "method": "TRACE (official code, one GPU)",
+ "paper": "arXiv 2203.16114",
+ "code": "github.com/mynotwo/A-Fast-Transformer-based-General-Purpose-LosslessCompressor@328cd7e",
+ "licence": "none stated (run unmodified from its clone; not redistributed)",
+ "commit": "f24746b",
+ "platform": "mac",
+ "decode_path_only": false,
+ "set": "pairlogs",
+ "config": "README example: batch_size 512, hidden_dim 256, ffn_dim 4096, seq_len 8, learning_rate 0.001, vocab_dim 64; 1 layer, 8 heads, sqr features; torch 2.15.0",
+ "adjustments": [
+  "decoder output written as chr(byte) instead of chr(max(32, byte)) (lossless newlines)"
+ ],
+ "hardware": "Apple M5 Max GPU (MPS/Metal), macOS 27.3",
+ "host": "M-FMMVH4Y2DQ",
+ "slurm_job": [
+  "mac"
+ ],
+ "files": {
+  "entire-5e823f0d2fde4dff.jsonl": {
+   "bytes": 59156,
+   "size": 37376,
+   "ratio": 1.582726883561644,
+   "zip_s": 2.5229623329942115,
+   "unzip_s": 2.6115158339962363,
+   "roundtrip": false,
+   "sha": "d744ade41fb0b21f",
+   "slurm_job": "mac",
+   "gpu": "Apple M5 Max GPU (MPS/Metal), macOS 27.3",
+   "back_bytes": 59156,
+   "first_mismatch": 36
+  }
+ },
+ "load_s_jobs": {
+  "mac": 5.598733416001778
+ },
+ "load_s": 5.598733416001778,
+ "n_files": 1,
+ "bytes": 59156,
+ "size": 37376,
+ "ratio_gm": 1.582726883561644,
+ "ratio_pooled": 1.582726883561644,
+ "zip_s_per_MB": 42.649305784606995,
+ "unzip_s_per_MB": 44.146254547235046,
+ "zip_s_per_GB": 42654.904518023,
+ "unzip_s_per_GB": 44151.85328065105,
+ "ratio": 1.582726883561644,
+ "n_exact": 0,
+ "roundtrip": false,
+ "gpu_s": 5.134478166990448,
+ "done": false
+}

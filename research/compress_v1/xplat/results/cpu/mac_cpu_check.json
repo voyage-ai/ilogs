@@ -1,0 +1,59 @@
+{
+ "note": "Mac CPU (ILOGS_DEVICE=cpu) exactness of the portable coder, Apple M5 Max (6 performance + 12 efficiency cores), default coder (v21.1), API path. sha256_coded = archive without the writer string; H100 references from /data20/chandan.singh/tmp/ilogs_api/dispatch/{small,mid}.cuda.ilog (first 32 KB / 256 KB of h100eval/x1_code/0000.txt).",
+ "runs": [
+  {
+   "code": "ilogs 0.1.2 from PyPI (fresh venv)",
+   "file": "small 32 KB",
+   "when": "2026-12-15 17:23 ET",
+   "caveat": "ran while Hybrid-LLM PairLogs was timed on the Mac GPU; script compared bytes to str, so its roundtrip fields read false although decompress (length + CRC32 checked) raised nothing",
+   "version": "0.1.2",
+   "backend": "cpu",
+   "env": "ilogs 0.1.2; torch 2.15.0; Apple M5 Max cpu; macOS 27.2.1",
+   "zip_s": 396.6,
+   "roundtrip": false,
+   "unzip_s": 611.8,
+   "sha256_coded": "e842806a327ad6c4cfabff5a3e29a7de4da7ad19386c325f134b12f4abd800b8",
+   "h100_sha256_coded": "e842806a327ad6c4cfabff5a3e29a7de4da7ad19386c325f134b12f4abd800b8",
+   "coded_match": true,
+   "h100_decode_exact": false,
+   "h100_decode_s": 656.6
+  },
+  {
+   "code": "fused CPU engine snapshot fz9 (ilogs/mac/cpu.py + cpu_fused.py) over the 0.1.2 venv, Mac .so files",
+   "file": "small 32 KB (eager)",
+   "when": "2026-12-18 03:20 ET",
+   "threads": 6,
+   "fallback_warnings": null,
+   "inductor_kernels_built": true,
+   "version": "0.1.2",
+   "backend": "cpu",
+   "env": "ilogs 0.1.2; torch 2.15.0; Apple M5 Max cpu; macOS 27.3",
+   "zip_s": 389.6,
+   "roundtrip": true,
+   "unzip_s": 958.3,
+   "sha256_coded": "e842806a327ad6c4cfabff5a3e29a7de4da7ad19386c325f134b12f4abd800b8",
+   "h100_sha256_coded": "e842806a327ad6c4cfabff5a3e29a7de4da7ad19386c325f134b12f4abd800b8",
+   "coded_match": true,
+   "h100_decode_exact": true,
+   "h100_decode_s": 444.3
+  },
+  {
+   "code": "fz9",
+   "file": "mid 256 KB (past ILOGS_CPU_FUSE_AFTER, compiled kernels)",
+   "when": "2026-12-18 03:50 ET",
+   "threads": 6,
+   "fallback_warnings": null,
+   "version": "0.1.2",
+   "backend": "cpu",
+   "env": "ilogs 0.1.2; torch 2.15.0; Apple M5 Max cpu; macOS 27.3",
+   "zip_s": 2481.4,
+   "roundtrip": true,
+   "unzip_s": 2601.2,
+   "sha256_coded": "28ad1dec0f2430397d382109de9ac4269b87c685fa50a3061894a1e90e553ca7",
+   "h100_sha256_coded": "28ad1dec0f2430397d382109de9ac4269b87c685fa50a3061894a1e90e553ca7",
+   "coded_match": true,
+   "h100_decode_exact": true,
+   "h100_decode_s": 2577.4
+  }
+ ]
+}

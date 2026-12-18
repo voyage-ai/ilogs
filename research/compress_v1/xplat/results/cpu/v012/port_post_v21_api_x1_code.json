@@ -1,0 +1,33 @@
+{
+ "v21_api_x1_code": {
+  "version": "ilogs-gpu-v21.1",
+  "set": "x1_code",
+  "api": true,
+  "segment": null,
+  "inputs": 4,
+  "bytes": 1048576,
+  "ratio": 13.8614,
+  "fp": "c58980362f1a75c3",
+  "zip_identical": true,
+  "exact": true,
+  "archive_sha16": "a6612001ef50fe22",
+  "ref_sha16": "a6612001ef50fe22",
+  "load_s": 13.7,
+  "selfcheck_s": 10.3,
+  "zip_s": 2279.7,
+  "unzip_s": 8610.2,
+  "zip_h_per_gb": 603.92,
+  "unzip_h_per_gb": 2280.92,
+  "nmix_probe": {
+   "segs": 124,
+   "bytes_plain": 74847,
+   "bytes_mixed": 74876,
+   "keep": false,
+   "s": 2278.745
+  },
+  "torch": "2.15.0+cu132",
+  "device": "cpu",
+  "threads": 32,
+  "when": "2026-12-16 01:13:23"
+ }
+}

@@ -38,14 +38,18 @@ def main():
     ap.add_argument("--shard", default="", help="K/N: this process codes every N-th input from the K-th (N processes on one GPU)")
     ap.add_argument("--tweak", default="", help="audit tweak id written to the result (data/benchmarks/results/baseline_audit.md)")
     ap.add_argument("--note", default="")
+    ap.add_argument("--device", default="mps", choices=["mps", "cpu"], help="cpu: the official .cuda() calls go to the CPU "
+                    "(the MPS run does not round-trip: encoder and decoder floats differ)")
     a = ap.parse_args()
     FLAGSET["batch_size"] = a.batch
     sys.path.insert(0, str(SRC))
     import numpy as np, torch
-    torch.nn.Module.cuda = lambda self, *a, **k: self.to("mps")  # Mac: the official .cuda() calls go to MPS
-    torch.Tensor.cuda = lambda self, *a, **k: self.to("mps")
+    DEV = a.device
+    torch.nn.Module.cuda = lambda self, *a, **k: self.to(DEV)  # Mac: the official .cuda() calls go to MPS (or the CPU)
+    torch.Tensor.cuda = lambda self, *a, **k: self.to(DEV)
+    _sync = (lambda: torch.mps.synchronize()) if DEV == "mps" else (lambda: None)
     import compressor as C, utils
-    torch.zeros(1).cuda(); torch.mps.synchronize()
+    torch.zeros(1).cuda(); _sync()
     load_s = time.perf_counter() - T0
     utils.decode_token = lambda t: chr(int(t))  # lossless output (see docstring)
     C.FLAGS([sys.argv[0]] + [f"--{k}={v}" for k, v in FLAGSET.items()])
@@ -60,7 +64,7 @@ def main():
     out = LB.RESULTS / "trace" / (f"{a.set}_{a.tag}.json" if a.tag else f"{a.set}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     job = LB.job_id()
-    gpu = LB.gpu_name()
+    gpu = LB.gpu_name() if a.device == "mps" else f"{platform.machine()} CPU ({torch.get_num_threads()} threads; TRACE on the CPU, MPS does not round-trip)"
     git = lambda d: subprocess.run(["git", "-C", str(d), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     res = dict(method="TRACE (official code, one GPU)", paper="arXiv 2203.16114", code="github.com/mynotwo/A-Fast-Transformer-based-General-Purpose-LosslessCompressor@328cd7e",
                licence="none stated (run unmodified from its clone; not redistributed)", commit=git(LB.HERE), platform="mac", decode_path_only=False, set=a.set,
@@ -80,7 +84,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=base) as d:
             os.chdir(d)
             series = np.frombuffer(data, dtype=np.uint8).copy()
-            torch.mps.synchronize(); t = time.perf_counter()
+            _sync(); t = time.perf_counter()
             np.random.seed(F.random_seed); torch.manual_seed(F.random_seed)
             tmp = f"t_{F.batch_size}_temp"; cf = tmp.replace("_temp", ".compressed"); os.mkdir(tmp)
             sa = np.lib.stride_tricks.as_strided
@@ -96,7 +100,7 @@ def main():
                     b = open(f"{tmp}/{cf}.{i}", "rb").read(); C.var_int_encode(len(b), f); f.write(b)
                 if total % F.batch_size:
                     b = open(f"{tmp}/{cf}.last", "rb").read(); C.var_int_encode(len(b), f); f.write(b)
-            torch.mps.synchronize(); zs = time.perf_counter() - t
+            _sync(); zs = time.perf_counter() - t
             shutil.rmtree(tmp)
             size = os.path.getsize(cf + ".combined")
             sha = hashlib.sha256(open(cf + ".combined", "rb").read()).hexdigest()[:16]
@@ -110,7 +114,7 @@ def main():
             L = len(series)
             last = 0 if (L - F.seq_len) % F.batch_size == 0 else (L - F.seq_len) % F.batch_size + F.seq_len
             C.decode(tmp, cf, F, L, last)
-            torch.mps.synchronize(); us = time.perf_counter() - t
+            _sync(); us = time.perf_counter() - t
             back = open("tttdecompressed_out", encoding="utf-8").read().encode("latin-1") if os.path.exists("tttdecompressed_out") else b""
             os.chdir(cwd)
         return zs, us, size, sha, back
