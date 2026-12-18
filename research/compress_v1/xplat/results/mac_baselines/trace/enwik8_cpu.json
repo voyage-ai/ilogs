@@ -1,0 +1,127 @@
+{
+ "method": "TRACE (official code, one GPU)",
+ "paper": "arXiv 2203.16114",
+ "code": "github.com/mynotwo/A-Fast-Transformer-based-General-Purpose-LosslessCompressor@328cd7e",
+ "licence": "none stated (run unmodified from its clone; not redistributed)",
+ "commit": "f24746b",
+ "platform": "mac",
+ "decode_path_only": false,
+ "set": "enwik8",
+ "config": "README example: batch_size 512, hidden_dim 256, ffn_dim 4096, seq_len 8, learning_rate 0.001, vocab_dim 64; 1 layer, 8 heads, sqr features; torch 2.15.0",
+ "adjustments": [
+  "decoder output written as chr(byte) instead of chr(max(32, byte)) (lossless newlines)"
+ ],
+ "hardware": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)",
+ "host": "M-FMMVH4Y2DQ",
+ "slurm_job": [
+  "mac"
+ ],
+ "files": {
+  "enwik8_0.xml": {
+   "bytes": 999702,
+   "size": 324314,
+   "ratio": 3.0825126266519485,
+   "zip_s": 302.1191462499846,
+   "unzip_s": 306.0470655829995,
+   "roundtrip": true,
+   "sha": "01b36f5eaf5a774b",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_1.xml": {
+   "bytes": 999534,
+   "size": 344879,
+   "ratio": 2.89821647592344,
+   "zip_s": 304.53385191599955,
+   "unzip_s": 306.67727620797814,
+   "roundtrip": true,
+   "sha": "3fd367105cce3eaa",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_2.xml": {
+   "bytes": 999733,
+   "size": 343028,
+   "ratio": 2.91443555628112,
+   "zip_s": 304.63108774999273,
+   "unzip_s": 306.14742533300887,
+   "roundtrip": true,
+   "sha": "27a54bbad6b5dbc6",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_3.xml": {
+   "bytes": 999881,
+   "size": 334406,
+   "ratio": 2.9900211120613864,
+   "zip_s": 304.4962975420058,
+   "unzip_s": 306.12542741699144,
+   "roundtrip": true,
+   "sha": "462cb02877d42a40",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_4.xml": {
+   "bytes": 999776,
+   "size": 336622,
+   "ratio": 2.970025726185454,
+   "zip_s": 305.12850495800376,
+   "unzip_s": 305.9336136250058,
+   "roundtrip": true,
+   "sha": "066afdb35ac6b92c",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_5.xml": {
+   "bytes": 998767,
+   "size": 338273,
+   "ratio": 2.9525472029987614,
+   "zip_s": 304.2913805000135,
+   "unzip_s": 305.14501533299335,
+   "roundtrip": true,
+   "sha": "29a4ba8e22d3f067",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_6.xml": {
+   "bytes": 999506,
+   "size": 333392,
+   "ratio": 2.997990353697749,
+   "zip_s": 304.43042695801705,
+   "unzip_s": 306.32737250000355,
+   "roundtrip": true,
+   "sha": "ae66ae5a228b7344",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  },
+  "enwik8_7.xml": {
+   "bytes": 1000000,
+   "size": 341950,
+   "ratio": 2.9244041526538966,
+   "zip_s": 304.7361516249948,
+   "unzip_s": 305.59218108298955,
+   "roundtrip": true,
+   "sha": "89c7627540624f60",
+   "slurm_job": "mac",
+   "gpu": "arm64 CPU (6 threads; TRACE on the CPU, MPS does not round-trip)"
+  }
+ },
+ "load_s_jobs": {
+  "mac": 3.184285249997629
+ },
+ "load_s": 3.184285249997629,
+ "n_files": 8,
+ "bytes": 7996899,
+ "size": 2696864,
+ "ratio_gm": 2.965760898845639,
+ "ratio_pooled": 2.96525853732335,
+ "zip_s_per_MB": 304.4138543576719,
+ "unzip_s_per_MB": 306.11808115645454,
+ "zip_s_per_GB": 304417.03864292183,
+ "unzip_s_per_GB": 306121.26544170454,
+ "ratio": 2.965760898845639,
+ "n_exact": 8,
+ "roundtrip": true,
+ "gpu_s": 4882.362224580982,
+ "done": true
+}
