@@ -138,9 +138,9 @@ table.abl tr.gstart td {border-top:1px solid var(--border, #ddd)}
    the published post; narrow screens keep the byline & contents in the abstract */
 .side-col {display:none}
 .side-toc {font-size:.82rem; line-height:1.35; margin-top:1.4rem}
-@media (min-width:1180px) {
+@media (min-width:1000px) {
   body {max-width:1400px; padding-inline:1.5rem}
-  .layout {display:grid; grid-template-columns:minmax(210px, 1fr) minmax(0, 82ch) minmax(0, 1fr); column-gap:44px}
+  .layout {display:grid; grid-template-columns:minmax(190px, 1fr) minmax(0, 82ch) minmax(0, 1fr); column-gap:clamp(24px, 3vw, 44px)}
   .layout > article {max-width:none; margin:0; min-width:0}
   .side-col {display:block; padding-top:1.2rem}
   .side-sticky {position:sticky; top:1.5rem; max-height:calc(100vh - 3rem); overflow-y:auto; padding-right:.5rem}
@@ -396,7 +396,7 @@ This is the start a bigger open-source agent monitorability project to hopefully
 <script>(function(){
 const nav=document.querySelector('.side-toc'); if(!nav) return;
 const links=[...nav.querySelectorAll('a')], heads=links.map(a=>document.getElementById(a.getAttribute('href').slice(1)));
-const wide=matchMedia('(min-width:1180px)');
+const wide=matchMedia('(min-width:1000px)');
 function place(){document.documentElement.classList.toggle('toc-side',wide.matches);}
 function mark(){let k=-1; const y=innerHeight*0.3; heads.forEach((h,i)=>{if(h&&h.getBoundingClientRect().top<y) k=i;});
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2) k=heads.length-1;
