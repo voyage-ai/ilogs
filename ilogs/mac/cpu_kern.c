@@ -72,6 +72,66 @@ static inline int vis_(int64_t kk, int64_t p, int64_t w, int64_t sinks) {
     return kk >= 0 && kk <= p && (kk >= p - (w - 1) || kk < sinks);
 }
 
+#ifdef _OPENMP
+int omp_get_thread_num(void);                               // declared here: Apple clang + torch's libomp has no omp.h
+int omp_get_num_threads(void);
+static inline int64_t kth_(void) { return omp_get_thread_num(); }
+static inline int64_t knt_(void) { return omp_get_num_threads(); }
+#else
+static inline int64_t kth_(void) { return 0; }
+static inline int64_t knt_(void) { return 1; }
+#endif
+// Teams: one OpenMP region per call (step_native: per step, every layer), its threads synchronised by a spin barrier and
+// work split by hand (KFOR: static ranges, KDFOR: chunks from a shared counter). libomp's barrier and fork cost 15-50 us
+// on an M5 Max (6-18 threads), the spin barrier 0.4-0.7 us; a step has ~130 barriers.
+typedef struct {
+    _Alignas(128) int64_t cnt;
+    _Alignas(128) int64_t gen;
+    _Alignas(128) int64_t q[2];                             // KDFOR counters, alternating (a barrier between two loops)
+    _Alignas(128) int64_t err;
+} kshared_t;
+typedef struct { int64_t it, nt, seq; kshared_t *sh; } kt_t;
+static inline void kpause_(void) {
+#if defined(__aarch64__)
+    __asm__ volatile("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+}
+static inline void kbar_(kt_t *k) {                         // sense by generation: the last arrival bumps gen
+    if (k->nt <= 1) return;
+    kshared_t *b = k->sh;
+    const int64_t g = __atomic_load_n(&b->gen, __ATOMIC_ACQUIRE);
+    if (__atomic_add_fetch(&b->cnt, 1, __ATOMIC_ACQ_REL) == k->nt) {
+        __atomic_store_n(&b->cnt, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&b->gen, g + 1, __ATOMIC_RELEASE);
+    } else {
+        while (__atomic_load_n(&b->gen, __ATOMIC_ACQUIRE) == g) kpause_();
+    }
+}
+static inline int64_t kdyn_(kt_t *k) {                      // the next dynamic loop's counter; thread 0 clears the other one
+    const int64_t j = k->seq++ & 1;
+    if (k->it == 0) __atomic_store_n(&k->sh->q[j ^ 1], 0, __ATOMIC_RELAXED);
+    return j;
+}
+static inline void kerr_(kt_t *k) { __atomic_store_n(&k->sh->err, 1, __ATOMIC_RELAXED); }
+static inline void kmax_(int64_t *a, int64_t v) {           // *a = max(*a, v), atomically
+    int64_t c = __atomic_load_n(a, __ATOMIC_RELAXED);
+    while (v > c && !__atomic_compare_exchange_n(a, &c, v, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+#define KBAR kbar_(kt);
+#define KFOR(I, N) for (int64_t I = kt->it * (N) / kt->nt, I##_e = (kt->it + 1) * (N) / kt->nt; I < I##_e; I++)
+#define KDFOR(I, N, CH)                                                                                                 \
+    for (int64_t kj_ = kdyn_(kt), kch_ = (CH), kn_ = (N), k0_ = __atomic_fetch_add(&kt->sh->q[kj_], kch_, __ATOMIC_RELAXED); \
+         k0_ < kn_; k0_ = __atomic_fetch_add(&kt->sh->q[kj_], kch_, __ATOMIC_RELAXED))                                  \
+        for (int64_t I = k0_, ke_ = k0_ + kch_ < kn_ ? k0_ + kch_ : kn_; I < ke_; I++)
+// the team: a region of NT threads running the following statement with kt (this thread's id, count, shared state)
+#define KTEAM(NT)                                                                                                       \
+    kshared_t ksh_;                                                                                                     \
+    memset(&ksh_, 0, sizeof ksh_);                                                                                      \
+    const int knt0_ __attribute__((unused)) = (int)(NT);                                                                \
+    _Pragma("omp parallel num_threads(knt0_)") for (kt_t kts_ = {kth_(), knt_(), 0, &ksh_}, *kt = &kts_; kt; kt = NULL)
+
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
                         const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
@@ -227,24 +287,32 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
 
 // out [R, H * 128] int64: the rows idx [u, T] (-1: padding) of slots U [u]; rows not in idx are not written.
 // Returns 0, or -1 when a scratch allocation failed.
+static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
+                     const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
+                     int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
+                     int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok) {
+    KDFOR(t, nu * HK, 2)
+        if (ok)
+            attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, t, s, ph, pl);
+    kbar_(kt);
+}
+
 int attend(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
            const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
            int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
            int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t nthreads) {
-    int err = 0;
-    const int64_t ntask = nu * HK;
-#pragma omp parallel num_threads(nthreads) reduction(| : err)
+    int64_t err = 0;
     {
-        int32_t *s = malloc(sizeof(int32_t) * QB * NS);
-        uint8_t *ph = malloc(QB * NS), *pl = malloc(QB * NS);
-        const int ok = s && ph && pl;
-        if (!ok) err = 1;
-#pragma omp for schedule(dynamic, 2)                                    // every thread reaches the loop
-        for (int64_t t = 0; t < ntask; t++)
-            if (ok)
-                attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
-                            t, s, ph, pl);
-        free(s); free(ph); free(pl);
+        KTEAM(nthreads) {
+            int32_t *s = malloc(sizeof(int32_t) * QB * NS);
+            uint8_t *ph = malloc(QB * NS), *pl = malloc(QB * NS);
+            const int ok = s && ph && pl;
+            if (!ok) kerr_(kt);
+            attend_b(kt, q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, nu, C1, C2, C3, OSH, out,
+                     s, ph, pl, ok);
+            free(s); free(ph); free(pl);
+        }
+        err = ksh_.err;
     }
     return err ? -1 : 0;
 }
@@ -297,17 +365,6 @@ static inline int64_t q_(const qctx *c, int64_t Pm1, int64_t j) {
 #ifndef RCB
 #define RCB 16
 #endif
-#ifdef _OPENMP
-int omp_get_thread_num(void);                               // declared here: Apple clang + torch's libomp has no omp.h
-int omp_get_num_threads(void);
-static inline int64_t kth_(void) { return omp_get_thread_num(); }
-static inline int64_t knt_(void) { return omp_get_num_threads(); }
-#define KBAR _Pragma("omp barrier")
-#else
-static inline int64_t kth_(void) { return 0; }
-static inline int64_t knt_(void) { return 1; }
-#define KBAR
-#endif
 static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64_t *cb, int64_t *rb) {
     const int64_t c = ki / (ncl * RCB), off = ki - c * ncl * RCB, rl = nrb - c * RCB < RCB ? nrb - c * RCB : RCB;
     *cb = c0 + off / rl;
@@ -321,14 +378,12 @@ static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64
 #define KDYN_DIV 4                                          // dynamic chunks: about 1 / (KDYN_DIV T) of the tasks
 #endif
 #define KLOOP(NCB, NRB, CB, RB)                                                                                         \
-    for (int64_t kch_ = (NRB) < 4 ? ((NCB) * (NRB) + knt_() - 1) / knt_()                                              \
-                        : ((NCB) * (NRB) / (KDYN_DIV * knt_()) > 1 ? (NCB) * (NRB) / (KDYN_DIV * knt_()) : 1), ko_ = 0;   \
-         ko_ < 1; ko_++)                                                                                                \
-    _Pragma("omp for schedule(dynamic, kch_) nowait") for (int64_t kt_ = 0; kt_ < (NCB) * (NRB); kt_++)              \
-        for (int64_t CB = kt_ / (NRB), RB = kt_ % (NRB), kd_ = 0; kd_ < 1; kd_++)
+    KDFOR(kti_, (NCB) * (NRB), (NRB) < 4 ? ((NCB) * (NRB) + kt->nt - 1) / kt->nt                                        \
+                 : ((NCB) * (NRB) / (KDYN_DIV * kt->nt) > 1 ? (NCB) * (NRB) / (KDYN_DIV * kt->nt) : 1))                  \
+        for (int64_t CB = kti_ / (NRB), RB = kti_ % (NRB), kd_ = 0; kd_ < 1; kd_++)
 #else
 #define KLOOP(NCB, NRB, CB, RB)                                                                                         \
-    for (int64_t kc0_ = kth_() * (NCB) / knt_(), kcl_ = (kth_() + 1) * (NCB) / knt_() - kc0_, kn_ = kcl_ * (NRB),     \
+    for (int64_t kc0_ = kt->it * (NCB) / kt->nt, kcl_ = (kt->it + 1) * (NCB) / kt->nt - kc0_, kn_ = kcl_ * (NRB),       \
                  ki_ = 0, CB = 0, RB = 0;                                                                               \
          ki_ < kn_ && (kmap_(ki_, kc0_, kcl_, NRB, &CB, &RB), 1); ki_++)
 #endif
@@ -337,7 +392,7 @@ static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64
 #include <omp.h>
 double kprof[32];
 static double kp_t;
-#define KPROF(i) _Pragma("omp barrier") _Pragma("omp master") { const double t_ = omp_get_wtime(); if (i) kprof[i] += t_ - kp_t; kp_t = t_; }
+#define KPROF(i) kbar_(kt); if (kt->it == 0) { const double t_ = omp_get_wtime(); if (i) kprof[i] += t_ - kp_t; kp_t = t_; }
 #else
 #define KPROF(i)
 #endif
@@ -600,19 +655,18 @@ static inline void qk_row(const int32_t *raw, const int64_t *Gn, int64_t mm, int
 // values written into the int8 cache (cpu.CCache i8 form: K4, KS, V4, kp8 of this layer, stride NS) at slot rslot[r] and
 // cache index cs = pos (global) or the ring's (pos < sinks + Wr: pos, else sinks + (pos - sinks) mod Wr).
 // Scratch: Xs u8 [R, dm], qkv int32 [R, (H + 2 hk) 128].
-int layer_pre(const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos, const int64_t *cosT,
+static void layer_pre_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos, const int64_t *cosT,
               const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
               const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
-              int64_t *rw, int64_t nthreads) {                // rw: per-row scales [2 R] (dynamic norm 1)
+              int64_t *rw) {
     const int64_t dm = L->dm, H = L->H, hk = L->hk, N = (H + 2 * hk) * HD, nrb = (R + 7) / 8, ncb = N / 32;
-#pragma omp parallel num_threads(nthreads)
     {
 KPROF(0)
-#pragma omp for schedule(static)
-        for (int64_t r = 0; r < R; r++) {
+        KFOR(r, R) {
             if (L->s1) norm8s_row(x + r * dm, dm, L->G1, L->mN1, L->shN1, Xs + r * dm);
             else norm8_row(x + r * dm, dm, L->G1, Xs + r * dm, rw + r, rw + R + r);
         }
+        kbar_(kt);
 KPROF(1)
         KLOOP(ncb, nrb, cb, rb) {
             const int64_t r0 = rb * 8;
@@ -639,8 +693,7 @@ KPROF(1)
         }
 KBAR
 KPROF(2)
-#pragma omp for schedule(static)
-        for (int64_t t = 0; t < R * (H + 2 * hk); t++) {
+        KFOR(t, R * (H + 2 * hk)) {
             const int64_t r = t / (H + 2 * hk), h = t % (H + 2 * hk), p = rpos[r];
             const int64_t cs = !ring || p < sinks + Wr ? p : sinks + (p - sinks) % Wr, sl = rslot[r];
             const int32_t *raw = qkv + r * N + h * HD;
@@ -672,23 +725,29 @@ KPROF(2)
                 for (int i = 0; i < HD; i++) V4[base + i * 4] = (int8_t)clamp_(raw[i], -127, 127);
             }
         }
+        kbar_(kt);
 KPROF(3)
     }
+}
+
+int layer_pre(const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos, const int64_t *cosT,
+              const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
+              const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
+              int64_t *rw, int64_t nthreads) {
+    KTEAM(nthreads) layer_pre_b(kt, L, R, x, rpos, cosT, sinT, q8, SH, K4, KS, V4, kp8, rslot, NS, ring, sinks, Wr, Xs, qkv, rw);
     return 0;
 }
 
 // x [R, dm] int64 -> xo [R, dm] the residual after the layer; o [R, H 128] int64 attention output.
 // Scratch: A u8 [R, H 128], x1 int64 [R, dm], X2 u8 [R, dm], h int32 [R, dff], d8 u8 [R, dff], e int64 [R, dff / 128].
 // Dynamic forms: rw [4 R] per-row scales (norm 2: rs, rs0; site d: rs, rs0), h64 int64 [R, dff] (site d input, no cap).
-int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
-               uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
+static void layer_post_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
+               uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64) {
     const int64_t dm = L->dm, KO = L->H * HD, dff = L->dff, nrb = (R + 7) / 8, nb = dff / 128;
     const int64_t cap = (int64_t)127 << L->decap;
-#pragma omp parallel num_threads(nthreads)
     {
 KPROF(0)
-#pragma omp for schedule(static)
-        for (int64_t r = 0; r < R; r++) {
+        KFOR(r, R) {
             const int64_t *orow = o + r * KO, sa = L->sa, *ev = L->ev;
             uint8_t *Ar = A + r * KO;
 #pragma omp simd
@@ -697,6 +756,7 @@ KPROF(0)
                 Ar[i] = (uint8_t)((v < -127 ? -127 : (v > 127 ? 127 : v)) + XOFF);
             }
         }
+        kbar_(kt);
 KPROF(11)
         KLOOP(dm / 32, nrb, cb, rb) {
             const int64_t r0 = rb * 8;
@@ -717,11 +777,11 @@ KPROF(11)
         }
 KBAR
 KPROF(12)
-#pragma omp for schedule(static)
-        for (int64_t r = 0; r < R; r++) {
+        KFOR(r, R) {
             if (L->s2) norm8s_row(x1 + r * dm, dm, L->G2, L->mN2, L->shN2, X2 + r * dm);
             else norm8_row(x1 + r * dm, dm, L->G2, X2 + r * dm, rw + r, rw + R + r);
         }
+        kbar_(kt);
 KPROF(13)
         KLOOP(dff / 32, nrb, p, rb) {                       // gate block p and up block p together -> h
             const int64_t r0 = rb * 8;
@@ -788,8 +848,7 @@ KPROF(13)
 KBAR
 KPROF(14)
         if (!L->dblock) {                                   // site d: static step, or req8 + rowscale of the row
-#pragma omp for schedule(static)
-            for (int64_t r = 0; r < R; r++) {
+            KFOR(r, R) {
                 const int64_t *hr_ = h64 + r * dff;
                 uint8_t *dq = d8 + r * dff;
                 if (L->sd) {
@@ -809,9 +868,9 @@ KPROF(14)
                     rw[2 * R + r] = M >> r0_; rw[3 * R + r] = r0_;
                 }
             }
+            kbar_(kt);
         } else {
-#pragma omp for schedule(static)
-        for (int64_t t = 0; t < R * nb; t++) {
+        KFOR(t, R * nb) {
             const int64_t r = t / nb, b = t % nb;
             const int32_t *hb = h + r * dff + b * 128;
             int32_t m = 0;
@@ -827,6 +886,7 @@ KPROF(14)
             for (int i = 0; i < 128; i++) { const int64_t v = rqp_(hb[i], ee); dq[i] = (uint8_t)((v < -127 ? -127 : (v > 127 ? 127 : v)) + XOFF); }
 #endif
         }
+        kbar_(kt);
         }
 KPROF(15)
         KLOOP(dm / 32, nrb, cb, rb) {
@@ -875,6 +935,11 @@ KPROF(15)
 KBAR
 KPROF(16)
     }
+}
+
+int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
+               uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
+    KTEAM(nthreads) layer_post_b(kt, L, R, x, xo, o, sig, A, x1, X2, h, d8, e, rw, h64);
     return 0;
 }
 
@@ -915,13 +980,11 @@ static int head_prep_impl(const int8_t *X8, int64_t n, const int8_t *Wp, const i
     if (!xu) return -1;
     for (int64_t i = 0; i < 1024 * n; i++) xu[i] = (uint8_t)(X8[i] + XOFF);
     for (int64_t r = 0; r < n; r++) M[r] = INT64_MIN;
-#pragma omp parallel num_threads(nthreads)
-    {
+    KTEAM(nthreads) {
         int64_t Mt[64];
         for (int64_t r = 0; r < n && r < 64; r++) Mt[r] = INT64_MIN;
 KPROF(0)
-#pragma omp for schedule(static)
-        for (int64_t b = 0; b < nb; b++) {
+        KFOR(b, nb) {
             const int64_t j0 = b * 32;
             int32_t t[8][32];
             for (int64_t r0 = 0; r0 < n; r0 += 8) {
@@ -953,12 +1016,11 @@ KPROF(0)
                 }
             }
         }
+        kbar_(kt);
 KPROF(20)
-#pragma omp critical
-        for (int64_t r = 0; r < n; r++) if (Mt[r] > M[r]) M[r] = Mt[r];
-#pragma omp barrier
-#pragma omp for schedule(static)
-        for (int64_t t = 0; t < n * nbk; t++) {
+        for (int64_t r = 0; r < n; r++) kmax_(M + r, Mt[r]);
+        kbar_(kt);
+        KFOR(t, n * nbk) {
             const int64_t r = t / nbk, bb = t % nbk, m = M[r];
             const int32_t *o = lg + r * VP;
             const int64_t e = (bb + 1) * HB < Vc ? (bb + 1) * HB : Vc;
@@ -967,6 +1029,7 @@ KPROF(20)
             for (int64_t j = bb * HB; j < e; j++) { const int64_t d = m - o[j]; sb += exp_cdf[d > 17407 ? 17407 : d]; }
             PB[r * (nbk + 1) + bb + 1] = sb;
         }
+        kbar_(kt);
 KPROF(21)
     }
     for (int64_t r = 0; r < n; r++) {
@@ -992,8 +1055,7 @@ static int head_query_impl(const int8_t *X8, int64_t nq, const int64_t *rows, co
                const int64_t *PB, int64_t mode, const int64_t *key, const int64_t *dd, const int64_t *Lm, int64_t *out,
                int64_t nthreads) {
     const int64_t nbk = (Vc + HB - 1) / HB;
-#pragma omp parallel for num_threads(nthreads) schedule(dynamic, 1)
-    for (int64_t i = 0; i < nq; i++) {
+    KTEAM(nthreads) KDFOR(i, nq, 1) {
         const int64_t r = rows[i], m = M[r];
         const int64_t *pb = PB + r * (nbk + 1);
         uint8_t xu[1024];
@@ -1066,23 +1128,33 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
                 const int64_t *cosT, const int64_t *sinT, const int64_t *sig, int64_t C1, int64_t C2, int64_t C3,
                 int64_t OSH, int8_t *q8, int64_t *SH, int64_t *o, uint8_t *Xs, int32_t *qkv, uint8_t *A, int64_t *x1,
                 uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
-    int64_t *xa = x, *xb = x2;
-    for (int64_t l = 0; l < nL; l++) {
-        const layer_t *L = Ls + l;
-        const lcache_t *C = Cs + l;
-        int rc = layer_pre(L, R, xa, rpos, cosT, sinT, q8, SH, C->K4, C->KS, C->V4, C->kp8, rslot, C->NS, C->ring, C->sinks,
-                           C->Wr, Xs, qkv, rw, nthreads);
-        if (rc) return rc;
-        int64_t NK = C->NS;
-        if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
-        rc = attend(q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T, nu,
-                    C1, C2, C3, OSH, o, nthreads);
-        if (rc) return rc;
-        rc = layer_post(L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64, nthreads);
-        if (rc) return rc;
-        int64_t *t = xa; xa = xb; xb = t;
+    int64_t NSm = 16, err = 0;
+    for (int64_t l = 0; l < nL; l++) if (Cs[l].NS > NSm) NSm = Cs[l].NS;
+    {
+        KTEAM(nthreads) {
+            int32_t *s = malloc(sizeof(int32_t) * QB * NSm);  // attention scratch, once per step
+            uint8_t *ph = malloc(QB * NSm), *pl = malloc(QB * NSm);
+            const int ok = s && ph && pl;
+            if (!ok) kerr_(kt);
+            int64_t *xa = x, *xb = x2;
+            for (int64_t l = 0; l < nL; l++) {
+                const layer_t *L = Ls + l;
+                const lcache_t *C = Cs + l;
+                layer_pre_b(kt, L, R, xa, rpos, cosT, sinT, q8, SH, C->K4, C->KS, C->V4, C->kp8, rslot, C->NS, C->ring, C->sinks,
+                            C->Wr, Xs, qkv, rw);
+                int64_t NK = C->NS;
+                if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
+                attend_b(kt, q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T,
+                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok);
+                layer_post_b(kt, L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64);
+                int64_t *t = xa; xa = xb; xb = t;
+            }
+            free(s); free(ph); free(pl);
+        }
+        err = ksh_.err;
     }
-    if (xa != x) memcpy(x, xa, sizeof(int64_t) * R * Ls[0].dm);
+    if (err) return -1;
+    if (nL % 2) memcpy(x, x2, sizeof(int64_t) * R * Ls[0].dm);
     return 0;
 }
 
@@ -1102,8 +1174,7 @@ int step_native(const layer_t *Ls, const lcache_t *Cs, int64_t nL, int64_t R, in
 // [n, dm] -> X8 int8 [n, dm], hr, sh int64 [n]
 int head_in(const int64_t *x, int64_t n, int64_t dm, const int64_t *G, int64_t mh, int64_t shh, int8_t *X8, int64_t *hr,
             int64_t *sh, int64_t nthreads) {
-#pragma omp parallel for num_threads(nthreads) schedule(static)
-    for (int64_t r = 0; r < n; r++) {
+    KTEAM(nthreads) KFOR(r, n) {
         const int64_t *xr = x + r * dm;
         int64_t m = 0;
 #pragma omp simd reduction(max : m)
