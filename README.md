@@ -28,7 +28,7 @@ LLMs are great at compressing text but slow. ilogs makes that **way faster** ([b
 
 ## Quickstart
 
-Needs Python 3.11+ and a C compiler, on Linux or macOS. Runs on an NVIDIA GPU (about 12 GB free), an Apple-silicon Mac's GPU, or the CPU, with byte-identical archives on all three; the CPU is exact but very slow.
+Needs Python 3.11+ and a C compiler, on Linux or macOS. Runs on an NVIDIA GPU (about 12 GB free), an Apple-silicon Mac's GPU, or the CPU, with byte-identical archives on all three; the CPU is exact but slow.
 
 ```bash
 pip install ilogs

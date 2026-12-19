@@ -1,0 +1,76 @@
+{
+ "name": "ilogs-gpu-v21.1",
+ "threads": 8,
+ "rows": [
+  {
+   "i": 0,
+   "variant": "tier0",
+   "chars": 19695,
+   "zip_s": 27.0,
+   "unzip_s": 117.8,
+   "hash": "e347cd33e98d74d3",
+   "want": "e347cd33e98d74d3",
+   "ok": true
+  },
+  {
+   "i": 1,
+   "variant": "tier1",
+   "chars": 19695,
+   "zip_s": 10.5,
+   "unzip_s": 126.0,
+   "hash": "948e545244892eb1",
+   "want": "948e545244892eb1",
+   "ok": true
+  },
+  {
+   "i": 2,
+   "variant": "default",
+   "chars": 19695,
+   "zip_s": 8.3,
+   "unzip_s": 107.0,
+   "hash": "ab3b2424c9592898",
+   "want": "ab3b2424c9592898",
+   "ok": true
+  },
+  {
+   "i": 3,
+   "variant": "tier0+nmix",
+   "chars": 19695,
+   "zip_s": 18.2,
+   "unzip_s": 71.6,
+   "hash": "a5902ddaf15cd23e",
+   "want": "a5902ddaf15cd23e",
+   "ok": true
+  },
+  {
+   "i": 4,
+   "variant": "tier1+nmix",
+   "chars": 19695,
+   "zip_s": 23.8,
+   "unzip_s": 127.8,
+   "hash": "81ac1465e4315142",
+   "want": "81ac1465e4315142",
+   "ok": true
+  },
+  {
+   "i": 5,
+   "variant": "default+nmix",
+   "chars": 19695,
+   "zip_s": 8.5,
+   "unzip_s": 114.2,
+   "hash": "e0035032c9b78549",
+   "want": "e0035032c9b78549",
+   "ok": true
+  },
+  {
+   "i": 6,
+   "variant": "xz_text",
+   "chars": 194400,
+   "zip_s": 70.5,
+   "unzip_s": 140.7,
+   "hash": "c49cc2d27a9a5aef+xz",
+   "want": "c49cc2d27a9a5aef+xz",
+   "ok": true
+  }
+ ]
+}

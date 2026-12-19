@@ -14,6 +14,7 @@ What this file adds is plumbing with the same integers as the Metal kernels:
     cdf(j) = ((P_{j-1} >> k) Bq) // Cs + 2j, with the v20 n-gram mixture Q'(j) = A - ((A L) >> 16) + 2j + [j > d] ((Bq L) >> 16)
     (metal.py head_cdf / qmix_v20); mode 0 searches s = #{j >= 1 : cdf(j) <= b*}, mode 1 takes the key's interval."""
 import os
+import time
 
 import numpy as np
 import torch
@@ -21,6 +22,7 @@ import torch
 from . import intops as O
 from .iv2 import F32, HD, I64, QMAX, SAT, TQ
 
+FUSE_AFTER_S = float(os.environ.get("ILOGS_CPU_FUSE_AFTER") or 20)   # eager step seconds before the compiled layers
 ZIP_ROWS = 128          # teacher-forced rows per segment and step (the bytes do not depend on it)
 ATT_ELEMS = 1 << 22     # attention score elements per chunk of rows (memory)
 
@@ -37,17 +39,60 @@ def mem_gb():
     return float(os.environ.get("ILOGS_CPU_RAM_GB") or min(32.0, 0.25 * total_ram_gb()))
 
 
+def _physical_cores(cpus):
+    """Physical cores among logical CPUs `cpus` (Linux sysfs core / package ids; None when unknown)."""
+    try:
+        ids = set()
+        for c in cpus:
+            t = f"/sys/devices/system/cpu/cpu{c}/topology/"
+            ids.add((open(t + "physical_package_id").read().strip(), open(t + "core_id").read().strip()))
+        return len(ids) or None
+    except OSError:
+        return None
+
+
 def default_threads():
-    """Threads for the CPU engine: the CPUs this process may run on (affinity), at most the physical cores (os.cpu_count()
-    // 2 on x86 with SMT; all of them on Apple silicon). None when the user chose (OMP_NUM_THREADS)."""
+    """Threads for the CPU engine's GEMMs: the physical cores this process may run on (Linux: affinity and sysfs core
+    ids; SMT siblings only add contention), the performance cores on a Mac (hw.perflevel0.physicalcpu); else the
+    affinity count capped at os.cpu_count() // 2 on x86. None when the user chose (OMP_NUM_THREADS)."""
     if os.environ.get("OMP_NUM_THREADS"):
         return None
     import platform
-    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    if platform.system() == "Darwin":                   # Apple silicon: the performance cores (efficiency cores lag)
+        try:
+            import subprocess
+            n = int(subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True,
+                                   timeout=5).stdout.strip())
+            if n > 0:
+                return n
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    aff = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
+    if aff:
+        pc = _physical_cores(aff)
+        if pc:
+            return pc
+    n = len(aff) if aff else (os.cpu_count() or 1)
     phys = os.cpu_count() or 1
     if not (platform.system() == "Darwin" and platform.machine() == "arm64"):
         phys = max(1, phys // 2)
     return max(1, min(n, phys))
+
+
+def _warn(msg):
+    import sys
+    print(f"ilogs: {msg}", file=sys.stderr)
+
+
+def _int8_cols(W):
+    """int8 copy of the fp32 head W [dm, P] (int8 values), column-major: the head GEMM as torch._int_mm, the same integers
+    as the fp32 matmul (|sum| <= 1024 x 127^2 < 2^24) at 2-3x its speed (Xeon 8468V: 256 rows x 155,739 columns, 58 vs
+    198 ms)"""
+    return W.t().to(torch.int8).t()
+
+
+def _cache_tensors(c):
+    return [*c.Kt, *c.V, *c.kpos]
 
 
 class CCache:
@@ -83,8 +128,8 @@ class CCache:
 class IV2CPU:
     """Rows-mode steps and head CDFs of an int-v3 model on the CPU (metal.IV2Metal's interface)."""
     zip_rows = ZIP_ROWS
-    zip_slots_cap = 16          # zip rows per step <= 16 x 128
-    unzip_slots_cap = 64
+    zip_slots_cap = 16          # zip rows per step <= 16 x 128 (32 slots: 600 vs 683 tok/s)
+    unzip_slots_cap = 256       # unzip slots per step (KV budget permitting; 16 threads, 3 rows: 64 / 128 / 256 slots = 317 / 388 / 439 tok/s)
     spec = 2                    # drafts per unzip step (128 KB x1_code, 32 threads: SPEC 1 / 2 / 3 = 1280 / 1296 / 1370 s)
 
     def __init__(self, m):
@@ -93,17 +138,25 @@ class IV2CPU:
         assert not getattr(m, "k4", False), "CPU engine: no K4 keys"
         assert m.exp_cdf.shape[0] == 17408, m.exp_cdf.shape
         self.m, self.dev, self.L = m, m.dev, m.L
-        th = default_threads()
-        if th is not None and torch.get_num_threads() > th:
-            torch.set_num_threads(th)               # more threads than cores (or other processes' CPUs) only spin
+        self._th = default_threads()            # None: OMP_NUM_THREADS decides
+        self._threads()
         self.hks = [m.hk(l) for l in range(m.L)]
         self._pk = None
-        self._W = self._mv = None
+        self._W8 = self._mv = None
         self._lg = None
+        self._fz = None if os.environ.get("ILOGS_CPU_FUSE", "1").strip() == "0" else "untried"   # cpu_fused: compiled layers
+        self._eager_s = 0.0
+        self.inexact_steps = 0
         if getattr(m, "pairs", None):
             self.set_full_pack()
         else:
             self.set_vpack(None)
+
+    def _threads(self):
+        """More threads than physical cores (SMT siblings, other processes' CPUs) only spin: cap them. OpenMP keeps the
+        count per calling thread, so every entry point re-applies it (zip / unzip may run in a worker thread)."""
+        if self._th is not None and torch.get_num_threads() != self._th:
+            torch.set_num_threads(self._th)
 
     # ------------------------------------------------------------ vocabulary
     def set_vpack(self, present):
@@ -112,7 +165,7 @@ class IV2CPU:
         m = self.m
         if present is None:
             self._pk = None
-            self._W, self._mv = m.head_wt, m.head_mv
+            self._W8, self._mv = _int8_cols(m.head_wt), m.head_mv
             return
         Vid = getattr(m, "Vid", m.V)
         cols = torch.from_numpy(np.flatnonzero(np.asarray(present)[:Vid]).astype(np.int64))
@@ -121,7 +174,7 @@ class IV2CPU:
         ok = torch.zeros(Vid + 1, dtype=torch.bool); ok[cols] = True
         hw, hmv = getattr(m, "hid_w8", m.head_w8), getattr(m, "hid_mv", m.head_mv)
         self._pk = dict(P=P, Np=P, cols=cols, inv=inv, ok=ok, Vid=Vid)
-        self._W = hw.index_select(0, cols).to(F32).t().contiguous()      # fp32 [dm, P]
+        self._W8 = hw.index_select(0, cols).t()                         # int8 [dm, P], column-major (_int8_cols)
         self._mv = hmv.index_select(0, cols)
 
     def set_full_pack(self):
@@ -180,7 +233,7 @@ class IV2CPU:
             outs.append(o.view(HK, G, Tc, HD).permute(2, 0, 1, 3).reshape(Tc, H * HD))
         return torch.cat(outs) if len(outs) > 1 else outs[0]
 
-    def _attend_batch(self, l, Q, SH, U, idx, pad, ps, c):
+    def _attend_batch(self, l, Q, SH, U, idx, pad, ps, c, fz=None):
         """All slots of a step at once: U int64 [u] slots, idx int64 [u, T] their rows (padded), pad bool [u, T] (padding:
         sees no key, output dropped), ps int64 [u, T] positions -> o int64 [u, T, H * 128]. The same integers as _attend
         per slot (each row's sums run over its own slot's keys)."""
@@ -199,8 +252,20 @@ class IV2CPU:
         outs = []
         for a in range(0, u, step):
             sl = U[a:a + step]; b = sl.shape[0]
+            if int(sl[-1]) - int(sl[0]) == b - 1:                                               # consecutive slots: views
+                sl = slice(int(sl[0]), int(sl[0]) + b)
             Kt, Vv, kp = c.Kt[l][sl, :, :, :n], c.V[l][sl, :, :n], c.kpos[l][sl, :n]          # [b, HK, 128, n] ...
             p = torch.where(pad[a:a + step], torch.full_like(ps[a:a + step], -1), ps[a:a + step])[:, :, None]   # [b, T, 1]
+            r = idx[a:a + step].reshape(-1)
+            qg = Q[r].reshape(b, T, HK, G, HD).permute(0, 2, 3, 1, 4).reshape(b, HK, G * T, HD)
+            shg = SH[r].reshape(b, T, HK, G, 1).permute(0, 2, 3, 1, 4).reshape(b, HK, G * T, 1)
+            if fz is not None:                                                                  # mask in the compiled soft
+                prow = p[:, None, None, :, :].expand(b, 1, G, T, 1).reshape(b, 1, G * T, 1)     # row g T + t
+                w = wh if hw else torch.tensor(win[0] if win is not None else 1 << 40)
+                o = self._softmax_pv_fz(fz, torch.matmul(qg.to(F32), Kt), None, Vv, n, shg,
+                                        (kp[:, None, None, :], prow, w, torch.tensor(win[1] if win is not None else 0)))
+                outs.append(o.view(b, HK, G, T, HD).permute(0, 3, 1, 2, 4).reshape(b, T, H * HD))
+                continue
             k_ = kp[:, None, :]                                                                 # [b, 1, n]
             vis = (k_ >= 0) & (k_ <= p)                                                         # [b, T, n]
             if win is not None:
@@ -211,19 +276,84 @@ class IV2CPU:
                     vis = (vis & ((k_ >= p - (win[0] - 1)) | (k_ < win[1]))).repeat(1, G, 1)[:, None]
             else:
                 vis = vis.repeat(1, G, 1)[:, None]
-            r = idx[a:a + step].reshape(-1)
-            qg = Q[r].reshape(b, T, HK, G, HD).permute(0, 2, 3, 1, 4).reshape(b, HK, G * T, HD)
-            shg = SH[r].reshape(b, T, HK, G, 1).permute(0, 2, 3, 1, 4).reshape(b, HK, G * T, 1)
             o = m._softmax_pv(m._scores(qg, Kt), vis, Vv, n, shg)                               # [b, HK, G T, 128]
             outs.append(o.view(b, HK, G, T, HD).permute(0, 3, 1, 2, 4).reshape(b, T, H * HD))
         return torch.cat(outs) if len(outs) > 1 else outs[0]
 
+    @staticmethod
+    def _softmax_pv_fz(fz, sf, vis, Vv, n, SH, mask):
+        """iv2.IntV2M._softmax_pv with its elementwise parts compiled (cpu_fused.soft_kp / fin; mask: soft_kp's
+        (kp, prow, wh, sinks) in place of vis); the same chunks of keys (VC) in the fp32 P . V matmuls, so every fp32 sum
+        is the same exact integer."""
+        from .iv2 import VC
+        ph, pl, l_ = fz.soft_kp(sf, *mask, SH)
+        if n <= VC:                                     # P >> 6 and P & 63 rows in one matmul (each row's sums unchanged)
+            R = ph.shape[-2]
+            a = torch.matmul(torch.cat([ph, pl], -2), Vv)
+            return fz.fin(a[..., :R, :], a[..., R:, :], l_)
+        hi = lo = 0
+        for k0 in range(0, n, VC):
+            vc = Vv[:, :, k0:min(n, k0 + VC)]
+            hi = hi + torch.matmul(ph[..., k0:k0 + VC], vc).to(I64)
+            lo = lo + torch.matmul(pl[..., k0:k0 + VC], vc).to(I64)
+        return fz.fin(hi, lo, l_)
+
     @torch.no_grad()
     def step_rows(self, tok, rslot, rpos, cache):
         """tok, rslot, rpos int64 [R] -> the final residual int64 [R, dm] (head_cdf's input). A slot's rows of one step have
-        distinct positions; positions below them are in the cache already."""
-        m, c = self.m, cache
+        distinct positions; positions below them are in the cache already.
+        The layers' elementwise chains run compiled (cpu_fused) when that works: before the first step both ways run on a
+        check batch and the compiled path is kept only if every integer is the same; a later error falls back (a step
+        rewrites the same cache entries, so a rerun is exact)."""
+        self._threads()
         tok, rslot, rpos = (torch.as_tensor(t, dtype=I64) for t in (tok, rslot, rpos))
+        if self._fz == "untried":
+            if self._eager_s < FUSE_AFTER_S:            # short jobs never pay the one-time compile (minutes, then cached)
+                t0 = time.perf_counter()
+                x = self._step_rows(tok, rslot, rpos, cache, None)
+                self._eager_s += time.perf_counter() - t0
+                return x
+            self._fz = self._try_fused()
+        if self._fz is not None:
+            from .cpu_fused import Inexact
+            try:
+                return self._step_rows(tok, rslot, rpos, cache, self._fz)
+            except Inexact:
+                self.inexact_steps += 1                 # an isqrt guess missed: this step on the eager ops
+            except Exception as e:  # noqa: BLE001
+                _warn(f"compiled CPU layers failed ({type(e).__name__}); using the eager ops")
+                self._fz = None
+        return self._step_rows(tok, rslot, rpos, cache, None)
+
+    def _try_fused(self):
+        """cpu_fused.Fused if it compiles here and gives the eager ops' integers on a check batch (2 slots x 9 rows from
+        position 0 on fresh caches: every layer, the cache writes, the attention and the head in both modes), else None."""
+        try:
+            from . import cpu_fused
+            fz = cpu_fused.Fused(self.m)
+            g = torch.Generator().manual_seed(1)
+            tok = torch.randint(0, self.m.V, (18,), generator=g)
+            rslot, rpos = torch.arange(2).repeat_interleave(9), torch.arange(9).repeat(2)
+            key1 = torch.roll(tok, -1)
+            dl = torch.stack([torch.randint(-1, 400, (18,), generator=g), torch.randint(0, 50000, (18,), generator=g)], 1)
+            bs = torch.randint(0, 1 << 30, (18,), generator=g)
+            outs = []
+            for f in (None, fz):
+                c = self.new_rcache(2, 16, 9)
+                x = self._step_rows(tok, rslot, rpos, c, f)
+                self._fz = f
+                outs.append([x, *_cache_tensors(c), self.head_cdf(x, key1, 1, dl=dl), self.head_cdf(None, bs, 0, dl=dl),
+                             self.head_cdf(None, bs, 0)])
+            self._fz = None
+            if all(torch.equal(a, b) for a, b in zip(*outs)):
+                return fz
+            _warn("compiled CPU layers differ from the eager ops; using the eager ops")
+        except Exception as e:  # noqa: BLE001 (no C++ compiler, torch.compile unsupported, ...): the eager ops
+            _warn(f"compiled CPU layers unavailable ({type(e).__name__}: {str(e)[:200]}); using the eager ops")
+        return None
+
+    def _step_rows(self, tok, rslot, rpos, cache, fz):
+        m, c = self.m, cache
         R, H = tok.shape[0], m.nh
         x = m.embed(tok).view(R, m.dm)
         sl_np = rslot.numpy()
@@ -240,21 +370,27 @@ class IV2CPU:
         dest = idx.reshape(-1)[sel]
         for l, p in enumerate(m.layers):
             s1, s2, sa, sd = p["static"]
-            X1 = m.norm8s(x, p["G1"], *p["n1"]) if s1 else m.norm8(x, p["G1"])
-            qkv = p["qkv"](*X1).view(R, -1)
-            hk = c.hk[l]
-            q = self._qk(qkv[:, :H * HD].reshape(R, H, HD), p["Gq"], p["mq"], p["shq"], QMAX, rpos)
-            k = self._qk(qkv[:, H * HD:(H + hk) * HD].reshape(R, hk, HD), p["Gk"], p["mk"], p["shk"], 127, rpos)
-            v = qkv[:, (H + hk) * HD:].clamp(-127, 127).reshape(R, hk, HD)
-            q, e = m.q8_rows(q)
-            SH = p["SH"] - e                                                                # [R, H, 1]
+            if fz is not None:
+                q, SH, k, v = fz.pre(l, x, rpos)
+            else:
+                X1 = m.norm8s(x, p["G1"], *p["n1"]) if s1 else m.norm8(x, p["G1"])
+                qkv = p["qkv"](*X1).view(R, -1)
+                hk = c.hk[l]
+                q = self._qk(qkv[:, :H * HD].reshape(R, H, HD), p["Gq"], p["mq"], p["shq"], QMAX, rpos)
+                k = self._qk(qkv[:, H * HD:(H + hk) * HD].reshape(R, hk, HD), p["Gk"], p["mk"], p["shk"], 127, rpos)
+                v = qkv[:, (H + hk) * HD:].clamp(-127, 127).reshape(R, hk, HD)
+                q, e = m.q8_rows(q)
+                SH = p["SH"] - e                                                            # [R, H, 1]
             cs = c.slot_of(l, rpos)
             c.Kt[l][rslot, :, :, cs] = k.to(F32)
             c.V[l][rslot, :, cs, :] = v.to(F32)
             c.kpos[l][rslot, cs] = rpos
-            ob = self._attend_batch(l, q, SH, U, idx, pad, ps, c).reshape(-1, H * HD)
+            ob = self._attend_batch(l, q, SH, U, idx, pad, ps, c, fz).reshape(-1, H * HD)
             o = torch.empty(R, H * HD, dtype=I64)
             o[dest] = ob[sel]
+            if fz is not None:
+                x = fz.post(l, x, o)
+                continue
             x = (x + p["o"](*m.site8(o << p["ev"], sa, p["sa"]))).clamp(-SAT, SAT)
             X2 = m.norm8s(x, p["G2"], *p["n2"]) if s2 else m.norm8(x, p["G2"])
             gg, u = p["gu"](*X2).chunk(2, -1)
@@ -266,16 +402,26 @@ class IV2CPU:
         return x
 
     # ------------------------------------------------------------ head
-    def _logits(self, x):
-        """iv3.IntV3M.logits over the coded columns (self._W, self._mv)."""
+    def _head_in(self, x):
+        """the head's inputs: int8 rows X8, multiplier hr and shift s per row"""
         m = self.m
         X8, rs, rs0 = m.norm8(x, m.Gf)
         hs = rs * m.mh
         hb = (O.bitlen(hs) - 15).clamp(min=0)
-        hr, s = hs >> hb, m.shh - rs0 - hb
+        return X8.to(torch.int8), hs >> hb, m.shh - rs0 - hb
+
+    def _logits(self, x):
+        """iv3.IntV3M.logits over the coded columns (self._W8, self._mv)."""
+        m = self.m
+        X8, hr, s = self._head_in(x)
+        fz = self._fz if not isinstance(self._fz, str) else None
         out = []
         for i in range(0, X8.shape[0], 256):
-            t = torch.matmul(X8[i:i + 256].to(F32), self._W).to(I64) * self._mv
+            tf = torch._int_mm(X8[i:i + 256], self._W8)
+            if fz is not None:
+                out.append(fz.logits_post(tf, self._mv, hr[i:i + 256], s[i:i + 256]))
+                continue
+            t = tf.to(I64) * self._mv
             out.append(O.requant(t * hr[i:i + 256], s[i:i + 256]).clamp(-(1 << 30), 1 << 30))
         return torch.cat(out)
 
@@ -285,13 +431,17 @@ class IV2CPU:
         the token id in mode 1), rows int64 [n] (rows of Xh; None: 0 .. n - 1), dl int64 [n, 2] (n-gram mixture: packed
         draft column, -1 none, and weight L) -> int64 [n, 3] (symbol, cdf(s), cdf(s + 1))."""
         m = self.m
+        self._threads()
+        fz = self._fz if not isinstance(self._fz, str) else None
         if Xh is not None:
-            self._lg = self._logits(Xh)
+            self._xh = Xh
+            if fz is not None:                          # rows' logits only per call, never stored (cpu_fused.head_tf)
+                self._hx, self._lg = self._head_in(Xh), None
+            else:
+                self._lg = self._logits(Xh)
         key = torch.as_tensor(np.asarray(key), dtype=I64) if not torch.is_tensor(key) else key.to(I64).cpu()
         n = key.shape[0]
         rows = torch.arange(n) if rows is None else torch.as_tensor(np.asarray(rows) if not torch.is_tensor(rows) else rows.cpu(), dtype=I64)
-        lg = self._lg[rows]
-        Vc = lg.shape[1]
         pk = self._pk
         if mode == 1 and pk is not None:
             kp = pk["inv"][key.clamp(0, pk["Vid"])]
@@ -299,13 +449,30 @@ class IV2CPU:
             kp = torch.where(key >= m.pbase, m.V + key - m.pbase, key)
         else:
             kp = key
+        if dl is not None:
+            dl = torch.as_tensor(np.asarray(dl) if not torch.is_tensor(dl) else dl.cpu(), dtype=I64).view(n, 2)
+        if fz is not None and self._lg is None:
+            dd = dl[:, :1] if dl is not None else torch.full((n, 1), -1, dtype=I64)
+            Lm = torch.where(dd >= 0, dl[:, 1:], torch.zeros_like(dd)) if dl is not None else torch.zeros((n, 1), dtype=I64)
+            X8, hr, sh = self._hx
+            try:
+                out = torch.cat([fz.head_tf(torch._int_mm(X8[rows[i:i + 256]], self._W8), self._mv, hr[rows[i:i + 256]],
+                                            sh[rows[i:i + 256]], kp[i:i + 256], dd[i:i + 256], Lm[i:i + 256], m.exp_cdf, int(mode))
+                                 for i in range(0, n, 256)])
+                return self._head_ids(out, key, mode, pk)
+            except Exception as e:  # noqa: BLE001
+                _warn(f"compiled CPU head failed ({type(e).__name__}); using the eager ops")
+                self._fz = None
+        if self._lg is None:
+            self._lg = self._logits(self._xh)
+        lg = self._lg[rows]
+        Vc = lg.shape[1]
         M = lg.amax(-1, keepdim=True)
         P = torch.cumsum(m.exp_cdf[(M - lg).clamp(max=17407)], -1)                         # P_j: prefix through j
         C = P[:, -1:]
         k = (O.bitlen(C) - 32).clamp(min=0)
         Cs, Bq = C >> k, (1 << 30) - 2 * Vc
         if dl is not None:
-            dl = torch.as_tensor(np.asarray(dl) if not torch.is_tensor(dl) else dl.cpu(), dtype=I64).view(n, 2)
             dd = dl[:, :1]
             Lm = torch.where(dd >= 0, dl[:, 1:], torch.zeros_like(dd))
         else:
@@ -326,7 +493,11 @@ class IV2CPU:
         Pz = torch.cat([torch.zeros(n, 1, dtype=I64), P], 1)                                # Pz[:, j] = P_{j - 1}
         lo = q(Pz.gather(1, s1.clamp(0, Vc)), s1)[:, 0]
         hi = q(Pz.gather(1, (s1 + 1).clamp(0, Vc)), s1 + 1)[:, 0]
-        out = torch.stack([s, lo, hi], 1)
+        return self._head_ids(torch.stack([s, lo, hi], 1), key, mode, pk)
+
+    def _head_ids(self, out, key, mode, pk):
+        """(packed column, lo, hi) -> (token id, lo, hi)"""
+        m, s = self.m, out[:, 0]
         if pk is not None:
             if mode == 1:
                 out[:, 0] = key

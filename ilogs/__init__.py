@@ -13,23 +13,10 @@ import os as _os
 _os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
 
 
-def _cpu_mode_likely():
-    """CPU mode ahead (checked before torch loads): ILOGS_DEVICE=cpu, or no NVIDIA device and not an Apple-silicon Mac"""
-    import platform
-    dev = _os.environ.get("ILOGS_DEVICE", "auto").strip().lower()
-    if dev in ("cuda", "mps"):
-        return False
-    if dev == "cpu":
-        return True
-    mac_gpu = platform.system() == "Darwin" and platform.machine() == "arm64"
-    return not mac_gpu and not _os.path.exists("/dev/nvidiactl")
-
-
-# CPU mode: OpenMP threads that spin while waiting stall the engine on a shared or busy machine (a 300-character unzip took
-# 367 s instead of 56 s); libgomp reads this once, when torch loads, so it is set here. GPU paths are left as they were,
-# and a value set by the user wins.
-if _cpu_mode_likely():
-    _os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+# CPU mode leaves OMP_WAIT_POLICY to OpenMP's default (threads spin briefly between parallel regions). The CPU engine runs
+# its GEMMs and compiled kernels on one team of physical-core threads, and with one team spinning is 2.7-4.3x faster than
+# PASSIVE (Xeon 8468V, 4 KB / 32 KB round trips, the same bytes); OMP_WAIT_POLICY=PASSIVE still helps on a machine whose
+# cores are busy with other work.
 
 from ilogs.api import DEFAULT_CODER, CoderMismatch, FormatError, compress, compress_file, decompress, decompress_file, doctor, info  # noqa: E402
 

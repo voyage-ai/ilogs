@@ -97,8 +97,9 @@ XZ_COMMIT = 0.85  # xz pick: wait for the whole-frame LZMA2 run when sample xz r
 API_OPTS = ("xz_pick",)  # archive options the API reads itself (not passed to gb_archive)
 MIN_FREE_GB = 12  # free GPU memory the coder needs (weights, kernels and a few hundred KV slots)
 ALLOWED_ENV = {"ILOGS_HOME", "ILOGS_RESEARCH", "ILOGS_GPU_GB", "ILOGS_MAC_KV_GB", "ILOGS_MAC_CACHE", "ILOGS_DEVICE",
-               "ILOGS_CPU_RAM_GB"}  # ILOGS_GPU_GB / ILOGS_MAC_KV_GB / ILOGS_CPU_RAM_GB: caps on this process's KV cache (same
-# bytes); ILOGS_MAC_CACHE: where the load-time engine check caches its result; ILOGS_DEVICE: auto, cuda, mps or cpu
+               "ILOGS_CPU_RAM_GB", "ILOGS_CPU_FUSE", "ILOGS_CPU_FUSE_AFTER"}  # ILOGS_GPU_GB / ILOGS_MAC_KV_GB /
+# ILOGS_CPU_RAM_GB: caps on this process's KV cache (same bytes); ILOGS_MAC_CACHE: where the load-time engine check caches
+# its result; ILOGS_DEVICE: auto, cuda, mps or cpu; ILOGS_CPU_FUSE(_AFTER): the CPU engine's compiled layers (same bytes)
 TESTED = dict(python="3.12", torch="2.15", triton="3.9", transformers="5.27", numba="0.68", gpu="NVIDIA H100 (sm90)")
 # known-answer self-test, measured on H100 2026-12-12/13: coder -> (_identity: hash of its weights and its versions.py entry,
 # sha256 prefixes of the archives of _selftest_text(), one per archive path: each size tier, then the default path, and for
@@ -136,7 +137,7 @@ class CoderMismatch(RuntimeError):
 # --------------------------------------------------------------------------- the coder (one per process, loaded on first use)
 _lock = threading.RLock()
 _cur = None  # (coder name, EngineCoder, archive options, pid)
-CPU_SPEED = "about 40-70 min per MB to compress and 2.5-6 h per MB to decompress on 32 threads; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
+CPU_SPEED = "about 6-18 min per MB to compress and 10-20 min per MB to decompress on 16 cores; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
 _kv_scale = [1.0]  # halved after a CUDA out-of-memory error (KV slots do not change archive bytes)
 _orphans = []  # coders inherited through fork: kept alive, since collecting one would run the parent's cleanup
 

@@ -159,8 +159,12 @@ note = "Mac only: cap, in GB, on the KV cache of the Metal backend. Default 40% 
 [env.ILOGS_MAC_CACHE]
 note = "Mac only: directory where the Metal backend caches its load-time check of the GPU kernels (default `~/.cache/ilogs/mac`)."
 [env.ILOGS_DEVICE]
-note = "Which engine runs the model: `auto` (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), `cuda`, `mps` or `cpu`. All give byte-identical archives; the CPU is exact but very slow (about 40-70 min per MB to compress and 2.5-6 h per MB to decompress on 32 threads)."
+note = "Which engine runs the model: `auto` (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), `cuda`, `mps` or `cpu`. All give byte-identical archives; the CPU is exact but slow (about 6-18 min per MB to compress and 10-20 min per MB to decompress on 16 cores)."
 [env.ILOGS_CPU_RAM_GB]
 note = "CPU mode only: cap, in GB, on the RAM used for the KV cache. Archives are byte-identical; smaller values are slower."
+[env.ILOGS_CPU_FUSE]
+note = "CPU mode only: `0` turns off the compiled layer kernels (torch.compile; needs a C++ compiler) and runs plain torch ops. Archives are byte-identical either way; the compiled kernels are 2-5x faster, are built once per machine (about a minute, then cached) and are checked against the plain ops before use."
+[env.ILOGS_CPU_FUSE_AFTER]
+note = "CPU mode only: seconds of model work a process runs on plain torch ops before it switches to the compiled kernels (default 20), so short jobs never wait for the one-time compile. Archives are byte-identical."
 [env.ILOGS_RESEARCH]
 note = "Set to `1` to allow research coders and research flags (`ILOGS_*` variables that change archive bytes). Without it, ilogs refuses them, so normal installs never write archives other installs cannot read."

@@ -37,14 +37,16 @@ def test_device_env_is_allowed(monkeypatch):
     api._check_env()  # byte-neutral settings: the API must not refuse them as research flags
 
 
-def test_cpu_mode_likely(monkeypatch):
-    import ilogs
-    for dev, want in (("cpu", True), ("cuda", False), ("mps", False)):
-        monkeypatch.setenv("ILOGS_DEVICE", dev)
-        assert ilogs._cpu_mode_likely() is want, dev
-    monkeypatch.setenv("ILOGS_DEVICE", "auto")
-    monkeypatch.setattr(ilogs._os.path, "exists", lambda p: p == "/dev/nvidiactl")
-    assert ilogs._cpu_mode_likely() is False  # an NVIDIA machine keeps its OpenMP settings
+def test_cpu_openmp_one_team():
+    """CPU mode: importing ilogs leaves OMP_WAIT_POLICY to OpenMP, and the compiled kernels use torch's thread count (one
+    OpenMP team: two team sizes with spinning threads made CPU steps 8-15x slower)"""
+    import subprocess
+    import sys
+    code = ("import os; os.environ.pop('OMP_WAIT_POLICY', None); os.environ['ILOGS_DEVICE'] = 'cpu'; import ilogs, torch; "
+            "from ilogs.mac import cpu_fused; torch.set_num_threads(3); "
+            "print(os.environ.get('OMP_WAIT_POLICY'), cpu_fused.kernel_threads())")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
+    assert out[-2:] == ["None", "3"], out
 
 
 def test_cpu_selftest_one_entry_matches_full_table(monkeypatch):
