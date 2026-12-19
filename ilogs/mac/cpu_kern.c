@@ -1,0 +1,1134 @@
+// ilogs CPU engine kernels, compiled at first use for this machine (cpu_kern.py: -O3 -march=native, OpenMP).
+//
+// attend: exact integer attention of a step's rows (cpu.IV2CPU._attend_batch's integers: q8 . K, the int-v3 softmax
+// polynomial, P . V, the rounded division by l). One task per (cache slot, kv head) reads the slot's int8 keys and values
+// once for all its rows and the kv head's G query heads (in blocks of QB). Layouts (int8 cache, cpu.CCache "i8" form):
+//   K4 [slots, HK, 32, NS, 4]  4 consecutive d of key k (dot-product groups)       KS [slots, HK, NS] int32 sum_d K[k][d]
+//   V4 [slots, HK, NS / 4, 128, 4]  4 consecutive keys at each d                   kpos [slots, NS] int64 (-1: empty)
+// NS (the stride) is a multiple of 16; the first NK keys (a multiple of 16) are read.
+// x86 AVX-512 VNNI: vpdpbusd (u8 x s8): q . K = sum (q + 128) K - 128 sum K; P (< 4096) = 64 ph + pl (6-bit halves).
+// ARM dot product: sdot (s8 x s8) on the same layouts. Else plain C. Every path gives the same integers.
+#define _GNU_SOURCE                                         // sched_setaffinity, CPU_SET (Linux)
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(__AVX512VNNI__) && defined(__AVX512F__)
+#include <immintrin.h>
+#define KERN_VNNI 1
+#elif defined(__ARM_FEATURE_DOTPROD)
+#include <arm_neon.h>
+#define KERN_SDOT 1
+#endif
+
+#define HD 128
+#define QB 8
+#define KCH 2048
+
+// Thread placement (Linux): OpenMP worker t pinned to cpus[t] (one logical CPU per physical core) once; the calling thread
+// pinned to cpus[0] only while an entry point runs, then restored (threads it creates later must not inherit one CPU).
+// Unpinned, two of the team's threads can share a core and every barrier waits on them (Xeon 8468V, 48 rows, layer_pre:
+// 108 us pinned, 150 us in some calls unpinned).
+#if defined(__linux__) && defined(_OPENMP)
+#include <omp.h>
+#include <sched.h>
+static cpu_set_t pin_master_set;
+static int pin_on = 0;
+int kern_pin(const int64_t *cpus, int64_t n) {
+    int bad = 0;
+#pragma omp parallel num_threads(n) reduction(| : bad)
+    {
+        const int t = omp_get_thread_num();
+        if (t > 0) {
+            cpu_set_t c;
+            CPU_ZERO(&c);
+            CPU_SET((int)cpus[t], &c);
+            bad |= sched_setaffinity(0, sizeof c, &c) != 0;
+        }
+    }
+    CPU_ZERO(&pin_master_set);
+    CPU_SET((int)cpus[0], &pin_master_set);
+    pin_on = !bad;
+    return bad ? -1 : 0;
+}
+#define PIN_ENTER cpu_set_t pin_saved_; const int pinned_ = pin_on && sched_getaffinity(0, sizeof pin_saved_, &pin_saved_) == 0 && sched_setaffinity(0, sizeof pin_master_set, &pin_master_set) == 0;
+#define PIN_LEAVE if (pinned_) sched_setaffinity(0, sizeof pin_saved_, &pin_saved_);
+#else
+int kern_pin(const int64_t *cpus, int64_t n) { (void)cpus; (void)n; return -1; }
+#define PIN_ENTER
+#define PIN_LEAVE
+#endif
+
+const char *kern_isa(void) {
+#if defined(KERN_VNNI)
+    return "avx512-vnni";
+#elif defined(KERN_SDOT)
+    return "arm-dotprod";
+#else
+    return "c";
+#endif
+}
+
+static inline int vis_(int64_t kk, int64_t p, int64_t w, int64_t sinks) {
+    return kk >= 0 && kk <= p && (kk >= p - (w - 1) || kk < sinks);
+}
+
+static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
+                        const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
+                        const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
+                        int64_t C1, int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t t, int32_t *s,
+                        uint8_t *ph, uint8_t *pl) {
+    const int64_t G = H / HK, u = t / HK, g = t % HK, sl = U[u], w = wh[g];
+    const int64_t *kp = kpos + sl * NS;
+    const int8_t *Kb = K4 + (sl * HK + g) * NS * HD, *Vb = V4 + (sl * HK + g) * NS * HD;
+    const int32_t *ks = KS + (sl * HK + g) * NS;
+    const int64_t nqt = T * G;
+    for (int64_t a0 = 0; a0 < nqt; a0 += QB) {
+        int64_t rr[QB], pp[QB], hh[QB], sh[QB], l[QB];
+        uint32_t qu[QB][32];
+        int nq = 0;
+        for (int64_t a = a0; a < nqt && a < a0 + QB; a++) {
+            const int64_t r = idx[u * T + a / G];
+            if (r < 0) continue;
+            rr[nq] = r; pp[nq] = rpos[r]; hh[nq] = g * G + a % G; sh[nq] = SH[r * H + hh[nq]];
+            const int8_t *qh = q8 + (r * H + hh[nq]) * HD;
+            for (int dg = 0; dg < 32; dg++) {
+                uint32_t v = 0;
+                for (int b = 0; b < 4; b++) {
+#if defined(KERN_SDOT)
+                    v |= (uint32_t)(uint8_t)qh[4 * dg + b] << (8 * b);           // s8 as is
+#else
+                    v |= (uint32_t)(uint8_t)(qh[4 * dg + b] + 128) << (8 * b);   // u8 = q + 128
+#endif
+                }
+                qu[nq][dg] = v;
+            }
+            nq++;
+        }
+        if (!nq) continue;
+        // scores s[a][k] for the first NK keys (visibility in the softmax pass)
+        for (int64_t k0 = 0; k0 < NK; k0 += 16) {
+#if defined(KERN_VNNI)
+            __m512i acc[QB];
+            for (int a = 0; a < nq; a++) acc[a] = _mm512_setzero_si512();
+            for (int dg = 0; dg < 32; dg++) {
+                const __m512i kv = _mm512_loadu_si512((const void *)(Kb + (dg * NS + k0) * 4));
+                for (int a = 0; a < nq; a++) acc[a] = _mm512_dpbusd_epi32(acc[a], _mm512_set1_epi32((int)qu[a][dg]), kv);
+            }
+            const __m512i c = _mm512_slli_epi32(_mm512_loadu_si512((const void *)(ks + k0)), 7);
+            for (int a = 0; a < nq; a++) _mm512_storeu_si512((void *)(s + a * NS + k0), _mm512_sub_epi32(acc[a], c));
+#elif defined(KERN_SDOT)
+            for (int a = 0; a < nq; a++) {
+                int32x4_t a0_ = vdupq_n_s32(0), a1_ = a0_, a2_ = a0_, a3_ = a0_;
+                for (int dg = 0; dg < 32; dg++) {
+                    const int8_t *kb = Kb + (dg * NS + k0) * 4;
+                    const int8x16_t qv = vreinterpretq_s8_u32(vdupq_n_u32(qu[a][dg]));
+                    a0_ = vdotq_s32(a0_, qv, vld1q_s8(kb)); a1_ = vdotq_s32(a1_, qv, vld1q_s8(kb + 16));
+                    a2_ = vdotq_s32(a2_, qv, vld1q_s8(kb + 32)); a3_ = vdotq_s32(a3_, qv, vld1q_s8(kb + 48));
+                }
+                int32_t *sa = s + a * NS + k0;
+                vst1q_s32(sa, a0_); vst1q_s32(sa + 4, a1_); vst1q_s32(sa + 8, a2_); vst1q_s32(sa + 12, a3_);
+            }
+            (void)ks;
+#else
+            for (int a = 0; a < nq; a++)
+                for (int kk = 0; kk < 16; kk++) {
+                    int32_t acc = 0;
+                    for (int dg = 0; dg < 32; dg++)
+                        for (int b = 0; b < 4; b++)
+                            acc += (int32_t)(uint8_t)(qu[a][dg] >> (8 * b)) * (int32_t)Kb[(dg * NS + k0 + kk) * 4 + b];
+                    s[a * NS + k0 + kk] = acc - 128 * ks[k0 + kk];
+                }
+#endif
+        }
+        // the int-v3 softmax -> P = 64 ph + pl (u8 halves) and l = max(1, sum P)
+        for (int a = 0; a < nq; a++) {
+            const int32_t *sa = s + a * NS;
+            int64_t m = -((int64_t)1 << 62);
+            const int64_t p = pp[a];
+            for (int64_t k = 0; k < NK; k++)
+                if (vis_(kp[k], p, w, sinks) && sa[k] > m) m = sa[k];
+            uint8_t *ha = ph + a * NS, *la = pl + a * NS;
+            int64_t L = 0;
+            for (int64_t k = 0; k < NK; k++) {
+                if (!vis_(kp[k], p, w, sinks)) { ha[k] = la[k] = 0; continue; }
+                const int64_t d = m - sa[k];
+                const int64_t dd = sh[a] >= 0 ? d >> sh[a] : (int64_t)((uint64_t)d << (-sh[a]));
+                const int64_t e = dd >> 6, f = dd & 63;
+                const int64_t y = 32768 - ((f * (C1 - ((f * (C2 - ((f * C3) >> 6))) >> 6))) >> 6);
+                int64_t a_ = y >> 3;
+                if (a_ > 4095) a_ = 4095;
+                const int64_t P_ = a_ >> (e > 31 ? 31 : e);
+                ha[k] = (uint8_t)(P_ >> 6); la[k] = (uint8_t)(P_ & 63); L += P_;
+            }
+            l[a] = L < 1 ? 1 : L;
+        }
+        // P . V per 16-wide block of d: int32 sums of the halves, folded to int64 every KCH keys
+        for (int db = 0; db < HD / 16; db++) {
+            int64_t A[QB][16];
+            memset(A, 0, sizeof(A));
+            for (int64_t c0 = 0; c0 < NK; c0 += KCH) {
+                const int64_t c1 = c0 + KCH < NK ? c0 + KCH : NK;
+#if defined(KERN_VNNI)
+                __m512i hi[QB], lo[QB];
+                for (int a = 0; a < nq; a++) hi[a] = lo[a] = _mm512_setzero_si512();
+                for (int64_t k = c0; k < c1; k += 4) {
+                    const __m512i v = _mm512_loadu_si512((const void *)(Vb + (k / 4 * HD + db * 16) * 4));
+                    for (int a = 0; a < nq; a++) {
+                        int32_t hq, lq;
+                        memcpy(&hq, ph + a * NS + k, 4); memcpy(&lq, pl + a * NS + k, 4);
+                        hi[a] = _mm512_dpbusd_epi32(hi[a], _mm512_set1_epi32(hq), v);
+                        lo[a] = _mm512_dpbusd_epi32(lo[a], _mm512_set1_epi32(lq), v);
+                    }
+                }
+                for (int a = 0; a < nq; a++) {
+                    int32_t h_[16], l_[16];
+                    _mm512_storeu_si512((void *)h_, hi[a]); _mm512_storeu_si512((void *)l_, lo[a]);
+                    for (int i = 0; i < 16; i++) A[a][i] += 64 * (int64_t)h_[i] + l_[i];
+                }
+#elif defined(KERN_SDOT)
+                for (int a = 0; a < nq; a++) {
+                    int32x4_t h0 = vdupq_n_s32(0), h1 = h0, h2 = h0, h3 = h0, l0 = h0, l1 = h0, l2 = h0, l3 = h0;
+                    for (int64_t k = c0; k < c1; k += 4) {
+                        const int8_t *vb = Vb + (k / 4 * HD + db * 16) * 4;
+                        uint32_t hq, lq;
+                        memcpy(&hq, ph + a * NS + k, 4); memcpy(&lq, pl + a * NS + k, 4);
+                        const int8x16_t hv = vreinterpretq_s8_u32(vdupq_n_u32(hq)), lv = vreinterpretq_s8_u32(vdupq_n_u32(lq));
+                        const int8x16_t v0 = vld1q_s8(vb), v1 = vld1q_s8(vb + 16), v2 = vld1q_s8(vb + 32), v3 = vld1q_s8(vb + 48);
+                        h0 = vdotq_s32(h0, hv, v0); h1 = vdotq_s32(h1, hv, v1); h2 = vdotq_s32(h2, hv, v2); h3 = vdotq_s32(h3, hv, v3);
+                        l0 = vdotq_s32(l0, lv, v0); l1 = vdotq_s32(l1, lv, v1); l2 = vdotq_s32(l2, lv, v2); l3 = vdotq_s32(l3, lv, v3);
+                    }
+                    int32_t h_[16], l_[16];
+                    vst1q_s32(h_, h0); vst1q_s32(h_ + 4, h1); vst1q_s32(h_ + 8, h2); vst1q_s32(h_ + 12, h3);
+                    vst1q_s32(l_, l0); vst1q_s32(l_ + 4, l1); vst1q_s32(l_ + 8, l2); vst1q_s32(l_ + 12, l3);
+                    for (int i = 0; i < 16; i++) A[a][i] += 64 * (int64_t)h_[i] + l_[i];
+                }
+#else
+                for (int a = 0; a < nq; a++)
+                    for (int i = 0; i < 16; i++) {
+                        int64_t acc = 0;
+                        for (int64_t k = c0; k < c1; k++)
+                            acc += (int64_t)(64 * ph[a * NS + k] + pl[a * NS + k]) * Vb[(k / 4 * HD + db * 16 + i) * 4 + k % 4];
+                        A[a][i] += acc;
+                    }
+#endif
+            }
+            for (int a = 0; a < nq; a++) {
+                int64_t *o = out + rr[a] * H * HD + hh[a] * HD + db * 16;
+                for (int i = 0; i < 16; i++) {
+                    const int64_t X = (int64_t)((uint64_t)A[a][i] << OSH);
+                    const int64_t ab = X < 0 ? -X : X;
+                    const int64_t v = (ab + (l[a] >> 1)) / l[a];
+                    o[i] = X < 0 ? -v : (X > 0 ? v : 0);
+                }
+            }
+        }
+    }
+}
+
+// out [R, H * 128] int64: the rows idx [u, T] (-1: padding) of slots U [u]; rows not in idx are not written.
+// Returns 0, or -1 when a scratch allocation failed.
+int attend(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
+           const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
+           int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
+           int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t nthreads) {
+    int err = 0;
+    const int64_t ntask = nu * HK;
+#pragma omp parallel num_threads(nthreads) reduction(| : err)
+    {
+        int32_t *s = malloc(sizeof(int32_t) * QB * NS);
+        uint8_t *ph = malloc(QB * NS), *pl = malloc(QB * NS);
+        const int ok = s && ph && pl;
+        if (!ok) err = 1;
+#pragma omp for schedule(dynamic, 2)                                    // every thread reaches the loop
+        for (int64_t t = 0; t < ntask; t++)
+            if (ok)
+                attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
+                            t, s, ph, pl);
+        free(s); free(ph); free(pl);
+    }
+    return err ? -1 : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// head: the int-v3 head CDF (cpu_fused.head_tf / head_math's integers) without [n, Vc] int64 intermediates.
+//   X8 [n, 1024] int8 rows; Wp [VP / 32, 256, 32, 4] int8 (per 32-column block: 4 consecutive k of each column; VP = Vc
+//   padded to 32, zero columns), Wcs [VP] int32
+//   sum_k W[k][j]; mv [Vc] int64; hr, sh [n] int64; exp_cdf [17408] int64; lg [n, VP] int32 scratch.
+//   mode 1: key [n] = packed column s -> out (s, cdf(s), cdf(s + 1)); mode 0: key = b* -> s with cdf(s) <= b* < cdf(s + 1)
+//   dd, Lm [n]: the n-gram mixture's draft column (-1 none) and weight.
+// Pass 1 (columns split over threads): 8-row x 32-column int32 GEMM tiles, the logits requant(t mv hr, sh) clamped to
+// +-2^30 into lg and each thread's row maxima. Pass 2 (rows over threads): w = exp_cdf[min(M - lg, 17407)], the sums.
+#define HB 256
+static inline int64_t requant_(int64_t x, int64_t s) {
+    if (s >= 0) return (x + ((((int64_t)1) << s) >> 1)) >> s;
+    return (int64_t)((uint64_t)x << (-s));
+}
+static inline int64_t bitlen_(int64_t x) {
+    int64_t b = 0;
+    for (int i = 0; i < 63; i++) if (x >= ((int64_t)1 << i)) b++;
+    return b;
+}
+static inline int64_t fdiv_(int64_t a, int64_t b) {
+    int64_t q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0))) q--;
+    return q;
+}
+typedef struct { int64_t k, Cs, Bq, Lm, Rm, dd; } qctx;
+static inline int64_t q_(const qctx *c, int64_t Pm1, int64_t j) {
+    if (j <= 0) return 0;
+    const int64_t A = fdiv_((Pm1 >> c->k) * c->Bq, c->Cs);
+    return A - ((A * c->Lm) >> 16) + 2 * j + (j > c->dd ? c->Rm : 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// layers: cpu_fused.pre_a / pre_q / pre_k (layer_pre) and post (layer_post) of a layer with static norm sites 1 and 2,
+// a static attention-output site and block-scaled down rows (dblock), in one OpenMP region each. GEMMs: 8-row x 32-column
+// int32 tiles over packed weights [N / 32, K / 4, 32, 4] with per-128-k column sums (the u8 offset's correction) and the
+// integer epilogues fused in. Rows are offset (x + XOFF) in the GEMM inputs.
+#include <math.h>
+#if defined(KERN_SDOT)
+#define XOFF 0
+#else
+#define XOFF 128
+#endif
+#define SATV (((int64_t)1 << 31) - 1)
+// GEMM task order: thread i owns column blocks [i NCB / T, (i + 1) NCB / T) (its weights stay in its L2) and walks the
+// row blocks in chunks of RCB (the chunk's activations stay in L2 across its column blocks); then KBAR.
+#ifndef RCB
+#define RCB 16
+#endif
+#ifdef _OPENMP
+int omp_get_thread_num(void);                               // declared here: Apple clang + torch's libomp has no omp.h
+int omp_get_num_threads(void);
+static inline int64_t kth_(void) { return omp_get_thread_num(); }
+static inline int64_t knt_(void) { return omp_get_num_threads(); }
+#define KBAR _Pragma("omp barrier")
+#else
+static inline int64_t kth_(void) { return 0; }
+static inline int64_t knt_(void) { return 1; }
+#define KBAR
+#endif
+static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64_t *cb, int64_t *rb) {
+    const int64_t c = ki / (ncl * RCB), off = ki - c * ncl * RCB, rl = nrb - c * RCB < RCB ? nrb - c * RCB : RCB;
+    *cb = c0 + off / rl;
+    *rb = c * RCB + off % rl;
+}
+#if !defined(KERN_DYN) && defined(__APPLE__)
+#define KERN_DYN 1                                          // cores of two speeds (Apple): tasks handed out as threads free
+#endif
+#if KERN_DYN
+#ifndef KDYN_DIV
+#define KDYN_DIV 4                                          // dynamic chunks: about 1 / (KDYN_DIV T) of the tasks
+#endif
+#define KLOOP(NCB, NRB, CB, RB)                                                                                         \
+    for (int64_t kch_ = (NRB) < 4 ? ((NCB) * (NRB) + knt_() - 1) / knt_()                                              \
+                        : ((NCB) * (NRB) / (KDYN_DIV * knt_()) > 1 ? (NCB) * (NRB) / (KDYN_DIV * knt_()) : 1), ko_ = 0;   \
+         ko_ < 1; ko_++)                                                                                                \
+    _Pragma("omp for schedule(dynamic, kch_) nowait") for (int64_t kt_ = 0; kt_ < (NCB) * (NRB); kt_++)              \
+        for (int64_t CB = kt_ / (NRB), RB = kt_ % (NRB), kd_ = 0; kd_ < 1; kd_++)
+#else
+#define KLOOP(NCB, NRB, CB, RB)                                                                                         \
+    for (int64_t kc0_ = kth_() * (NCB) / knt_(), kcl_ = (kth_() + 1) * (NCB) / knt_() - kc0_, kn_ = kcl_ * (NRB),     \
+                 ki_ = 0, CB = 0, RB = 0;                                                                               \
+         ki_ < kn_ && (kmap_(ki_, kc0_, kcl_, NRB, &CB, &RB), 1); ki_++)
+#endif
+
+#ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds)
+#include <omp.h>
+double kprof[32];
+static double kp_t;
+#define KPROF(i) _Pragma("omp barrier") _Pragma("omp master") { const double t_ = omp_get_wtime(); if (i) kprof[i] += t_ - kp_t; kp_t = t_; }
+#else
+#define KPROF(i)
+#endif
+
+typedef struct {
+    const int64_t *G1; int64_t mN1, shN1;
+    const int8_t *Wqkv; const int32_t *CSqkv; const int64_t *mqkv, *shqkv;
+    const int64_t *Gq, *Gk; int64_t mq, shq, mk, shk, SHp;
+    const int64_t *ev; int64_t sa;
+    const int8_t *Wo; const int32_t *CSo; const int64_t *mo, *sho;
+    const int64_t *G2; int64_t mN2, shN2;
+    const int8_t *Wgu; const int32_t *CSgu; const int64_t *mgu, *shgu;
+    const int8_t *Wd; const int32_t *CSd; const int64_t *md, *shd;
+    int64_t H, hk, dm, dff, decap;
+    int64_t s1, s2, sd, sdv, dblock;                        // static norm 1 / 2 (else dynamic norm8), static site d (step
+    int64_t gu32; const int32_t *mgu32; const int64_t *sigp; // gu32: g, u fit 30 bits (Native checks): int32 epilogue
+} layer_t;                                                  // sdv), down blocks of dblock (128) or 0 (one site d GEMM)
+
+static inline int64_t shl_(int64_t x, int64_t k) { return (int64_t)((uint64_t)x << k); }
+static inline int64_t rq_(int64_t x, int64_t s) {          // requant: round half up right shift, or left shift
+    if (s >= 0) return (x + ((((int64_t)1) << s) >> 1)) >> s;
+    return shl_(x, -s);
+}
+static inline int64_t clamp_(int64_t x, int64_t lo, int64_t hi) { return x < lo ? lo : (x > hi ? hi : x); }
+static inline int64_t rqp_(int64_t x, int64_t s) { return (x + ((((int64_t)1) << s) >> 1)) >> s; }   // rq_, s >= 0
+static inline int64_t rqg_(int64_t x, int64_t s) {         // rq_ without branches: ((x + half) >> right) << left
+    const int64_t r = s > 0 ? s : 0, l = s < 0 ? -s : 0;
+    return (int64_t)((uint64_t)((x + ((((int64_t)1) << r) >> 1)) >> r) << l);
+}
+
+#if KERN_VNNI                                               // AVX-512 epilogues (gcc leaves these loops scalar)
+static inline __m512i rqv_(__m512i x, __m512i s) {          // rqp_ on 8 int64 lanes (s >= 0)
+    const __m512i half = _mm512_srli_epi64(_mm512_sllv_epi64(_mm512_set1_epi64(1), s), 1);
+    return _mm512_srav_epi64(_mm512_add_epi64(x, half), s);
+}
+static inline void ep_q32_(const int32_t *t, const int64_t *m, const int64_t *s, int32_t *y) {   // y = (int32) rqp_(t m, s), 32
+    for (int k = 0; k < 32; k += 8) {
+        const __m512i v = _mm512_mullo_epi64(_mm512_cvtepi32_epi64(_mm256_loadu_si256((const __m256i *)(t + k))),
+                                             _mm512_loadu_si512((const void *)(m + k)));
+        _mm256_storeu_si256((__m256i *)(y + k), _mm512_cvtepi64_epi32(rqv_(v, _mm512_loadu_si512((const void *)(s + k)))));
+    }
+}
+static inline void q8_rq_(const int64_t *o, int64_t e, int8_t *q, int n) {     // q = clamp(rqp_(o, e), +-127), n % 8 == 0
+    const __m512i half = _mm512_set1_epi64((((int64_t)1) << e) >> 1), lo = _mm512_set1_epi64(-127), hi = _mm512_set1_epi64(127);
+    const __m128i sc = _mm_cvtsi64_si128(e);
+    for (int k = 0; k < n; k += 8) {
+        __m512i v = _mm512_sra_epi64(_mm512_add_epi64(_mm512_loadu_si512((const void *)(o + k)), half), sc);
+        v = _mm512_min_epi64(_mm512_max_epi64(v, lo), hi);
+        _mm_storel_epi64((__m128i *)(q + k), _mm512_cvtepi64_epi8(v));
+    }
+}
+static inline void d8_rq_(const int32_t *h, int64_t e, uint8_t *q, int n) {    // q = clamp(rqp_(h, e), +-127) + XOFF, |h| < 2^30
+    const __m512i half = _mm512_set1_epi32((int32_t)((((int64_t)1) << e) >> 1)), lo = _mm512_set1_epi32(-127),
+                  hi = _mm512_set1_epi32(127), off = _mm512_set1_epi32(XOFF);
+    const __m128i sc = _mm_cvtsi64_si128(e);
+    for (int k = 0; k < n; k += 16) {
+        __m512i v = _mm512_sra_epi32(_mm512_add_epi32(_mm512_loadu_si512((const void *)(h + k)), half), sc);
+        v = _mm512_add_epi32(_mm512_min_epi32(_mm512_max_epi32(v, lo), hi), off);
+        _mm_storeu_si128((__m128i *)(q + k), _mm512_cvtepi32_epi8(v));
+    }
+}
+// gu32 epilogue of 32 columns: h = clamp(silu_mul(rqp_(tg mg, sg), rqp_(tu mu, su)), +-cap) (cpu_fused.silu_mul)
+static inline void ep_gu_(const int32_t *tg, const int32_t *tu, const int64_t *mg, const int64_t *sg, const int64_t *mu,
+                          const int64_t *su, const int64_t *sp, int64_t cap, int32_t *h) {
+    const __m512i c1024 = _mm512_set1_epi64(1024), c63 = _mm512_set1_epi64(63), c32 = _mm512_set1_epi64(32),
+                  c65536 = _mm512_set1_epi64(65536), r15 = _mm512_set1_epi64(1 << 15), r11 = _mm512_set1_epi64(1 << 11),
+                  vcap = _mm512_set1_epi64(cap), ncap = _mm512_set1_epi64(-cap), z = _mm512_setzero_si512();
+    for (int k = 0; k < 32; k += 8) {
+        const __m512i g = rqv_(_mm512_mullo_epi64(_mm512_cvtepi32_epi64(_mm256_loadu_si256((const __m256i *)(tg + k))),
+                                                  _mm512_loadu_si512((const void *)(mg + k))), _mm512_loadu_si512((const void *)(sg + k)));
+        const __m512i u = rqv_(_mm512_mullo_epi64(_mm512_cvtepi32_epi64(_mm256_loadu_si256((const __m256i *)(tu + k))),
+                                                  _mm512_loadu_si512((const void *)(mu + k))), _mm512_loadu_si512((const void *)(su + k)));
+        const __m512i a = _mm512_abs_epi64(g);
+        const __m512i idx = _mm512_min_epi64(_mm512_srai_epi64(a, 6), c1024);
+        const __m512i fr = _mm512_mask_blend_epi64(_mm512_cmpge_epi64_mask(idx, c1024), _mm512_and_si512(a, c63), z);
+        const __m512i pr = _mm512_i64gather_epi64(idx, (const void *)sp, 8);
+        const __m512i s0 = _mm512_srai_epi64(_mm512_slli_epi64(pr, 32), 32), d = _mm512_srai_epi64(pr, 32);
+        __m512i sgm = _mm512_add_epi64(s0, _mm512_srai_epi64(_mm512_add_epi64(_mm512_mul_epi32(d, fr), c32), 6));
+        sgm = _mm512_mask_blend_epi64(_mm512_cmplt_epi64_mask(g, z), sgm, _mm512_sub_epi64(c65536, sgm));
+        const __m512i t1 = _mm512_srai_epi64(_mm512_add_epi64(_mm512_mul_epi32(g, sgm), r15), 16);
+        __m512i hv = _mm512_srai_epi64(_mm512_add_epi64(_mm512_mul_epi32(t1, u), r11), 12);
+        hv = _mm512_min_epi64(_mm512_max_epi64(hv, ncap), vcap);
+        _mm256_storeu_si256((__m256i *)(h + k), _mm512_cvtepi64_epi32(hv));
+    }
+}
+#endif
+static inline int64_t blen_(int64_t x) { return x <= 0 ? 0 : 64 - __builtin_clzll((uint64_t)x); }
+static inline int64_t isqrt_(int64_t n) {
+    if (n <= 0) return 0;
+    int64_t s = (int64_t)sqrt((double)n);
+    while (s > 0 && s * s > n) s--;
+    while ((s + 1) * (s + 1) <= n) s++;
+    return s;
+}
+
+// int32 tile t[nr][32] = X[rows] . W[:, 32-column block] over k groups [g0, g1) (X offset by XOFF, corrected by cs)
+#if defined(KERN_VNNI)
+static inline __attribute__((always_inline)) void tile_vnni(const uint8_t *X, int64_t ldx, const int NR, const int8_t *Wb,
+                                                            int64_t g0, int64_t g1, const int32_t *cs, int32_t t[8][32],
+                                                            const int8_t *pf) {
+    __m512i a0[8], a1[8];                                   // NR is a constant at each call: registers, no spills
+#pragma GCC unroll 8
+    for (int r = 0; r < NR; r++) a0[r] = a1[r] = _mm512_setzero_si512();
+    for (int64_t g = g0; g < g1; g++) {
+        const __m512i w0 = _mm512_loadu_si512((const void *)(Wb + g * 128));
+        const __m512i w1 = _mm512_loadu_si512((const void *)(Wb + g * 128 + 64));
+        if (pf) { _mm_prefetch((const char *)(pf + g * 128), _MM_HINT_T1); _mm_prefetch((const char *)(pf + g * 128 + 64), _MM_HINT_T1); }
+#pragma GCC unroll 8
+        for (int r = 0; r < NR; r++) {
+            const __m512i xb = _mm512_set1_epi32(*(const int32_t *)(X + r * ldx + 4 * g));
+            a0[r] = _mm512_dpbusd_epi32(a0[r], xb, w0);
+            a1[r] = _mm512_dpbusd_epi32(a1[r], xb, w1);
+        }
+    }
+    const __m512i c0 = _mm512_slli_epi32(_mm512_loadu_si512((const void *)cs), 7);
+    const __m512i c1 = _mm512_slli_epi32(_mm512_loadu_si512((const void *)(cs + 16)), 7);
+#pragma GCC unroll 8
+    for (int r = 0; r < NR; r++) {
+        _mm512_storeu_si512((void *)t[r], _mm512_sub_epi32(a0[r], c0));
+        _mm512_storeu_si512((void *)(t[r] + 16), _mm512_sub_epi32(a1[r], c1));
+    }
+}
+#endif
+// pf: the next weight block (same k range) to prefetch into L2 while this tile runs, or NULL
+static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
+                         const int32_t *cs, int32_t t[8][32], const int8_t *pf) {
+#if defined(KERN_VNNI)
+    switch (nr) {
+    case 8: tile_vnni(X, ldx, 8, Wb, g0, g1, cs, t, pf); break;
+    case 7: tile_vnni(X, ldx, 7, Wb, g0, g1, cs, t, pf); break;
+    case 6: tile_vnni(X, ldx, 6, Wb, g0, g1, cs, t, pf); break;
+    case 5: tile_vnni(X, ldx, 5, Wb, g0, g1, cs, t, pf); break;
+    case 4: tile_vnni(X, ldx, 4, Wb, g0, g1, cs, t, pf); break;
+    case 3: tile_vnni(X, ldx, 3, Wb, g0, g1, cs, t, pf); break;
+    case 2: tile_vnni(X, ldx, 2, Wb, g0, g1, cs, t, pf); break;
+    default: tile_vnni(X, ldx, 1, Wb, g0, g1, cs, t, pf); break;
+    }
+#elif defined(KERN_SDOT)
+    (void)pf;
+    int r = 0;
+    for (; r + 1 < nr; r += 2) {                            // two rows share each weight load
+        int32x4_t a[8], b[8];
+        for (int i = 0; i < 8; i++) a[i] = b[i] = vdupq_n_s32(0);
+        for (int64_t g = g0; g < g1; g++) {
+            uint32_t xa, xb;
+            memcpy(&xa, X + r * ldx + 4 * g, 4); memcpy(&xb, X + (r + 1) * ldx + 4 * g, 4);
+            const int8x16_t va = vreinterpretq_s8_u32(vdupq_n_u32(xa)), vb = vreinterpretq_s8_u32(vdupq_n_u32(xb));
+            const int8_t *wb = Wb + g * 128;
+            for (int i = 0; i < 8; i++) {
+                const int8x16_t w = vld1q_s8(wb + 16 * i);
+                a[i] = vdotq_s32(a[i], va, w); b[i] = vdotq_s32(b[i], vb, w);
+            }
+        }
+        for (int i = 0; i < 8; i++) { vst1q_s32(t[r] + 4 * i, a[i]); vst1q_s32(t[r + 1] + 4 * i, b[i]); }
+    }
+    for (; r < nr; r++) {
+        int32x4_t a[8];
+        for (int i = 0; i < 8; i++) a[i] = vdupq_n_s32(0);
+        for (int64_t g = g0; g < g1; g++) {
+            uint32_t xa;
+            memcpy(&xa, X + r * ldx + 4 * g, 4);
+            const int8x16_t va = vreinterpretq_s8_u32(vdupq_n_u32(xa));
+            for (int i = 0; i < 8; i++) a[i] = vdotq_s32(a[i], va, vld1q_s8(Wb + g * 128 + 16 * i));
+        }
+        for (int i = 0; i < 8; i++) vst1q_s32(t[r] + 4 * i, a[i]);
+    }
+    (void)cs;
+#else
+    (void)pf;
+    for (int r = 0; r < nr; r++)
+        for (int jj = 0; jj < 32; jj++) {
+            int32_t acc = 0;
+            for (int64_t g = g0; g < g1; g++)
+                for (int b = 0; b < 4; b++)
+                    acc += (int32_t)X[r * ldx + 4 * g + b] * (int32_t)Wb[g * 128 + jj * 4 + b];
+            t[r][jj] = acc - 128 * cs[jj];
+        }
+#endif
+}
+
+static inline void norm8s_row(const int64_t *x, int64_t dm, const int64_t *G, int64_t mN, int64_t shN, uint8_t *X) {
+    int64_t m = 0;
+#pragma omp simd reduction(max : m)
+    for (int64_t i = 0; i < dm; i++) { const int64_t a = x[i] < 0 ? -x[i] : x[i]; m = a > m ? a : m; }
+    int64_t s0 = blen_(m) - 18; if (s0 < 0) s0 = 0;
+    int64_t ss = 0;
+#pragma omp simd reduction(+ : ss)
+    for (int64_t i = 0; i < dm; i++) { const int64_t v = x[i] >> s0; ss += v * v; }
+    const int64_t n = isqrt_(ss);
+    const int64_t R = shl_(mN, 30) / (n + 1);
+    const int64_t half = (((int64_t)1) << shN) >> 1;
+#pragma omp simd
+    for (int64_t i = 0; i < dm; i++) {
+        const int64_t y = ((x[i] >> s0) * R + (1 << 15)) >> 16;
+        int64_t z = (y * G[i] + half) >> shN;
+        z = z < -127 ? -127 : (z > 127 ? 127 : z);
+        X[i] = (uint8_t)(z + XOFF);
+    }
+}
+
+// iv2.IntV2M.norm8 (dynamic): X (offset XOFF) and the row's rs, rs0 (cpu_fused.norm8)
+static inline void norm8_row(const int64_t *x, int64_t dm, const int64_t *G, uint8_t *X, int64_t *rs, int64_t *rs0) {
+    int64_t m = 0;
+#pragma omp simd reduction(max : m)
+    for (int64_t i = 0; i < dm; i++) { const int64_t a = x[i] < 0 ? -x[i] : x[i]; m = a > m ? a : m; }
+    int64_t s0 = blen_(m) - 18; if (s0 < 0) s0 = 0;
+    int64_t ss = 0, M = 1;
+#pragma omp simd reduction(+ : ss) reduction(max : M)
+    for (int64_t i = 0; i < dm; i++) {
+        const int64_t v = x[i] >> s0, u = v * G[i], a = u < 0 ? -u : u;
+        ss += v * v;
+        M = a > M ? a : M;
+    }
+    const int64_t nn = isqrt_(ss) + 1;
+#pragma omp simd
+    for (int64_t i = 0; i < dm; i++) {
+        const int64_t u = (x[i] >> s0) * G[i], a = u < 0 ? -u : u, q = (a * 254 + M) / (2 * M);
+        X[i] = (uint8_t)((u < 0 ? -q : q) + XOFF);
+    }
+    const int64_t v = shl_(M, 16) / nn;
+    int64_t r0 = blen_(v) - 16; if (r0 < 0) r0 = 0;
+    *rs = v >> r0;
+    *rs0 = r0;
+}
+
+// q / k head: normalize to TQ, gain, RoPE, requant(. mm, sh) clamped to +-lim (cpu_fused.qk) -> out[128]
+static inline void qk_row(const int32_t *raw, const int64_t *Gn, int64_t mm, int64_t sh, int64_t lim, const int64_t *c,
+                          const int64_t *s, int64_t *out) {
+    int64_t m = 0;
+#pragma omp simd reduction(max : m)
+    for (int i = 0; i < HD; i++) { const int64_t a = raw[i] < 0 ? -(int64_t)raw[i] : raw[i]; m = a > m ? a : m; }
+    int64_t s0 = blen_(m) - 18; if (s0 < 0) s0 = 0;
+    int64_t ss = 0, X[HD], Y[HD];
+#pragma omp simd reduction(+ : ss)
+    for (int i = 0; i < HD; i++) { const int64_t v = (int64_t)raw[i] >> s0; ss += v * v; }
+    const int64_t n = isqrt_(ss);
+    const int64_t R = shl_((1 << 15) - 64, 30) / (n + 1);
+#pragma omp simd
+    for (int i = 0; i < HD; i++) {
+        const int64_t xn = ((((int64_t)raw[i]) >> s0) * R + (1 << 29)) >> 30;
+        X[i] = (xn * Gn[i] + (1 << 13)) >> 14;
+    }
+#pragma omp simd
+    for (int i = 0; i < HD / 2; i++) {
+        const int64_t a = X[i], b = X[i + HD / 2];
+        Y[i] = ((a * c[i] - b * s[i] + (1 << 13)) >> 14) * mm;
+        Y[i + HD / 2] = ((b * c[i] + a * s[i] + (1 << 13)) >> 14) * mm;
+    }
+    if (sh >= 0) {
+        const int64_t half = (((int64_t)1) << sh) >> 1;
+#pragma omp simd
+        for (int i = 0; i < HD; i++) { const int64_t v = (Y[i] + half) >> sh; out[i] = v < -lim ? -lim : (v > lim ? lim : v); }
+    } else {
+#pragma omp simd
+        for (int i = 0; i < HD; i++) { const int64_t v = shl_(Y[i], -sh); out[i] = v < -lim ? -lim : (v > lim ? lim : v); }
+    }
+}
+
+// x [R, dm] int64, rpos [R]; cos / sin [*, 64] int64 -> q8 [R, H, 128] int8, SH [R, H] int64, and the rows' keys and
+// values written into the int8 cache (cpu.CCache i8 form: K4, KS, V4, kp8 of this layer, stride NS) at slot rslot[r] and
+// cache index cs = pos (global) or the ring's (pos < sinks + Wr: pos, else sinks + (pos - sinks) mod Wr).
+// Scratch: Xs u8 [R, dm], qkv int32 [R, (H + 2 hk) 128].
+int layer_pre(const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos, const int64_t *cosT,
+              const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
+              const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
+              int64_t *rw, int64_t nthreads) {                // rw: per-row scales [2 R] (dynamic norm 1)
+    const int64_t dm = L->dm, H = L->H, hk = L->hk, N = (H + 2 * hk) * HD, nrb = (R + 7) / 8, ncb = N / 32;
+#pragma omp parallel num_threads(nthreads)
+    {
+KPROF(0)
+#pragma omp for schedule(static)
+        for (int64_t r = 0; r < R; r++) {
+            if (L->s1) norm8s_row(x + r * dm, dm, L->G1, L->mN1, L->shN1, Xs + r * dm);
+            else norm8_row(x + r * dm, dm, L->G1, Xs + r * dm, rw + r, rw + R + r);
+        }
+KPROF(1)
+        KLOOP(ncb, nrb, cb, rb) {
+            const int64_t r0 = rb * 8;
+            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            int32_t tt[8][32];
+            tile_(Xs + r0 * dm, dm, nr, L->Wqkv + cb * 32 * dm, 0, dm / 4, L->CSqkv + cb * 32, tt,
+                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < ncb ? L->Wqkv + (cb + 1) * 32 * dm : NULL);
+            const int64_t *mj = L->mqkv + cb * 32, *sj = L->shqkv + cb * 32;
+            for (int r = 0; r < nr; r++) {
+                int32_t *q = qkv + (r0 + r) * N + cb * 32;
+                if (L->s1) {
+#if KERN_VNNI
+                    ep_q32_(tt[r], mj, sj, q);
+#else
+#pragma omp simd
+                    for (int jj = 0; jj < 32; jj++) q[jj] = (int32_t)rqp_((int64_t)tt[r][jj] * mj[jj], sj[jj]);
+#endif
+                } else {
+                    const int64_t rs = rw[r0 + r], rs0 = rw[R + r0 + r];
+#pragma omp simd
+                    for (int jj = 0; jj < 32; jj++) q[jj] = (int32_t)rqg_((int64_t)tt[r][jj] * rs * mj[jj], sj[jj] - rs0);
+                }
+            }
+        }
+KBAR
+KPROF(2)
+#pragma omp for schedule(static)
+        for (int64_t t = 0; t < R * (H + 2 * hk); t++) {
+            const int64_t r = t / (H + 2 * hk), h = t % (H + 2 * hk), p = rpos[r];
+            const int64_t cs = !ring || p < sinks + Wr ? p : sinks + (p - sinks) % Wr, sl = rslot[r];
+            const int32_t *raw = qkv + r * N + h * HD;
+            const int64_t *c = cosT + rpos[r] * (HD / 2), *s = sinT + rpos[r] * (HD / 2);
+            int64_t o[HD];
+            if (h < H) {
+                qk_row(raw, L->Gq, L->mq, L->shq, 16383, c, s, o);
+                int64_t m = 0;
+#pragma omp simd reduction(max : m)
+                for (int i = 0; i < HD; i++) { const int64_t a = o[i] < 0 ? -o[i] : o[i]; m = a > m ? a : m; }
+                int64_t e = blen_(m) - 7; if (e < 0) e = 0;
+                int8_t *qo = q8 + (r * H + h) * HD;
+#if KERN_VNNI
+                q8_rq_(o, e, qo, HD);
+#else
+#pragma omp simd
+                for (int i = 0; i < HD; i++) { const int64_t v = rqp_(o[i], e); qo[i] = (int8_t)(v < -127 ? -127 : (v > 127 ? 127 : v)); }
+#endif
+                SH[r * H + h] = L->SHp - e;
+            } else if (h < H + hk) {
+                qk_row(raw, L->Gk, L->mk, L->shk, 127, c, s, o);
+                const int64_t g = h - H, base = (sl * hk + g) * 32 * NS;
+                int32_t ks = 0;
+                for (int i = 0; i < HD; i++) { K4[(base + (i >> 2) * NS + cs) * 4 + (i & 3)] = (int8_t)o[i]; ks += (int32_t)o[i]; }
+                KS[(sl * hk + g) * NS + cs] = ks;
+                kp8[sl * NS + cs] = p;
+            } else {
+                const int64_t g = h - H - hk, base = ((sl * hk + g) * (NS / 4) + cs / 4) * HD * 4 + cs % 4;
+                for (int i = 0; i < HD; i++) V4[base + i * 4] = (int8_t)clamp_(raw[i], -127, 127);
+            }
+        }
+KPROF(3)
+    }
+    return 0;
+}
+
+// x [R, dm] int64 -> xo [R, dm] the residual after the layer; o [R, H 128] int64 attention output.
+// Scratch: A u8 [R, H 128], x1 int64 [R, dm], X2 u8 [R, dm], h int32 [R, dff], d8 u8 [R, dff], e int64 [R, dff / 128].
+// Dynamic forms: rw [4 R] per-row scales (norm 2: rs, rs0; site d: rs, rs0), h64 int64 [R, dff] (site d input, no cap).
+int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
+               uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
+    const int64_t dm = L->dm, KO = L->H * HD, dff = L->dff, nrb = (R + 7) / 8, nb = dff / 128;
+    const int64_t cap = (int64_t)127 << L->decap;
+#pragma omp parallel num_threads(nthreads)
+    {
+KPROF(0)
+#pragma omp for schedule(static)
+        for (int64_t r = 0; r < R; r++) {
+            const int64_t *orow = o + r * KO, sa = L->sa, *ev = L->ev;
+            uint8_t *Ar = A + r * KO;
+#pragma omp simd
+            for (int64_t i = 0; i < KO; i++) {
+                const int64_t v = rqp_(shl_(orow[i], ev[i]), sa);
+                Ar[i] = (uint8_t)((v < -127 ? -127 : (v > 127 ? 127 : v)) + XOFF);
+            }
+        }
+KPROF(11)
+        KLOOP(dm / 32, nrb, cb, rb) {
+            const int64_t r0 = rb * 8;
+            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            int32_t tt[8][32];
+            tile_(A + r0 * KO, KO, nr, L->Wo + cb * 32 * KO, 0, KO / 4, L->CSo + cb * 32, tt,
+                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wo + (cb + 1) * 32 * KO : NULL);
+            const int64_t *mj = L->mo + cb * 32, *sj = L->sho + cb * 32;
+            for (int r = 0; r < nr; r++) {
+                const int64_t *xr = x + (r0 + r) * dm + cb * 32;
+                int64_t *yr = x1 + (r0 + r) * dm + cb * 32;
+#pragma omp simd
+                for (int jj = 0; jj < 32; jj++) {
+                    const int64_t v = xr[jj] + rqp_((int64_t)tt[r][jj] * mj[jj], sj[jj]);
+                    yr[jj] = v < -SATV ? -SATV : (v > SATV ? SATV : v);
+                }
+            }
+        }
+KBAR
+KPROF(12)
+#pragma omp for schedule(static)
+        for (int64_t r = 0; r < R; r++) {
+            if (L->s2) norm8s_row(x1 + r * dm, dm, L->G2, L->mN2, L->shN2, X2 + r * dm);
+            else norm8_row(x1 + r * dm, dm, L->G2, X2 + r * dm, rw + r, rw + R + r);
+        }
+KPROF(13)
+        KLOOP(dff / 32, nrb, p, rb) {                       // gate block p and up block p together -> h
+            const int64_t r0 = rb * 8;
+            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            int32_t tg[8][32], tu[8][32];
+            const int lastr = (rb == nrb - 1 || rb % RCB == RCB - 1) && p + 1 < dff / 32;
+            tile_(X2 + r0 * dm, dm, nr, L->Wgu + p * 32 * dm, 0, dm / 4, L->CSgu + p * 32, tg,
+                  lastr ? L->Wgu + (p + 1) * 32 * dm : NULL);
+            tile_(X2 + r0 * dm, dm, nr, L->Wgu + (dff / 32 + p) * 32 * dm, 0, dm / 4, L->CSgu + dff + p * 32, tu,
+                  lastr ? L->Wgu + (dff / 32 + p + 1) * 32 * dm : NULL);
+            const int64_t *mg = L->mgu + p * 32, *sg_ = L->shgu + p * 32, *mu = L->mgu + dff + p * 32, *su = L->shgu + dff + p * 32;
+#ifdef KEXP_NOEPI
+            if (tg[0][0] == 12345 && tu[0][0] == 1) h[0] = 1;
+            continue;
+#endif
+            if (L->gu32) {                                  // static norm 2, |m| < 2^31, |g|, |u| < 2^30, sh >= 0
+                const int32_t *mg3 = L->mgu32 + p * 32, *mu3 = L->mgu32 + dff + p * 32;
+                const int64_t *sp = L->sigp;
+                for (int r = 0; r < nr; r++) {
+                    int32_t *hr_ = h + (r0 + r) * dff + p * 32;
+#if KERN_VNNI
+                    ep_gu_(tg[r], tu[r], mg, sg_, mu, su, sp, cap, hr_);
+                    continue;
+#endif
+#pragma omp simd
+                    for (int jj = 0; jj < 32; jj++) {
+                        const int32_t g = (int32_t)(((int64_t)tg[r][jj] * mg3[jj] + ((((int64_t)1) << sg_[jj]) >> 1)) >> sg_[jj]);
+                        const int32_t u = (int32_t)(((int64_t)tu[r][jj] * mu3[jj] + ((((int64_t)1) << su[jj]) >> 1)) >> su[jj]);
+                        const int32_t a = g < 0 ? -g : g;
+                        const int32_t idx = (a >> 6) > 1024 ? 1024 : (a >> 6);
+                        const int32_t fr = idx >= 1024 ? 0 : (a & 63);
+                        const int64_t pr = sp[idx];
+                        const int32_t s0 = (int32_t)pr, d = (int32_t)(pr >> 32);
+                        int32_t sg = s0 + ((d * fr + 32) >> 6);
+                        sg = g < 0 ? 65536 - sg : sg;
+                        const int32_t t1 = (int32_t)(((int64_t)g * sg + (1 << 15)) >> 16);
+                        const int64_t hv = ((int64_t)t1 * u + (1 << 11)) >> 12;
+                        hr_[jj] = (int32_t)(hv < -cap ? -cap : (hv > cap ? cap : hv));
+                    }
+                }
+                continue;
+            }
+            for (int r = 0; r < nr; r++) {
+                int32_t *hr_ = h + (r0 + r) * dff + p * 32;
+                int64_t *h6 = h64 + (r0 + r) * dff + p * 32;
+                const int64_t rs = L->s2 ? 1 : rw[r0 + r], rs0 = L->s2 ? 0 : rw[R + r0 + r];
+                const int64_t blk = L->dblock;
+#pragma omp simd
+                for (int jj = 0; jj < 32; jj++) {
+                    const int64_t g = rqg_((int64_t)tg[r][jj] * rs * mg[jj], sg_[jj] - rs0);
+                    const int64_t u = rqg_((int64_t)tu[r][jj] * rs * mu[jj], su[jj] - rs0);
+                    const int64_t a = g < 0 ? -g : g;
+                    const int64_t idx = (a >> 6) > 1024 ? 1024 : (a >> 6);
+                    const int64_t fr = idx >= 1024 ? 0 : (a & 63);
+                    const int64_t s0 = sig[idx], s1 = sig[idx + 1];
+                    int64_t sg = s0 + (((s1 - s0) * fr + 32) >> 6);
+                    sg = g < 0 ? 65536 - sg : sg;
+                    const int64_t hv = (((g * sg + (1 << 15)) >> 16) * u + (1 << 11)) >> 12;
+                    if (blk) hr_[jj] = (int32_t)(hv < -cap ? -cap : (hv > cap ? cap : hv));
+                    else h6[jj] = hv;
+                }
+            }
+        }
+KBAR
+KPROF(14)
+        if (!L->dblock) {                                   // site d: static step, or req8 + rowscale of the row
+#pragma omp for schedule(static)
+            for (int64_t r = 0; r < R; r++) {
+                const int64_t *hr_ = h64 + r * dff;
+                uint8_t *dq = d8 + r * dff;
+                if (L->sd) {
+#pragma omp simd
+                    for (int64_t i = 0; i < dff; i++) { const int64_t v = rqg_(hr_[i], L->sdv); dq[i] = (uint8_t)((v < -127 ? -127 : (v > 127 ? 127 : v)) + XOFF); }
+                    rw[2 * R + r] = 1; rw[3 * R + r] = 0;
+                } else {
+                    int64_t M = 1;
+#pragma omp simd reduction(max : M)
+                    for (int64_t i = 0; i < dff; i++) { const int64_t a = hr_[i] < 0 ? -hr_[i] : hr_[i]; M = a > M ? a : M; }
+#pragma omp simd
+                    for (int64_t i = 0; i < dff; i++) {
+                        const int64_t a = hr_[i] < 0 ? -hr_[i] : hr_[i], q = (a * 254 + M) / (2 * M);
+                        dq[i] = (uint8_t)((hr_[i] < 0 ? -q : q) + XOFF);
+                    }
+                    int64_t r0_ = blen_(M) - 16; if (r0_ < 0) r0_ = 0;
+                    rw[2 * R + r] = M >> r0_; rw[3 * R + r] = r0_;
+                }
+            }
+        } else {
+#pragma omp for schedule(static)
+        for (int64_t t = 0; t < R * nb; t++) {
+            const int64_t r = t / nb, b = t % nb;
+            const int32_t *hb = h + r * dff + b * 128;
+            int32_t m = 0;
+#pragma omp simd reduction(max : m)
+            for (int i = 0; i < 128; i++) { const int32_t a = hb[i] < 0 ? -hb[i] : hb[i]; m = a > m ? a : m; }
+            int64_t ee = blen_(m) - 7; if (ee < 0) ee = 0;
+            e[r * nb + b] = ee;
+            uint8_t *dq = d8 + r * dff + b * 128;
+#if KERN_VNNI
+            d8_rq_(hb, ee, dq, 128);
+#else
+#pragma omp simd
+            for (int i = 0; i < 128; i++) { const int64_t v = rqp_(hb[i], ee); dq[i] = (uint8_t)((v < -127 ? -127 : (v > 127 ? 127 : v)) + XOFF); }
+#endif
+        }
+        }
+KPROF(15)
+        KLOOP(dm / 32, nrb, cb, rb) {
+            const int64_t r0 = rb * 8;
+            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            int64_t acc[8][32];
+            memset(acc, 0, sizeof(acc));
+            if (!L->dblock) {                               // one GEMM over dff, y = requant(t rs md, shd - rs0)
+                int32_t tt[8][32];
+                tile_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, 0, dff / 4, L->CSd + cb * 32, tt,
+                      (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wd + (cb + 1) * 32 * dff : NULL);
+                const int64_t *mj = L->md + cb * 32, *sj = L->shd + cb * 32;
+                for (int r = 0; r < nr; r++) {
+                    const int64_t rs = rw[2 * R + r0 + r], rs0 = rw[3 * R + r0 + r];
+                    const int64_t *xr = x1 + (r0 + r) * dm + cb * 32;
+                    int64_t *yr = xo + (r0 + r) * dm + cb * 32;
+#pragma omp simd
+                    for (int jj = 0; jj < 32; jj++) {
+                        const int64_t v = xr[jj] + rqg_((int64_t)tt[r][jj] * rs * mj[jj], sj[jj] - rs0);
+                        yr[jj] = v < -SATV ? -SATV : (v > SATV ? SATV : v);
+                    }
+                }
+                continue;
+            }
+            for (int64_t b = 0; b < nb; b++) {
+                int32_t tt[8][32];
+                tile_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, b * 32, (b + 1) * 32, L->CSd + b * dm + cb * 32, tt,
+                      (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wd + (cb + 1) * 32 * dff : NULL);
+                for (int r = 0; r < nr; r++) {
+                    const int64_t ee = e[(r0 + r) * nb + b];
+#pragma omp simd
+                    for (int jj = 0; jj < 32; jj++) acc[r][jj] += shl_(tt[r][jj], ee);
+                }
+            }
+            const int64_t *mj = L->md + cb * 32, *sj = L->shd + cb * 32;
+            for (int r = 0; r < nr; r++) {
+                const int64_t *xr = x1 + (r0 + r) * dm + cb * 32;
+                int64_t *yr = xo + (r0 + r) * dm + cb * 32;
+#pragma omp simd
+                for (int jj = 0; jj < 32; jj++) {
+                    const int64_t v = xr[jj] + rqp_(acc[r][jj] * mj[jj], sj[jj]);
+                    yr[jj] = v < -SATV ? -SATV : (v > SATV ? SATV : v);
+                }
+            }
+        }
+KBAR
+KPROF(16)
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// head in two parts, so the head weights stream once per step however many queries follow:
+// head_prep: rows' logits (in chunks through lg) -> M [n] (row max) and PB [n, nbk + 1] (prefix sums of w = exp_cdf[M - lg]
+// over 256-column blocks: PB[b] = Pre(256 b), PB[nbk] = C).
+// head_query: (s, cdf(s), cdf(s + 1)) of queried rows from M, PB and at most two blocks of recomputed logits per row.
+#ifndef HEAD_PF
+#define HEAD_PF 1                                           // blocks ahead to prefetch (0: none)
+#endif
+static inline void head_tile(const uint8_t *xu, int nr, const int8_t *Wp, const int32_t *Wcs, int64_t VP, int64_t j0,
+                             int32_t t[8][32], int pf) {   // rows of 1024, columns j0 .. j0 + 31 of the packed head
+    const int64_t jn = j0 + 32 * HEAD_PF;
+    tile_(xu, 1024, nr, Wp + j0 * 1024, 0, 256, Wcs + j0, t, pf && HEAD_PF && jn < VP ? Wp + jn * 1024 : NULL);
+}
+
+static void blk_logits(const uint8_t *xu, const int8_t *Wp, const int32_t *Wcs, int64_t VP, int64_t Vc, const int64_t *mv,
+                       int64_t hrr, int64_t shr, int64_t j0, int64_t j1, int32_t *v) {   // v[j - j0], j0 % 32 == 0
+    for (int64_t jt = j0; jt < j1; jt += 32) {
+        int32_t t[8][32];
+        head_tile(xu, 1, Wp, Wcs, VP, jt, t, 0);
+        for (int jj = 0; jj < 32 && jt + jj < j1; jj++) {
+            const int64_t j = jt + jj;
+            if (j >= Vc) { v[j - j0] = INT32_MIN; continue; }
+            int64_t x = requant_((int64_t)t[0][jj] * mv[j] * hrr, shr);
+            v[j - j0] = (int32_t)clamp_(x, -((int64_t)1 << 30), (int64_t)1 << 30);
+        }
+    }
+}
+
+static int head_prep_impl(const int8_t *X8, int64_t n, const int8_t *Wp, const int32_t *Wcs, int64_t Vc, int64_t VP, const int64_t *mv,
+              const int64_t *hr, const int64_t *sh, const int64_t *exp_cdf, int32_t *lg, int64_t *M, int64_t *PB,
+              int64_t nthreads) {
+    const int64_t nb = VP / 32, nbk = (Vc + HB - 1) / HB;
+    if (n > 64) return -2;
+    uint8_t *xu = malloc(1024 * (n > 0 ? n : 1));
+    if (!xu) return -1;
+    for (int64_t i = 0; i < 1024 * n; i++) xu[i] = (uint8_t)(X8[i] + XOFF);
+    for (int64_t r = 0; r < n; r++) M[r] = INT64_MIN;
+#pragma omp parallel num_threads(nthreads)
+    {
+        int64_t Mt[64];
+        for (int64_t r = 0; r < n && r < 64; r++) Mt[r] = INT64_MIN;
+KPROF(0)
+#pragma omp for schedule(static)
+        for (int64_t b = 0; b < nb; b++) {
+            const int64_t j0 = b * 32;
+            int32_t t[8][32];
+            for (int64_t r0 = 0; r0 < n; r0 += 8) {
+                const int nr = (int)(n - r0 < 8 ? n - r0 : 8);
+                head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, r0 == 0);
+                for (int r = 0; r < nr; r++) {
+                    const int64_t h = hr[r0 + r], s = sh[r0 + r], *mvj = mv + j0;
+                    int32_t *o = lg + (r0 + r) * VP + j0;
+                    int64_t mx = Mt[r0 + r];
+                    if (j0 + 32 <= Vc && s >= 0) {          // the common case, vectorised
+                        const int64_t half = (((int64_t)1) << s) >> 1, lim = (int64_t)1 << 30;
+#pragma omp simd reduction(max : mx)
+                        for (int jj = 0; jj < 32; jj++) {
+                            int64_t v = ((int64_t)t[r][jj] * mvj[jj] * h + half) >> s;
+                            v = v < -lim ? -lim : (v > lim ? lim : v);
+                            o[jj] = (int32_t)v;
+                            mx = v > mx ? v : mx;
+                        }
+                    } else {
+                        for (int jj = 0; jj < 32; jj++) {
+                            const int64_t j = j0 + jj;
+                            if (j >= Vc) { o[jj] = INT32_MIN; continue; }
+                            const int64_t v = clamp_(requant_((int64_t)t[r][jj] * mv[j] * h, s), -((int64_t)1 << 30), (int64_t)1 << 30);
+                            o[jj] = (int32_t)v;
+                            if (v > mx) mx = v;
+                        }
+                    }
+                    Mt[r0 + r] = mx;
+                }
+            }
+        }
+KPROF(20)
+#pragma omp critical
+        for (int64_t r = 0; r < n; r++) if (Mt[r] > M[r]) M[r] = Mt[r];
+#pragma omp barrier
+#pragma omp for schedule(static)
+        for (int64_t t = 0; t < n * nbk; t++) {
+            const int64_t r = t / nbk, bb = t % nbk, m = M[r];
+            const int32_t *o = lg + r * VP;
+            const int64_t e = (bb + 1) * HB < Vc ? (bb + 1) * HB : Vc;
+            int64_t sb = 0;
+#pragma omp simd reduction(+ : sb)
+            for (int64_t j = bb * HB; j < e; j++) { const int64_t d = m - o[j]; sb += exp_cdf[d > 17407 ? 17407 : d]; }
+            PB[r * (nbk + 1) + bb + 1] = sb;
+        }
+KPROF(21)
+    }
+    for (int64_t r = 0; r < n; r++) {
+        int64_t *p = PB + r * (nbk + 1);
+        p[0] = 0;
+        for (int64_t bb = 0; bb < nbk; bb++) p[bb + 1] += p[bb];
+    }
+    free(xu);
+    return 0;
+}
+
+int head_prep(const int8_t *X8, int64_t n, const int8_t *Wp, const int32_t *Wcs, int64_t Vc, int64_t VP, const int64_t *mv,
+              const int64_t *hr, const int64_t *sh, const int64_t *exp_cdf, int32_t *lg, int64_t *M, int64_t *PB,
+              int64_t nthreads) {
+    PIN_ENTER
+    const int rc = head_prep_impl(X8, n, Wp, Wcs, Vc, VP, mv, hr, sh, exp_cdf, lg, M, PB, nthreads);
+    PIN_LEAVE
+    return rc;
+}
+
+static int head_query_impl(const int8_t *X8, int64_t nq, const int64_t *rows, const int8_t *Wp, const int32_t *Wcs, int64_t Vc,
+               int64_t VP, const int64_t *mv, const int64_t *hr, const int64_t *sh, const int64_t *exp_cdf, const int64_t *M,
+               const int64_t *PB, int64_t mode, const int64_t *key, const int64_t *dd, const int64_t *Lm, int64_t *out,
+               int64_t nthreads) {
+    const int64_t nbk = (Vc + HB - 1) / HB;
+#pragma omp parallel for num_threads(nthreads) schedule(dynamic, 1)
+    for (int64_t i = 0; i < nq; i++) {
+        const int64_t r = rows[i], m = M[r];
+        const int64_t *pb = PB + r * (nbk + 1);
+        uint8_t xu[1024];
+        for (int k = 0; k < 1024; k++) xu[k] = (uint8_t)(X8[r * 1024 + k] + XOFF);
+        int32_t v[HB];
+        qctx c;
+        const int64_t C = pb[nbk];
+        c.k = blen_(C) - 32; if (c.k < 0) c.k = 0;
+        c.Cs = C >> c.k; c.Bq = ((int64_t)1 << 30) - 2 * Vc; c.Lm = Lm[i]; c.Rm = (c.Bq * c.Lm) >> 16; c.dd = dd[i];
+        // Pre(j) for 0 <= j <= Vc from the block sums and block j / HB's logits (loaded into v when needed)
+        int64_t vb = -1;
+#define PRE_(jx, res) do { const int64_t j_ = (jx), b_ = j_ / HB; \
+            if (j_ >= Vc) { res = C; break; } \
+            if (b_ != vb) { blk_logits(xu, Wp, Wcs, VP, Vc, mv, hr[r], sh[r], b_ * HB, (b_ + 1) * HB < Vc ? (b_ + 1) * HB : Vc, v); vb = b_; } \
+            int64_t p_ = pb[b_]; \
+            for (int64_t q = b_ * HB; q < j_; q++) { const int64_t d_ = m - v[q - b_ * HB]; p_ += exp_cdf[d_ > 17407 ? 17407 : d_]; } \
+            res = p_; } while (0)
+        int64_t s;
+        if (mode == 1) {
+            s = key[i];
+        } else {
+            const int64_t kk = key[i];
+            int64_t lo_b = 0, hi_b = Vc / HB;               // largest b: cdf(HB b) <= key (cdf(0) = 0)
+            while (lo_b < hi_b) {
+                const int64_t mid = (lo_b + hi_b + 1) >> 1;
+                if (q_(&c, pb[mid], mid * HB) <= kk) lo_b = mid; else hi_b = mid - 1;
+            }
+            s = lo_b * HB;
+            const int64_t e = s + HB < Vc ? s + HB : Vc;
+            if (s < e) {
+                blk_logits(xu, Wp, Wcs, VP, Vc, mv, hr[r], sh[r], s, e, v); vb = lo_b;
+                int64_t P = pb[lo_b];
+                for (int64_t j = s; j < e; j++) {
+                    const int64_t d = m - v[j - lo_b * HB];
+                    P += exp_cdf[d > 17407 ? 17407 : d];
+                    if (q_(&c, P, j + 1) <= kk) s = j + 1; else break;
+                }
+            }
+        }
+        const int64_t a = s < 0 ? 0 : (s > Vc ? Vc : s), b = s + 1 < 0 ? 0 : (s + 1 > Vc ? Vc : s + 1);
+        int64_t Plo, Phi;
+        PRE_(a, Plo);
+        PRE_(b, Phi);
+#undef PRE_
+        out[i * 3] = s; out[i * 3 + 1] = q_(&c, Plo, s); out[i * 3 + 2] = q_(&c, Phi, s + 1);
+    }
+    return 0;
+}
+
+int head_query(const int8_t *X8, int64_t nq, const int64_t *rows, const int8_t *Wp, const int32_t *Wcs, int64_t Vc,
+               int64_t VP, const int64_t *mv, const int64_t *hr, const int64_t *sh, const int64_t *exp_cdf, const int64_t *M,
+               const int64_t *PB, int64_t mode, const int64_t *key, const int64_t *dd, const int64_t *Lm, int64_t *out,
+               int64_t nthreads) {
+    PIN_ENTER
+    const int rc = head_query_impl(X8, nq, rows, Wp, Wcs, Vc, VP, mv, hr, sh, exp_cdf, M, PB, mode, key, dd, Lm, out, nthreads);
+    PIN_LEAVE
+    return rc;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// step_native: every layer of a step in one call (layer_pre with the cache writes, attend, layer_post), x [R, dm] in place.
+typedef struct {
+    int8_t *K4; int32_t *KS; int8_t *V4; int64_t *kp8;
+    int64_t NS, ring, sinks, Wr, hk;                        // cache layout (CCache: ring, sinks, Wr)
+    const int64_t *wh; int64_t vsinks;                      // visibility: window per kv head, sinks (cpu.IV2CPU._wins)
+} lcache_t;
+
+static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, int64_t R, int64_t *x, int64_t *x2, const int64_t *rpos,
+                const int64_t *rslot, const int64_t *U, const int64_t *idxp, int64_t T, int64_t nu, int64_t maxpos,
+                const int64_t *cosT, const int64_t *sinT, const int64_t *sig, int64_t C1, int64_t C2, int64_t C3,
+                int64_t OSH, int8_t *q8, int64_t *SH, int64_t *o, uint8_t *Xs, int32_t *qkv, uint8_t *A, int64_t *x1,
+                uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
+    int64_t *xa = x, *xb = x2;
+    for (int64_t l = 0; l < nL; l++) {
+        const layer_t *L = Ls + l;
+        const lcache_t *C = Cs + l;
+        int rc = layer_pre(L, R, xa, rpos, cosT, sinT, q8, SH, C->K4, C->KS, C->V4, C->kp8, rslot, C->NS, C->ring, C->sinks,
+                           C->Wr, Xs, qkv, rw, nthreads);
+        if (rc) return rc;
+        int64_t NK = C->NS;
+        if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
+        rc = attend(q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T, nu,
+                    C1, C2, C3, OSH, o, nthreads);
+        if (rc) return rc;
+        rc = layer_post(L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64, nthreads);
+        if (rc) return rc;
+        int64_t *t = xa; xa = xb; xb = t;
+    }
+    if (xa != x) memcpy(x, xa, sizeof(int64_t) * R * Ls[0].dm);
+    return 0;
+}
+
+int step_native(const layer_t *Ls, const lcache_t *Cs, int64_t nL, int64_t R, int64_t *x, int64_t *x2, const int64_t *rpos,
+                const int64_t *rslot, const int64_t *U, const int64_t *idxp, int64_t T, int64_t nu, int64_t maxpos,
+                const int64_t *cosT, const int64_t *sinT, const int64_t *sig, int64_t C1, int64_t C2, int64_t C3,
+                int64_t OSH, int8_t *q8, int64_t *SH, int64_t *o, uint8_t *Xs, int32_t *qkv, uint8_t *A, int64_t *x1,
+                uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
+    PIN_ENTER
+    const int rc = step_native_impl(Ls, Cs, nL, R, x, x2, rpos, rslot, U, idxp, T, nu, maxpos, cosT, sinT, sig, C1, C2, C3, OSH, q8, SH, o, Xs, qkv, A, x1, X2, h, d8, e, rw, h64, nthreads);
+    PIN_LEAVE
+    return rc;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// head_in: cpu.IV2CPU._head_in (iv2.IntV2M.norm8 with the final norm's gains G, then iv3's head row scale) for rows x
+// [n, dm] -> X8 int8 [n, dm], hr, sh int64 [n]
+int head_in(const int64_t *x, int64_t n, int64_t dm, const int64_t *G, int64_t mh, int64_t shh, int8_t *X8, int64_t *hr,
+            int64_t *sh, int64_t nthreads) {
+#pragma omp parallel for num_threads(nthreads) schedule(static)
+    for (int64_t r = 0; r < n; r++) {
+        const int64_t *xr = x + r * dm;
+        int64_t m = 0;
+#pragma omp simd reduction(max : m)
+        for (int64_t i = 0; i < dm; i++) { const int64_t a = xr[i] < 0 ? -xr[i] : xr[i]; m = a > m ? a : m; }
+        int64_t s0 = blen_(m) - 18; if (s0 < 0) s0 = 0;
+        int64_t ss = 0, M = 1;
+#pragma omp simd reduction(+ : ss) reduction(max : M)
+        for (int64_t i = 0; i < dm; i++) {
+            const int64_t v = xr[i] >> s0, u = v * G[i], a = u < 0 ? -u : u;
+            ss += v * v;
+            M = a > M ? a : M;
+        }
+        const int64_t nn = isqrt_(ss) + 1;
+        int8_t *o = X8 + r * dm;
+#pragma omp simd
+        for (int64_t i = 0; i < dm; i++) {
+            const int64_t u = (xr[i] >> s0) * G[i], a = u < 0 ? -u : u, q = (a * 254 + M) / (2 * M);
+            o[i] = (int8_t)(u < 0 ? -q : q);
+        }
+        const int64_t v = shl_(M, 16) / nn;
+        int64_t rs0 = blen_(v) - 16; if (rs0 < 0) rs0 = 0;
+        const int64_t hs = (v >> rs0) * mh;
+        int64_t hb = blen_(hs) - 15; if (hb < 0) hb = 0;
+        hr[r] = hs >> hb;
+        sh[r] = shh - rs0 - hb;
+    }
+    return 0;
+}

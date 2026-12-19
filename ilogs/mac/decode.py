@@ -23,7 +23,31 @@ def _sync(e):
 
 def bstar(win):
     """win float64 [n, 2] = (width, position) of each decoder -> int64 b* = max{b in [0, 2^30): (b / 2^30) * w < pos + 1}
-    (scaled(b, w) <= pos with range.c's float64 scaled; scaled(0) = 0 <= pos and scaled(2^30) = w > pos)."""
+    (scaled(b, w) <= pos with range.c's float64 scaled; scaled(0) = 0 <= pos and scaled(2^30) = w > pos).
+    From the guess floor((pos + 1) / w 2^30), moved by the predicate itself and checked against the definition (ok(b),
+    not ok(b + 1)) for every stream; any stream not settled that way takes the bisection (_bstar_search)."""
+    T = 1 << 30
+    w, p1 = win[:, 0], win[:, 1] + 1.0
+
+    def ok(b):
+        return (b.astype(np.float64) / 1073741824.0) * w < p1
+
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        g = np.floor(p1 / w * 1073741824.0)
+    g = np.clip(np.nan_to_num(g, nan=0.0, posinf=T - 1, neginf=0.0), 0, T - 1).astype(np.int64)
+    for _ in range(2):
+        g = np.where(~ok(g) & (g > 0), g - 1, g)
+        g1 = np.minimum(g + 1, T - 1)
+        g = np.where((g + 1 < T) & ok(g1), g1, g)
+    g1 = np.minimum(g + 1, T - 1)
+    fine = ok(g) & ((g + 1 >= T) | ~ok(g1))
+    if not fine.all():
+        g[~fine] = _bstar_search(win[~fine])
+    return g
+
+
+def _bstar_search(win):
+    """bstar by bisection (31 float64 steps)"""
     w, p1 = win[:, 0], win[:, 1] + 1.0
     lo = np.zeros(len(w), dtype=np.int64)           # invariant: ok(lo), not ok(hi)
     hi = np.full(len(w), 1 << 30, dtype=np.int64)
