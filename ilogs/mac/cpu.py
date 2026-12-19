@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from . import intops as O
-from .iv2 import F32, HD, I64, QMAX, SAT, TQ
+from .iv2 import F32, HD, I64, OSH, QMAX, SAT, TQ
 
 FUSE_AFTER_S = float(os.environ.get("ILOGS_CPU_FUSE_AFTER") or 20)   # eager step seconds before the compiled layers
 ZIP_ROWS = 128          # teacher-forced rows per segment and step (the bytes do not depend on it)
@@ -58,11 +58,16 @@ def default_threads():
     if os.environ.get("OMP_NUM_THREADS"):
         return None
     import platform
-    if platform.system() == "Darwin":                   # Apple silicon: the performance cores (efficiency cores lag)
-        try:
+    if platform.system() == "Darwin":                   # Apple silicon: every core class but efficiency cores (M5: super +
+        try:                                            # performance cores, 2.1x the zip speed of the super cores alone)
             import subprocess
-            n = int(subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True,
-                                   timeout=5).stdout.strip())
+
+            def sysctl(k):
+                return subprocess.run(["sysctl", "-n", k], capture_output=True, text=True, timeout=5).stdout.strip()
+            n = 0
+            for lv in range(int(sysctl("hw.nperflevels") or 1)):
+                if lv == 0 or sysctl(f"hw.perflevel{lv}.name").lower() != "efficiency":
+                    n += int(sysctl(f"hw.perflevel{lv}.physicalcpu") or 0)
             if n > 0:
                 return n
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -92,13 +97,17 @@ def _int8_cols(W):
 
 
 def _cache_tensors(c):
+    c.to_f32()
     return [*c.Kt, *c.V, *c.kpos]
 
 
 class CCache:
     """Per layer Kt fp32 [slots, hk, 128, n], V fp32 [slots, hk, n, 128] (int8 values; the forms the matmuls read) and kpos
     int64 [slots, n] (key position of each cache slot, -1 empty). Windowed layers: a ring of sinks + W + E - 1 slots
-    (metal.RCache); global layers: n = S (slot = position)."""
+    (metal.RCache); global layers: n = S (slot = position).
+    The "i8" form (cpu_kern.attend's layouts, a quarter of the bytes): K4 int8 [slots, hk, 32, NS, 4], KS int32
+    [slots, hk, NS] (sum_d K), V4 int8 [slots, hk, NS / 4, 128, 4], kp8 int64 [slots, NS] (-1 past n), NS = n rounded up
+    to 16. to_i8 / to_f32 convert in place (the same integers either way); one form is held at a time."""
 
     def __init__(self, slots, S, win, hks, E=1):
         self.S, self.E, self.hk = S, E, list(hks)
@@ -106,14 +115,81 @@ class CCache:
         self.Wr = [w[0] + E - 1 if r else 0 for w, r in zip(win, self.ring)]
         self.n = [w[1] + wr if r else S for w, wr, r in zip(win, self.Wr, self.ring)]
         self.sinks = [w[1] if r else 0 for w, r in zip(win, self.ring)]
-        self.Kt = [torch.zeros(slots, h, HD, n, dtype=F32) for n, h in zip(self.n, self.hk)]
-        self.V = [torch.zeros(slots, h, n, HD, dtype=F32) for n, h in zip(self.n, self.hk)]
-        self.kpos = [torch.full((slots, n), -1, dtype=I64) for n in self.n]
+        self.slots = slots
+        self.NS = [(n + 15) // 16 * 16 for n in self.n]
+        self.Kt = self.V = self.kpos = self.K4 = self.KS = self.V4 = self.kp8 = None
+        self.form = None                                # allocated in the first form asked for (to_f32 / to_i8)
 
     def reset(self, slots):
+        if self.form is None:
+            return
         idx = torch.as_tensor(slots, dtype=I64)
-        for k in self.kpos:
+        for k in (self.kpos if self.form == "f32" else self.kp8):
             k.index_fill_(0, idx, -1)
+
+    def to_i8(self):
+        if self.form == "i8":
+            return
+        if self.form is None:
+            S_ = self.slots
+            self.K4 = [torch.zeros(S_, h, 32, NS, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
+            self.KS = [torch.zeros(S_, h, NS, dtype=torch.int32) for NS, h in zip(self.NS, self.hk)]
+            self.V4 = [torch.zeros(S_, h, NS // 4, HD, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
+            self.kp8 = [torch.full((S_, NS), -1, dtype=I64) for NS in self.NS]
+            self.form = "i8"
+            return
+        self.K4, self.KS, self.V4, self.kp8 = [], [], [], []
+        for l, (n, NS) in enumerate(zip(self.n, self.NS)):
+            S_, hk = self.Kt[l].shape[:2]
+            K = torch.zeros(S_, hk, NS, HD, dtype=torch.int8)
+            K[:, :, :n] = self.Kt[l].permute(0, 1, 3, 2).to(torch.int8)
+            self.K4.append(K.view(S_, hk, NS, 32, 4).permute(0, 1, 3, 2, 4).contiguous())
+            self.KS.append(K.sum(-1, dtype=torch.int32))
+            del K
+            V = torch.zeros(S_, hk, NS, HD, dtype=torch.int8)
+            V[:, :, :n] = self.V[l].to(torch.int8)
+            self.V4.append(V.view(S_, hk, NS // 4, 4, HD).permute(0, 1, 2, 4, 3).contiguous())
+            del V
+            kp = torch.full((S_, NS), -1, dtype=I64)
+            kp[:, :n] = self.kpos[l]
+            self.kp8.append(kp)
+            self.Kt[l] = self.V[l] = None
+        self.Kt = self.V = self.kpos = None
+        self.form = "i8"
+
+    def to_f32(self):
+        if self.form == "f32":
+            return
+        if self.form is None:
+            S_ = self.slots
+            self.Kt = [torch.zeros(S_, h, HD, n, dtype=F32) for n, h in zip(self.n, self.hk)]
+            self.V = [torch.zeros(S_, h, n, HD, dtype=F32) for n, h in zip(self.n, self.hk)]
+            self.kpos = [torch.full((S_, n), -1, dtype=I64) for n in self.n]
+            self.form = "f32"
+            return
+        self.Kt, self.V, self.kpos = [], [], []
+        for l, (n, NS) in enumerate(zip(self.n, self.NS)):
+            S_, hk = self.K4[l].shape[:2]
+            K = self.K4[l].permute(0, 1, 3, 2, 4).reshape(S_, hk, NS, HD)[:, :, :n]
+            self.Kt.append(K.permute(0, 1, 3, 2).to(F32).contiguous())
+            self.V.append(self.V4[l].permute(0, 1, 2, 4, 3).reshape(S_, hk, NS, HD)[:, :, :n].to(F32).contiguous())
+            self.kpos.append(self.kp8[l][:, :n].contiguous())
+            self.K4[l] = self.V4[l] = self.KS[l] = None
+        self.K4 = self.KS = self.V4 = self.kp8 = None
+        self.form = "f32"
+
+    def write(self, l, rslot, cs, rpos, k, v):
+        """rows' keys k / values v int64 [R, hk, 128] (|.| <= 127) at cache slots (rslot, cs)"""
+        if self.form == "f32":
+            self.Kt[l][rslot, :, :, cs] = k.to(F32)
+            self.V[l][rslot, :, cs, :] = v.to(F32)
+            self.kpos[l][rslot, cs] = rpos
+            return
+        R, hk = k.shape[:2]
+        self.K4[l][rslot, :, :, cs, :] = k.to(torch.int8).view(R, hk, 32, 4)
+        self.KS[l][rslot, :, cs] = k.sum(-1).to(torch.int32)
+        self.V4[l][rslot, :, cs // 4, :, cs % 4] = v.to(torch.int8)
+        self.kp8[l][rslot, cs] = rpos
 
     def bytes_per_slot(self):
         return sum(2 * h * n * HD * 4 + 8 * n for n, h in zip(self.n, self.hk))
@@ -141,10 +217,17 @@ class IV2CPU:
         self._th = default_threads()            # None: OMP_NUM_THREADS decides
         self._threads()
         self.hks = [m.hk(l) for l in range(m.L)]
+        self._wins = []                                 # per layer: window per kv head (int64 [hk]) and sinks
+        for l, win in enumerate(m.win):
+            hw = (getattr(m, "head_win", None) or {}).get(l)
+            w = [hw.get(h, win)[0] for h in range(self.hks[l])] if hw else [win[0] if win is not None else 1 << 40] * self.hks[l]
+            self._wins.append((torch.tensor(w, dtype=I64), win[1] if win is not None else 0))
         self._pk = None
         self._W8 = self._mv = None
+        self._hprep = None                              # cpu_kern head_prep of the current rows (M, block sums)
         self._lg = None
         self._fz = None if os.environ.get("ILOGS_CPU_FUSE", "1").strip() == "0" else "untried"   # cpu_fused: compiled layers
+        self._native_tried = False                      # cpu_kern (C kernels for every layer piece): tried at the first step
         self._eager_s = 0.0
         self.inexact_steps = 0
         if getattr(m, "pairs", None):
@@ -280,6 +363,24 @@ class IV2CPU:
             outs.append(o.view(b, HK, G, T, HD).permute(0, 3, 1, 2, 4).reshape(b, T, H * HD))
         return torch.cat(outs) if len(outs) > 1 else outs[0]
 
+    def _attend_kern(self, kern, l, Q, SH, U, idxp, ps, rpos, c):
+        """_attend_batch's integers from cpu_kern.attend on the i8 cache: o int64 [R, H * 128] by row"""
+        from .iv2 import POLY
+        m = self.m
+        H, HK, R = m.nh, c.hk[l], Q.shape[0]
+        NS = c.NS[l]
+        NK = NS if c.ring[l] else min(NS, (int(ps.max()) + 16) // 16 * 16)
+        wh, sinks = self._wins[l]
+        q8, sh = Q.to(torch.int8).contiguous(), SH.reshape(R, H).contiguous()
+        rp, Uc = rpos.contiguous(), U.contiguous()
+        out = torch.empty(R, H * HD, dtype=I64)
+        rc = kern.attend(q8.data_ptr(), sh.data_ptr(), c.K4[l].data_ptr(), c.KS[l].data_ptr(), c.V4[l].data_ptr(),
+                         c.kp8[l].data_ptr(), Uc.data_ptr(), idxp.data_ptr(), rp.data_ptr(), wh.data_ptr(), sinks, H, HK,
+                         NS, NK, idxp.shape[1], Uc.shape[0], *POLY, OSH, out.data_ptr(), torch.get_num_threads())
+        if rc:
+            raise MemoryError("cpu_kern.attend: scratch allocation failed")
+        return out
+
     @staticmethod
     def _softmax_pv_fz(fz, sf, vis, Vv, n, SH, mask):
         """iv2.IntV2M._softmax_pv with its elementwise parts compiled (cpu_fused.soft_kp / fin; mask: soft_kp's
@@ -307,6 +408,9 @@ class IV2CPU:
         rewrites the same cache entries, so a rerun is exact)."""
         self._threads()
         tok, rslot, rpos = (torch.as_tensor(t, dtype=I64) for t in (tok, rslot, rpos))
+        if self._fz == "untried" and not self._native_tried:  # the C kernels need no compile: try them at once
+            self._native_tried = True
+            self._fz = self._try_fused(native=True) or "untried"
         if self._fz == "untried":
             if self._eager_s < FUSE_AFTER_S:            # short jobs never pay the one-time compile (minutes, then cached)
                 t0 = time.perf_counter()
@@ -325,28 +429,49 @@ class IV2CPU:
                 self._fz = None
         return self._step_rows(tok, rslot, rpos, cache, None)
 
-    def _try_fused(self):
+    def _try_fused(self, native=False):
         """cpu_fused.Fused if it compiles here and gives the eager ops' integers on a check batch (2 slots x 9 rows from
         position 0 on fresh caches: every layer, the cache writes, the attention and the head in both modes), else None."""
         try:
-            from . import cpu_fused
+            from . import cpu_fused, cpu_kern
             fz = cpu_fused.Fused(self.m)
+            fz.kern = None if os.environ.get("ILOGS_CPU_KERN", "1").strip() == "0" else cpu_kern.load()
+            fz.nat = None
+            if fz.kern is not None:
+                try:
+                    fz.nat = cpu_kern.Native(self.m, fz.kern)
+                except NotImplementedError:
+                    pass
+            if native and fz.nat is None:               # not every piece native: the compiled path later (FUSE_AFTER_S)
+                return None
+            if fz.kern is not None and not fz.kern.openmp and torch.get_num_threads() > 1:
+                _warn(f"CPU kernels built without OpenMP (one thread): {' | '.join(fz.kern.errors)[:300]}")
             g = torch.Generator().manual_seed(1)
             tok = torch.randint(0, self.m.V, (18,), generator=g)
             rslot, rpos = torch.arange(2).repeat_interleave(9), torch.arange(9).repeat(2)
             key1 = torch.roll(tok, -1)
             dl = torch.stack([torch.randint(-1, 400, (18,), generator=g), torch.randint(0, 50000, (18,), generator=g)], 1)
             bs = torch.randint(0, 1 << 30, (18,), generator=g)
-            outs = []
-            for f in (None, fz):
+            def run(f):
                 c = self.new_rcache(2, 16, 9)
                 x = self._step_rows(tok, rslot, rpos, c, f)
                 self._fz = f
-                outs.append([x, *_cache_tensors(c), self.head_cdf(x, key1, 1, dl=dl), self.head_cdf(None, bs, 0, dl=dl),
-                             self.head_cdf(None, bs, 0)])
-            self._fz = None
-            if all(torch.equal(a, b) for a, b in zip(*outs)):
-                return fz
+                try:
+                    return [x, *_cache_tensors(c), self.head_cdf(x, key1, 1, dl=dl), self.head_cdf(None, bs, 0, dl=dl),
+                            self.head_cdf(None, bs, 0)]
+                finally:
+                    self._fz = None
+            ref = run(None)
+            while True:
+                if all(torch.equal(a, b) for a, b in zip(ref, run(fz))):
+                    return fz
+                if fz.kern is None or native:
+                    break
+                _warn(f"CPU kernels ({fz.kern.isa}) differ from the eager ops; using the compiled torch ops")
+                fz.kern = fz.nat = None
+            if native:
+                _warn(f"CPU kernels ({fz.kern.isa if fz.kern is not None else '?'}) differ from the eager ops; not used")
+                return None
             _warn("compiled CPU layers differ from the eager ops; using the eager ops")
         except Exception as e:  # noqa: BLE001 (no C++ compiler, torch.compile unsupported, ...): the eager ops
             _warn(f"compiled CPU layers unavailable ({type(e).__name__}: {str(e)[:200]}); using the eager ops")
@@ -368,8 +493,22 @@ class IV2CPU:
         ps = rpos[idx]
         sel = ~pad.reshape(-1)
         dest = idx.reshape(-1)[sel]
+        kern = getattr(fz, "kern", None)
+        nat = getattr(fz, "nat", None)
+        if kern is not None:
+            c.to_i8()
+            idxp = torch.where(pad, torch.full_like(idx, -1), idx).contiguous()
+        else:
+            c.to_f32()
+        if nat is not None:                             # every layer in one call (writes the cache too)
+            return nat.step(x, rpos.contiguous(), rslot.contiguous(), U.contiguous(), idxp, c, self._wins)
         for l, p in enumerate(m.layers):
             s1, s2, sa, sd = p["static"]
+            if nat is not None:                         # writes the cache too
+                q, SH = nat.pre(l, x, rpos, rslot, c)
+                o = self._attend_kern(kern, l, q, SH, U, idxp, ps, rpos, c)
+                x = nat.post(l, x, o)
+                continue
             if fz is not None:
                 q, SH, k, v = fz.pre(l, x, rpos)
             else:
@@ -382,12 +521,13 @@ class IV2CPU:
                 q, e = m.q8_rows(q)
                 SH = p["SH"] - e                                                            # [R, H, 1]
             cs = c.slot_of(l, rpos)
-            c.Kt[l][rslot, :, :, cs] = k.to(F32)
-            c.V[l][rslot, :, cs, :] = v.to(F32)
-            c.kpos[l][rslot, cs] = rpos
-            ob = self._attend_batch(l, q, SH, U, idx, pad, ps, c, fz).reshape(-1, H * HD)
-            o = torch.empty(R, H * HD, dtype=I64)
-            o[dest] = ob[sel]
+            c.write(l, rslot, cs, rpos, k, v)
+            if kern is not None:
+                o = self._attend_kern(kern, l, q, SH, U, idxp, ps, rpos, c)
+            else:
+                ob = self._attend_batch(l, q, SH, U, idx, pad, ps, c, fz).reshape(-1, H * HD)
+                o = torch.empty(R, H * HD, dtype=I64)
+                o[dest] = ob[sel]
             if fz is not None:
                 x = fz.post(l, x, o)
                 continue
@@ -402,6 +542,19 @@ class IV2CPU:
         return x
 
     # ------------------------------------------------------------ head
+    def _head_in_kern(self, kern, x):
+        """_head_in by cpu_kern.head_in: X8 int8 [n, dm], hr, sh int64 [n, 1]"""
+        m = self.m
+        x = x.contiguous()
+        n = x.shape[0]
+        if getattr(self, "_Gf", None) is None:
+            self._Gf = m.Gf.to(I64).reshape(-1).contiguous()
+        X8 = torch.empty(n, m.dm, dtype=torch.int8)
+        hr, sh = torch.empty(n, 1, dtype=I64), torch.empty(n, 1, dtype=I64)
+        kern.head_in(x.data_ptr(), n, m.dm, self._Gf.data_ptr(), int(m.mh), int(m.shh), X8.data_ptr(), hr.data_ptr(),
+                     sh.data_ptr(), torch.get_num_threads())
+        return X8, hr, sh
+
     def _head_in(self, x):
         """the head's inputs: int8 rows X8, multiplier hr and shift s per row"""
         m = self.m
@@ -436,7 +589,9 @@ class IV2CPU:
         if Xh is not None:
             self._xh = Xh
             if fz is not None:                          # rows' logits only per call, never stored (cpu_fused.head_tf)
-                self._hx, self._lg = self._head_in(Xh), None
+                kern = getattr(fz, "kern", None)
+                self._hx = self._head_in_kern(kern, Xh) if kern is not None else self._head_in(Xh)
+                self._lg, self._hprep = None, None
             else:
                 self._lg = self._logits(Xh)
         key = torch.as_tensor(np.asarray(key), dtype=I64) if not torch.is_tensor(key) else key.to(I64).cpu()
@@ -456,6 +611,8 @@ class IV2CPU:
             Lm = torch.where(dd >= 0, dl[:, 1:], torch.zeros_like(dd)) if dl is not None else torch.zeros((n, 1), dtype=I64)
             X8, hr, sh = self._hx
             try:
+                if getattr(fz, "kern", None) is not None:
+                    return self._head_ids(self._head_kern(fz.kern, X8, hr, sh, rows, kp, dd, Lm, int(mode)), key, mode, pk)
                 out = torch.cat([fz.head_tf(torch._int_mm(X8[rows[i:i + 256]], self._W8), self._mv, hr[rows[i:i + 256]],
                                             sh[rows[i:i + 256]], kp[i:i + 256], dd[i:i + 256], Lm[i:i + 256], m.exp_cdf, int(mode))
                                  for i in range(0, n, 256)])
@@ -494,6 +651,50 @@ class IV2CPU:
         lo = q(Pz.gather(1, s1.clamp(0, Vc)), s1)[:, 0]
         hi = q(Pz.gather(1, (s1 + 1).clamp(0, Vc)), s1 + 1)[:, 0]
         return self._head_ids(torch.stack([s, lo, hi], 1), key, mode, pk)
+
+    HEAD_ROWS = 64          # rows per cpu_kern.head_prep call (its int32 logits scratch: 64 x Vc x 4 bytes)
+
+    def _head_kern(self, kern, X8, hr, sh, rows, kp, dd, Lm, mode):
+        """head_cdf's (s, cdf(s), cdf(s + 1)) from cpu_kern (the integers of cpu_fused.head_tf / head_math): head_prep
+        once per step's rows (the head weights stream once), then head_query for each call's rows"""
+        W = self._W8                                                    # int8 [1024, Vc] (column-major)
+        if getattr(self, "_Wp", None) is None or self._Wp[0] is not W:
+            Vc = W.shape[1]
+            VP = (Vc + 31) // 32 * 32
+            Wz = torch.zeros(VP, W.shape[0], dtype=torch.int8)
+            Wz[:Vc] = W.t()
+            Wp = Wz.view(VP // 32, 32, 256, 4).permute(0, 2, 1, 3).contiguous()
+            self._Wp = (W, Wp, Wz.sum(1, dtype=torch.int32), self._mv.reshape(-1).contiguous(), Vc, VP)
+        _, Wp, Wcs, mv, Vc, VP = self._Wp
+        nt = torch.get_num_threads()
+        ec = self.m.exp_cdf.contiguous()
+        if self._hprep is None or self._hprep[5] is not W:             # every row of the step, once
+            X, h, s_ = X8.contiguous(), hr.reshape(-1).contiguous(), sh.reshape(-1).contiguous()
+            n, B = X.shape[0], self.HEAD_ROWS
+            nbk = (Vc + 255) // 256
+            M = torch.empty(n, dtype=I64)
+            PB = torch.empty(n, nbk + 1, dtype=I64)
+            lg = getattr(self, "_hlg", None)                            # kept: a fresh 40 MB buffer page-faults each step
+            if lg is None or lg.shape[1] != VP or lg.shape[0] < min(n, B):
+                lg = self._hlg = torch.empty(B, VP, dtype=torch.int32)
+            for i in range(0, n, B):
+                rc = kern.head_prep(X[i:].data_ptr(), min(B, n - i), Wp.data_ptr(), Wcs.data_ptr(), Vc, VP, mv.data_ptr(),
+                                    h[i:].data_ptr(), s_[i:].data_ptr(), ec.data_ptr(), lg.data_ptr(), M[i:].data_ptr(),
+                                    PB[i:].data_ptr(), nt)
+                if rc:
+                    raise MemoryError("cpu_kern.head_prep failed")
+            self._hprep = (X, h, s_, M, PB, W)
+        X, h, s_, M, PB, _ = self._hprep
+        n = kp.shape[0]
+        rows, kp = rows.to(I64).contiguous(), kp.reshape(-1).contiguous()
+        dd, Lm = dd.reshape(-1).contiguous(), Lm.reshape(-1).contiguous()
+        out = torch.empty(n, 3, dtype=I64)
+        rc = kern.head_query(X.data_ptr(), n, rows.data_ptr(), Wp.data_ptr(), Wcs.data_ptr(), Vc, VP, mv.data_ptr(),
+                             h.data_ptr(), s_.data_ptr(), ec.data_ptr(), M.data_ptr(), PB.data_ptr(), mode, kp.data_ptr(),
+                             dd.data_ptr(), Lm.data_ptr(), out.data_ptr(), nt)
+        if rc:
+            raise MemoryError("cpu_kern.head_query failed")
+        return out
 
     def _head_ids(self, out, key, mode, pk):
         """(packed column, lo, hi) -> (token id, lo, hi)"""

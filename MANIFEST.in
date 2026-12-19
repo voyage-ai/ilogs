@@ -2,6 +2,7 @@
 include README.md LICENSE pyproject.toml setup.py
 recursive-include ilogs/native *.c *.h
 include ilogs/cpu/invariant/kernels.c
+include ilogs/mac/cpu_kern.c
 prune research
 prune tests
 global-exclude __pycache__ *.py[cod] *.so

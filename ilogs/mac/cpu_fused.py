@@ -256,6 +256,7 @@ class Fused:
 
     def head_tf(self, tf, mv, hr, s, kp, dd, Lm, exp_cdf, mode):
         n = tf.shape[0]
+        assert tf.shape[1] < 1 << SEARCH_STEPS, tf.shape
         if n == 1:
             tf, hr, s, kp, dd, Lm = (_two(t) for t in (tf, hr, s, kp, dd, Lm))
         return self._head_tf[mode](tf.contiguous(), mv.contiguous(), hr.contiguous(), s.contiguous(), kp.contiguous(),
@@ -308,6 +309,9 @@ def logits_post(tf, mv, hr, s):
     return requant(tf.to(I64) * mv * hr, s).clamp(-(1 << 30), 1 << 30)
 
 
+SEARCH_STEPS = 20     # binary search over the packed columns: Vc < 2^20 (Fused asserts it)
+
+
 def head_math(lg, kp, dd, Lm, exp_cdf, mode: int):
     """cpu.IV2CPU.head_cdf's integers for logits rows lg [n, Vc]: -> (s, cdf(s), cdf(s + 1)) in packed columns"""
     n, Vc = lg.shape
@@ -323,9 +327,17 @@ def head_math(lg, kp, dd, Lm, exp_cdf, mode: int):
         v = A - ((A * Lm) >> 16) + 2 * j + torch.where(j > dd, Rm, torch.zeros_like(Rm))
         return torch.where(j <= 0, torch.zeros_like(v), v)
 
-    if mode == 0:
-        j = torch.arange(1, Vc + 1, dtype=I64)[None]
-        s = (q(P, j) <= kp[:, None]).sum(-1)
+    if mode == 0:                   # s = #{j in 1..Vc: cdf(j) <= key}; cdf strictly increases in j (+2j, the rest
+        lo = torch.zeros_like(C)    # non-decreasing), so a binary search on [0, Vc] finds the same s (cdf(0) = 0 <= key)
+        hi = torch.full_like(C, Vc + 1)
+        key = kp[:, None]
+        for _ in range(SEARCH_STEPS):
+            mid = (lo + hi) >> 1
+            go = q(P.gather(1, (mid - 1).clamp(0, Vc - 1)), mid) <= key       # cdf(mid) from P_{mid-1}
+            more = hi - lo > 1
+            lo = torch.where(more & go, mid, lo)
+            hi = torch.where(more & ~go, mid, hi)
+        s = lo[:, 0]
     else:
         s = kp
     s1 = s[:, None]

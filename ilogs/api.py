@@ -137,7 +137,7 @@ class CoderMismatch(RuntimeError):
 # --------------------------------------------------------------------------- the coder (one per process, loaded on first use)
 _lock = threading.RLock()
 _cur = None  # (coder name, EngineCoder, archive options, pid)
-CPU_SPEED = "about 6-18 min per MB to compress and 10-20 min per MB to decompress on 16 cores; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
+CPU_SPEED = "about 1-2.5 min per MB to compress and 1.5-3.5 min per MB to decompress on 16 cores; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
 _kv_scale = [1.0]  # halved after a CUDA out-of-memory error (KV slots do not change archive bytes)
 _orphans = []  # coders inherited through fork: kept alive, since collecting one would run the parent's cleanup
 

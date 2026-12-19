@@ -30,7 +30,7 @@ packages = ["ilogs", "ilogs.archive", "ilogs.cpu", "ilogs.cpu.invariant", "ilogs
 
 [tool.setuptools.package-data]
 "ilogs.cpu.invariant" = ["kernels.c"]  # compiled at first use (ilogs/cpu/invariant/build.py)
-"ilogs.mac" = ["selfcheck_ref.json"]  # the Metal load-time check's reference steps
+"ilogs.mac" = ["selfcheck_ref.json", "cpu_kern.c"]  # the Metal load-time check's reference steps; the CPU kernels (compiled at first use, ilogs/mac/cpu_kern.py)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

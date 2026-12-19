@@ -159,7 +159,7 @@ note = "Mac only: cap, in GB, on the KV cache of the Metal backend. Default 40% 
 [env.ILOGS_MAC_CACHE]
 note = "Mac only: directory where the Metal backend caches its load-time check of the GPU kernels (default `~/.cache/ilogs/mac`)."
 [env.ILOGS_DEVICE]
-note = "Which engine runs the model: `auto` (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), `cuda`, `mps` or `cpu`. All give byte-identical archives; the CPU is exact but slow (about 6-18 min per MB to compress and 10-20 min per MB to decompress on 16 cores)."
+note = "Which engine runs the model: `auto` (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), `cuda`, `mps` or `cpu`. All give byte-identical archives; the CPU is exact but slower (about 1-2.5 min per MB to compress and 1.5-3.5 min per MB to decompress on 16 cores)."
 [env.ILOGS_CPU_RAM_GB]
 note = "CPU mode only: cap, in GB, on the RAM used for the KV cache. Archives are byte-identical; smaller values are slower."
 [env.ILOGS_CPU_FUSE]

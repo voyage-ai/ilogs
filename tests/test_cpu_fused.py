@@ -11,13 +11,25 @@ MODELS = ["/data20/chandan.singh/models/ilogs-lm/model.safetensors",
           "/data20/chandan.singh/models/ilogs-lm-long/model.safetensors"]
 
 
+def _native(cpu_kern, m, lib):
+    """the native layers, None for models outside their form (the compiled torch layers then)"""
+    try:
+        return cpu_kern.Native(m, lib)
+    except NotImplementedError:
+        return None
+
+
+@pytest.mark.parametrize("kern", [False, True])
 @pytest.mark.parametrize("S", [1, 3])
 @pytest.mark.parametrize("path", MODELS)
-def test_fused_functions_equal_eager(path, S, monkeypatch):
-    """S = 1: one row, one slot, one key in the first step (the padded calls of cpu_fused.Fused)"""
+def test_fused_functions_equal_eager(path, S, kern, monkeypatch):
+    """S = 1: one row, one slot, one key in the first step (the padded calls of cpu_fused.Fused); kern: with the C
+    kernels (cpu_kern: attention on the int8 cache, the head)"""
     if not os.path.exists(path):
         pytest.skip("model files not here")
-    from ilogs.mac import cpu, cpu_fused as F, iv2
+    from ilogs.mac import cpu, cpu_fused as F, cpu_kern, iv2
+    if kern and cpu_kern.load() is None:
+        pytest.skip("no C compiler")
     monkeypatch.setattr(torch, "compile", lambda f, **kw: f)        # the plain functions
     m = iv2.load_model(path, "cpu")
     e = cpu.IV2CPU(m)
@@ -30,6 +42,8 @@ def test_fused_functions_equal_eager(path, S, monkeypatch):
     e.set_vpack(present)
     ids = torch.from_numpy(np.flatnonzero(present).astype(np.int64))
     fz = F.Fused(m)
+    fz.kern = cpu_kern.load() if kern else None
+    fz.nat = _native(cpu_kern, m, fz.kern) if kern else None
     g = torch.Generator().manual_seed(0)
     E = 6
     res = []
@@ -59,3 +73,51 @@ def test_fused_isqrt_flags_misses():
     s, bad = F.isqrt(n)
     assert not bool(bad)
     assert torch.equal(s, O.isqrt(n))
+
+
+@pytest.mark.parametrize("path", MODELS)
+def test_kernel_attention_equal_torch(path, monkeypatch):
+    """cpu_kern.attend on the i8 cache gives the torch attention's integers: 3 slots of different lengths (padded steps),
+    E = 6 so the windowed layers are rings that wrap, every step's output and the caches (converted back) compared"""
+    if not os.path.exists(path):
+        pytest.skip("model files not here")
+    from ilogs.mac import cpu, cpu_fused as F, cpu_kern, iv2
+    kern = cpu_kern.load()
+    if kern is None:
+        pytest.skip(f"no C compiler: {getattr(cpu_kern.load, 'errors', '')}")
+    monkeypatch.setattr(torch, "compile", lambda f, **kw: f)
+    m = iv2.load_model(path, "cpu")
+    e = cpu.IV2CPU(m)
+    e.set_vpack(None) if not getattr(m, "pairs", None) else e.set_full_pack()
+    g = torch.Generator().manual_seed(3)
+    E, S = 6, 3
+    lens = [0, 0, 0]
+    plan = []
+    for i in range(25):                                     # rows per slot per step (0: the slot sits the step out)
+        plan.append([int(x) for x in torch.randint(0, E + 1, (S,), generator=g)])
+    res = []
+    for use in (False, True):
+        fz = F.Fused(m)
+        fz.kern = kern if use else None
+        fz.nat = _native(cpu_kern, m, kern) if use else None
+        c = e.new_rcache(S, 300, E)
+        g.manual_seed(4)
+        pos = [0] * S
+        outs = []
+        for rows in plan:
+            if not any(rows):
+                continue
+            sl = torch.tensor([s for s in range(S) for _ in range(rows[s])])
+            rp = torch.tensor([pos[s] + j for s in range(S) for j in range(rows[s])])
+            for s in range(S):
+                pos[s] += rows[s]
+            tok = torch.randint(0, m.V, (len(sl),), generator=g)
+            outs.append(e._step_rows(tok, sl, rp, c, fz))
+        assert c.form == ("i8" if use else "f32")
+        outs += cpu._cache_tensors(c)
+        res.append(outs)
+        lens = pos
+    assert max(lens) > 62                                   # past the window-53 rings (4 sinks + 53 + E - 1 slots)
+    assert any(c.ring)
+    for i, (a, b) in enumerate(zip(*res)):
+        assert torch.equal(a, b), i

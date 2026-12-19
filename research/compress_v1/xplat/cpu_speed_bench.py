@@ -27,6 +27,8 @@ ap.add_argument("--zslots", type=int, default=16)
 ap.add_argument("--present", type=int, default=30000)
 ap.add_argument("--steps", type=int, default=4)
 ap.add_argument("--profile", action="store_true")
+ap.add_argument("--synth", action="store_true", help="cache as in real unzip (E = rows: ring windows W + rows - 1) filled with random int8 keys / values, not by model steps")
+ap.add_argument("--tprof", action="store_true", help="torch.profiler of one unzip and one zip step (ops by input shape)")
 ap.add_argument("--out")
 a = ap.parse_args()
 torch.set_num_threads(a.threads)
@@ -59,10 +61,20 @@ def note(t):
 
 
 S, E = a.slots, a.rows
-c = e.new_rcache(S, a.ctx + 64, 125)                     # E >= the rows of a slot in one step (ring caches)
-for p0 in range(0, a.ctx, 125):                                   # fill each slot to ctx positions
-    n = min(125, a.ctx - p0)
-    e.step_rows(tok(S * n), torch.arange(S).repeat_interleave(n), torch.arange(p0, p0 + n).repeat(S), c)
+if a.synth:                                                       # real unzip's cache shape, random int8 contents
+    c = e.new_rcache(S, a.ctx + 64, E)
+    c.to_f32()                                                    # filled in fp32 form (converted at the first step)
+    for l in range(m.L):
+        c.Kt[l].copy_(torch.randint(-127, 128, c.Kt[l].shape, generator=g).float())
+        c.V[l].copy_(torch.randint(-127, 128, c.V[l].shape, generator=g).float())
+        pos = torch.arange(a.ctx)
+        kp = torch.full((c.n[l],), -1, dtype=torch.int64).scatter_reduce(0, c.slot_of(l, pos), pos, "amax")
+        c.kpos[l].copy_(kp.expand_as(c.kpos[l]))
+else:
+    c = e.new_rcache(S, a.ctx + 64, 125)                 # E >= the rows of a slot in one step (ring caches)
+    for p0 in range(0, a.ctx, 125):                               # fill each slot to ctx positions
+        n = min(125, a.ctx - p0)
+        e.step_rows(tok(S * n), torch.arange(S).repeat_interleave(n), torch.arange(p0, p0 + n).repeat(S), c)
 
 
 def unzip_step(p):
@@ -85,6 +97,11 @@ times["unzip_step_s"] = [round(v, 3) for v in ts]
 if a.profile:
     pr = cProfile.Profile(); pr.enable(); unzip_step(a.ctx + a.steps * E); pr.disable()
     pstats.Stats(pr).sort_stats("tottime").print_stats(18)
+if a.tprof:
+    from torch.profiler import profile
+    with profile(record_shapes=True) as tp:
+        unzip_step(a.ctx + (a.steps + 1) * E)
+    print("unzip step ops:"); print(tp.key_averages(group_by_input_shape=True).table(sort_by="self_cpu_time_total", row_limit=30, max_name_column_width=40, max_shapes_column_width=70))
 
 ZS, ZR = a.zslots, cpu.ZIP_ROWS
 cz = e.new_rcache(ZS, 2 * ZR + 8, ZR)
@@ -100,6 +117,11 @@ for i in range(2):
     ts.append(time.time() - t)
     if pr:
         pr.disable(); print("zip step:"); pstats.Stats(pr).sort_stats("tottime").print_stats(14)
+    if a.tprof and i == 1:
+        from torch.profiler import profile
+        with profile(record_shapes=True) as tp:
+            e.step_rows(tk, torch.arange(ZS).repeat_interleave(ZR), torch.arange(i * ZR, (i + 1) * ZR).repeat(ZS), cz); e.head_cdf(x, tk, 1)
+        print("zip step ops:"); print(tp.key_averages(group_by_input_shape=True).table(sort_by="self_cpu_time_total", row_limit=25, max_name_column_width=40, max_shapes_column_width=70))
     note(x); note(r)
 times["zip_step_s"] = [round(v, 3) for v in ts]
 times["unzip_tok_per_s_upper"] = round(S * E / min(times["unzip_step_s"]), 1)
