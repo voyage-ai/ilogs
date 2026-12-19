@@ -197,10 +197,19 @@ class Fused:
                     raise NotImplementedError("fp32 GEMMs")
             self.args.append((pa, pb))
             self.wdb.append(p["down"].wt.view(-1, m.dblock, p["down"].wt.shape[1]).to(F32).contiguous() if m.dblock else None)
+        self._raw = dict(_pre_a=pre_a, _pre_q=pre_q, _pre_k=pre_k, _post=post, _soft_kp=soft_kp, _fin=fin,
+                         _logits_post=logits_post, _head_tf=head_tf)
+
+    def __getattr__(self, k):
+        """the compiled functions, compiled on first use: torch.compile imports dynamo and inductor (5 s), which the
+        native kernels (cpu_kern) never need"""
+        raw = self.__dict__.get("_raw", {})
+        if k not in raw:
+            raise AttributeError(k)
         cc = lambda f: torch.compile(f, dynamic=True, options={"cpp.threads": kernel_threads()})
-        self._pre_a, self._pre_q, self._pre_k, self._post, self._soft_kp, self._fin, self._logits_post = map(
-            cc, (pre_a, pre_q, pre_k, post, soft_kp, fin, logits_post))
-        self._head_tf = [cc(head_tf), cc(head_tf)]                                   # per mode
+        v = [cc(raw[k]), cc(raw[k])] if k == "_head_tf" else cc(raw[k])                # _head_tf: per mode
+        setattr(self, k, v)
+        return v
 
     # Each compiled function sees one graph: torch.compile specialises sizes 0 / 1 and strides, so a batch of one (one
     # row, one slot, one key) is padded to two and every input is contiguous; outputs are cut back.
