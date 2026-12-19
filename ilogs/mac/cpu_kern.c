@@ -18,6 +18,9 @@
 #elif defined(__ARM_FEATURE_DOTPROD)
 #include <arm_neon.h>
 #define KERN_SDOT 1
+#if defined(__ARM_FEATURE_MATMUL_INT8) && defined(KERN_I8MM_ON) // opt-in: no faster than sdot on an M5 (65-70 GMAC/s a core)
+#define KERN_I8MM 1                                         // smmla: GEMM weights packed [N / 32, K / 8, 32, 8] (kern_kg 8)
+#endif
 #endif
 
 #define HD 128
@@ -61,10 +64,19 @@ int kern_pin(const int64_t *cpus, int64_t n) { (void)cpus; (void)n; return -1; }
 const char *kern_isa(void) {
 #if defined(KERN_VNNI)
     return "avx512-vnni";
+#elif defined(KERN_I8MM)
+    return "arm-i8mm";
 #elif defined(KERN_SDOT)
     return "arm-dotprod";
 #else
     return "c";
+#endif
+}
+int kern_kg(void) {                                         // k per packed group of the GEMM weights: [N / 32, K / kg, 32, kg]
+#if defined(KERN_I8MM)
+    return 8;
+#else
+    return 4;
 #endif
 }
 
@@ -90,7 +102,7 @@ typedef struct {
     _Alignas(128) int64_t q[2];                             // KDFOR counters, alternating (a barrier between two loops)
     _Alignas(128) int64_t err;
 } kshared_t;
-typedef struct { int64_t it, nt, seq; kshared_t *sh; } kt_t;
+typedef struct { int64_t it, nt, seq; kshared_t *sh; int32_t *Y; int8_t *Xp; } kt_t;   // Y, Xp: SME scratch or NULL
 static inline void kpause_(void) {
 #if defined(__aarch64__)
     __asm__ volatile("yield");
@@ -131,6 +143,69 @@ static inline void kmax_(int64_t *a, int64_t v) {           // *a = max(*a, v), 
     memset(&ksh_, 0, sizeof ksh_);                                                                                      \
     const int knt0_ __attribute__((unused)) = (int)(NT);                                                                \
     _Pragma("omp parallel num_threads(knt0_)") for (kt_t kts_ = {kth_(), knt_(), 0, &ksh_}, *kt = &kts_; kt; kt = NULL)
+#if defined(__ARM_FEATURE_SME) && defined(__APPLE__) && defined(KERN_SME_ON)   // opt-in: zip -12% but unzip 3x slower on an M5 Max so far
+#include <arm_sme.h>
+#define KERN_SME 1                                          // Apple SME: the large GEMMs as int8 outer products into ZA
+#endif
+#ifndef SME_MIN_R
+#define SME_MIN_R 512                                       // rows from which a step's qkv / o / gu GEMMs run on SME
+#endif
+#ifndef SME_THREADS
+#define SME_THREADS 12                                      // team threads issuing SME work (units shared per core cluster)
+#endif
+#if KERN_SME
+// 32 rows (packed row groups Xp0, Xp1: [K / 4, 16, 4]) x 32 columns (weights [K / 4, 32, 4]) -> Y (int32, row stride ldy)
+__arm_new("za") __arm_locally_streaming static void sme_task_(const int8_t *Xp0, const int8_t *Xp1, const int8_t *Wb,
+                                                               int64_t K4, int32_t *Y, int64_t ldy) {
+    const svbool_t p = svptrue_b8(), p32 = svptrue_b32();
+    svzero_za();
+    for (int64_t k = 0; k < K4; k++) {
+        const svint8_t a0 = svld1_s8(p, Xp0 + k * 64), a1 = svld1_s8(p, Xp1 + k * 64);
+        const svint8_t b0 = svld1_s8(p, Wb + k * 128), b1 = svld1_s8(p, Wb + k * 128 + 64);
+        svmopa_za32_s8_m(0, p, p, a0, b0);
+        svmopa_za32_s8_m(1, p, p, a0, b1);
+        svmopa_za32_s8_m(2, p, p, a1, b0);
+        svmopa_za32_s8_m(3, p, p, a1, b1);
+    }
+    for (int i = 0; i < 16; i++) {
+        svst1_hor_za32(0, i, p32, Y + i * ldy);
+        svst1_hor_za32(1, i, p32, Y + i * ldy + 16);
+        svst1_hor_za32(2, i, p32, Y + (16 + i) * ldy);
+        svst1_hor_za32(3, i, p32, Y + (16 + i) * ldy + 16);
+    }
+}
+// Y [R32, N] int32 = X [R, K] (int8 rows, stride ldx) . W (packed [N / 32, K / 4, 32, 4]); every team thread packs,
+// SME_THREADS threads take 32 x 32 tasks; ends with a barrier. Rows past R are zero (their Y rows unused).
+static void sme_gemm_(kt_t *kt, const uint8_t *X, int64_t ldx, int64_t R, int64_t K, const int8_t *W, int64_t N, int32_t *Y) {
+    const int64_t R32 = (R + 31) / 32, K4 = K / 4;
+    int8_t *Xp = kt->Xp;
+    KFOR(g, 2 * R32) {
+        int8_t *dst = Xp + g * K * 16;
+        for (int i = 0; i < 16; i++) {
+            const int64_t r = g * 16 + i;
+            const int8_t *src = (const int8_t *)X + r * ldx;
+            if (r < R) for (int64_t k = 0; k < K4; k++) memcpy(dst + (k * 16 + i) * 4, src + 4 * k, 4);
+            else for (int64_t k = 0; k < K4; k++) memset(dst + (k * 16 + i) * 4, 0, 4);
+        }
+    }
+    kbar_(kt);
+    const int64_t j = kdyn_(kt), ntask = R32 * (N / 32);
+    if (kt->it < SME_THREADS)
+        for (;;) {
+            const int64_t t = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
+            if (t >= ntask) break;
+            const int64_t cb = t / R32, rg = t % R32;        // a column block's tasks together (its weights cached)
+            sme_task_(Xp + 2 * rg * K * 16, Xp + (2 * rg + 1) * K * 16, W + cb * 32 * K, K4, Y + rg * 32 * N + cb * 32, N);
+        }
+    kbar_(kt);
+}
+static inline void ytile_(const int32_t *Y, int64_t ldy, int nr, int32_t t[8][32]) {
+    for (int r = 0; r < nr; r++) memcpy(t[r], Y + r * ldy, sizeof(int32_t) * 32);
+}
+#define KTILE(SME, LDY, C0, T, CALL) if (SME) ytile_(kt->Y + r0 * (LDY) + (C0), LDY, nr, T); else CALL
+#else
+#define KTILE(SME, LDY, C0, T, CALL) CALL
+#endif
 
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
@@ -516,6 +591,32 @@ static inline __attribute__((always_inline)) void tile_vnni(const uint8_t *X, in
     }
 }
 #endif
+#if defined(KERN_I8MM)
+// smmla tile: rows in pairs (A packed [k8][pair][2 x 8]), columns in 4 sub-tiles of 8 (4 pairs): 16 accumulators of
+// 2 x 2 each; weights [K / 8, 32, 8] of the block (16 bytes = a column pair's 8 k)
+static inline __attribute__((always_inline)) void tile_mm_(const int8_t *Ap, const int NP, const int8_t *Wb, int64_t h0,
+                                                           int64_t h1, int32_t t[8][32]) {
+    for (int c = 0; c < 4; c++) {
+        int32x4_t acc[4][4];
+        for (int rp = 0; rp < NP; rp++) for (int cp = 0; cp < 4; cp++) acc[rp][cp] = vdupq_n_s32(0);
+        for (int64_t h = h0; h < h1; h++) {
+            const int8_t *wb = Wb + h * 256 + c * 64, *ap = Ap + (h - h0) * 64;
+            const int8x16_t b0 = vld1q_s8(wb), b1 = vld1q_s8(wb + 16), b2 = vld1q_s8(wb + 32), b3 = vld1q_s8(wb + 48);
+            for (int rp = 0; rp < NP; rp++) {
+                const int8x16_t a = vld1q_s8(ap + rp * 16);
+                acc[rp][0] = vmmlaq_s32(acc[rp][0], a, b0); acc[rp][1] = vmmlaq_s32(acc[rp][1], a, b1);
+                acc[rp][2] = vmmlaq_s32(acc[rp][2], a, b2); acc[rp][3] = vmmlaq_s32(acc[rp][3], a, b3);
+            }
+        }
+        for (int rp = 0; rp < NP; rp++)
+            for (int cp = 0; cp < 4; cp++) {                // [r c, r c+1, r+1 c, r+1 c+1]
+                const int j = 8 * c + 2 * cp;
+                t[2 * rp][j] = vgetq_lane_s32(acc[rp][cp], 0); t[2 * rp][j + 1] = vgetq_lane_s32(acc[rp][cp], 1);
+                t[2 * rp + 1][j] = vgetq_lane_s32(acc[rp][cp], 2); t[2 * rp + 1][j + 1] = vgetq_lane_s32(acc[rp][cp], 3);
+            }
+    }
+}
+#endif
 // pf: the next weight block (same k range) to prefetch into L2 while this tile runs, or NULL
 static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
                          const int32_t *cs, int32_t t[8][32], const int8_t *pf) {
@@ -530,6 +631,28 @@ static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb
     case 2: tile_vnni(X, ldx, 2, Wb, g0, g1, cs, t, pf); break;
     default: tile_vnni(X, ldx, 1, Wb, g0, g1, cs, t, pf); break;
     }
+#elif defined(KERN_I8MM)
+    (void)pf; (void)cs;
+    const int64_t h0 = g0 / 2, h1 = g1 / 2, nh = h1 - h0;  // g0, g1 even (k ranges of multiples of 8)
+    int8_t Ap[(3072 / 8) * 64];                             // A pairs: k <= 3072
+    if (nh > 3072 / 8) return;
+    const int np = (nr + 1) / 2;
+    for (int rp = 0; rp < np; rp++) {
+        const int8_t *x0 = (const int8_t *)X + (2 * rp) * ldx + 8 * h0;
+        const int8_t *x1 = 2 * rp + 1 < nr ? (const int8_t *)X + (2 * rp + 1) * ldx + 8 * h0 : NULL;
+        for (int64_t h = 0; h < nh; h++) {
+            vst1_s8(Ap + h * 64 + rp * 16, vld1_s8(x0 + 8 * h));
+            vst1_s8(Ap + h * 64 + rp * 16 + 8, x1 ? vld1_s8(x1 + 8 * h) : vdup_n_s8(0));
+        }
+    }
+    int32_t tt[8][32];
+    switch (np) {
+    case 4: tile_mm_(Ap, 4, Wb, h0, h1, tt); break;
+    case 3: tile_mm_(Ap, 3, Wb, h0, h1, tt); break;
+    case 2: tile_mm_(Ap, 2, Wb, h0, h1, tt); break;
+    default: tile_mm_(Ap, 1, Wb, h0, h1, tt); break;
+    }
+    for (int r = 0; r < nr; r++) memcpy(t[r], tt[r], sizeof(int32_t) * 32);
 #elif defined(KERN_SDOT)
     (void)pf;
     int r = 0;
@@ -668,12 +791,16 @@ KPROF(0)
         }
         kbar_(kt);
 KPROF(1)
+#if KERN_SME
+        const int sme = kt->Y && R >= SME_MIN_R;
+        if (sme) sme_gemm_(kt, Xs, dm, R, dm, L->Wqkv, N, kt->Y);
+#endif
         KLOOP(ncb, nrb, cb, rb) {
             const int64_t r0 = rb * 8;
             const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
             int32_t tt[8][32];
-            tile_(Xs + r0 * dm, dm, nr, L->Wqkv + cb * 32 * dm, 0, dm / 4, L->CSqkv + cb * 32, tt,
-                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < ncb ? L->Wqkv + (cb + 1) * 32 * dm : NULL);
+            KTILE(sme, N, cb * 32, tt, tile_(Xs + r0 * dm, dm, nr, L->Wqkv + cb * 32 * dm, 0, dm / 4, L->CSqkv + cb * 32, tt,
+                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < ncb ? L->Wqkv + (cb + 1) * 32 * dm : NULL));
             const int64_t *mj = L->mqkv + cb * 32, *sj = L->shqkv + cb * 32;
             for (int r = 0; r < nr; r++) {
                 int32_t *q = qkv + (r0 + r) * N + cb * 32;
@@ -758,12 +885,16 @@ KPROF(0)
         }
         kbar_(kt);
 KPROF(11)
+#if KERN_SME
+        const int sme = kt->Y && R >= SME_MIN_R;
+        if (sme) sme_gemm_(kt, A, KO, R, KO, L->Wo, dm, kt->Y);
+#endif
         KLOOP(dm / 32, nrb, cb, rb) {
             const int64_t r0 = rb * 8;
             const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
             int32_t tt[8][32];
-            tile_(A + r0 * KO, KO, nr, L->Wo + cb * 32 * KO, 0, KO / 4, L->CSo + cb * 32, tt,
-                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wo + (cb + 1) * 32 * KO : NULL);
+            KTILE(sme, dm, cb * 32, tt, tile_(A + r0 * KO, KO, nr, L->Wo + cb * 32 * KO, 0, KO / 4, L->CSo + cb * 32, tt,
+                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wo + (cb + 1) * 32 * KO : NULL));
             const int64_t *mj = L->mo + cb * 32, *sj = L->sho + cb * 32;
             for (int r = 0; r < nr; r++) {
                 const int64_t *xr = x + (r0 + r) * dm + cb * 32;
@@ -783,15 +914,18 @@ KPROF(12)
         }
         kbar_(kt);
 KPROF(13)
+#if KERN_SME
+        if (sme) sme_gemm_(kt, X2, dm, R, dm, L->Wgu, 2 * dff, kt->Y);
+#endif
         KLOOP(dff / 32, nrb, p, rb) {                       // gate block p and up block p together -> h
             const int64_t r0 = rb * 8;
             const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
             int32_t tg[8][32], tu[8][32];
             const int lastr = (rb == nrb - 1 || rb % RCB == RCB - 1) && p + 1 < dff / 32;
-            tile_(X2 + r0 * dm, dm, nr, L->Wgu + p * 32 * dm, 0, dm / 4, L->CSgu + p * 32, tg,
-                  lastr ? L->Wgu + (p + 1) * 32 * dm : NULL);
-            tile_(X2 + r0 * dm, dm, nr, L->Wgu + (dff / 32 + p) * 32 * dm, 0, dm / 4, L->CSgu + dff + p * 32, tu,
-                  lastr ? L->Wgu + (dff / 32 + p + 1) * 32 * dm : NULL);
+            KTILE(sme, 2 * dff, p * 32, tg, tile_(X2 + r0 * dm, dm, nr, L->Wgu + p * 32 * dm, 0, dm / 4, L->CSgu + p * 32, tg,
+                  lastr ? L->Wgu + (p + 1) * 32 * dm : NULL));
+            KTILE(sme, 2 * dff, dff + p * 32, tu, tile_(X2 + r0 * dm, dm, nr, L->Wgu + (dff / 32 + p) * 32 * dm, 0, dm / 4, L->CSgu + dff + p * 32, tu,
+                  lastr ? L->Wgu + (dff / 32 + p + 1) * 32 * dm : NULL));
             const int64_t *mg = L->mgu + p * 32, *sg_ = L->shgu + p * 32, *mu = L->mgu + dff + p * 32, *su = L->shgu + dff + p * 32;
 #ifdef KEXP_NOEPI
             if (tg[0][0] == 12345 && tu[0][0] == 1) h[0] = 1;
@@ -1130,8 +1264,27 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
                 uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
     int64_t NSm = 16, err = 0;
     for (int64_t l = 0; l < nL; l++) if (Cs[l].NS > NSm) NSm = Cs[l].NS;
+    int32_t *Ysme = NULL; int8_t *Xpsme = NULL;
+#if KERN_SME
+    if (R >= SME_MIN_R) {                                   // Y [R32, max N], Xp [R32, max K]
+        int64_t Nm = 0, Km = 0;
+        for (int64_t l = 0; l < nL; l++) {
+            const layer_t *L = Ls + l;
+            const int64_t nq = (L->H + 2 * L->hk) * HD, ko = L->H * HD;
+            if (nq > Nm) Nm = nq;
+            if (2 * L->dff > Nm) Nm = 2 * L->dff;
+            if (L->dm > Nm) Nm = L->dm;
+            if (ko > Km) Km = ko;
+            if (L->dm > Km) Km = L->dm;
+        }
+        const int64_t R32 = (R + 31) / 32 * 32;
+        Ysme = malloc(sizeof(int32_t) * R32 * Nm); Xpsme = malloc(R32 * Km);
+        if (!Ysme || !Xpsme) { free(Ysme); free(Xpsme); Ysme = NULL; Xpsme = NULL; }
+    }
+#endif
     {
         KTEAM(nthreads) {
+            kt->Y = Ysme; kt->Xp = Xpsme;
             int32_t *s = malloc(sizeof(int32_t) * QB * NSm);  // attention scratch, once per step
             uint8_t *ph = malloc(QB * NSm), *pl = malloc(QB * NSm);
             const int ok = s && ph && pl;
@@ -1153,6 +1306,7 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
         }
         err = ksh_.err;
     }
+    free(Ysme); free(Xpsme);
     if (err) return -1;
     if (nL % 2) memcpy(x, x2, sizeof(int64_t) * R * Ls[0].dm);
     return 0;

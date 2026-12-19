@@ -41,6 +41,7 @@ def _compilers():
 def _flag_sets():
     """(flags, openmp) to try, best first"""
     base = ["-O3", "-std=gnu11", "-fPIC", "-shared", "-fno-strict-aliasing", "-Werror=implicit-function-declaration", "-lm"]
+    base += os.environ.get("ILOGS_CPU_KERN_CFLAGS", "").split()   # research: extra -D options (the build cache keys on them)
     if sys.platform == "darwin":
         import torch
         lib = Path(torch.__file__).resolve().parent / "lib"
@@ -100,6 +101,8 @@ def load():
             lib.kern_pin.argtypes = [P, I]
             lib.kern_isa.restype = ctypes.c_char_p
             lib.isa, lib.openmp, lib.path, lib.errors = lib.kern_isa().decode(), omp, str(out), err
+            lib.kern_kg.restype = ctypes.c_int
+            lib.kg = int(lib.kern_kg())
             _LIB = lib
             return lib
     _LIB = False
@@ -150,10 +153,10 @@ class _LCache(ctypes.Structure):
                 ("hk", ctypes.c_int64), ("wh", ctypes.c_void_p), ("vsinks", ctypes.c_int64)]
 
 
-def _pack(W):
-    """int8 W [K, N] (any strides) -> [N / 32, K / 4, 32, 4] contiguous (tile_'s 32-column blocks)"""
+def _pack(W, kg=4):
+    """int8 W [K, N] (any strides) -> [N / 32, K / kg, 32, kg] contiguous (tile_'s 32-column blocks; kg: kern_kg())"""
     K, N = W.shape
-    return W.t().contiguous().view(N // 32, 32, K // 4, 4).permute(0, 2, 1, 3).contiguous()
+    return W.t().contiguous().view(N // 32, 32, K // kg, kg).permute(0, 2, 1, 3).contiguous()
 
 
 class Native:
@@ -168,6 +171,7 @@ class Native:
         t = lambda v: self.keep.append(v.contiguous()) or self.keep[-1]
         ptr = lambda v: t(v).data_ptr()
         dblock = int(m.dblock or 0)
+        kg = int(getattr(lib, "kg", 4))
         sig = m.sig.to(I64)                                 # silu table as (s0, s1 - s0) pairs for the int32 epilogue
         sig1 = torch.cat([sig[1:], sig[-1:]])[:1025]
         sigp = ptr(((sig1 - sig[:1025]) << 32) | (sig[:1025] & 0xFFFFFFFF)) if int(sig.abs().max()) < 1 << 17 else None
@@ -210,13 +214,13 @@ class Native:
             dff = p["down"].wt.shape[0]
             Wd = p["down"].wt
             L = _Layer(G1=ptr(p["G1"].to(I64)), mN1=int(n1[0]), shN1=int(n1[1]),
-                       Wqkv=ptr(_pack(q.wt)), CSqkv=ptr(q.wt.sum(0, dtype=torch.int32)), mqkv=ptr(q.m.to(I64)), shqkv=ptr(sh),
+                       Wqkv=ptr(_pack(q.wt, kg)), CSqkv=ptr(q.wt.sum(0, dtype=torch.int32)), mqkv=ptr(q.m.to(I64)), shqkv=ptr(sh),
                        Gq=ptr(p["Gq"].to(I64)), Gk=ptr(p["Gk"].to(I64)), mq=int(p["mq"]), shq=int(p["shq"]), mk=int(p["mk"]),
                        shk=int(p["shk"]), SHp=int(p["SH"]), ev=ptr(p["ev"].to(I64)), sa=int(p["sa"]),
-                       Wo=ptr(_pack(p["o"].wt)), CSo=ptr(p["o"].wt.sum(0, dtype=torch.int32)), mo=ptr(p["o"].m.to(I64)),
+                       Wo=ptr(_pack(p["o"].wt, kg)), CSo=ptr(p["o"].wt.sum(0, dtype=torch.int32)), mo=ptr(p["o"].m.to(I64)),
                        sho=ptr(p["o"].sh.to(I64)), G2=ptr(p["G2"].to(I64)), mN2=int(n2[0]), shN2=int(n2[1]),
-                       Wgu=ptr(_pack(p["gu"].wt)), CSgu=ptr(p["gu"].wt.sum(0, dtype=torch.int32)), mgu=ptr(p["gu"].m.to(I64)),
-                       shgu=ptr(p["gu"].sh.to(I64)), Wd=ptr(_pack(Wd)),
+                       Wgu=ptr(_pack(p["gu"].wt, kg)), CSgu=ptr(p["gu"].wt.sum(0, dtype=torch.int32)), mgu=ptr(p["gu"].m.to(I64)),
+                       shgu=ptr(p["gu"].sh.to(I64)), Wd=ptr(_pack(Wd, kg)),
                        CSd=ptr(Wd.reshape(dff // 128, 128, dm).sum(1, dtype=torch.int32) if dblock
                                else Wd.sum(0, dtype=torch.int32)), md=ptr(p["down"].m.to(I64)),
                        shd=ptr(p["down"].sh.to(I64)), H=int(m.nh), hk=int(hk), dm=int(dm), dff=int(dff),

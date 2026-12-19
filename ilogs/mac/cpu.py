@@ -663,7 +663,8 @@ class IV2CPU:
             VP = (Vc + 31) // 32 * 32
             Wz = torch.zeros(VP, W.shape[0], dtype=torch.int8)
             Wz[:Vc] = W.t()
-            Wp = Wz.view(VP // 32, 32, 256, 4).permute(0, 2, 1, 3).contiguous()
+            kg = int(getattr(kern, "kg", 4))                     # k per packed group (cpu_kern.kern_kg)
+            Wp = Wz.view(VP // 32, 32, 1024 // kg, kg).permute(0, 2, 1, 3).contiguous()
             self._Wp = (W, Wp, Wz.sum(1, dtype=torch.int32), self._mv.reshape(-1).contiguous(), Vc, VP)
         _, Wp, Wcs, mv, Vc, VP = self._Wp
         nt = torch.get_num_threads()
