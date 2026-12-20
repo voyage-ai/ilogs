@@ -101,6 +101,8 @@ def load():
             lib.kern_pin.argtypes = [P, I]
             lib.kern_isa.restype = ctypes.c_char_p
             lib.embed_rows.restype = ctypes.c_int
+            lib.bstar_rows.restype = None
+            lib.bstar_rows.argtypes = [P, I, P]
             lib.embed_rows.argtypes = [P, I, P, P, I, I, P, I]
             lib.isa, lib.openmp, lib.path, lib.errors = lib.kern_isa().decode(), omp, str(out), err
             lib.kern_kg.restype = ctypes.c_int
@@ -286,7 +288,7 @@ class Native:
         return xo
 
     def step(self, x, rpos, rslot, U, idxp, c, wins):
-        """every layer of a step (cpu_kern.step_native): x int64 [R, dm] (a new tensor; the input is not changed) -> the
+        """every layer of a step (cpu_kern.step_native): x int64 [R, dm] (overwritten: pass a tensor you own) -> the
         final residual; the rows' keys and values written into the i8 cache c. wins: cpu.IV2CPU._wins."""
         import torch
         from .iv2 import OSH, POLY
@@ -299,7 +301,7 @@ class Native:
                 _LCache(K4=c.K4[l].data_ptr(), KS=c.KS[l].data_ptr(), V4=c.V4[l].data_ptr(), kp8=c.kp8[l].data_ptr(),
                         NS=c.NS[l], ring=int(c.ring[l]), sinks=c.sinks[l], Wr=c.Wr[l], hk=c.hk[l],
                         wh=wins[l][0].data_ptr(), vsinks=int(wins[l][1])) for l in range(len(self.L))]))
-        xo = x.contiguous().clone()
+        xo = x.contiguous()                             # written in place (step_rows passes a fresh tensor)
         rc = self.lib.step_native(self._Ls, self._ccache[1], len(self.L), R, xo.data_ptr(), b["x2"].data_ptr(),
                                   rpos.data_ptr(), rslot.data_ptr(), U.data_ptr(), idxp.data_ptr(), idxp.shape[1],
                                   U.shape[0], int(rpos.max()), self.cos.data_ptr(), self.sin.data_ptr(), self.sig.data_ptr(),

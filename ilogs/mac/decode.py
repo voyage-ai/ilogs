@@ -21,11 +21,32 @@ def _sync(e):
         torch.mps.synchronize()
 
 
+_BSK = None
+
+
+def _bstar_kern():
+    """cpu_kern's bstar_rows when the C kernels build here (None otherwise)"""
+    global _BSK
+    if _BSK is None:
+        try:
+            from . import cpu_kern
+            _BSK = cpu_kern.load() or False
+        except Exception:  # noqa: BLE001
+            _BSK = False
+    return _BSK or None
+
+
 def bstar(win):
-    """win float64 [n, 2] = (width, position) of each decoder -> int64 b* = max{b in [0, 2^30): (b / 2^30) * w < pos + 1}
+    """(cpu_kern.bstar_rows when available: the same bisection in C) win float64 [n, 2] = (width, position) of each decoder -> int64 b* = max{b in [0, 2^30): (b / 2^30) * w < pos + 1}
     (scaled(b, w) <= pos with range.c's float64 scaled; scaled(0) = 0 <= pos and scaled(2^30) = w > pos).
     From the guess floor((pos + 1) / w 2^30), moved by the predicate itself and checked against the definition (ok(b),
     not ok(b + 1)) for every stream; any stream not settled that way takes the bisection (_bstar_search)."""
+    k = _bstar_kern()
+    if k is not None:
+        wc = np.ascontiguousarray(win, dtype=np.float64)
+        out = np.empty(len(wc), dtype=np.int64)
+        k.bstar_rows(wc.ctypes.data, len(wc), out.ctypes.data)
+        return out
     T = 1 << 30
     w, p1 = win[:, 0], win[:, 1] + 1.0
 
