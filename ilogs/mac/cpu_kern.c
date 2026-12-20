@@ -673,10 +673,19 @@ static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64
                  : ((NCB) * (NRB) / (KDYN_DIV * kt->nt) > 1 ? (NCB) * (NRB) / (KDYN_DIV * kt->nt) : 1))                  \
         for (int64_t CB = kti_ / (NRB), RB = kti_ % (NRB), kd_ = 0; kd_ < 1; kd_++)
 #else
+// static. Many column blocks a thread (>= KSPLIT2D_MUL): thread t takes column blocks [t NCB / nt, (t + 1) NCB / nt) and
+// every row block, rows in chunks of RCB (kmap_); fewer (qkv at 88 threads; o / down: 32 column blocks): the NCB x NRB
+// tiles in column-major order, thread t taking tiles [t T / nt, (t + 1) T / nt), balanced to one tile (1 MB x1_code, 88
+// threads: zip -19%, unzip -13%; 16 threads: the column split, 6% faster zip)
+#ifndef KSPLIT2D_MUL
+#define KSPLIT2D_MUL 2
+#endif
 #define KLOOP(NCB, NRB, CB, RB)                                                                                         \
-    for (int64_t kc0_ = kt->it * (NCB) / kt->nt, kcl_ = (kt->it + 1) * (NCB) / kt->nt - kc0_, kn_ = kcl_ * (NRB),       \
-                 ki_ = 0, CB = 0, RB = 0;                                                                               \
-         ki_ < kn_ && (kmap_(ki_, kc0_, kcl_, NRB, &CB, &RB), 1); ki_++)
+    for (int64_t kN_ = (NCB), kR_ = (NRB), k2d_ = kN_ < KSPLIT2D_MUL * kt->nt,                                         \
+                 kc0_ = k2d_ ? 0 : kt->it * kN_ / kt->nt, kcl_ = k2d_ ? 0 : (kt->it + 1) * kN_ / kt->nt - kc0_,       \
+                 ki_ = k2d_ ? kt->it * kN_ * kR_ / kt->nt : 0, ke_ = k2d_ ? (kt->it + 1) * kN_ * kR_ / kt->nt : kcl_ * kR_, \
+                 CB = 0, RB = 0;                                                                                        \
+         ki_ < ke_ && (k2d_ ? (CB = ki_ / kR_, RB = ki_ % kR_) : (kmap_(ki_, kc0_, kcl_, kR_, &CB, &RB), 0), 1); ki_++)
 #endif
 
 #ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds)
