@@ -100,6 +100,8 @@ def load():
             lib.kern_pin.restype = ctypes.c_int
             lib.kern_pin.argtypes = [P, I]
             lib.kern_isa.restype = ctypes.c_char_p
+            lib.embed_rows.restype = ctypes.c_int
+            lib.embed_rows.argtypes = [P, I, P, P, I, I, P, I]
             lib.isa, lib.openmp, lib.path, lib.errors = lib.kern_isa().decode(), omp, str(out), err
             lib.kern_kg.restype = ctypes.c_int
             lib.kg = int(lib.kern_kg())

@@ -207,6 +207,48 @@ static inline void ytile_(const int32_t *Y, int64_t ldy, int nr, int32_t t[8][32
 #define KTILE(SME, LDY, C0, T, CALL) CALL
 #endif
 
+// one query's int-v3 softmax over keys 0 .. NK - 1 (branch-free, vectorised): P_k = 64 ha[k] + la[k] (0 for keys it may not
+// see), returns sum P. Equal to the scalar form: distances past 2047 (after the shift) give P = 0 either way (y > 0 for
+// f < 64, a < 2^12), so dd is clamped to [0, 2047] and the polynomial runs in int32.
+static int64_t softmax_row_(const int32_t *sa, const int64_t *kp, int64_t NK, int64_t p, int64_t w, int64_t sinks, int64_t sh,
+                            int64_t C1_, int64_t C2_, int64_t C3_, uint8_t *ha, uint8_t *la) {
+    int32_t m = INT32_MIN;
+    const int64_t lo = p - (w - 1);
+#pragma omp simd reduction(max : m)
+    for (int64_t k = 0; k < NK; k++) {
+        const int64_t kk = kp[k];
+        const int v = kk >= 0 && kk <= p && (kk >= lo || kk < sinks);
+        const int32_t x = v ? sa[k] : INT32_MIN;
+        m = x > m ? x : m;
+    }
+    const int32_t C1 = (int32_t)C1_, C2 = (int32_t)C2_, C3 = (int32_t)C3_;
+    int64_t L = 0;
+#define SOFT_BODY(DD) \
+    for (int64_t k = 0; k < NK; k++) { \
+        const int64_t kk = kp[k]; \
+        const int v = kk >= 0 && kk <= p && (kk >= lo || kk < sinks); \
+        const int64_t d = (int64_t)m - sa[k]; \
+        int64_t dd = (DD); \
+        dd = dd < 0 ? 0 : (dd > 2047 ? 2047 : dd); \
+        const int32_t di = (int32_t)dd, e = di >> 6, f = di & 63; \
+        const int32_t y = 32768 - ((f * (C1 - ((f * (C2 - ((f * C3) >> 6))) >> 6))) >> 6); \
+        int32_t a_ = y >> 3; \
+        a_ = a_ > 4095 ? 4095 : a_; \
+        const int32_t P = v ? (a_ >> e) : 0; \
+        ha[k] = (uint8_t)(P >> 6); la[k] = (uint8_t)(P & 63); L += P; \
+    }
+    if (sh >= 0) {
+#pragma omp simd reduction(+ : L)
+        SOFT_BODY(d >> sh)
+    } else {
+        const int64_t ls = -sh;
+#pragma omp simd reduction(+ : L)
+        SOFT_BODY((int64_t)((uint64_t)d << ls))
+    }
+#undef SOFT_BODY
+    return L;
+}
+
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
                         const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
@@ -277,24 +319,7 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
         }
         // the int-v3 softmax -> P = 64 ph + pl (u8 halves) and l = max(1, sum P)
         for (int a = 0; a < nq; a++) {
-            const int32_t *sa = s + a * NS;
-            int64_t m = -((int64_t)1 << 62);
-            const int64_t p = pp[a];
-            for (int64_t k = 0; k < NK; k++)
-                if (vis_(kp[k], p, w, sinks) && sa[k] > m) m = sa[k];
-            uint8_t *ha = ph + a * NS, *la = pl + a * NS;
-            int64_t L = 0;
-            for (int64_t k = 0; k < NK; k++) {
-                if (!vis_(kp[k], p, w, sinks)) { ha[k] = la[k] = 0; continue; }
-                const int64_t d = m - sa[k];
-                const int64_t dd = sh[a] >= 0 ? d >> sh[a] : (int64_t)((uint64_t)d << (-sh[a]));
-                const int64_t e = dd >> 6, f = dd & 63;
-                const int64_t y = 32768 - ((f * (C1 - ((f * (C2 - ((f * C3) >> 6))) >> 6))) >> 6);
-                int64_t a_ = y >> 3;
-                if (a_ > 4095) a_ = 4095;
-                const int64_t P_ = a_ >> (e > 31 ? 31 : e);
-                ha[k] = (uint8_t)(P_ >> 6); la[k] = (uint8_t)(P_ & 63); L += P_;
-            }
+            int64_t L = softmax_row_(s + a * NS, kp, NK, pp[a], w, sinks, sh[a], C1, C2, C3, ph + a * NS, pl + a * NS);
             l[a] = L < 1 ? 1 : L;
         }
         // P . V per 16-wide block of d: int32 sums of the halves, folded to int64 every KCH keys
@@ -440,6 +465,32 @@ static inline int64_t q_(const qctx *c, int64_t Pm1, int64_t j) {
 #ifndef RCB
 #define RCB 16
 #endif
+#ifndef PF_ALL
+#define PF_ALL 0                                            // 1: every row-block tile prefetches (else the last only)
+#endif
+#ifndef PFD
+#define PFD 1                                               // column blocks ahead to prefetch
+#endif
+#ifndef RB_BAL
+#define RB_BAL 1                                            // rows split evenly over the ceil(R / 8) row blocks
+#endif
+#if RB_BAL                                                  // (41 rows: 7 x 5 + 6, not 8 x 5 + 1: a tile of < 5 rows is
+#define RB0_(rb, nrb, R) ((rb) * (R) / (nrb))               // bound by the dot-product latency, nearly a full tile's time)
+#else
+#define RB0_(rb, nrb, R) ((rb) * 8 < (R) ? (rb) * 8 : (R))
+#endif
+#ifndef PF_SPREAD
+#define PF_SPREAD 1                                         // the next block's prefetch shared by all row-block tiles
+#endif
+#if PF_SPREAD
+#define PFT_(rb, nrb) 1
+#define PFI_(rb) ((int)((rb) % RCB))
+#define PFN_(rb, nrb) ((int)((nrb) - (rb) / RCB * RCB < RCB ? (nrb) - (rb) / RCB * RCB : RCB))
+#else
+#define PFT_(rb, nrb) (PF_ALL || (rb) == (nrb) - 1 || (rb) % RCB == RCB - 1)
+#define PFI_(rb) 0
+#define PFN_(rb, nrb) 1
+#endif
 static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64_t *cb, int64_t *rb) {
     const int64_t c = ki / (ncl * RCB), off = ki - c * ncl * RCB, rl = nrb - c * RCB < RCB ? nrb - c * RCB : RCB;
     *cb = c0 + off / rl;
@@ -567,14 +618,18 @@ static inline int64_t isqrt_(int64_t n) {
 #if defined(KERN_VNNI)
 static inline __attribute__((always_inline)) void tile_vnni(const uint8_t *X, int64_t ldx, const int NR, const int8_t *Wb,
                                                             int64_t g0, int64_t g1, const int32_t *cs, int32_t t[8][32],
-                                                            const int8_t *pf) {
+                                                            const int8_t *pf, int pi, int pn) {
     __m512i a0[8], a1[8];                                   // NR is a constant at each call: registers, no spills
+    int pc = pi;                                            // prefetch the g = pi (mod pn) lines of pf only
 #pragma GCC unroll 8
     for (int r = 0; r < NR; r++) a0[r] = a1[r] = _mm512_setzero_si512();
     for (int64_t g = g0; g < g1; g++) {
         const __m512i w0 = _mm512_loadu_si512((const void *)(Wb + g * 128));
         const __m512i w1 = _mm512_loadu_si512((const void *)(Wb + g * 128 + 64));
-        if (pf) { _mm_prefetch((const char *)(pf + g * 128), _MM_HINT_T1); _mm_prefetch((const char *)(pf + g * 128 + 64), _MM_HINT_T1); }
+        if (pf) {
+            if (pc == 0) { _mm_prefetch((const char *)(pf + g * 128), _MM_HINT_T1); _mm_prefetch((const char *)(pf + g * 128 + 64), _MM_HINT_T1); pc = pn; }
+            pc--;
+        }
 #pragma GCC unroll 8
         for (int r = 0; r < NR; r++) {
             const __m512i xb = _mm512_set1_epi32(*(const int32_t *)(X + r * ldx + 4 * g));
@@ -618,21 +673,23 @@ static inline __attribute__((always_inline)) void tile_mm_(const int8_t *Ap, con
 }
 #endif
 // pf: the next weight block (same k range) to prefetch into L2 while this tile runs, or NULL
-static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
-                         const int32_t *cs, int32_t t[8][32], const int8_t *pf) {
+// pi, pn: this tile prefetches the lines g = pi (mod pn) of pf (the row-block tiles of one column block share the next
+// block's prefetch, so the weight stream runs during all of their arithmetic)
+static inline void tile_p_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
+                           const int32_t *cs, int32_t t[8][32], const int8_t *pf, int pi, int pn) {
 #if defined(KERN_VNNI)
     switch (nr) {
-    case 8: tile_vnni(X, ldx, 8, Wb, g0, g1, cs, t, pf); break;
-    case 7: tile_vnni(X, ldx, 7, Wb, g0, g1, cs, t, pf); break;
-    case 6: tile_vnni(X, ldx, 6, Wb, g0, g1, cs, t, pf); break;
-    case 5: tile_vnni(X, ldx, 5, Wb, g0, g1, cs, t, pf); break;
-    case 4: tile_vnni(X, ldx, 4, Wb, g0, g1, cs, t, pf); break;
-    case 3: tile_vnni(X, ldx, 3, Wb, g0, g1, cs, t, pf); break;
-    case 2: tile_vnni(X, ldx, 2, Wb, g0, g1, cs, t, pf); break;
-    default: tile_vnni(X, ldx, 1, Wb, g0, g1, cs, t, pf); break;
+    case 8: tile_vnni(X, ldx, 8, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    case 7: tile_vnni(X, ldx, 7, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    case 6: tile_vnni(X, ldx, 6, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    case 5: tile_vnni(X, ldx, 5, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    case 4: tile_vnni(X, ldx, 4, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    case 3: tile_vnni(X, ldx, 3, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    case 2: tile_vnni(X, ldx, 2, Wb, g0, g1, cs, t, pf, pi, pn); break;
+    default: tile_vnni(X, ldx, 1, Wb, g0, g1, cs, t, pf, pi, pn); break;
     }
 #elif defined(KERN_I8MM)
-    (void)pf; (void)cs;
+    (void)pf; (void)cs; (void)pi; (void)pn;
     const int64_t h0 = g0 / 2, h1 = g1 / 2, nh = h1 - h0;  // g0, g1 even (k ranges of multiples of 8)
     int8_t Ap[(3072 / 8) * 64];                             // A pairs: k <= 3072
     if (nh > 3072 / 8) return;
@@ -654,7 +711,7 @@ static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb
     }
     for (int r = 0; r < nr; r++) memcpy(t[r], tt[r], sizeof(int32_t) * 32);
 #elif defined(KERN_SDOT)
-    (void)pf;
+    (void)pf; (void)pi; (void)pn;
     int r = 0;
     for (; r + 1 < nr; r += 2) {                            // two rows share each weight load
         int32x4_t a[8], b[8];
@@ -684,7 +741,7 @@ static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb
     }
     (void)cs;
 #else
-    (void)pf;
+    (void)pf; (void)pi; (void)pn;
     for (int r = 0; r < nr; r++)
         for (int jj = 0; jj < 32; jj++) {
             int32_t acc = 0;
@@ -694,6 +751,10 @@ static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb
             t[r][jj] = acc - 128 * cs[jj];
         }
 #endif
+}
+static inline void tile_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
+                         const int32_t *cs, int32_t t[8][32], const int8_t *pf) {
+    tile_p_(X, ldx, nr, Wb, g0, g1, cs, t, pf, 0, 1);
 }
 
 static inline void norm8s_row(const int64_t *x, int64_t dm, const int64_t *G, int64_t mN, int64_t shN, uint8_t *X) {
@@ -796,11 +857,11 @@ KPROF(1)
         if (sme) sme_gemm_(kt, Xs, dm, R, dm, L->Wqkv, N, kt->Y);
 #endif
         KLOOP(ncb, nrb, cb, rb) {
-            const int64_t r0 = rb * 8;
-            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            const int64_t r0 = RB0_(rb, nrb, R);
+            const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int32_t tt[8][32];
-            KTILE(sme, N, cb * 32, tt, tile_(Xs + r0 * dm, dm, nr, L->Wqkv + cb * 32 * dm, 0, dm / 4, L->CSqkv + cb * 32, tt,
-                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < ncb ? L->Wqkv + (cb + 1) * 32 * dm : NULL));
+            KTILE(sme, N, cb * 32, tt, tile_p_(Xs + r0 * dm, dm, nr, L->Wqkv + cb * 32 * dm, 0, dm / 4, L->CSqkv + cb * 32, tt,
+                  PFT_(rb, nrb) && cb + PFD < ncb ? L->Wqkv + (cb + PFD) * 32 * dm : NULL, PFI_(rb), PFN_(rb, nrb)));
             const int64_t *mj = L->mqkv + cb * 32, *sj = L->shqkv + cb * 32;
             for (int r = 0; r < nr; r++) {
                 int32_t *q = qkv + (r0 + r) * N + cb * 32;
@@ -890,11 +951,11 @@ KPROF(11)
         if (sme) sme_gemm_(kt, A, KO, R, KO, L->Wo, dm, kt->Y);
 #endif
         KLOOP(dm / 32, nrb, cb, rb) {
-            const int64_t r0 = rb * 8;
-            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            const int64_t r0 = RB0_(rb, nrb, R);
+            const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int32_t tt[8][32];
-            KTILE(sme, dm, cb * 32, tt, tile_(A + r0 * KO, KO, nr, L->Wo + cb * 32 * KO, 0, KO / 4, L->CSo + cb * 32, tt,
-                  (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wo + (cb + 1) * 32 * KO : NULL));
+            KTILE(sme, dm, cb * 32, tt, tile_p_(A + r0 * KO, KO, nr, L->Wo + cb * 32 * KO, 0, KO / 4, L->CSo + cb * 32, tt,
+                  PFT_(rb, nrb) && cb + PFD < dm / 32 ? L->Wo + (cb + PFD) * 32 * KO : NULL, PFI_(rb), PFN_(rb, nrb)));
             const int64_t *mj = L->mo + cb * 32, *sj = L->sho + cb * 32;
             for (int r = 0; r < nr; r++) {
                 const int64_t *xr = x + (r0 + r) * dm + cb * 32;
@@ -918,14 +979,14 @@ KPROF(13)
         if (sme) sme_gemm_(kt, X2, dm, R, dm, L->Wgu, 2 * dff, kt->Y);
 #endif
         KLOOP(dff / 32, nrb, p, rb) {                       // gate block p and up block p together -> h
-            const int64_t r0 = rb * 8;
-            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            const int64_t r0 = RB0_(rb, nrb, R);
+            const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int32_t tg[8][32], tu[8][32];
-            const int lastr = (rb == nrb - 1 || rb % RCB == RCB - 1) && p + 1 < dff / 32;
-            KTILE(sme, 2 * dff, p * 32, tg, tile_(X2 + r0 * dm, dm, nr, L->Wgu + p * 32 * dm, 0, dm / 4, L->CSgu + p * 32, tg,
-                  lastr ? L->Wgu + (p + 1) * 32 * dm : NULL));
-            KTILE(sme, 2 * dff, dff + p * 32, tu, tile_(X2 + r0 * dm, dm, nr, L->Wgu + (dff / 32 + p) * 32 * dm, 0, dm / 4, L->CSgu + dff + p * 32, tu,
-                  lastr ? L->Wgu + (dff / 32 + p + 1) * 32 * dm : NULL));
+            const int lastr = PFT_(rb, nrb) && p + PFD < dff / 32;
+            KTILE(sme, 2 * dff, p * 32, tg, tile_p_(X2 + r0 * dm, dm, nr, L->Wgu + p * 32 * dm, 0, dm / 4, L->CSgu + p * 32, tg,
+                  lastr ? L->Wgu + (p + PFD) * 32 * dm : NULL, PFI_(rb), PFN_(rb, nrb)));
+            KTILE(sme, 2 * dff, dff + p * 32, tu, tile_p_(X2 + r0 * dm, dm, nr, L->Wgu + (dff / 32 + p) * 32 * dm, 0, dm / 4, L->CSgu + dff + p * 32, tu,
+                  lastr ? L->Wgu + (dff / 32 + p + PFD) * 32 * dm : NULL, PFI_(rb), PFN_(rb, nrb)));
             const int64_t *mg = L->mgu + p * 32, *sg_ = L->shgu + p * 32, *mu = L->mgu + dff + p * 32, *su = L->shgu + dff + p * 32;
 #ifdef KEXP_NOEPI
             if (tg[0][0] == 12345 && tu[0][0] == 1) h[0] = 1;
@@ -1024,14 +1085,14 @@ KPROF(14)
         }
 KPROF(15)
         KLOOP(dm / 32, nrb, cb, rb) {
-            const int64_t r0 = rb * 8;
-            const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+            const int64_t r0 = RB0_(rb, nrb, R);
+            const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int64_t acc[8][32];
             memset(acc, 0, sizeof(acc));
             if (!L->dblock) {                               // one GEMM over dff, y = requant(t rs md, shd - rs0)
                 int32_t tt[8][32];
-                tile_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, 0, dff / 4, L->CSd + cb * 32, tt,
-                      (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wd + (cb + 1) * 32 * dff : NULL);
+                tile_p_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, 0, dff / 4, L->CSd + cb * 32, tt,
+                      PFT_(rb, nrb) && cb + PFD < dm / 32 ? L->Wd + (cb + PFD) * 32 * dff : NULL, PFI_(rb), PFN_(rb, nrb));
                 const int64_t *mj = L->md + cb * 32, *sj = L->shd + cb * 32;
                 for (int r = 0; r < nr; r++) {
                     const int64_t rs = rw[2 * R + r0 + r], rs0 = rw[3 * R + r0 + r];
@@ -1047,8 +1108,8 @@ KPROF(15)
             }
             for (int64_t b = 0; b < nb; b++) {
                 int32_t tt[8][32];
-                tile_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, b * 32, (b + 1) * 32, L->CSd + b * dm + cb * 32, tt,
-                      (rb == nrb - 1 || rb % RCB == RCB - 1) && cb + 1 < dm / 32 ? L->Wd + (cb + 1) * 32 * dff : NULL);
+                tile_p_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, b * 32, (b + 1) * 32, L->CSd + b * dm + cb * 32, tt,
+                      PFT_(rb, nrb) && cb + PFD < dm / 32 ? L->Wd + (cb + PFD) * 32 * dff : NULL, PFI_(rb), PFN_(rb, nrb));
                 for (int r = 0; r < nr; r++) {
                     const int64_t ee = e[(r0 + r) * nb + b];
 #pragma omp simd
@@ -1077,6 +1138,26 @@ int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const
     return 0;
 }
 
+// iv3.embed: out [n, dm] = requant(W8[tok] * Mm[tok], sh) (sh <= 0: a left shift; > 0: rounded half up)
+int embed_rows(const int64_t *tok, int64_t n, const int8_t *W8, const int64_t *Mm, int64_t dm, int64_t sh, int64_t *out,
+               int64_t nthreads) {
+    KTEAM(nthreads) KFOR(r, n) {
+        const int8_t *w = W8 + tok[r] * dm;
+        const int64_t m = Mm[tok[r]];
+        int64_t *o = out + r * dm;
+        if (sh <= 0) {
+            const int64_t ls = -sh;
+#pragma omp simd
+            for (int64_t j = 0; j < dm; j++) o[j] = (int64_t)((uint64_t)((int64_t)w[j] * m) << ls);
+        } else {
+            const int64_t half = (int64_t)1 << (sh - 1);
+#pragma omp simd
+            for (int64_t j = 0; j < dm; j++) o[j] = ((int64_t)w[j] * m + half) >> sh;
+        }
+    }
+    return 0;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // head in two parts, so the head weights stream once per step however many queries follow:
 // head_prep: rows' logits (in chunks through lg) -> M [n] (row max) and PB [n, nbk + 1] (prefix sums of w = exp_cdf[M - lg]
@@ -1086,16 +1167,16 @@ int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const
 #define HEAD_PF 1                                           // blocks ahead to prefetch (0: none)
 #endif
 static inline void head_tile(const uint8_t *xu, int nr, const int8_t *Wp, const int32_t *Wcs, int64_t VP, int64_t j0,
-                             int32_t t[8][32], int pf) {   // rows of 1024, columns j0 .. j0 + 31 of the packed head
-    const int64_t jn = j0 + 32 * HEAD_PF;
-    tile_(xu, 1024, nr, Wp + j0 * 1024, 0, 256, Wcs + j0, t, pf && HEAD_PF && jn < VP ? Wp + jn * 1024 : NULL);
+                             int32_t t[8][32], int pf, int pi, int pn) {   // rows of 1024, columns j0 .. j0 + 31 of the packed
+    const int64_t jn = j0 + 32 * HEAD_PF;                                    // head; pi, pn as tile_p_
+    tile_p_(xu, 1024, nr, Wp + j0 * 1024, 0, 256, Wcs + j0, t, pf && HEAD_PF && jn < VP ? Wp + jn * 1024 : NULL, pi, pn);
 }
 
 static void blk_logits(const uint8_t *xu, const int8_t *Wp, const int32_t *Wcs, int64_t VP, int64_t Vc, const int64_t *mv,
                        int64_t hrr, int64_t shr, int64_t j0, int64_t j1, int32_t *v) {   // v[j - j0], j0 % 32 == 0
     for (int64_t jt = j0; jt < j1; jt += 32) {
         int32_t t[8][32];
-        head_tile(xu, 1, Wp, Wcs, VP, jt, t, 0);
+        head_tile(xu, 1, Wp, Wcs, VP, jt, t, 0, 0, 1);
         for (int jj = 0; jj < 32 && jt + jj < j1; jj++) {
             const int64_t j = jt + jj;
             if (j >= Vc) { v[j - j0] = INT32_MIN; continue; }
@@ -1123,7 +1204,7 @@ KPROF(0)
             int32_t t[8][32];
             for (int64_t r0 = 0; r0 < n; r0 += 8) {
                 const int nr = (int)(n - r0 < 8 ? n - r0 : 8);
-                head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, r0 == 0);
+                head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, PF_SPREAD || r0 == 0, PF_SPREAD ? (int)(r0 / 8) : 0, PF_SPREAD ? (int)((n + 7) / 8) : 1);
                 for (int r = 0; r < nr; r++) {
                     const int64_t h = hr[r0 + r], s = sh[r0 + r], *mvj = mv + j0;
                     int32_t *o = lg + (r0 + r) * VP + j0;
@@ -1299,6 +1380,7 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
                 if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
                 attend_b(kt, q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T,
                          nu, C1, C2, C3, OSH, o, s, ph, pl, ok);
+KPROF(5)
                 layer_post_b(kt, L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64);
                 int64_t *t = xa; xa = xb; xb = t;
             }

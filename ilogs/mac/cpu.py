@@ -480,7 +480,17 @@ class IV2CPU:
     def _step_rows(self, tok, rslot, rpos, cache, fz):
         m, c = self.m, cache
         R, H = tok.shape[0], m.nh
-        x = m.embed(tok).view(R, m.dm)
+        kern = getattr(fz, "kern", None)
+        ew, em = getattr(m, "emb_w8", None), getattr(m, "emb_m", None)
+        if (kern is not None and getattr(m, "E", None) is not None and ew is not None and em is not None
+                and ew.dtype == torch.int8 and ew.is_contiguous() and em.dtype == I64 and em.is_contiguous()):
+            from .iv3 import FRES                       # iv3.embed in one pass (cpu_kern.embed_rows)
+            t = tok.contiguous()
+            x = torch.empty(R, m.dm, dtype=I64)
+            kern.embed_rows(t.data_ptr(), R, ew.data_ptr(), em.data_ptr(), m.dm, -(FRES + int(m.E)), x.data_ptr(),
+                            torch.get_num_threads())
+        else:
+            x = m.embed(tok).view(R, m.dm)
         sl_np = rslot.numpy()
         U_np, inv_np, cnt = np.unique(sl_np, return_inverse=True, return_counts=True)
         T = int(cnt.max())
