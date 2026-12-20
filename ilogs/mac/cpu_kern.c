@@ -766,12 +766,61 @@ static inline void kmap_(int64_t ki, int64_t c0, int64_t ncl, int64_t nrb, int64
 #ifndef KSPLIT2D_MUL
 #define KSPLIT2D_MUL 2
 #endif
+#ifndef KGRID
+#define KGRID 1
+#endif
+#ifndef KGRID_MINR
+#define KGRID_MINR 64                                        // row blocks from which the grid split may be used (zip)
+#endif
+#if KGRID
+// thread kt->it's tiles: column blocks [c0, c0 + cl) x row blocks [r0, r0 + rl). Many column blocks (>= KSPLIT2D_MUL a
+// thread): a column range, every row; else a gc x gr grid of rectangles (gr = nt / gc), gc the one with the fewest tiles
+// on the busiest thread, then the fewest bytes it reads (32 K per column block, RBS K per row block): each thread
+// reuses its rows across its columns and its weights across its rows (the column-major tile ranges did neither)
+static inline int64_t kgrid_(const kt_t *kt, int64_t N, int64_t R, int64_t *c0, int64_t *cl, int64_t *r0, int64_t *rl,
+                             int64_t *cm_, int64_t *ke) {
+    const int64_t nt = kt->nt, t = kt->it;
+    *cm_ = 0;
+    if (N >= KSPLIT2D_MUL * nt) {
+        *c0 = t * N / nt; *cl = (t + 1) * N / nt - *c0; *r0 = 0; *rl = R; *ke = *cl * *rl;
+        return 0;
+    }
+    int64_t bg = 1, bT = INT64_MAX, bD = INT64_MAX;
+    for (int64_t gc = 1; gc <= nt && gc <= N; gc++) {
+        int64_t gr = nt / gc; if (gr > R) gr = R;
+        const int64_t cm = (N + gc - 1) / gc, rm = (R + gr - 1) / gr, T = cm * rm, D = cm * 32 + rm * RBS;
+        if (T < bT || (T == bT && D < bD)) { bT = T; bD = D; bg = gc; }
+    }
+    const int64_t To = (N * R + nt - 1) / nt, Do = (To / R + 2) * 32 + (To < R ? To : R) * RBS;   // column-major ranges
+    if (R < KGRID_MINR || !(10 * bT <= 11 * To && bD < Do)) {   // few rows (unzip: X fits in L2): the weights dominate,
+                                                                // read each about once (column-major ranges)
+        *cm_ = 1; *ke = (t + 1) * N * R / nt;
+        return t * N * R / nt;
+    }
+    int64_t gr = nt / bg; if (gr > R) gr = R;
+    if (t >= bg * gr) { *c0 = *cl = *r0 = *rl = 0; *ke = 0; return 0; }
+    const int64_t cg = t % bg, rg = t / bg;
+    *c0 = cg * N / bg; *cl = (cg + 1) * N / bg - *c0; *r0 = rg * R / gr; *rl = (rg + 1) * R / gr - *r0;
+    *ke = *cl * *rl;
+    return 0;
+}
+static inline void kmap2_(int64_t ki, int64_t c0, int64_t ncl, int64_t r0, int64_t nrl, int64_t *cb, int64_t *rb) {
+    const int64_t c = ki / (ncl * RCB), off = ki - c * ncl * RCB, rl = nrl - c * RCB < RCB ? nrl - c * RCB : RCB;
+    *cb = c0 + off / rl;
+    *rb = r0 + c * RCB + off % rl;
+}
+#define KLOOP(NCB, NRB, CB, RB)                                                                                         \
+    for (int64_t kN_ = (NCB), kR_ = (NRB), kc0_ = 0, kcl_ = 0, kr0_ = 0, krl_ = 0, kcm_ = 0, ke_ = 0,                 \
+                 ki_ = kgrid_(kt, kN_, kR_, &kc0_, &kcl_, &kr0_, &krl_, &kcm_, &ke_), CB = 0, RB = 0;                   \
+         ki_ < ke_ && (kcm_ ? (CB = ki_ / kR_, RB = ki_ % kR_) : (kmap2_(ki_, kc0_, kcl_, kr0_, krl_, &CB, &RB), 0), 1); ki_++)
+#else
 #define KLOOP(NCB, NRB, CB, RB)                                                                                         \
     for (int64_t kN_ = (NCB), kR_ = (NRB), k2d_ = kN_ < KSPLIT2D_MUL * kt->nt,                                         \
                  kc0_ = k2d_ ? 0 : kt->it * kN_ / kt->nt, kcl_ = k2d_ ? 0 : (kt->it + 1) * kN_ / kt->nt - kc0_,       \
                  ki_ = k2d_ ? kt->it * kN_ * kR_ / kt->nt : 0, ke_ = k2d_ ? (kt->it + 1) * kN_ * kR_ / kt->nt : kcl_ * kR_, \
                  CB = 0, RB = 0;                                                                                        \
          ki_ < ke_ && (k2d_ ? (CB = ki_ / kR_, RB = ki_ % kR_) : (kmap_(ki_, kc0_, kcl_, kR_, &CB, &RB), 0), 1); ki_++)
+#endif
 #endif
 
 #ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds)
