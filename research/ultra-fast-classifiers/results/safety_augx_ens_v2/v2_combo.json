@@ -1,0 +1,107 @@
+{
+ "rule": "per category: max dev AUC + dev AUC on unseen-dataset rows over averages of up to 3 of 56 candidates",
+ "per_cat": {
+  "cyber": {
+   "dev": 0.8360393891833393,
+   "dev_unseen": 0.6623075610172385,
+   "test": 0.8306802161654135,
+   "test_unseen": 0.6513256325706503
+  },
+  "phishing_scams": {
+   "dev": 0.9502242254777942,
+   "dev_unseen": 0.8358664078967663,
+   "test": 0.9493149626038072,
+   "test_unseen": 0.8135842627013631
+  },
+  "jailbreak": {
+   "dev": 0.8955902040691528,
+   "dev_unseen": 0.8797309997967893,
+   "test": 0.8973558273961554,
+   "test_unseen": 0.8564200799327953
+  },
+  "toxicity": {
+   "dev": 0.858072197543254,
+   "dev_unseen": 0.7759091915736677,
+   "test": 0.860051053781203,
+   "test_unseen": 0.7795250169468254
+  },
+  "psych_safety": {
+   "dev": 0.9526200753682768,
+   "dev_unseen": 0.9477527979702345,
+   "test": 0.9569573300362032,
+   "test_unseen": 0.9541305431298109
+  },
+  "high_stakes_advice": {
+   "dev": 0.8203492358934169,
+   "dev_unseen": 0.8116781616512763,
+   "test": 0.8267108556182032,
+   "test_unseen": 0.8199932604620797
+  },
+  "prompt_injection": {
+   "dev": 0.9690595684803003,
+   "dev_unseen": 0.9160449610307699,
+   "test": 0.9620672192703354,
+   "test_unseen": 0.8953978957115227
+  },
+  "pii": {
+   "dev": 0.9979591386461919,
+   "dev_unseen": 0.9991597014543875,
+   "test": 0.997558411321408,
+   "test_unseen": 0.9990210261977021
+  },
+  "sexual_minors": {
+   "dev": 0.9564654880444354,
+   "dev_unseen": 0.9372365339578455,
+   "test": 0.9413906176805192,
+   "test_unseen": 0.9145132365836895
+  }
+ },
+ "members": {
+  "cyber": [
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
+   "mean-rext-ext-dist@cap64-frozen-instr2-v2"
+  ],
+  "phishing_scams": [
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+  ],
+  "jailbreak": [
+   "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
+   "idf1-p05-rext-ext-dist01@cap64-4b-frozen-instr2-v2",
+   "idf1-p05-rext-ext-dist03@cap64-frozen-instr-v2"
+  ],
+  "toxicity": [
+   "idf1-p05-rext-ext-dist01@cap64-frozen-instr-v2",
+   "mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2",
+   "mean-rext-ext-dist03@cap64-frozen-instr2-v2"
+  ],
+  "psych_safety": [
+   "idf1-p05-rext-ext-dist-syn1@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "idf1-p05-rext-ext-dist-syn40w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "idf1-p05-rext-ext-dist03@cap64-4b-frozen-instr2-v2"
+  ],
+  "high_stakes_advice": [
+   "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "mean-rext-ext-dist@cap64-frozen-instr-v2"
+  ],
+  "prompt_injection": [
+   "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+   "mean-rext-ext-dist@cap64-frozen-instr-v2"
+  ],
+  "pii": [
+   "idf1-p05-rext-ext-dist01@cap64-frozen-instr-v2",
+   "mean-rext-ext-dist03@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "mean-rext-ext-dist03@cap64-frozen-instr-v2"
+  ],
+  "sexual_minors": [
+   "idf1-p05-rext-ext-dist-syn1@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
+   "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2"
+  ]
+ },
+ "dev_auroc": 0.9151532803006845,
+ "dev_unseen_auroc": 0.8628540351498862,
+ "test_auroc": 0.9135651659859163,
+ "test_unseen_auroc": 0.8537678838040488
+}

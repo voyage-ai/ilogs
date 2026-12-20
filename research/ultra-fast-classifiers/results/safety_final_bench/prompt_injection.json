@@ -2,26 +2,26 @@
  "category": "prompt_injection",
  "eval_mib": 0.9457616806030273,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100+idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200+mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2": {
-   "auc": 0.9606665506380853,
-   "mib_s": 469.5007693218132,
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2+mean-rext-ext-dist@cap64-frozen-instr-v2": {
+   "auc": 0.9657286570938293,
+   "mib_s": 534.6828413532821,
    "entries": 2091714,
    "cols": 3,
-   "max_err": 2.9926875360075655e-05
+   "max_err": 2.2380991152815e-05
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.9216382756234978,
-   "mib_s": 7.8971392168182994
+   "mib_s": 7.493982049107084
   },
   "fasttext": {
-   "auc": 0.8980012278892437,
-   "mib_s": 15.515116906685858
+   "auc": 0.8993610277255569,
+   "mib_s": 14.247685135300161
   },
   "luxical-two": {
    "auc": 0.9345301537666378,
-   "mib_s": 2.3800181794727955
+   "mib_s": 1.4747280527611102
   }
  }
 }

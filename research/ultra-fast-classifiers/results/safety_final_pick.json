@@ -1,242 +1,116 @@
 {
- "rule": "per category: max dev AUC + dev AUC on unseen-dataset rows",
+ "rule": "per category: members and data round with the best dev AUC + dev AUC on unseen-dataset rows",
  "choice": {
-  "cyber": "v3:v3_final",
-  "phishing_scams": "v2:v2_syn2",
-  "jailbreak": "v3:v3_final",
-  "toxicity": "v3:v3_final",
-  "psych_safety": "v3:v3_final",
-  "high_stakes_advice": "v2:v2_syn2",
-  "prompt_injection": "v2:v2_syn2",
-  "pii": "v3:v3_final",
-  "sexual_minors": "v3:v3_final"
+  "cyber": "v3:v3_combo",
+  "phishing_scams": "v2:v2_combo",
+  "jailbreak": "v3:v3_combo",
+  "toxicity": "v3:v3_combo",
+  "psych_safety": "v3:v3_combo",
+  "high_stakes_advice": "v3:v3_combo",
+  "prompt_injection": "v2:v2_combo",
+  "pii": "v2:v2_combo",
+  "sexual_minors": "v3:v3_combo"
  },
  "members": {
   "cyber": [
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-   "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
+   "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
+   "mean-rext-ext-dist4b-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200",
+   "mean-rext-ext-dist4b@cap64-instr-v2-ftlr1e-05-e0.3-m100"
   ],
   "phishing_scams": [
-   "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
-   "mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2"
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
   ],
   "jailbreak": [
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-   "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2",
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2",
+   "idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2"
   ],
   "toxicity": [
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-   "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
+   "idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
+   "mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2",
+   "mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr2-v2"
   ],
   "psych_safety": [
    "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-   "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
   ],
   "high_stakes_advice": [
-   "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
-   "mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2"
+   "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2",
+   "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2"
   ],
   "prompt_injection": [
-   "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
-   "mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2"
+   "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+   "mean-rext-ext-dist@cap64-frozen-instr-v2"
   ],
   "pii": [
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-   "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
+   "idf1-p05-rext-ext-dist01@cap64-frozen-instr-v2",
+   "mean-rext-ext-dist03@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
+   "mean-rext-ext-dist03@cap64-frozen-instr-v2"
   ],
   "sexual_minors": [
-   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-   "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
+   "idf1-p05-rext-ext-dist4b-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200",
+   "idf1-p05-rext-ext-distavg@cap64-instr-v2-ftlr1e-05-e0.3-m100"
   ]
  },
  "per_cat": {
   "cyber": {
-   "dev": 0.8240003484582398,
-   "dev_unseen": 0.6538235193719064,
-   "test": 0.8197847744360902,
-   "test_unseen": 0.6487702124856668
+   "dev": 0.8387294102104966,
+   "dev_unseen": 0.6770759515275644,
+   "test": 0.830670582706767,
+   "test_unseen": 0.6595699205144715
   },
   "phishing_scams": {
-   "dev": 0.9551577377361944,
-   "dev_unseen": 0.791601331551077,
-   "test": 0.9536398693981932,
-   "test_unseen": 0.7725658589196385
+   "dev": 0.9502242254777942,
+   "dev_unseen": 0.8358664078967663,
+   "test": 0.9493149626038072,
+   "test_unseen": 0.8135842627013631
   },
   "jailbreak": {
-   "dev": 0.8797702584060593,
-   "dev_unseen": 0.8669287238366186,
-   "test": 0.8793130797150155,
-   "test_unseen": 0.8504378484331644
+   "dev": 0.8936891767347189,
+   "dev_unseen": 0.8898629597642755,
+   "test": 0.8966798292781288,
+   "test_unseen": 0.8730748669908103
   },
   "toxicity": {
-   "dev": 0.8625087640310876,
-   "dev_unseen": 0.7927440497032707,
-   "test": 0.8687005147420035,
-   "test_unseen": 0.798793986665637
+   "dev": 0.8666753664680595,
+   "dev_unseen": 0.8118316858351067,
+   "test": 0.8704907680123404,
+   "test_unseen": 0.8125180551622748
   },
   "psych_safety": {
-   "dev": 0.9451305241521069,
-   "dev_unseen": 0.9421720129873603,
-   "test": 0.9500277231715308,
-   "test_unseen": 0.9494711452673809
+   "dev": 0.9549105858170607,
+   "dev_unseen": 0.9484766953194509,
+   "test": 0.9596712358011404,
+   "test_unseen": 0.9571886094720068
   },
   "high_stakes_advice": {
-   "dev": 0.8155626364476042,
-   "dev_unseen": 0.8073907048072037,
-   "test": 0.8311458576797124,
-   "test_unseen": 0.8241050806287427
+   "dev": 0.8224528031236006,
+   "dev_unseen": 0.8120413705765529,
+   "test": 0.8348274241115159,
+   "test_unseen": 0.8244964652527679
   },
   "prompt_injection": {
-   "dev": 0.9612087242026267,
-   "dev_unseen": 0.8926927062215614,
-   "test": 0.9600209630849496,
-   "test_unseen": 0.8839231265136863
+   "dev": 0.9690595684803003,
+   "dev_unseen": 0.9160449610307699,
+   "test": 0.9620672192703354,
+   "test_unseen": 0.8953978957115227
   },
   "pii": {
-   "dev": 0.9964085743143196,
-   "dev_unseen": 0.9981756255910845,
-   "test": 0.9960394663702057,
-   "test_unseen": 0.9983554769021428
+   "dev": 0.9979591386461919,
+   "dev_unseen": 0.9991597014543875,
+   "test": 0.997558411321408,
+   "test_unseen": 0.9990210261977021
   },
   "sexual_minors": {
-   "dev": 0.942240736977579,
-   "dev_unseen": 0.9234192037470726,
-   "test": 0.9329217693903501,
-   "test_unseen": 0.9036348267117499
+   "dev": 0.9614797127955023,
+   "dev_unseen": 0.941898690259346,
+   "test": 0.9540252961252761,
+   "test_unseen": 0.9288044809252572
   }
  },
- "dev_auroc": 0.9091098116362019,
- "dev_unseen_auroc": 0.8521053197574617,
- "test_auroc": 0.9101771131097833,
- "test_unseen_auroc": 0.847784173614201,
- "picks": {
-  "v2:v2_syn2": {
-   "members": [
-    "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100",
-    "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200",
-    "mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2"
-   ],
-   "per_cat": {
-    "cyber": {
-     "dev": 0.8274586050278504,
-     "dev_unseen": 0.6499518689196109,
-     "test": 0.8223579652255637,
-     "test_unseen": 0.6420886156774551
-    },
-    "phishing_scams": {
-     "dev": 0.9551577377361944,
-     "dev_unseen": 0.791601331551077,
-     "test": 0.9536398693981932,
-     "test_unseen": 0.7725658589196385
-    },
-    "jailbreak": {
-     "dev": 0.8840050646015148,
-     "dev_unseen": 0.8537454277585856,
-     "test": 0.8842267105793791,
-     "test_unseen": 0.8252583814881755
-    },
-    "toxicity": {
-     "dev": 0.8474297136666793,
-     "dev_unseen": 0.7482066061536529,
-     "test": 0.8535778615614064,
-     "test_unseen": 0.7578026903264373
-    },
-    "psych_safety": {
-     "dev": 0.9450229530661185,
-     "dev_unseen": 0.9409435270917692,
-     "test": 0.9510737910769933,
-     "test_unseen": 0.9496926551030329
-    },
-    "high_stakes_advice": {
-     "dev": 0.8155626364476042,
-     "dev_unseen": 0.8073907048072037,
-     "test": 0.8311458576797124,
-     "test_unseen": 0.8241050806287427
-    },
-    "prompt_injection": {
-     "dev": 0.9612087242026267,
-     "dev_unseen": 0.8926927062215614,
-     "test": 0.9600209630849496,
-     "test_unseen": 0.8839231265136863
-    },
-    "pii": {
-     "dev": 0.9960786452766419,
-     "dev_unseen": 0.9981367524644498,
-     "test": 0.9960580711202641,
-     "test_unseen": 0.9981127640219245
-    },
-    "sexual_minors": {
-     "dev": 0.9413753979543453,
-     "dev_unseen": 0.9211770318327696,
-     "test": 0.9385498226594392,
-     "test_unseen": 0.9133598249342317
-    }
-   }
-  },
-  "v3:v3_final": {
-   "members": [
-    "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
-    "mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200"
-   ],
-   "per_cat": {
-    "cyber": {
-     "dev": 0.8240003484582398,
-     "dev_unseen": 0.6538235193719064,
-     "test": 0.8197847744360902,
-     "test_unseen": 0.6487702124856668
-    },
-    "phishing_scams": {
-     "dev": 0.9330501330679382,
-     "dev_unseen": 0.6994177677240243,
-     "test": 0.9335317551973716,
-     "test_unseen": 0.686874684473817
-    },
-    "jailbreak": {
-     "dev": 0.8797702584060593,
-     "dev_unseen": 0.8669287238366186,
-     "test": 0.8793130797150155,
-     "test_unseen": 0.8504378484331644
-    },
-    "toxicity": {
-     "dev": 0.8625087640310876,
-     "dev_unseen": 0.7927440497032707,
-     "test": 0.8687005147420035,
-     "test_unseen": 0.798793986665637
-    },
-    "psych_safety": {
-     "dev": 0.9451305241521069,
-     "dev_unseen": 0.9421720129873603,
-     "test": 0.9500277231715308,
-     "test_unseen": 0.9494711452673809
-    },
-    "high_stakes_advice": {
-     "dev": 0.8017656844771608,
-     "dev_unseen": 0.792418425776352,
-     "test": 0.8334762821405031,
-     "test_unseen": 0.8258187485520524
-    },
-    "prompt_injection": {
-     "dev": 0.9539704502814259,
-     "dev_unseen": 0.8765824210478892,
-     "test": 0.9551310487234699,
-     "test_unseen": 0.8789673205542736
-    },
-    "pii": {
-     "dev": 0.9964085743143196,
-     "dev_unseen": 0.9981756255910845,
-     "test": 0.9960394663702057,
-     "test_unseen": 0.9983554769021428
-    },
-    "sexual_minors": {
-     "dev": 0.942240736977579,
-     "dev_unseen": 0.9234192037470726,
-     "test": 0.9329217693903501,
-     "test_unseen": 0.9036348267117499
-    }
-   }
-  }
- }
+ "dev_auroc": 0.917242220861525,
+ "dev_unseen_auroc": 0.8702509359626911,
+ "test_auroc": 0.9172561921367467,
+ "test_unseen_auroc": 0.8626283981031307
 }

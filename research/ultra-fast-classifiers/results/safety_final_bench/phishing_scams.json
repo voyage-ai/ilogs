@@ -2,26 +2,26 @@
  "category": "phishing_scams",
  "eval_mib": 2.918551445007324,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100+idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200+mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2": {
-   "auc": 0.9543848353072202,
-   "mib_s": 236.839608404597,
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9498005976295177,
+   "mib_s": 802.3919769271106,
    "entries": 2493303,
-   "cols": 3,
-   "max_err": 0.0006840366359064376
+   "cols": 2,
+   "max_err": 0.0007209713032789722
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.9306871338079954,
-   "mib_s": 7.325517878600734
+   "mib_s": 8.10184211414582
   },
   "fasttext": {
-   "auc": 0.9378867155165704,
-   "mib_s": 16.708080315891337
+   "auc": 0.9353723840925786,
+   "mib_s": 14.80099001401351
   },
   "luxical-two": {
    "auc": 0.8830838349718372,
-   "mib_s": 2.899849669087217
+   "mib_s": 3.856886793730952
   }
  }
 }

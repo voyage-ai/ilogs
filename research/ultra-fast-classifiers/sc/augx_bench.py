@@ -63,7 +63,7 @@ def build(members, cat):
     return score, ref, len(g), len(cols)
 
 
-def main(cands, cat, cap, baselines):
+def main(cands, cat, cap, baselines, out_dir=None):
     fit, cal, ev = load(cat, cap)
     texts, y = list(ev.text), ev.label.values
     mib = sum(len(t.encode()) for t in texts) / 2 ** 20
@@ -82,7 +82,7 @@ def main(cands, cat, cap, baselines):
             s, sec = timed(f(fit, cal), texts)
             out["baselines"][name] = {"auc": float(roc_auc_score(y, s)), "mib_s": mib / sec}
             print(f"{cat} {name}: {mib / sec:.1f} MiB/s", flush=True)
-    d = ROOT / (f"safety{SUF}_cap{cap}_bench" if cap else f"safety{SUF}_bench")
+    d = ROOT / (out_dir or (f"safety{SUF}_cap{cap}_bench" if cap else f"safety{SUF}_bench"))
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{cat}.json").write_text(json.dumps(out, indent=1))
 
@@ -93,9 +93,10 @@ if __name__ == "__main__":
     ap.add_argument("--cands", required=True, help="comma-separated; members of an average joined with +")
     ap.add_argument("--cap", type=int, default=64)
     ap.add_argument("--no-baselines", action="store_true")
+    ap.add_argument("--out", help="results/ subdirectory to write to (default safety<SUF>_cap<cap>_bench)")
     a = ap.parse_args()
     for c in a.cats:
-        main(a.cands.split(","), c, a.cap, not a.no_baselines)
+        main(a.cands.split(","), c, a.cap, not a.no_baselines, a.out)
 
 
 def export(cap, names):

@@ -2,26 +2,26 @@
  "category": "cyber",
  "eval_mib": 4.197178840637207,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200": {
-   "auc": 0.8218011522441355,
-   "mib_s": 330.77005749502086,
+  "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100+mean-rext-ext-dist4b-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200+mean-rext-ext-dist4b@cap64-instr-v2-ftlr1e-05-e0.3-m100": {
+   "auc": 0.8347136690036893,
+   "mib_s": 301.8301585940849,
    "entries": 2974425,
-   "cols": 3,
-   "max_err": 4.0323374859596584e-05
+   "cols": 1,
+   "max_err": 6.134311374239587e-05
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.7697384010138174,
-   "mib_s": 8.173699383452341
+   "mib_s": 7.820681248128598
   },
   "fasttext": {
-   "auc": 0.7310709946015004,
-   "mib_s": 17.202732229757462
+   "auc": 0.7338541384525534,
+   "mib_s": 17.37714212950944
   },
   "luxical-two": {
    "auc": 0.7919086042312962,
-   "mib_s": 4.185223778227106
+   "mib_s": 4.079520345526228
   }
  }
 }

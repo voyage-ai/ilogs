@@ -2,26 +2,26 @@
  "category": "jailbreak",
  "eval_mib": 3.4175548553466797,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200": {
-   "auc": 0.8795603851915731,
-   "mib_s": 226.01762823039687,
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2+idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2": {
+   "auc": 0.895141005655152,
+   "mib_s": 206.92126916303374,
    "entries": 3397434,
-   "cols": 3,
-   "max_err": 7.265273956230667e-05
+   "cols": 2,
+   "max_err": 8.301988404824101e-05
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.9005177255565322,
-   "mib_s": 7.554962207437711
+   "mib_s": 7.109301387860449
   },
   "fasttext": {
-   "auc": 0.8968919882585118,
-   "mib_s": 15.22778472426574
+   "auc": 0.8969418647075407,
+   "mib_s": 14.541391581689586
   },
   "luxical-two": {
    "auc": 0.914571054246339,
-   "mib_s": 3.188374192661536
+   "mib_s": 3.075275936248091
   }
  }
 }

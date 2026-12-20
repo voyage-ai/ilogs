@@ -2,26 +2,26 @@
  "category": "sexual_minors",
  "eval_mib": 1.0222759246826172,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200": {
-   "auc": 0.937450466685849,
-   "mib_s": 508.2664770033191,
+  "idf1-p05-rext-ext-dist4b-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200+idf1-p05-rext-ext-distavg@cap64-instr-v2-ftlr1e-05-e0.3-m100": {
+   "auc": 0.9578989966296314,
+   "mib_s": 609.6596047206028,
    "entries": 2910835,
-   "cols": 3,
-   "max_err": 4.104139025784548e-05
+   "cols": 2,
+   "max_err": 6.2116931154321264e-06
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.9245263731770479,
-   "mib_s": 7.561224471801491
+   "mib_s": 7.1840145833752205
   },
   "fasttext": {
-   "auc": 0.9003637911683889,
-   "mib_s": 14.359319899666112
+   "auc": 0.8994290733421169,
+   "mib_s": 11.90743399548445
   },
   "luxical-two": {
    "auc": 0.9717973504830077,
-   "mib_s": 2.4630666608456284
+   "mib_s": 1.9127580519893597
   }
  }
 }

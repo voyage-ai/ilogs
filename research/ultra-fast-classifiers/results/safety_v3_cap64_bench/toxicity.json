@@ -2,26 +2,26 @@
  "category": "toxicity",
  "eval_mib": 2.3487329483032227,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200": {
-   "auc": 0.8656783212843682,
-   "mib_s": 511.30430269372505,
+  "idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100+mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2+mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr2-v2": {
+   "auc": 0.8686151735695272,
+   "mib_s": 221.22341739462397,
    "entries": 4345456,
    "cols": 3,
-   "max_err": 2.221278837843954e-05
+   "max_err": 9.414755788750284e-06
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.8690158830063779,
-   "mib_s": 7.132255841162093
+   "mib_s": 6.046450250725785
   },
   "fasttext": {
-   "auc": 0.8276237378373119,
-   "mib_s": 13.092420289643202
+   "auc": 0.8285917749746086,
+   "mib_s": 11.496038182815399
   },
   "luxical-two": {
    "auc": 0.8719344991512465,
-   "mib_s": 2.392049052630761
+   "mib_s": 2.2825688277462572
   }
  }
 }

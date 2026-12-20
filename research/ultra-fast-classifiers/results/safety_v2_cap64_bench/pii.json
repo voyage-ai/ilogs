@@ -4,21 +4,21 @@
  "cands": {
   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2+mean-rext-ext-dist@cap64-4b-frozen-instr-v2": {
    "auc": 0.9962063976377952,
-   "mib_s": 496.55283545088315,
+   "mib_s": 467.16501457725946,
    "entries": 2180327,
    "cols": 3,
    "max_err": 2.0164650969434206e-05
   },
   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2": {
    "auc": 0.9945188976377953,
-   "mib_s": 515.9523451754857,
+   "mib_s": 508.5831570038087,
    "entries": 2180327,
    "cols": 2,
    "max_err": 2.337132748486681e-05
   },
   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
    "auc": 0.9931195866141732,
-   "mib_s": 155.36433857987782,
+   "mib_s": 508.5831570038087,
    "entries": 2180327,
    "cols": 2,
    "max_err": 1.293535652102662e-05
@@ -27,15 +27,15 @@
  "baselines": {
   "tfidf": {
    "auc": 0.9986287401574803,
-   "mib_s": 7.894566738269318
+   "mib_s": 7.9152089151167075
   },
   "fasttext": {
-   "auc": 0.9869488681102363,
-   "mib_s": 15.298167896661353
+   "auc": 0.9861454724409447,
+   "mib_s": 15.355685317455247
   },
   "luxical-two": {
    "auc": 0.9972187992125984,
-   "mib_s": 2.3789725606406575
+   "mib_s": 2.4848239554015183
   }
  }
 }
