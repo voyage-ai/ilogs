@@ -28,6 +28,9 @@
 #ifndef CW_PF
 #define CW_PF 2                                             // heads+cache: write-prefetch the cache lines of the task CW_PF ahead
 #endif
+#ifndef AQF
+#define AQF 1                                               // step_native: A quant fused into the attention tasks
+#endif
 #ifndef ASPLIT
 #define ASPLIT 8                                            // attention: split tasks below ASPLIT tasks a thread
 #endif
@@ -413,11 +416,12 @@ static void pv_vnni_(int nq, const uint8_t *ph, const uint8_t *pl, int64_t NS, c
 #undef PV_RUN_
 #endif
 
+static inline void aq_row_(const int64_t *o, const int64_t *ev, int64_t sa, uint8_t *A);   // below rqp_
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
                         const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
                         int64_t C1, int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t t, int64_t b0, int64_t b1, int32_t *s,
-                        uint8_t *ph, uint8_t *pl) {
+                        uint8_t *ph, uint8_t *pl, uint8_t *Aq, const int64_t *ev, int64_t sa) {
     const int64_t G = H / HK, u = t / HK, g = t % HK, sl = U[u], w = wh[g];
     const int64_t *kp = kpos + sl * NS;
     const int8_t *Kb = K4 + (sl * HK + g) * NS * HD, *Vb = V4 + (sl * HK + g) * NS * HD;
@@ -592,6 +596,8 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
             }
         }
 #endif
+        if (Aq)                                             // layer_post's A quant of these outputs, fused (step_native)
+            for (int a = 0; a < nq; a++) aq_row_(out + (rr[a] * H + hh[a]) * HD, ev + hh[a] * HD, sa, Aq + (rr[a] * H + hh[a]) * HD);
     }
 }
 
@@ -600,7 +606,8 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
 static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                      const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
                      int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
-                     int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok) {
+                     int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok,
+                     uint8_t *Aq, const int64_t *ev, int64_t sa) {
     // few tasks for the team (zip: <= 16 slots x 8 kv heads, up to 32 query batches each): split each task's query
     // batches into nsub pieces (a piece writes only its own queries' outputs)
     const int64_t nbt = (T * (H / HK) + QB - 1) / QB, ntk = nu * HK;
@@ -621,14 +628,14 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
                     const int64_t k = ku / nsub, su = ku % nsub;
                     if (ok)
                         attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
-                                    lu[nd][k / HK] * HK + k % HK, su * nbt / nsub, (su + 1) * nbt / nsub, s, ph, pl);
+                                    lu[nd][k / HK] * HK + k % HK, su * nbt / nsub, (su + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa);
                 }
         }
     } else {
         KDFOR(tu, nu * HK * nsub, ACH) {
             if (ok)
                 attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, tu / nsub,
-                            tu % nsub * nbt / nsub, (tu % nsub + 1) * nbt / nsub, s, ph, pl);
+                            tu % nsub * nbt / nsub, (tu % nsub + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa);
         }
     }
     kbar_(kt);
@@ -646,7 +653,7 @@ int attend(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t 
             const int ok = s && ph && pl;
             if (!ok) kerr_(kt);
             attend_b(kt, q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, nu, C1, C2, C3, OSH, out,
-                     s, ph, pl, ok);
+                     s, ph, pl, ok, NULL, NULL, 0);
             free(s); free(ph); free(pl);
         }
         err = ksh_.err;
@@ -797,6 +804,14 @@ static inline int64_t rq_(int64_t x, int64_t s) {          // requant: round hal
 }
 static inline int64_t clamp_(int64_t x, int64_t lo, int64_t hi) { return x < lo ? lo : (x > hi ? hi : x); }
 static inline int64_t rqp_(int64_t x, int64_t s) { return (x + ((((int64_t)1) << s) >> 1)) >> s; }   // rq_, s >= 0
+// A = clamp(rqp_(o << ev, sa), +-127) + XOFF over a head's HD values (layer_post_b's A quant, fused into attention)
+static inline void aq_row_(const int64_t *o, const int64_t *ev, int64_t sa, uint8_t *A) {
+#pragma omp simd
+    for (int64_t i = 0; i < HD; i++) {
+        const int64_t v = rqp_(shl_(o[i], ev[i]), sa);
+        A[i] = (uint8_t)((v < -127 ? -127 : (v > 127 ? 127 : v)) + XOFF);
+    }
+}
 static inline int64_t rqg_(int64_t x, int64_t s) {         // rq_ without branches: ((x + half) >> right) << left
     const int64_t r = s > 0 ? s : 0, l = s < 0 ? -s : 0;
     return (int64_t)((uint64_t)((x + ((((int64_t)1) << r) >> 1)) >> r) << l);
@@ -1197,11 +1212,12 @@ int layer_pre(const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos
 // Scratch: A u8 [R, H 128], x1 int64 [R, dm], X2 u8 [R, dm], h int32 [R, dff], d8 u8 [R, dff], e int64 [R, dff / 128].
 // Dynamic forms: rw [4 R] per-row scales (norm 2: rs, rs0; site d: rs, rs0), h64 int64 [R, dff] (site d input, no cap).
 static void layer_post_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
-               uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64) {
+               uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int aq_done) {
     const int64_t dm = L->dm, KO = L->H * HD, dff = L->dff, nrb = (R + RBS - 1) / RBS, nb = dff / 128;
     const int64_t cap = (int64_t)127 << L->decap;
     {
 KPROF(0)
+        if (!aq_done) {                                     // (step_native: done in the attention tasks, AQF)
         KFOR(r, R) {
             const int64_t *orow = o + r * KO, sa = L->sa, *ev = L->ev;
             uint8_t *Ar = A + r * KO;
@@ -1212,6 +1228,7 @@ KPROF(0)
             }
         }
         kbar_(kt);
+        }
 KPROF(11)
 #if KERN_SME
         const int sme = kt->Y && R >= SME_MIN_R;
@@ -1401,7 +1418,7 @@ KPROF(16)
 
 int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
                uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64, int64_t nthreads) {
-    KTEAM(nthreads) layer_post_b(kt, L, R, x, xo, o, sig, A, x1, X2, h, d8, e, rw, h64);
+    KTEAM(nthreads) layer_post_b(kt, L, R, x, xo, o, sig, A, x1, X2, h, d8, e, rw, h64, 0);
     return 0;
 }
 
@@ -1663,9 +1680,9 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
                 int64_t NK = C->NS;
                 if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
                 attend_b(kt, q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T,
-                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok);
+                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok, AQF ? A : NULL, L->ev, L->sa);
 KPROF(5)
-                layer_post_b(kt, L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64);
+                layer_post_b(kt, L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64, AQF);
                 int64_t *t = xa; xa = xb; xb = t;
             }
             free(s); free(ph); free(pl);

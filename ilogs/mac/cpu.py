@@ -13,6 +13,7 @@ What this file adds is plumbing with the same integers as the Metal kernels:
     w_j = exp_cdf[min(max - l_j, 17407)], P = prefix sums, k = max(0, bitlen(P_V) - 32), Cs = P_V >> k, Bq = 2^30 - 2V,
     cdf(j) = ((P_{j-1} >> k) Bq) // Cs + 2j, with the v20 n-gram mixture Q'(j) = A - ((A L) >> 16) + 2j + [j > d] ((Bq L) >> 16)
     (metal.py head_cdf / qmix_v20); mode 0 searches s = #{j >= 1 : cdf(j) <= b*}, mode 1 takes the key's interval."""
+import itertools
 import os
 import time
 
@@ -106,6 +107,9 @@ def _cache_tensors(c):
     return [*c.Kt, *c.V, *c.kpos]
 
 
+_CC_GEN = itertools.count(1)
+
+
 class CCache:
     """Per layer Kt fp32 [slots, hk, 128, n], V fp32 [slots, hk, n, 128] (int8 values; the forms the matmuls read) and kpos
     int64 [slots, n] (key position of each cache slot, -1 empty). Windowed layers: a ring of sinks + W + E - 1 slots
@@ -125,6 +129,7 @@ class CCache:
         self.Kt = self.V = self.kpos = self.K4 = self.KS = self.V4 = self.kp8 = None
         self.form = None                                # allocated in the first form asked for (to_f32 / to_i8)
         self.numa = False                               # i8 slots bound to NUMA nodes at allocation
+        self.gen = next(_CC_GEN)                        # new i8 tensors -> a new number (cpu_kern.Native.step's key)
 
     def reset(self, slots):
         if self.form is None:
@@ -156,7 +161,7 @@ class CCache:
             self.V4 = [z(S_, h, NS // 4, HD, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
             self.numa = place is not None
             self.kp8 = [torch.full((S_, NS), -1, dtype=I64) for NS in self.NS]
-            self.form = "i8"
+            self.form, self.gen = "i8", next(_CC_GEN)
             return
         self.K4, self.KS, self.V4, self.kp8 = [], [], [], []
         for l, (n, NS) in enumerate(zip(self.n, self.NS)):
@@ -175,7 +180,7 @@ class CCache:
             self.kp8.append(kp)
             self.Kt[l] = self.V[l] = None
         self.Kt = self.V = self.kpos = None
-        self.form = "i8"
+        self.form, self.gen = "i8", next(_CC_GEN)
 
     def to_f32(self):
         if self.form == "f32":
@@ -516,6 +521,21 @@ class IV2CPU:
         else:
             x = m.embed(tok).view(R, m.dm)
         sl_np = rslot.numpy()
+        kern = getattr(fz, "kern", None)
+        nat = getattr(fz, "nat", None)
+        if nat is not None:                             # every layer in one call (writes the cache too)
+            st = np.flatnonzero(np.diff(sl_np)) + 1     # decode_spec's rows: each slot's rows consecutive, once
+            st = np.concatenate([[0], st])
+            Ug = sl_np[st]
+            if len(np.unique(Ug)) == len(Ug):
+                cnt = np.diff(np.append(st, R))
+                j = np.arange(int(cnt.max()))
+                idx_np = st[:, None] + j
+                idx_np[j[None, :] >= cnt[:, None]] = -1
+                nm = getattr(kern, "numa", None)
+                c.to_i8(None if nm is None or c.slots < 2 else (lambda t: kern_numa_slots(kern, t)))
+                return nat.step(x, rpos.contiguous(), rslot.contiguous(), torch.from_numpy(Ug.astype(np.int64)),
+                                torch.from_numpy(idx_np), c, self._wins)
         U_np, inv_np, cnt = np.unique(sl_np, return_inverse=True, return_counts=True)
         T = int(cnt.max())
         order = np.argsort(inv_np, kind="stable")
@@ -527,8 +547,6 @@ class IV2CPU:
         ps = rpos[idx]
         sel = ~pad.reshape(-1)
         dest = idx.reshape(-1)[sel]
-        kern = getattr(fz, "kern", None)
-        nat = getattr(fz, "nat", None)
         if kern is not None:
             nm = getattr(kern, "numa", None)
             c.to_i8(None if nm is None or c.slots < 2 else (lambda t: kern_numa_slots(kern, t)))
@@ -722,6 +740,16 @@ class IV2CPU:
             self._hprep = (X, h, s_, M, PB, W)
         X, h, s_, M, PB, _ = self._hprep
         n = kp.shape[0]
+        if isinstance(kp, np.ndarray):                  # head_cdf_np: numpy in and out
+            rows, kp = np.ascontiguousarray(rows, np.int64), np.ascontiguousarray(kp, np.int64)
+            dd, Lm = np.ascontiguousarray(dd, np.int64).reshape(-1), np.ascontiguousarray(Lm, np.int64).reshape(-1)
+            out = np.empty((n, 3), np.int64)
+            rc = kern.head_query(X.data_ptr(), n, rows.ctypes.data, Wp.data_ptr(), Wcs.data_ptr(), Vc, VP, mv.data_ptr(),
+                                 h.data_ptr(), s_.data_ptr(), ec.data_ptr(), M.data_ptr(), PB.data_ptr(), mode,
+                                 kp.ctypes.data, dd.ctypes.data, Lm.ctypes.data, out.ctypes.data, nt)
+            if rc:
+                raise MemoryError("cpu_kern.head_query failed")
+            return out
         rows, kp = rows.to(I64).contiguous(), kp.reshape(-1).contiguous()
         dd, Lm = dd.reshape(-1).contiguous(), Lm.reshape(-1).contiguous()
         out = torch.empty(n, 3, dtype=I64)
@@ -748,4 +776,56 @@ class IV2CPU:
         return out
 
     def head_cdf_np(self, Xh, key, mode, rows, dl=None):
-        return self.head_cdf(Xh, key, mode, rows, dl).numpy()
+        """head_cdf on numpy key / rows / dl -> numpy [n, 3]; with the C kernels the plumbing runs in numpy (the torch ops'
+        per-call overhead was ~0.3 ms a call, 2 calls a decode step); the same integers"""
+        fz = self._fz if not isinstance(self._fz, str) else None
+        kern = getattr(fz, "kern", None) if fz is not None else None
+        if kern is None or (Xh is None and self._lg is not None):
+            return self.head_cdf(Xh, key, mode, rows, dl).numpy()
+        self._threads()
+        m = self.m
+        try:
+            if Xh is not None:
+                self._xh = Xh
+                self._hx = self._head_in_kern(kern, Xh)
+                self._lg, self._hprep = None, None
+            key = np.ascontiguousarray(key, dtype=np.int64)
+            n = key.shape[0]
+            rows = np.arange(n, dtype=np.int64) if rows is None else np.ascontiguousarray(rows, dtype=np.int64)
+            pk = self._pk
+            if pk is not None:
+                pn = getattr(self, "_pknp", None)
+                if pn is None or pn[0] is not pk:
+                    pn = self._pknp = (pk, pk["inv"].numpy(), pk["ok"].numpy(), pk["cols"].numpy())
+                _, inv, ok, cols = pn
+                kc = np.clip(key, 0, pk["Vid"])
+            if mode == 1 and pk is not None:
+                kp = inv[kc]
+            elif mode == 1 and getattr(m, "pairs", None):
+                kp = np.where(key >= m.pbase, m.V + key - m.pbase, key)
+            else:
+                kp = key
+            if dl is not None:
+                dl = np.asarray(dl, dtype=np.int64).reshape(n, 2)
+                dd = np.ascontiguousarray(dl[:, 0])
+                Lm = np.where(dd >= 0, dl[:, 1], 0)
+            else:
+                dd, Lm = np.full(n, -1, np.int64), np.zeros(n, np.int64)
+            X8, hr, sh = self._hx
+            out = self._head_kern(kern, X8, hr, sh, rows, kp, dd, Lm, int(mode))
+            if pk is not None:                          # _head_ids
+                if mode == 1:
+                    out[:, 0] = key
+                    out[:, 2] = np.where(ok[kc], out[:, 2], out[:, 1])
+                else:
+                    out[:, 0] = cols[out[:, 0]]
+            elif mode == 1:
+                out[:, 0] = key
+            elif getattr(m, "pairs", None):
+                s_ = out[:, 0]
+                out[:, 0] = np.where(s_ >= m.V, s_ - m.V + m.pbase, s_)
+            return out
+        except Exception as e:  # noqa: BLE001
+            _warn(f"compiled CPU head failed ({type(e).__name__}); using the eager ops")
+            self._fz = None
+            return self.head_cdf(Xh if Xh is not None else None, key, mode, rows, dl).numpy()
