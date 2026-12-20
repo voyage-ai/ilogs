@@ -442,6 +442,8 @@ class IV2CPU:
                     fz.nat = cpu_kern.Native(self.m, fz.kern)
                 except NotImplementedError:
                     pass
+                cpu_kern.pin(fz.kern, torch.get_num_threads())  # before the eager check: torch's team unpinned ran its 18 rows
+                                                                # in 13.6 s instead of 0.08 s (Xeon 8468V, 16 threads)
             if native and fz.nat is None:               # not every piece native: the compiled path later (FUSE_AFTER_S)
                 return None
             if fz.kern is not None and not fz.kern.openmp and torch.get_num_threads() > 1:

@@ -629,13 +629,20 @@ static inline int64_t q_(const qctx *c, int64_t Pm1, int64_t j) {
 #ifndef PFD
 #define PFD 1                                               // column blocks ahead to prefetch
 #endif
+#ifndef RBS
+#if defined(KERN_VNNI)
+#define RBS 7                                               // rows per row block at most (VNNI: 8-row tiles run 12-20% slower
+#else                                                       // a row than 5-7-row ones on a Xeon 8468V)
+#define RBS 8
+#endif
+#endif
 #ifndef RB_BAL
 #define RB_BAL 1                                            // rows split evenly over the ceil(R / 8) row blocks
 #endif
 #if RB_BAL                                                  // (41 rows: 7 x 5 + 6, not 8 x 5 + 1: a tile of < 5 rows is
 #define RB0_(rb, nrb, R) ((rb) * (R) / (nrb))               // bound by the dot-product latency, nearly a full tile's time)
 #else
-#define RB0_(rb, nrb, R) ((rb) * 8 < (R) ? (rb) * 8 : (R))
+#define RB0_(rb, nrb, R) ((rb) * RBS < (R) ? (rb) * RBS : (R))
 #endif
 #ifndef PF_SPREAD
 #define PF_SPREAD 1                                         // the next block's prefetch shared by all row-block tiles
@@ -781,7 +788,8 @@ static inline __attribute__((always_inline)) void tile_vnni(const uint8_t *X, in
     int pc = pi;                                            // prefetch the g = pi (mod pn) lines of pf only
 #pragma GCC unroll 8
     for (int r = 0; r < NR; r++) a0[r] = a1[r] = _mm512_setzero_si512();
-    for (int64_t g = g0; g < g1; g++) {
+#pragma GCC unroll 2
+    for (int64_t g = g0; g < g1; g++) {                     // (unrolled by 2: +13-18% a core for 5-7 rows, Xeon 8468V)
         const __m512i w0 = _mm512_loadu_si512((const void *)(Wb + g * 128));
         const __m512i w1 = _mm512_loadu_si512((const void *)(Wb + g * 128 + 64));
         if (pf) {
@@ -1001,7 +1009,7 @@ static void layer_pre_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x,
               const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
               const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
               int64_t *rw) {
-    const int64_t dm = L->dm, H = L->H, hk = L->hk, N = (H + 2 * hk) * HD, nrb = (R + 7) / 8, ncb = N / 32;
+    const int64_t dm = L->dm, H = L->H, hk = L->hk, N = (H + 2 * hk) * HD, nrb = (R + RBS - 1) / RBS, ncb = N / 32;
     {
 KPROF(0)
         KFOR(r, R) {
@@ -1089,7 +1097,7 @@ int layer_pre(const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos
 // Dynamic forms: rw [4 R] per-row scales (norm 2: rs, rs0; site d: rs, rs0), h64 int64 [R, dff] (site d input, no cap).
 static void layer_post_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const int64_t *o, const int64_t *sig, uint8_t *A, int64_t *x1,
                uint8_t *X2, int32_t *h, uint8_t *d8, int64_t *e, int64_t *rw, int64_t *h64) {
-    const int64_t dm = L->dm, KO = L->H * HD, dff = L->dff, nrb = (R + 7) / 8, nb = dff / 128;
+    const int64_t dm = L->dm, KO = L->H * HD, dff = L->dff, nrb = (R + RBS - 1) / RBS, nb = dff / 128;
     const int64_t cap = (int64_t)127 << L->decap;
     {
 KPROF(0)
@@ -1296,6 +1304,21 @@ int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const
     return 0;
 }
 
+// decode.bstar: b*[i] = the largest b in [0, 2^30) with (b / 2^30) * w < pos + 1 (win [n, 2] = (w, pos) float64), by
+// bisection with the same IEEE double operations as range.c's scaled (a division by 2^30, one product: nothing fused)
+void bstar_rows(const double *win, int64_t n, int64_t *out) {
+    for (int64_t i = 0; i < n; i++) {
+        const double w = win[2 * i], p1 = win[2 * i + 1] + 1.0;
+        int64_t lo = 0, hi = (int64_t)1 << 30;            // ok(lo), not ok(hi)
+        while (hi - lo > 1) {
+            const int64_t mid = (lo + hi) >> 1;
+            const volatile double sc = ((double)mid / 1073741824.0) * w;
+            if (sc < p1) lo = mid; else hi = mid;
+        }
+        out[i] = lo;
+    }
+}
+
 // iv3.embed: out [n, dm] = requant(W8[tok] * Mm[tok], sh) (sh <= 0: a left shift; > 0: rounded half up)
 int embed_rows(const int64_t *tok, int64_t n, const int8_t *W8, const int64_t *Mm, int64_t dm, int64_t sh, int64_t *out,
                int64_t nthreads) {
@@ -1360,9 +1383,11 @@ KPROF(0)
         KFOR(b, nb) {
             const int64_t j0 = b * 32;
             int32_t t[8][32];
-            for (int64_t r0 = 0; r0 < n; r0 += 8) {
-                const int nr = (int)(n - r0 < 8 ? n - r0 : 8);
-                head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, PF_SPREAD || r0 == 0, PF_SPREAD ? (int)(r0 / 8) : 0, PF_SPREAD ? (int)((n + 7) / 8) : 1);
+            const int64_t nhb = (n + RBS - 1) / RBS;             // row blocks of at most RBS rows, balanced
+            for (int64_t hb = 0; hb < nhb; hb++) {
+                const int64_t r0 = hb * n / nhb;
+                const int nr = (int)((hb + 1) * n / nhb - r0);
+                head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, PF_SPREAD || hb == 0, PF_SPREAD ? (int)hb : 0, PF_SPREAD ? (int)nhb : 1);
                 for (int r = 0; r < nr; r++) {
                     const int64_t h = hr[r0 + r], s = sh[r0 + r], *mvj = mv + j0;
                     int32_t *o = lg + (r0 + r) * VP + j0;
