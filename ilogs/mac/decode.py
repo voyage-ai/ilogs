@@ -114,7 +114,8 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
     order = sorted(range(len(segs)), key=lambda i: -segs[i][0])
     out = [None] * len(segs)
     act = {}                                     # stream -> dict(slot, dec, toks)
-    free = list(range(slots))[::-1]
+    h = (slots + 1) // 2                         # slots alternating between the halves (the CPU engine's halves are on two
+    free = [s for i in range(h) for s in (i, h + i) if s < slots][::-1]   # NUMA nodes: cpu_kern.numa_place; same bytes)
     pushed = {}
     win = np.zeros((slots, 2), dtype=np.float64)
     t0 = time.time(); steps = 0; rows_total = 0; tok_total = 0

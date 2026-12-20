@@ -70,6 +70,24 @@ int kern_pin(const int64_t *cpus, int64_t n) { (void)cpus; (void)n; return -1; }
 #define PIN_LEAVE
 #endif
 
+// NUMA (Linux, two nodes): the team's threads [0, knuma_n0) run on the first node, the rest on the second; the KV caches'
+// slots [0, knuma_sb) live on the first node and the rest on the second (kern_numa_bind). attend_b then hands each node's
+// threads the tasks of its own slots first, then the other node's. Placement only: every task runs once either way.
+static int64_t knuma_n0 = 0, knuma_sb = 0;
+void kern_numa_set(int64_t n0, int64_t sb) { knuma_n0 = n0; knuma_sb = sb; }
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+int kern_numa_bind(void *p, int64_t bytes, int64_t node) {   // move the whole pages inside [p, p + bytes) to node
+    const uintptr_t pg = 4096, a = ((uintptr_t)p + pg - 1) & ~(pg - 1), b = ((uintptr_t)p + (uintptr_t)bytes) & ~(pg - 1);
+    if (b <= a || node < 0 || node >= 64) return 0;
+    unsigned long mask = 1UL << node;
+    return syscall(SYS_mbind, (void *)a, (unsigned long)(b - a), 2 /* MPOL_BIND */, &mask, 64UL, 2 /* MPOL_MF_MOVE */) ? -1 : 0;
+}
+#else
+int kern_numa_bind(void *p, int64_t bytes, int64_t node) { (void)p; (void)bytes; (void)node; return -1; }
+#endif
+
 const char *kern_isa(void) {
 #if defined(KERN_VNNI)
     return "avx512-vnni";
@@ -109,6 +127,8 @@ typedef struct {
     _Alignas(128) int64_t cnt;
     _Alignas(128) int64_t gen;
     _Alignas(128) int64_t q[2];                             // KDFOR counters, alternating (a barrier between two loops)
+    _Alignas(128) int64_t qn0[2];                           // attend_b's per-node counters (two NUMA nodes), alternating
+    _Alignas(128) int64_t qn1[2];
     _Alignas(128) int64_t err;
 } kshared_t;
 typedef struct { int64_t it, nt, seq; kshared_t *sh; int32_t *Y; int8_t *Xp; } kt_t;   // Y, Xp: SME scratch or NULL
@@ -132,7 +152,11 @@ static inline void kbar_(kt_t *k) {                         // sense by generati
 }
 static inline int64_t kdyn_(kt_t *k) {                      // the next dynamic loop's counter; thread 0 clears the other one
     const int64_t j = k->seq++ & 1;
-    if (k->it == 0) __atomic_store_n(&k->sh->q[j ^ 1], 0, __ATOMIC_RELAXED);
+    if (k->it == 0) {
+        __atomic_store_n(&k->sh->q[j ^ 1], 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&k->sh->qn0[j ^ 1], 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&k->sh->qn1[j ^ 1], 0, __ATOMIC_RELAXED);
+    }
     return j;
 }
 static inline void kerr_(kt_t *k) { __atomic_store_n(&k->sh->err, 1, __ATOMIC_RELAXED); }
@@ -549,9 +573,25 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
                      const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
                      int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
                      int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok) {
-    KDFOR(t, nu * HK, 2)
-        if (ok)
-            attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, t, s, ph, pl);
+    if (knuma_n0 > 0 && knuma_n0 < kt->nt && nu <= 4096) {  // two nodes: tasks of own-node slots first
+        int16_t lu[2][4096];                                // U indices of first- / second-node slots
+        int64_t nl[2] = {0, 0};
+        for (int64_t u = 0; u < nu; u++) { const int b = U[u] >= knuma_sb; lu[b][nl[b]++] = (int16_t)u; }
+        const int64_t j = kdyn_(kt), me = kt->it >= knuma_n0;
+        for (int pass = 0; pass < 2; pass++) {
+            const int64_t nd = pass ? 1 - me : me, hi = nl[nd] * HK;
+            int64_t *q = nd ? &kt->sh->qn1[j] : &kt->sh->qn0[j];
+            for (int64_t k0 = __atomic_fetch_add(q, 2, __ATOMIC_RELAXED); k0 < hi; k0 = __atomic_fetch_add(q, 2, __ATOMIC_RELAXED))
+                for (int64_t k = k0; k < k0 + 2 && k < hi; k++)
+                    if (ok)
+                        attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
+                                    lu[nd][k / HK] * HK + k % HK, s, ph, pl);
+        }
+    } else {
+        KDFOR(t, nu * HK, 2)
+            if (ok)
+                attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, t, s, ph, pl);
+    }
     kbar_(kt);
 }
 
