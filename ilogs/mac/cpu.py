@@ -226,6 +226,8 @@ class IV2CPU:
     zip_rows = ZIP_ROWS
     zip_slots_cap = 16          # zip rows per step <= 16 x 128 (32 slots: 600 vs 683 tok/s)
     unzip_slots_cap = 256       # unzip slots per step (KV budget permitting; 16 threads, 3 rows: 64 / 128 / 256 slots = 317 / 388 / 439 tok/s)
+    draft_probe = 64            # decode_spec: a stream accepting few drafts drafts one every 64 steps (GPU engines: 8); a
+                                # CPU row costs its full compute (1 MB unzip, 16 cores: code / logs / mixed -5 to -7%)
     spec = 2                    # drafts per unzip step (128 KB x1_code, 32 threads: SPEC 1 / 2 / 3 = 1280 / 1296 / 1370 s)
 
     def __init__(self, m):
