@@ -1511,6 +1511,9 @@ int embed_rows(const int64_t *tok, int64_t n, const int8_t *W8, const int64_t *M
 // head_prep: rows' logits (in chunks through lg) -> M [n] (row max) and PB [n, nbk + 1] (prefix sums of w = exp_cdf[M - lg]
 // over 256-column blocks: PB[b] = Pre(256 b), PB[nbk] = C).
 // head_query: (s, cdf(s), cdf(s + 1)) of queried rows from M, PB and at most two blocks of recomputed logits per row.
+#ifndef HPRE_BM
+#define HPRE_BM 1                                           // head prefix pass in (block, row) order
+#endif
 #ifndef HEAD_PF
 #define HEAD_PF 1                                           // blocks ahead to prefetch (0: none)
 #endif
@@ -1585,8 +1588,9 @@ KPROF(0)
 KPROF(20)
         for (int64_t r = 0; r < n; r++) kmax_(M + r, Mt[r]);
         kbar_(kt);
-        KFOR(t, n * nbk) {
-            const int64_t r = t / nbk, bb = t % nbk, m = M[r];
+        const int bm = HPRE_BM && n * (VP / kt->nt) * 4 <= ((int64_t)1 << 20);   // a thread's logits fit in its L2 (88
+        KFOR(t, n * nbk) {                                  // threads): block-major, summing the blocks it wrote
+            const int64_t r = bm ? t % n : t / nbk, bb = bm ? t / n : t % nbk, m = M[r];
             const int32_t *o = lg + r * VP;
             const int64_t e = (bb + 1) * HB < Vc ? (bb + 1) * HB : Vc;
             int64_t sb = 0;
