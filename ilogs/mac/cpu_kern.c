@@ -25,6 +25,12 @@
 
 #define HD 128
 #define QB 8
+#ifndef CW_PF
+#define CW_PF 2                                             // heads+cache: write-prefetch the cache lines of the task CW_PF ahead
+#endif
+#ifndef PV_SKIP
+#define PV_SKIP 1                                           // attention P.V: skip 4-key groups whose P is 0 for every query
+#endif
 #ifndef ATASK_PF
 #define ATASK_PF 1                                          // attention: a task's K / V lines all prefetched at its start
 #endif
@@ -328,16 +334,17 @@ static void sc_vnni_(int nq, uint32_t (*qu)[32], const int8_t *Kb, const int32_t
     default: sc_run_(8, 1, qu, Kb, ks, NS, NK, s); break;
     }
 }
-// A[a][(db0 + d) 16 + i] += sum over keys c0 .. c1 - 1 of (64 ph + pl) V, for d < DG
+// A[a][(db0 + d) 16 + i] += sum over the 4-key groups gl[0 .. ng - 1] (first key of each) of (64 ph + pl) V, for d < DG
 static inline __attribute__((always_inline)) void pv_blk_(const int NQ, const int DG, const uint8_t *ph, const uint8_t *pl,
-                                                          int64_t NS, const int8_t *Vb, int db0, int64_t c0, int64_t c1,
+                                                          int64_t NS, const int8_t *Vb, int db0, const int32_t *gl, int64_t ng,
                                                           int64_t (*A)[HD]) {
     __m512i hi[QB][4], lo[QB][4];
 #pragma GCC unroll 8
     for (int a = 0; a < NQ; a++)
 #pragma GCC unroll 4
         for (int d = 0; d < DG; d++) hi[a][d] = lo[a][d] = _mm512_setzero_si512();
-    for (int64_t k = c0; k < c1; k += 4) {
+    for (int64_t gi = 0; gi < ng; gi++) {
+        const int64_t k = gl[gi];
         __m512i v[4];
 #pragma GCC unroll 4
         for (int d = 0; d < DG; d++) v[d] = _mm512_loadu_si512((const void *)(Vb + (k / 4 * HD + (db0 + d) * 16) * 4));
@@ -368,10 +375,26 @@ static inline __attribute__((always_inline)) void pv_blk_(const int NQ, const in
                                                                    _mm512_add_epi64(_mm512_slli_epi64(h1, 6), l1)));
         }
 }
-#define PV_RUN_(NQ, DG) for (int db0 = 0; db0 < HD / 16; db0 += (DG)) pv_blk_(NQ, DG, ph, pl, NS, Vb, db0, c0, c1, A)
+#define PV_RUN_(NQ, DG) for (int db0 = 0; db0 < HD / 16; db0 += (DG)) pv_blk_(NQ, DG, ph, pl, NS, Vb, db0, gl, ng, A)
 static void pv_vnni_(int nq, const uint8_t *ph, const uint8_t *pl, int64_t NS, const int8_t *Vb, int64_t NK, int64_t (*A)[HD]) {
+    int32_t gl[KCH / 4];
     for (int64_t c0 = 0; c0 < NK; c0 += KCH) {              // int32 sums folded to int64 every KCH keys
         const int64_t c1 = c0 + KCH < NK ? c0 + KCH : NK;
+        int64_t ng = 0;
+        for (int64_t k = c0; k < c1; k += 4) {              // PV_SKIP: only the 4-key groups with a nonzero P for some
+            uint32_t z = !PV_SKIP;                          // query (P = 0 adds exactly 0; ~half the groups in an unzip)
+            for (int a = 0; a < nq && !z; a++) {
+                uint32_t hq, lq;
+                memcpy(&hq, ph + a * NS + k, 4); memcpy(&lq, pl + a * NS + k, 4);
+                z = hq | lq;
+            }
+            if (z) {
+                gl[ng++] = (int32_t)k;
+#if PV_SKIP
+                for (int b = 0; b < 8; b++) __builtin_prefetch(Vb + k * HD + b * 64, 0, 3);   // the group's 512 V bytes
+#endif
+            }
+        }
         switch (nq) {
         case 1: PV_RUN_(1, 4); break;
         case 2: PV_RUN_(2, 4); break;
@@ -404,7 +427,9 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
         for (int64_t b = 0; b < NK * 4; b += 64) __builtin_prefetch(Kb + dg * NS * 4 + b, 0, 3);
     for (int64_t b = 0; b < NK * 4; b += 64) { __builtin_prefetch((const char *)ks + b, 0, 3); }
     for (int64_t b = 0; b < NK * 8; b += 64) __builtin_prefetch((const char *)kp + b, 0, 3);
+#if !PV_SKIP
     for (int64_t b = 0; b < NK * HD; b += 64) __builtin_prefetch(Vb + b, 0, 2);
+#endif
 #endif
     for (int64_t a0 = 0; a0 < nqt; a0 += QB) {
         int64_t rr[QB], pp[QB], hh[QB], sh[QB], l[QB];
@@ -1099,6 +1124,19 @@ KPROF(2)
         KFOR(t, R * (H + 2 * hk)) {
             const int64_t r = t / (H + 2 * hk), h = t % (H + 2 * hk), p = rpos[r];
             const int64_t cs = !ring || p < sinks + Wr ? p : sinks + (p - sinks) % Wr, sl = rslot[r];
+#if CW_PF
+            if (t + CW_PF < t_e) {                          // the cache lines a later task writes (cold: read for ownership)
+                const int64_t t2 = t + CW_PF, r2 = t2 / (H + 2 * hk), h2 = t2 % (H + 2 * hk), p2 = rpos[r2];
+                const int64_t cs2 = !ring || p2 < sinks + Wr ? p2 : sinks + (p2 - sinks) % Wr, sl2 = rslot[r2];
+                if (h2 >= H && h2 < H + hk) {
+                    const int64_t b2 = (sl2 * hk + h2 - H) * 32 * NS;
+                    for (int i = 0; i < 32; i++) __builtin_prefetch(K4 + (b2 + i * NS + cs2) * 4, 1, 3);
+                } else if (h2 >= H + hk) {
+                    const int64_t b2 = ((sl2 * hk + h2 - H - hk) * (NS / 4) + cs2 / 4) * HD * 4;
+                    for (int i = 0; i < 8; i++) __builtin_prefetch(V4 + b2 + i * 64, 1, 3);
+                }
+            }
+#endif
             const int32_t *raw = qkv + r * N + h * HD;
             const int64_t *c = cosT + rpos[r] * (HD / 2), *s = sinT + rpos[r] * (HD / 2);
             int64_t o[HD];
