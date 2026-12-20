@@ -1,0 +1,5 @@
+# v3 reruns: teacher for sexual_minors + stage-1 tasks lost to the vocabulary-file race
+sc.teacher sexual_minors
+sc.augx --frozen --instr2 --v2 cyber
+sc.augx --frozen --instr2 --v2 sexual_minors
+sc.augx --frozen --instruct --v2 psych_safety

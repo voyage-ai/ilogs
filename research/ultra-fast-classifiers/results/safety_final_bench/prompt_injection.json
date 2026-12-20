@@ -1,0 +1,27 @@
+{
+ "category": "prompt_injection",
+ "eval_mib": 0.9457616806030273,
+ "cands": {
+  "idf1-p05-rext-ext-dist-syn10w2@cap64-instr-v2-ftlr1e-05-e0.3-m100+idf1-p05-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.5-m200+mean-rext-ext-dist-syn40w2@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9606665506380853,
+   "mib_s": 469.5007693218132,
+   "entries": 2091714,
+   "cols": 3,
+   "max_err": 2.9926875360075655e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9216382756234978,
+   "mib_s": 7.8971392168182994
+  },
+  "fasttext": {
+   "auc": 0.8980012278892437,
+   "mib_s": 15.515116906685858
+  },
+  "luxical-two": {
+   "auc": 0.9345301537666378,
+   "mib_s": 2.3800181794727955
+  }
+ }
+}

@@ -1,0 +1,141 @@
+{
+ "variant": "mean-resid-ext-gsel",
+ "weight": "none",
+ "p": 1.0,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "pii",
+ "tag": "cap64-frozen",
+ "lam_e": 0.0001,
+ "lam_r": 1e-08,
+ "cal_auroc": 0.9955817878235567,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.6573323384869763,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.6950950889237086,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.7245153115468115,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.6885379461969543,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.7651408722211605,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.7582359806471857,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.6040303612661869,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.685782517558198,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5926039591329959,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.6243041141903263,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.651646309984779,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.7450775473805273,
+   "folds": [
+    "aegis2",
+    "nemotron-pii"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "cal_auroc": 0.9955817878235567
+  }
+ ],
+ "eval": {
+  "auroc": 0.9960506397637795,
+  "auprc": 0.9867779181515648
+ },
+ "eval_seen": null,
+ "eval_unseen": {
+  "auroc": 0.9950349042338709,
+  "auprc": 0.9938688260865476
+ },
+ "n_unseen_rows": 3984,
+ "dict_size": 1315489,
+ "const": -12.899625819778176,
+ "fit_sec": 25.506596088409424
+}

@@ -1,0 +1,2 @@
+# Table 2: one-lookup average, exactness check, same-job timing vs TF-IDF/fastText/Luxical-Two (full text)
+sc.augx_final phishing_scams jailbreak toxicity pii prompt_injection cyber psych_safety high_stakes_advice sexual_minors

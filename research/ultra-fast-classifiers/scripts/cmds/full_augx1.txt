@@ -1,0 +1,28 @@
+# Table 2 (full text, v1 data): stage 1 for the round 6-7 members
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 phishing_scams
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 phishing_scams
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 phishing_scams
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 jailbreak
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 jailbreak
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 jailbreak
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 toxicity
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 toxicity
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 toxicity
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 pii
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 pii
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 pii
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 prompt_injection
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 prompt_injection
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 prompt_injection
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 cyber
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 cyber
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 cyber
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 psych_safety
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 psych_safety
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 psych_safety
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 high_stakes_advice
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 high_stakes_advice
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 high_stakes_advice
+sc.augx --cap 0 --min-freq 2 --frozen --model 4b --instruct --v2 sexual_minors
+sc.augx --cap 0 --min-freq 2 --frozen --instr2 --v2 sexual_minors
+sc.augx --cap 0 --min-freq 2 --frozen --instruct --v2 sexual_minors

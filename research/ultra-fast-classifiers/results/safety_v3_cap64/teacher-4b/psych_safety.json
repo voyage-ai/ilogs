@@ -1,0 +1,14 @@
+{
+ "method": "teacher-4b",
+ "category": "psych_safety",
+ "cap_words": 64,
+ "auroc": 0.9718669030952898,
+ "auprc": 0.8720860133689874,
+ "pos_rate": 0.07994374729554306,
+ "cal_auroc": 0.9879823214526868,
+ "epoch": 0,
+ "fit_sec": 860.6030457019806,
+ "eval_sec_gpu": 25.9117910861969,
+ "eval_mib": 1.6145143508911133,
+ "hardware": "1 H100, bf16, batch 512"
+}

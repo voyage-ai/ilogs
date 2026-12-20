@@ -1,0 +1,19 @@
+# v3 data: ilogs-classifier stage 1, part b
+sc.augx --frozen --model 4b --instr2 --v2 sexual_minors
+sc.augx --frozen --instruct --v2 sexual_minors
+sc.augx --frozen --model 4b --instr2 --v2 high_stakes_advice
+sc.augx --frozen --instruct --v2 high_stakes_advice
+sc.augx --frozen --model 4b --instr2 --v2 psych_safety
+sc.augx --frozen --instruct --v2 psych_safety
+sc.augx --frozen --model 4b --instr2 --v2 cyber
+sc.augx --frozen --instruct --v2 cyber
+sc.augx --frozen --model 4b --instr2 --v2 toxicity
+sc.augx --frozen --instruct --v2 toxicity
+sc.augx --frozen --model 4b --instr2 --v2 phishing_scams
+sc.augx --frozen --instruct --v2 phishing_scams
+sc.augx --frozen --model 4b --instr2 --v2 jailbreak
+sc.augx --frozen --instruct --v2 jailbreak
+sc.augx --frozen --model 4b --instr2 --v2 prompt_injection
+sc.augx --frozen --instruct --v2 prompt_injection
+sc.augx --frozen --model 4b --instr2 --v2 pii
+sc.augx --frozen --instruct --v2 pii

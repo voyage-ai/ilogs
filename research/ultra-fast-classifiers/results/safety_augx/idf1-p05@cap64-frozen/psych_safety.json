@@ -1,0 +1,45 @@
+{
+ "variant": "idf1-p05",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": false,
+ "vocab": "fit",
+ "cat": "psych_safety",
+ "tag": "cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9512065306122448,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9435591836734694
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9489436734693877
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9512065306122448
+  }
+ ],
+ "eval": {
+  "auroc": 0.9251764425521771,
+  "auprc": 0.6234889647912609
+ },
+ "eval_seen": {
+  "auroc": 0.9234622804345619,
+  "auprc": 0.47011431113044627
+ },
+ "eval_unseen": {
+  "auroc": 0.9185949040862956,
+  "auprc": 0.7330348509851832
+ },
+ "n_unseen_rows": 3462,
+ "dict_size": 315784,
+ "const": -5.7310107753981505,
+ "fit_sec": 2.4671030044555664
+}

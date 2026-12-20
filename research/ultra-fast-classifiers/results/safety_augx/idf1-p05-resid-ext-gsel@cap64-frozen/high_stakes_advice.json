@@ -1,0 +1,132 @@
+{
+ "variant": "idf1-p05-resid-ext-gsel",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "high_stakes_advice",
+ "tag": "cap64-frozen",
+ "lam_e": 1e-05,
+ "lam_r": 1e-08,
+ "cal_auroc": 0.9398523038321167,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "cal_auroc": 0.9398523038321167
+  }
+ ],
+ "eval": {
+  "auroc": 0.8133496156422827,
+  "auprc": 0.24877681048172012
+ },
+ "eval_seen": {
+  "auroc": 0.9173972988825325,
+  "auprc": 0.42065454547653025
+ },
+ "eval_unseen": {
+  "auroc": 0.6907192358119498,
+  "auprc": 0.162802369275715
+ },
+ "n_unseen_rows": 1200,
+ "dict_size": 1192441,
+ "const": -17.53880269347483,
+ "fit_sec": 1.8931145668029785
+}

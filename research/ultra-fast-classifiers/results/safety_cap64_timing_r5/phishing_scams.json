@@ -1,0 +1,10 @@
+{
+ "category": "phishing_scams",
+ "eval_mib": 2.3481969833374023,
+ "mib_s": {
+  "auglinear-ens": 659.5052899424132,
+  "tfidf": 7.596921754972992,
+  "fasttext": 15.04161200512533,
+  "luxical-two": 3.4736023136065457
+ }
+}

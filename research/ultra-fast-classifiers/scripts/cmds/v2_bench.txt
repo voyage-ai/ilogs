@@ -1,0 +1,2 @@
+# v2 data: inference benchmark of the v2 pick, its 2-member subset and the best single, with the baselines, one process
+sc.augx_bench --cands idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2+mean-rext-ext-dist@cap64-4b-frozen-instr-v2,idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2,idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2 cyber phishing_scams jailbreak toxicity psych_safety high_stakes_advice prompt_injection pii sexual_minors

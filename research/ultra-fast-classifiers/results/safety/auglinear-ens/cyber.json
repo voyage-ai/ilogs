@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "cyber",
+ "cap_words": null,
+ "members": {
+  "I": "idf1-p05-resid-ext@full-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@full-frozen-instr2-v2",
+  "Im": "mean-resid-ext@full-frozen-instr-v2"
+ },
+ "auroc": 0.9773887260127933,
+ "auprc": 0.9322125486263199,
+ "pos_rate": 0.10307898259705489,
+ "eval_sec": 0.0050122737884521484,
+ "eval_mib": 2.12992000579834,
+ "dict_entries": 1708650,
+ "lookup_max_abs_err": 6.312344243575296e-05,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 1142.483261346817,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 311.63927483558655,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 348.30870962142944
+ }
+}

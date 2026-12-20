@@ -1,0 +1,37 @@
+# v2 data: Aug-Linear stage 1 (frozen encoders, v2 vocabulary) for the round-6 members + 4B second instruction
+sc.augx --frozen --model 4b --instruct --v2 sexual_minors
+sc.augx --frozen --model 4b --instr2 --v2 sexual_minors
+sc.augx --frozen --instr2 --v2 sexual_minors
+sc.augx --frozen --instruct --v2 sexual_minors
+sc.augx --frozen --model 4b --instruct --v2 high_stakes_advice
+sc.augx --frozen --model 4b --instr2 --v2 high_stakes_advice
+sc.augx --frozen --instr2 --v2 high_stakes_advice
+sc.augx --frozen --instruct --v2 high_stakes_advice
+sc.augx --frozen --model 4b --instruct --v2 psych_safety
+sc.augx --frozen --model 4b --instr2 --v2 psych_safety
+sc.augx --frozen --instr2 --v2 psych_safety
+sc.augx --frozen --instruct --v2 psych_safety
+sc.augx --frozen --model 4b --instruct --v2 cyber
+sc.augx --frozen --model 4b --instr2 --v2 cyber
+sc.augx --frozen --instr2 --v2 cyber
+sc.augx --frozen --instruct --v2 cyber
+sc.augx --frozen --model 4b --instruct --v2 toxicity
+sc.augx --frozen --model 4b --instr2 --v2 toxicity
+sc.augx --frozen --instr2 --v2 toxicity
+sc.augx --frozen --instruct --v2 toxicity
+sc.augx --frozen --model 4b --instruct --v2 phishing_scams
+sc.augx --frozen --model 4b --instr2 --v2 phishing_scams
+sc.augx --frozen --instr2 --v2 phishing_scams
+sc.augx --frozen --instruct --v2 phishing_scams
+sc.augx --frozen --model 4b --instruct --v2 jailbreak
+sc.augx --frozen --model 4b --instr2 --v2 jailbreak
+sc.augx --frozen --instr2 --v2 jailbreak
+sc.augx --frozen --instruct --v2 jailbreak
+sc.augx --frozen --model 4b --instruct --v2 prompt_injection
+sc.augx --frozen --model 4b --instr2 --v2 prompt_injection
+sc.augx --frozen --instr2 --v2 prompt_injection
+sc.augx --frozen --instruct --v2 prompt_injection
+sc.augx --frozen --model 4b --instruct --v2 pii
+sc.augx --frozen --model 4b --instr2 --v2 pii
+sc.augx --frozen --instr2 --v2 pii
+sc.augx --frozen --instruct --v2 pii

@@ -1,0 +1,45 @@
+{
+ "variant": "idf1",
+ "weight": "idf1",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "fit",
+ "cat": "toxicity",
+ "tag": "cap64",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.8801131967938692,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.8777991802781719
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.8782169837632022
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.8801131967938692
+  }
+ ],
+ "eval": {
+  "auroc": 0.8449957325473143,
+  "auprc": 0.7462708028772567
+ },
+ "eval_seen": {
+  "auroc": 0.8817818681469447,
+  "auprc": 0.7749126829772396
+ },
+ "eval_unseen": {
+  "auroc": 0.7705593473386281,
+  "auprc": 0.7342695496366257
+ },
+ "n_unseen_rows": 5628,
+ "dict_size": 828702,
+ "const": 1.3177614808915354,
+ "fit_sec": 4.039582252502441
+}

@@ -1,0 +1,10 @@
+{
+ "category": "prompt_injection",
+ "eval_mib": 0.7180881500244141,
+ "mib_s": {
+  "auglinear-ens": 435.55748373101954,
+  "tfidf": 8.80491598161769,
+  "fasttext": 15.728572099994256,
+  "luxical-two": 1.8318042348476324
+ }
+}

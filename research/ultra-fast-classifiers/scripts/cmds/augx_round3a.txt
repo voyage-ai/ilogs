@@ -1,0 +1,19 @@
+# Aug-Linear rounds, round 3 stage 1: frozen 4B embeddings; frozen 0.6B with task instructions
+sc.augx --frozen --model 4b cyber
+sc.augx --frozen --instruct cyber
+sc.augx --frozen --model 4b phishing_scams
+sc.augx --frozen --instruct phishing_scams
+sc.augx --frozen --model 4b jailbreak
+sc.augx --frozen --instruct jailbreak
+sc.augx --frozen --model 4b toxicity
+sc.augx --frozen --instruct toxicity
+sc.augx --frozen --model 4b psych_safety
+sc.augx --frozen --instruct psych_safety
+sc.augx --frozen --model 4b high_stakes_advice
+sc.augx --frozen --instruct high_stakes_advice
+sc.augx --frozen --model 4b prompt_injection
+sc.augx --frozen --instruct prompt_injection
+sc.augx --frozen --model 4b pii
+sc.augx --frozen --instruct pii
+sc.augx --frozen --model 4b sexual_minors
+sc.augx --frozen --instruct sexual_minors

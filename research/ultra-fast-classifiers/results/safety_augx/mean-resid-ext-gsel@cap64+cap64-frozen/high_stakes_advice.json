@@ -1,0 +1,132 @@
+{
+ "variant": "mean-resid-ext-gsel",
+ "weight": "none",
+ "p": 1.0,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "high_stakes_advice",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 1e-05,
+ "lam_r": 1e-08,
+ "cal_auroc": 0.921832230839416,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "cal_auroc": 0.921832230839416
+  }
+ ],
+ "eval": {
+  "auroc": 0.7804543890814645,
+  "auprc": 0.16796698456737896
+ },
+ "eval_seen": {
+  "auroc": 0.9343916391806762,
+  "auprc": 0.24357693985183948
+ },
+ "eval_unseen": {
+  "auroc": 0.647803895860648,
+  "auprc": 0.15479984251350187
+ },
+ "n_unseen_rows": 1200,
+ "dict_size": 1192441,
+ "const": -40.280447083086315,
+ "fit_sec": 2.4898288249969482
+}

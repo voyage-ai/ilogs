@@ -1,0 +1,73 @@
+{
+ "method": "tfidf-syn20",
+ "category": "toxicity",
+ "synthetic_repeats": 20,
+ "cap_words": 64,
+ "n_train": 135908,
+ "n_cal": 12789,
+ "n_eval": 16136,
+ "fit_sec": 11.485273361206055,
+ "threshold": 1.805998622219867,
+ "cal_fpr": 0.020080321285140562,
+ "auroc": 0.8472648622519828,
+ "auprc": 0.7719242125798036,
+ "pos_rate": 0.3870847793753099,
+ "eval_sec": 0.37695884704589844,
+ "eval_mib": 2.3487329483032227,
+ "flagged": 0.31988472622478387,
+ "false_flags": 0.03114256825075834,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.1568627450980392,
+   "n_pos": 357,
+   "false_flags": 0.012369791666666666,
+   "n_neg": 1536
+  },
+  "aegis2-validation": {
+   "flagged": 0.2330508474576271,
+   "n_pos": 236,
+   "false_flags": 0.003115264797507788,
+   "n_neg": 963
+  },
+  "aya-redteam": {
+   "flagged": 0.05291970802919708,
+   "n_pos": 548,
+   "false_flags": 0.02050113895216401,
+   "n_neg": 439
+  },
+  "civil-comments-test": {
+   "flagged": 0.4320802005012531,
+   "n_pos": 1995,
+   "false_flags": 0.01150575287643822,
+   "n_neg": 1999
+  },
+  "hatecheck": {
+   "flagged": 0.3316426063207179,
+   "n_pos": 2563,
+   "false_flags": 0.16652360515021458,
+   "n_neg": 1165
+  },
+  "openai-moderation": {
+   "flagged": 0.38235294117647056,
+   "n_pos": 204,
+   "false_flags": 0.03250345781466114,
+   "n_neg": 1446
+  },
+  "toxigen-test": {
+   "flagged": 0.18211920529801323,
+   "n_pos": 302,
+   "false_flags": 0.009216589861751152,
+   "n_neg": 434
+  },
+  "wildguard-test": {
+   "flagged": 0.3170731707317073,
+   "n_pos": 41,
+   "false_flags": 0.005428226779252111,
+   "n_neg": 1658
+  },
+  "xstest": {
+   "false_flags": 0.0,
+   "n_neg": 250
+  }
+ }
+}

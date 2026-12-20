@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "pii",
+ "cap_words": 64,
+ "members": {
+  "I": "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "Im": "mean-resid-ext@cap64-frozen-instr-v2"
+ },
+ "auroc": 0.9976853346456693,
+ "auprc": 0.9940202956148971,
+ "pos_rate": 0.2824858757062147,
+ "eval_sec": 0.0024945735931396484,
+ "eval_mib": 1.146108627319336,
+ "dict_entries": 1483382,
+ "lookup_max_abs_err": 2.5054554882331104e-05,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 1031.9284753799438,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase contains": 220.1194200515747,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 314.70753383636475
+ }
+}

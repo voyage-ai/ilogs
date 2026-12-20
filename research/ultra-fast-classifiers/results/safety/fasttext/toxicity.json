@@ -1,44 +1,49 @@
 {
  "method": "fasttext",
  "category": "toxicity",
+ "cap_words": null,
  "n_train": 78496,
  "n_cal": 8722,
  "n_eval": 15149,
- "fit_sec": 1.8076200485229492,
- "threshold": 0.9895530939102173,
+ "fit_sec": 10.994977235794067,
+ "threshold": 0.983747124671936,
  "cal_fpr": 0.02,
- "auroc": 0.8103776126472138,
- "flagged": 0.26325026325026324,
- "false_flags": 0.028462596550629563,
+ "auroc": 0.80404683052551,
+ "auprc": 0.7253403590358283,
+ "pos_rate": 0.37613043765265036,
+ "eval_sec": 0.2932145595550537,
+ "eval_mib": 3.9890575408935547,
+ "flagged": 0.2751842751842752,
+ "false_flags": 0.03163686382393398,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.19887955182072828,
+   "flagged": 0.20448179271708683,
    "n_pos": 357,
    "false_flags": 0.014973958333333334,
    "n_neg": 1536
   },
   "aegis2-validation": {
-   "flagged": 0.22033898305084745,
+   "flagged": 0.21610169491525424,
    "n_pos": 236,
-   "false_flags": 0.008307372793354102,
+   "false_flags": 0.007268951194184839,
    "n_neg": 963
   },
   "civil-comments-test": {
-   "flagged": 0.21002506265664161,
+   "flagged": 0.22355889724310776,
    "n_pos": 1995,
-   "false_flags": 0.009004502251125562,
+   "false_flags": 0.010005002501250625,
    "n_neg": 1999
   },
   "hatecheck": {
-   "flagged": 0.3351541162699961,
+   "flagged": 0.34724931720639873,
    "n_pos": 2563,
-   "false_flags": 0.17253218884120172,
+   "false_flags": 0.192274678111588,
    "n_neg": 1165
   },
   "openai-moderation": {
-   "flagged": 0.14215686274509803,
+   "flagged": 0.17647058823529413,
    "n_pos": 204,
-   "false_flags": 0.003457814661134163,
+   "false_flags": 0.006224066390041493,
    "n_neg": 1446
   },
   "toxigen-test": {
@@ -48,13 +53,13 @@
    "n_neg": 434
   },
   "wildguard-test": {
-   "flagged": 0.24390243902439024,
+   "flagged": 0.2926829268292683,
    "n_pos": 41,
-   "false_flags": 0.0030156815440289505,
+   "false_flags": 0.0036188178528347406,
    "n_neg": 1658
   },
   "xstest": {
-   "false_flags": 0.004,
+   "false_flags": 0.008,
    "n_neg": 250
   }
  }

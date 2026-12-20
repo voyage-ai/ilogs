@@ -1,0 +1,2 @@
+# improved Aug-Linear (3 frozen-encoder dictionaries in one lookup): exactness, metrics and speed next to the baselines, same process
+sc.augx_final cyber phishing_scams jailbreak toxicity psych_safety high_stakes_advice prompt_injection pii sexual_minors

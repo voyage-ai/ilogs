@@ -1,0 +1,132 @@
+{
+ "variant": "idf1-p05-resid-ext-gsel",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "sexual_minors",
+ "tag": "cap64+cap64-s1+cap64-frozen",
+ "lam_e": 1e-05,
+ "lam_r": 1e-08,
+ "cal_auroc": 0.9834614225437011,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "cal_auroc": 0.9834614225437011
+  }
+ ],
+ "eval": {
+  "auroc": 0.6837515585641523,
+  "auprc": 0.15775238483341325
+ },
+ "eval_seen": {
+  "auroc": 0.9009020295665247,
+  "auprc": 0.626908821735516
+ },
+ "eval_unseen": {
+  "auroc": 0.6805380950805571,
+  "auprc": 0.14029514150270345
+ },
+ "n_unseen_rows": 2853,
+ "dict_size": 1191711,
+ "const": -14.45560853266106,
+ "fit_sec": 2.9530322551727295
+}

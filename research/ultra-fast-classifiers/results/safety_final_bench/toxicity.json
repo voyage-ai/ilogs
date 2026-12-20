@@ -1,0 +1,27 @@
+{
+ "category": "toxicity",
+ "eval_mib": 2.3487329483032227,
+ "cands": {
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200": {
+   "auc": 0.8656783212843682,
+   "mib_s": 511.30430269372505,
+   "entries": 4345456,
+   "cols": 3,
+   "max_err": 2.221278837843954e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.8690158830063779,
+   "mib_s": 7.132255841162093
+  },
+  "fasttext": {
+   "auc": 0.8276237378373119,
+   "mib_s": 13.092420289643202
+  },
+  "luxical-two": {
+   "auc": 0.8719344991512465,
+   "mib_s": 2.392049052630761
+  }
+ }
+}

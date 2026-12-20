@@ -1,0 +1,10 @@
+{
+ "category": "sexual_minors",
+ "eval_mib": 1.0222759246826172,
+ "mib_s": {
+  "auglinear-ens": 506.1664502420021,
+  "tfidf": 7.6242411741485325,
+  "fasttext": 13.363052997366493,
+  "luxical-two": 2.384306206473167
+ }
+}

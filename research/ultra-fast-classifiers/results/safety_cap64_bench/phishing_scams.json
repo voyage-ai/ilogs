@@ -1,0 +1,55 @@
+{
+ "category": "phishing_scams",
+ "eval_mib": 2.3481969833374023,
+ "cands": {
+  "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2+mean-resid-ext@cap64-frozen-instr-v2+idf1-p05-resid-ext@cap64-frozen-instr2-v2": {
+   "auc": 0.9057480901807342,
+   "mib_s": 187.10560610953854,
+   "entries": 1626919,
+   "cols": 3,
+   "max_err": 0.000921206806083319
+  },
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2+idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9622843412565325,
+   "mib_s": 168.7435023215173,
+   "entries": 1626919,
+   "cols": 2,
+   "max_err": 0.0005923394992066733
+  },
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2": {
+   "auc": 0.885801486376179,
+   "mib_s": 173.28287413350225,
+   "entries": 1626919,
+   "cols": 2,
+   "max_err": 0.0005146867476781836
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9787029088699017,
+   "mib_s": 162.53365678168888,
+   "entries": 1626919,
+   "cols": 2,
+   "max_err": 0.00024215139062278013
+  },
+  "mean-resid-ext@cap64-frozen-instr-v2": {
+   "auc": 0.9080246235814989,
+   "mib_s": 145.9875787445342,
+   "entries": 1626919,
+   "cols": 1,
+   "max_err": 0.00015463391438430563
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.973641804635027,
+   "mib_s": 6.4726855950153555
+  },
+  "fasttext": {
+   "auc": 0.9560017900396603,
+   "mib_s": 13.076850154082694
+  },
+  "luxical-two": {
+   "auc": 0.8051129810038419,
+   "mib_s": 2.28038095520345
+  }
+ }
+}

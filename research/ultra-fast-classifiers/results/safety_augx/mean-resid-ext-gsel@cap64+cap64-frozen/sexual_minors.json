@@ -1,0 +1,132 @@
+{
+ "variant": "mean-resid-ext-gsel",
+ "weight": "none",
+ "p": 1.0,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "sexual_minors",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 1e-05,
+ "lam_r": 1e-08,
+ "cal_auroc": 0.9818037974683544,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "cal_auroc": 0.9818037974683544
+  }
+ ],
+ "eval": {
+  "auroc": 0.7394930480887503,
+  "auprc": 0.16925492993588542
+ },
+ "eval_seen": {
+  "auroc": 0.9109746930593836,
+  "auprc": 0.5133391090052997
+ },
+ "eval_unseen": {
+  "auroc": 0.6583063155457042,
+  "auprc": 0.13903822755933465
+ },
+ "n_unseen_rows": 2853,
+ "dict_size": 1191711,
+ "const": 9.052549293875273,
+ "fit_sec": 2.140258550643921
+}

@@ -1,0 +1,45 @@
+{
+ "variant": "mean-oracle",
+ "weight": "none",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "all",
+ "cat": "cyber",
+ "tag": "cap64",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9860525242626116,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9837797933265527
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9846244110644924
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9860525242626116
+  }
+ ],
+ "eval": {
+  "auroc": 0.9763380742391936,
+  "auprc": 0.8596106858080849
+ },
+ "eval_seen": {
+  "auroc": 0.992440979685534,
+  "auprc": 0.8991629144001234
+ },
+ "eval_unseen": {
+  "auroc": 0.9185074626865672,
+  "auprc": 0.7156376056761342
+ },
+ "n_unseen_rows": 317,
+ "dict_size": 1304487,
+ "const": -3.6749623217419245,
+ "fit_sec": 2.0428833961486816
+}

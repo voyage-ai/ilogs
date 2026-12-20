@@ -1,0 +1,41 @@
+{
+ "category": "sexual_minors",
+ "eval_mib": 1.0222759246826172,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2+mean-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9437638083315244,
+   "mib_s": 505.45043027230935,
+   "entries": 2014278,
+   "cols": 3,
+   "max_err": 4.1899816130452905e-05
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2": {
+   "auc": 0.9439842368378101,
+   "mib_s": 533.1015790128062,
+   "entries": 2014278,
+   "cols": 2,
+   "max_err": 4.891232566350823e-05
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9436838819647416,
+   "mib_s": 520.6090335114133,
+   "entries": 2014278,
+   "cols": 2,
+   "max_err": 3.051528523911884e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9245263731770479,
+   "mib_s": 7.451579995585779
+  },
+  "fasttext": {
+   "auc": 0.8991438624122283,
+   "mib_s": 13.928727820838503
+  },
+  "luxical-two": {
+   "auc": 0.9717973504830077,
+   "mib_s": 3.1090646997914595
+  }
+ }
+}

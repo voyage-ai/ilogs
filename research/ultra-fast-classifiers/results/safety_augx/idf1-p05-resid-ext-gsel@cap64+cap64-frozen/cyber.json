@@ -1,0 +1,180 @@
+{
+ "variant": "idf1-p05-resid-ext-gsel",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "cyber",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": 1e-06,
+ "cal_auroc": 0.9838426560971246,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9927164491486558,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.992644212129424,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9924893272039533,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9925373599084886,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9923491719437735,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9923175556684681,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9924883560013802,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9926851865924533,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9868211302374885,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9925864503199179,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9929490951857707,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9928248886715021,
+   "folds": [
+    "aegis2",
+    "cybermetric",
+    "cyberseceval",
+    "trendyol-cybersec",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "cal_auroc": 0.9838426560971246
+  }
+ ],
+ "eval": {
+  "auroc": 0.966900077534406,
+  "auprc": 0.9028184433428166
+ },
+ "eval_seen": {
+  "auroc": 0.9904066814239731,
+  "auprc": 0.944586494948056
+ },
+ "eval_unseen": {
+  "auroc": 0.7584477611940298,
+  "auprc": 0.60700293666223
+ },
+ "n_unseen_rows": 317,
+ "dict_size": 1287820,
+ "const": -8.41022817524681,
+ "fit_sec": 76.14006042480469
+}

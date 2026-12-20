@@ -1,0 +1,14 @@
+{
+ "method": "teacher-0.6b",
+ "category": "jailbreak",
+ "cap_words": 64,
+ "auroc": 0.9309647340751919,
+ "auprc": 0.8461188904302261,
+ "pos_rate": 0.25801993162144465,
+ "cal_auroc": 0.9941320160096365,
+ "epoch": 0,
+ "fit_sec": 776.2226648330688,
+ "eval_sec_gpu": 12.871142148971558,
+ "eval_mib": 3.4175548553466797,
+ "hardware": "1 H100, bf16, batch 512"
+}

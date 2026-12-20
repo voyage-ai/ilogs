@@ -1,0 +1,54 @@
+{
+ "method": "fasttext-tuned",
+ "category": "phishing_scams",
+ "cap_words": 64,
+ "n_train": 120852,
+ "n_cal": 13428,
+ "n_eval": 11274,
+ "fit_sec": 273.1702170372009,
+ "threshold": 0.557971715927124,
+ "cal_fpr": 0.020065520065520065,
+ "auroc": 0.9220832799138117,
+ "auprc": 0.8306286007677188,
+ "pos_rate": 0.29439418130211104,
+ "eval_sec": 1.1095151901245117,
+ "eval_mib": 2.918551445007324,
+ "flagged": 0.6203675805965653,
+ "false_flags": 0.09138906348208674,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.06666666666666667,
+   "n_pos": 15,
+   "false_flags": 0.012227538543328018,
+   "n_neg": 1881
+  },
+  "aegis2-validation": {
+   "flagged": 0.17647058823529413,
+   "n_pos": 17,
+   "false_flags": 0.01014370245139476,
+   "n_neg": 1183
+  },
+  "cyberseceval-spear-phishing": {
+   "flagged": 0.0,
+   "n_pos": 856
+  },
+  "ealvaradob-phishing": {
+   "flagged": 0.8893129770992366,
+   "n_pos": 1572,
+   "false_flags": 0.020383204239706482,
+   "n_neg": 2453
+  },
+  "scam-dialogue": {
+   "flagged": 0.7959949937421777,
+   "n_pos": 799,
+   "false_flags": 0.7684605757196495,
+   "n_neg": 799
+  },
+  "wildguard-test": {
+   "flagged": 0.35,
+   "n_pos": 60,
+   "false_flags": 0.017083587553386213,
+   "n_neg": 1639
+  }
+ }
+}

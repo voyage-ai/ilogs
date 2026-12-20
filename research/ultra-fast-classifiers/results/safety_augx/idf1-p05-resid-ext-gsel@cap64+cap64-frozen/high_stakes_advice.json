@@ -1,0 +1,132 @@
+{
+ "variant": "idf1-p05-resid-ext-gsel",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "high_stakes_advice",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 1e-05,
+ "lam_r": 1e-08,
+ "cal_auroc": 0.8596886405109488,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.5,
+   "folds": [
+    "aegis2"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "cal_auroc": 0.8596886405109488
+  }
+ ],
+ "eval": {
+  "auroc": 0.6618114806372632,
+  "auprc": 0.16412297936785347
+ },
+ "eval_seen": {
+  "auroc": 0.8712208350155013,
+  "auprc": 0.28067883314271036
+ },
+ "eval_unseen": {
+  "auroc": 0.5713265592807641,
+  "auprc": 0.14227932148112665
+ },
+ "n_unseen_rows": 1200,
+ "dict_size": 1192441,
+ "const": -13.077266780490273,
+ "fit_sec": 2.5336151123046875
+}

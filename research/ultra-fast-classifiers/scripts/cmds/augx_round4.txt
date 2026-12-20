@@ -1,0 +1,28 @@
+# round 4: save dictionaries (instructed 0.6B, 4B frozen) for score averaging; concatenated frozen encoders; lookup speed
+sc.augx_fit cyber --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit cyber --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit cyber --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit phishing_scams --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit phishing_scams --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit phishing_scams --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit jailbreak --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit jailbreak --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit jailbreak --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit toxicity --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit toxicity --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit toxicity --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit psych_safety --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit psych_safety --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit psych_safety --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit high_stakes_advice --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit high_stakes_advice --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit high_stakes_advice --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit prompt_injection --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit prompt_injection --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit pii --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit pii --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit pii --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext
+sc.augx_fit sexual_minors --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit sexual_minors --tag cap64-4b-frozen --variants idf1-p05-resid-ext --save-dict
+sc.augx_fit sexual_minors --tag cap64-frozen-instr+cap64-4b-frozen --variants idf1-p05-resid-ext,mean-resid-ext

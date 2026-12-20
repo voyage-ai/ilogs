@@ -1,0 +1,14 @@
+{
+ "method": "teacher-0.6b",
+ "category": "prompt_injection",
+ "cap_words": 64,
+ "auroc": 0.9859985399225571,
+ "auprc": 0.9691235390435811,
+ "pos_rate": 0.31716257007330745,
+ "cal_auroc": 0.9899945515738365,
+ "epoch": 1,
+ "fit_sec": 124.07058334350586,
+ "eval_sec_gpu": 4.228392601013184,
+ "eval_mib": 0.7180881500244141,
+ "hardware": "1 H100, bf16, batch 512"
+}

@@ -18,7 +18,7 @@ NG=$(nvidia-smi -L | wc -l)
 for ((g=0; g<NG; g++)); do
   CPUS=$(python3 -c "import os; c=sorted(os.sched_getaffinity(0)); n=len(c)//$NG; print(','.join(map(str, c[$g*n:($g+1)*n])))")
   (for ((i=g; i<${#C[@]}; i+=NG)); do
-     name=$(echo "${C[$i]}" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-80)
+     full=$(echo "${C[$i]}" | tr -c 'A-Za-z0-9._-' '_'); name="${full:0:60}_${full: -50}_$i"  # head + tail + index: unique
      CUDA_VISIBLE_DEVICES=$g OMP_NUM_THREADS=12 NUMBA_NUM_THREADS=12 RAYON_NUM_THREADS=12 \
        taskset -c $CPUS .venv/bin/python -W ignore -m ${C[$i]} > $LOG/$name.log 2>&1
      echo "lane $g done ($?): ${C[$i]} $(TZ=America/New_York date +%H:%M)"

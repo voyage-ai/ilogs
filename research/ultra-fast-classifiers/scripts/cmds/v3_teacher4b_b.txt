@@ -1,0 +1,2 @@
+# v3: fine-tuned 4B teacher, 9th category
+sc.teacher --model 4b sexual_minors

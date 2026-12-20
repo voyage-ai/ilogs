@@ -1,0 +1,180 @@
+{
+ "variant": "idf1-p05-resid-ext-gsel",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "jailbreak",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": 1e-05,
+ "cal_auroc": 0.9762449217518544,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9769212643638479,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9766838637930328,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9769125596987053,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9773821578345473,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9788354510075837,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9790706418440717,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9792954733037409,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.979341034390021,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9789594607848026,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9796452642505816,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9808145979320628,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9814473242548416,
+   "folds": [
+    "aegis2",
+    "jailbreakhub",
+    "or-bench",
+    "wildguard",
+    "wildjailbreak"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "cal_auroc": 0.9762449217518544
+  }
+ ],
+ "eval": {
+  "auroc": 0.9022010453462469,
+  "auprc": 0.7725084170964798
+ },
+ "eval_seen": {
+  "auroc": 0.9229937540794517,
+  "auprc": 0.8017316400031038
+ },
+ "eval_unseen": {
+  "auroc": 0.850813492063492,
+  "auprc": 0.6799405728272079
+ },
+ "n_unseen_rows": 1760,
+ "dict_size": 1452796,
+ "const": -14.739615620341533,
+ "fit_sec": 145.25306916236877
+}

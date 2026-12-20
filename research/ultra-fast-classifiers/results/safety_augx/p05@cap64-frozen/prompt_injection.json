@@ -1,0 +1,45 @@
+{
+ "variant": "p05",
+ "weight": "none",
+ "p": 0.5,
+ "resid": false,
+ "vocab": "fit",
+ "cat": "prompt_injection",
+ "tag": "cap64-frozen",
+ "lam_e": 0.0001,
+ "lam_r": null,
+ "cal_auroc": 0.9737372065436288,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9736607676533605
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9737372065436288
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9721653241008946
+  }
+ ],
+ "eval": {
+  "auroc": 0.9193413466584897,
+  "auprc": 0.8309176123043478
+ },
+ "eval_seen": {
+  "auroc": 0.9621483942414175,
+  "auprc": 0.8224747234925198
+ },
+ "eval_unseen": {
+  "auroc": 0.3508581261603949,
+  "auprc": 0.98433642991569
+ },
+ "n_unseen_rows": 1316,
+ "dict_size": 117724,
+ "const": -4.327848844291857,
+ "fit_sec": 2.3363842964172363
+}

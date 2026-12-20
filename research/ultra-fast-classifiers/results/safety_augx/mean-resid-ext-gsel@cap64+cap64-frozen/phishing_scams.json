@@ -1,0 +1,153 @@
+{
+ "variant": "mean-resid-ext-gsel",
+ "weight": "none",
+ "p": 1.0,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "phishing_scams",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": 1e-07,
+ "cal_auroc": 0.9670845553913895,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9745558545866179,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9745038172302501,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9745329767567917,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9744534651881422,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.977869182575357,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9778588614049015,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9775408968304892,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9773655895708702,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.9827978202666162,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.9830590719541475,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.9823834978649422,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.9822019048390823,
+   "folds": [
+    "aegis2",
+    "ealvaradob-phishing",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "cal_auroc": 0.9670845553913895
+  }
+ ],
+ "eval": {
+  "auroc": 0.8899090395893778,
+  "auprc": 0.7944892702100023
+ },
+ "eval_seen": {
+  "auroc": 0.9756942298286537,
+  "auprc": 0.9352985471159945
+ },
+ "eval_unseen": null,
+ "n_unseen_rows": 856,
+ "dict_size": 1460774,
+ "const": 18.148427088098845,
+ "fit_sec": 55.26982498168945
+}

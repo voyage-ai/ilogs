@@ -1,0 +1,22 @@
+# Aug-Linear rounds, round 2: fine-tuned + frozen encoders concatenated; penalties picked on held-out source families
+sc.augx_fit cyber --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit cyber --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit phishing_scams --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit phishing_scams --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit jailbreak --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit jailbreak --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit toxicity --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit toxicity --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit psych_safety --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit psych_safety --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit high_stakes_advice --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit high_stakes_advice --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit prompt_injection --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit prompt_injection --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit pii --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit pii --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit sexual_minors --tag cap64+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit sexual_minors --tag cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit phishing_scams --tag cap64+cap64-s1+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit jailbreak --tag cap64+cap64-s1+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel
+sc.augx_fit sexual_minors --tag cap64+cap64-s1+cap64-frozen --variants idf1-p05-resid-ext,mean-resid-ext,idf1-p05-resid-ext-gsel,mean-resid-ext-gsel

@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "toxicity",
+ "cap_words": 64,
+ "members": {
+  "I": "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "Im": "mean-resid-ext@cap64-frozen-instr-v2"
+ },
+ "auroc": 0.8635343057626415,
+ "auprc": 0.7695888833760413,
+ "pos_rate": 0.37613043765265036,
+ "eval_sec": 0.0045070648193359375,
+ "eval_mib": 2.2762393951416016,
+ "dict_entries": 1760337,
+ "lookup_max_abs_err": 1.9715502371564497e-05,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 950.9759948253632,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 311.6877951622009,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 283.79716897010803
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "method": "auglinear-ens",
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist@cap64-4b-frozen-instr-v2"
+ ],
+ "auroc": 0.81902182504765,
+ "eval_mib": 1.8615694046020508,
+ "eval_sec": 0.004429340362548828,
+ "dict_entries": 2326162,
+ "values_per_ngram": 3,
+ "lookup_max_abs_err": 1.4344031553648051e-05,
+ "source": "sc.augx_bench"
+}

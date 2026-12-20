@@ -1,0 +1,19 @@
+# v2: small fine-tuning, 0.6B with instruction (lr 1e-5 / 3e-6 for 1 epoch)
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 phishing_scams
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 phishing_scams
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 jailbreak
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 jailbreak
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 toxicity
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 toxicity
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 high_stakes_advice
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 high_stakes_advice
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 pii
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 pii
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 cyber
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 cyber
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 psych_safety
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 psych_safety
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 prompt_injection
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 prompt_injection
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 1 --ft-min-steps 300 sexual_minors
+sc.augx --instruct --v2 --ft-lr 3e-06 --ft-epochs 1 --ft-min-steps 300 sexual_minors

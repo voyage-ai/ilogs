@@ -1,0 +1,3 @@
+# save best round-3 dictionary on phishing (per-source analysis) and check lookup speed/exactness
+sc.augx_fit phishing_scams --tag cap64-frozen-instr --variants idf1-p05-resid-ext --save-dict
+sc.augx_speed idf1-p05-resid-ext@cap64-frozen-instr phishing_scams

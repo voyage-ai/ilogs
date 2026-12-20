@@ -1,0 +1,25 @@
+# v3 redo: stage 1 frozen + small fine-tunes for the four categories
+sc.augx --frozen --model 4b --instruct --v2 high_stakes_advice
+sc.augx --frozen --instr2 --v2 high_stakes_advice
+sc.augx --frozen --model 4b --instruct --v2 psych_safety
+sc.augx --frozen --instr2 --v2 psych_safety
+sc.augx --frozen --model 4b --instruct --v2 phishing_scams
+sc.augx --frozen --instr2 --v2 phishing_scams
+sc.augx --frozen --model 4b --instruct --v2 prompt_injection
+sc.augx --frozen --instr2 --v2 prompt_injection
+sc.augx --frozen --model 4b --instr2 --v2 high_stakes_advice
+sc.augx --frozen --instruct --v2 high_stakes_advice
+sc.augx --frozen --model 4b --instr2 --v2 psych_safety
+sc.augx --frozen --instruct --v2 psych_safety
+sc.augx --frozen --model 4b --instr2 --v2 phishing_scams
+sc.augx --frozen --instruct --v2 phishing_scams
+sc.augx --frozen --model 4b --instr2 --v2 prompt_injection
+sc.augx --frozen --instruct --v2 prompt_injection
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 high_stakes_advice
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 psych_safety
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 phishing_scams
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 prompt_injection
+sc.augx --model 4b --instruct --v2 --ft-lr 3e-06 --ft-epochs 0.25 --ft-min-steps 200 --ft-grad-accum 8 high_stakes_advice
+sc.augx --model 4b --instruct --v2 --ft-lr 3e-06 --ft-epochs 0.25 --ft-min-steps 200 --ft-grad-accum 8 psych_safety
+sc.augx --model 4b --instruct --v2 --ft-lr 3e-06 --ft-epochs 0.25 --ft-min-steps 200 --ft-grad-accum 8 phishing_scams
+sc.augx --model 4b --instruct --v2 --ft-lr 3e-06 --ft-epochs 0.25 --ft-min-steps 200 --ft-grad-accum 8 prompt_injection

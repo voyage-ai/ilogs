@@ -1,0 +1,36 @@
+{
+ "method": "tfidf",
+ "category": "pii",
+ "cap_words": 64,
+ "n_train": 33016,
+ "n_cal": 6648,
+ "n_eval": 7080,
+ "fit_sec": 4.538787126541138,
+ "threshold": 0.01621550271556078,
+ "cal_fpr": 0.020225899658523772,
+ "auroc": 0.9983422244094489,
+ "auprc": 0.9938775425073463,
+ "pos_rate": 0.2824858757062147,
+ "eval_sec": 0.15073156356811523,
+ "eval_mib": 1.146108627319336,
+ "flagged": 0.986,
+ "false_flags": 0.009448818897637795,
+ "per_source": {
+  "aegis2-test": {
+   "false_flags": 0.005274261603375527,
+   "n_neg": 1896
+  },
+  "aegis2-validation": {
+   "false_flags": 0.008333333333333333,
+   "n_neg": 1200
+  },
+  "gretel-pii": {
+   "flagged": 0.986,
+   "n_pos": 2000
+  },
+  "gretel-pii-scrubbed": {
+   "false_flags": 0.014112903225806451,
+   "n_neg": 1984
+  }
+ }
+}

@@ -1,0 +1,19 @@
+# round 5: save mean-pooled dictionaries (fine-tuned 0.6B; instructed frozen 0.6B) for multi-column averaging
+sc.augx_fit cyber --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit cyber --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit phishing_scams --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit phishing_scams --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit jailbreak --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit jailbreak --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit toxicity --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit toxicity --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit psych_safety --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit psych_safety --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit high_stakes_advice --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit high_stakes_advice --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit prompt_injection --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit pii --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit pii --tag cap64-frozen-instr --variants mean-resid-ext --save-dict
+sc.augx_fit sexual_minors --tag cap64 --variants mean-resid-ext --save-dict
+sc.augx_fit sexual_minors --tag cap64-frozen-instr --variants mean-resid-ext --save-dict

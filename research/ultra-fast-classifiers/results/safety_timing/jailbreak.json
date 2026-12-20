@@ -1,0 +1,10 @@
+{
+ "category": "jailbreak",
+ "eval_mib": 12.41568660736084,
+ "mib_s": {
+  "auglinear-ens": 640.2710338976799,
+  "tfidf": 8.613897783501795,
+  "fasttext": 17.416174868212728,
+  "luxical-two": 6.75148519241575
+ }
+}

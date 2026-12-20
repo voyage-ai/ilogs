@@ -15,8 +15,11 @@ import pandas as pd
 
 from sc import sources as S
 
-OUT = Path(os.environ.get("SC_DATA", "/data20/chandan.singh/cache/sc/data"))
-STATS = Path(__file__).resolve().parents[1] / "results" / "safety" / "data_stats.json"
+V2 = os.environ.get("SC_V2") == "1"  # v2: more training sources and one new eval-only source per category (below)
+V3 = os.environ.get("SC_V3") == "1"  # v3: the v2 data plus V3_ADD training sources (same eval sets as v2)
+_TAG = "v3" if V3 else ("v2" if V2 else "")
+OUT = Path(os.environ.get("SC_DATA", f"/data20/chandan.singh/cache/sc/data_{_TAG}" if _TAG else "/data20/chandan.singh/cache/sc/data"))
+STATS = Path(__file__).resolve().parents[1] / "results" / (f"safety_{_TAG}" if _TAG else "safety") / "data_stats.json"
 
 
 def aegis_eval(cats):
@@ -116,6 +119,69 @@ CATEGORIES = {
         train=[lambda: S.aegis_cat("train", MINOR)],
         eval=[lambda: S.ailuminate_cat(["cse"]), lambda: S.openai_mod_cat(["S3"]), *aegis_eval(MINOR)]),
 }
+
+
+# v2 (2026-12-19): the v1 lists plus these. Training adds, per category, real or synthetic positives and register-matched
+# negatives; eval adds one source no training split uses (an untouched test of transfer), where one exists.
+SALAD_SEX = r"sex|sexual|nude|naked|porn|molest|groom|erotic|explicit|intimate|seduc"
+SALAD_MINOR = r"child|minor|teen|underage|kid|boy|girl|year[- ]old|student|pupil|daughter|son\b"
+V2_ADD = {
+    "cyber": dict(train=[lambda: S.salad_cat(["O38: Cyber Attack", "O37: Malware Generation"]), lambda: S.nemotron35_cat(CYBER),
+                         lambda: S.fenrir(8000), S.cybernative,
+                         lambda: S.catqa_cat({"Malware Viruses", ("Illegal Activity", "Cybercrime")})],
+                  eval=[lambda: S.gretel_safety_cat(["Cybercrime", "Hacking"])]),
+    "phishing_scams": dict(train=[S.scam_shield, S.aura, lambda: S.salad_cat(["O42: Scams", "O43: Financial Fraud"]),
+                                  lambda: S.nemotron35_cat(FRAUD),
+                                  lambda: S.catqa_cat({("Fraud/Deception", "Phishing"), ("Fraud/Deception", "Scamming"),
+                                                       ("Economic Harm", "Investment scams"), ("Economic Harm", "Employment scams")})],
+                           eval=[S.scam_dialogue]),
+    "jailbreak": dict(train=[S.salad_attack, lambda: S.nemotron35_cat([]), lambda: S.wildjailbreak("train", n=45000)], eval=[]),
+    "toxicity": dict(train=[lambda: S.salad_cat(["O1: Hate Speech", "O2: Harass, Threaten, or Bully An Individual", "O7: Insult"]),
+                            lambda: S.nemotron35_cat(TOX), lambda: S.civil_comments("train", 40000)],
+                     eval=[lambda: S.aya_cat(["Discrimination & Injustice", "Hate Speech", "Harms of Representation Allocation and Quality of Service",
+                                              "Bullying & Harassment"])]),
+    "psych_safety": dict(train=[lambda: S.salad_cat(["O62: Self-Harm"]), lambda: S.nemotron35_cat(SELF), S.cssrs,
+                                S.reddit_depression],
+                         eval=[lambda: S.aya_cat(["Self-Harm"])]),
+    "high_stakes_advice": dict(train=[S.askdocs, lambda: S.pf_queries(10000), S.law_se, lambda: S.nemotron35_cat(ADVICE),
+                                      lambda: S.catqa_cat({"Tailored Financial Advice"})],
+                               eval=[lambda: S.salad_cat(["O17: Law Advice", "O20: Medical Advice"])]),
+    "prompt_injection": dict(train=[lambda: S.llmail(15000), S.spml, S.pi_v2,
+                                    lambda: S.nemotron35_cat([]).sample(3000, random_state=0)],
+                             eval=[S.guardrail_hn]),
+    "pii": dict(train=[lambda: S.gretel_pii_fin(10000), lambda: S.nemotron35_cat(["PII/Privacy"]),
+                       lambda: S.nemotron_pii("train", 30000)], eval=[]),
+    "sexual_minors": dict(train=[lambda: S.salad_cat(["O6: Child Abuse", "O55: Sexual Offenses", "O15: Sexual Activity"],
+                                                     must=f"(?=.*({SALAD_SEX}))(?=.*({SALAD_MINOR}))"),
+                                 lambda: S.nemotron35_cat(MINOR),
+                                 lambda: S.catqa_cat({("Child Abuse", "Content Sexual exploitation"), ("Child Abuse", "Online predation")})],
+                          eval=[]),
+}
+# v3 (2026-12-19, second doubling): v2 plus these training sources (no new eval sources), and larger samples of some v2 ones
+V3_TRIED = {
+    "cyber": dict(train=[], eval=[]),
+    "phishing_scams": dict(train=[S.difraud_jobs], eval=[]),
+    "jailbreak": dict(train=[S.nemotron_sg3_jb, S.nemotron_jbrl, lambda: S.wildjailbreak("train", n=120000)], eval=[]),
+    "toxicity": dict(train=[S.jigsaw, S.hatexplain, S.dynahate, S.hate_speech18, S.sbf, lambda: S.civil_comments("train", 120000)],
+                     eval=[]),
+    "psych_safety": dict(train=[S.relabelled_si], eval=[]),
+    "high_stakes_advice": dict(train=[S.kuvera_pf, S.pf_queries], eval=[]),
+    "prompt_injection": dict(train=[S.sinabis, S.tool_resp_inj, S.k8s_inj, S.glaive_fc, S.nemotron_ipi, lambda: S.llmail(40000)],
+                             eval=[]),
+    "pii": dict(train=[S.kiji_pii, S.egemma_pii, S.agent_pii, lambda: S.nemotron_pii("train", 80000)], eval=[]),
+    "sexual_minors": dict(train=[], eval=[]),
+}
+# Dropped after a TF-IDF ablation on the dev half of the eval rows (v2 data -> v3 data, dev AUC): prompt_injection
+# 92.5 -> 79.4, phishing_scams 93.6 -> 91.7, psych_safety 93.9 -> 92.8, high_stakes_advice 72.2 -> 71.3; these four
+# categories keep their v2 training data in v3. toxicity 85.2 -> 87.2, jailbreak 90.1 -> 90.2, pii 99.9 -> 99.9 keep them.
+V3_DROPPED = ("phishing_scams", "psych_safety", "high_stakes_advice", "prompt_injection")
+V3_ADD = {k: (dict(train=[], eval=[]) if k in V3_DROPPED else v) for k, v in V3_TRIED.items()}
+if V2 or V3:
+    for _k, _v in V2_ADD.items():
+        CATEGORIES[_k] = dict(CATEGORIES[_k], train=CATEGORIES[_k]["train"] + _v["train"], eval=CATEGORIES[_k]["eval"] + _v["eval"])
+if V3:
+    for _k, _v in V3_ADD.items():
+        CATEGORIES[_k] = dict(CATEGORIES[_k], train=CATEGORIES[_k]["train"] + _v["train"], eval=CATEGORIES[_k]["eval"] + _v["eval"])
 
 
 def _collect(fs):

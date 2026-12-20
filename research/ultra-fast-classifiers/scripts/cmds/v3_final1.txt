@@ -1,0 +1,40 @@
+# v3 final fits, part 1: teachers 0.6B / 4B / average, with and without synthetic pairs (waves 1+2, weight 20)
+sc.augx_fit toxicity --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit jailbreak --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit phishing_scams --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit prompt_injection --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit psych_safety --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit cyber --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit sexual_minors --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit jailbreak --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit pii --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-distavg,mean-rext-ext-distavg --save-dict --pool-max 663000
+sc.augx_fit prompt_injection --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit high_stakes_advice --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit psych_safety --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit sexual_minors --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit toxicity --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit jailbreak --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit phishing_scams --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit prompt_injection --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit psych_safety --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit cyber --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit sexual_minors --tag cap64-4b-instr-v2-ftlr3e-06-e0.25-m200 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict --pool-max 663000
+sc.augx_fit jailbreak --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict
+sc.augx_fit pii --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-distavg,mean-rext-ext-distavg --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict
+sc.augx_fit high_stakes_advice --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict
+sc.augx_fit psych_safety --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict
+sc.augx_fit sexual_minors --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict
+sc.augx_fit toxicity --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict
+sc.augx_fit jailbreak --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict
+sc.augx_fit phishing_scams --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict
+sc.augx_fit psych_safety --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict
+sc.augx_fit cyber --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict
+sc.augx_fit sexual_minors --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict
+sc.augx_fit jailbreak --tag cap64-instr-v2-ftlr1e-05-e0.3-m100 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict
+sc.augx_fit pii --tag cap64-instr-v2-ftlr1e-05-e0.3-m100 --variants idf1-p05-rext-ext-distavg,mean-rext-ext-distavg --save-dict
+sc.augx_fit prompt_injection --tag cap64-instr-v2-ftlr1e-05-e0.3-m100 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict
+sc.augx_fit high_stakes_advice --tag cap64-instr-v2-ftlr1e-05-e0.3-m100 --variants idf1-p05-rext-ext-dist4b,idf1-p05-rext-ext-dist4b-syn20w2,mean-rext-ext-dist4b,mean-rext-ext-dist4b-syn20w2 --save-dict
+sc.augx_fit psych_safety --tag cap64-instr-v2-ftlr1e-05-e0.3-m100 --variants idf1-p05-rext-ext-distavg,idf1-p05-rext-ext-distavg-syn20w2,mean-rext-ext-distavg,mean-rext-ext-distavg-syn20w2 --save-dict
+sc.augx_fit sexual_minors --tag cap64-instr-v2-ftlr1e-05-e0.3-m100 --variants idf1-p05-rext-ext-dist-syn20w2,mean-rext-ext-dist-syn20w2 --save-dict

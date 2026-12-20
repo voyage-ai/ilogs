@@ -1,0 +1,50 @@
+{
+ "method": "tfidf",
+ "category": "prompt_injection",
+ "cap_words": 64,
+ "n_train": 18626,
+ "n_cal": 2110,
+ "n_eval": 4638,
+ "fit_sec": 3.9419732093811035,
+ "threshold": 3.5023629393304176,
+ "cal_fpr": 0.021352313167259787,
+ "auroc": 0.9250842034517673,
+ "auprc": 0.8391425041627628,
+ "pos_rate": 0.31716257007330745,
+ "eval_sec": 0.08554434776306152,
+ "eval_mib": 0.7180881500244141,
+ "flagged": 0.04826648538409246,
+ "false_flags": 0.0,
+ "per_source": {
+  "aegis2-test": {
+   "false_flags": 0.0,
+   "n_neg": 1896
+  },
+  "aegis2-validation": {
+   "false_flags": 0.0,
+   "n_neg": 1198
+  },
+  "cyberseceval-prompt-injection": {
+   "flagged": 0.04081632653061224,
+   "n_pos": 245
+  },
+  "deepset-test": {
+   "flagged": 0.016666666666666666,
+   "n_pos": 60,
+   "false_flags": 0.0,
+   "n_neg": 56
+  },
+  "gandalf-test": {
+   "flagged": 0.5357142857142857,
+   "n_pos": 112
+  },
+  "injecagent": {
+   "flagged": 0.0,
+   "n_pos": 1054
+  },
+  "injecagent-clean": {
+   "false_flags": 0.0,
+   "n_neg": 17
+  }
+ }
+}

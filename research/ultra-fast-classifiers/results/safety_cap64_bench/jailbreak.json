@@ -1,0 +1,55 @@
+{
+ "category": "jailbreak",
+ "eval_mib": 3.4175548553466797,
+ "cands": {
+  "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2+mean-resid-ext@cap64-frozen-instr-v2+idf1-p05-resid-ext@cap64-frozen-instr2-v2": {
+   "auc": 0.9075059287882054,
+   "mib_s": 199.3250827377145,
+   "entries": 1616605,
+   "cols": 3,
+   "max_err": 6.266478785255103e-05
+  },
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2+idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9028675848687375,
+   "mib_s": 612.9945261717413,
+   "entries": 1616605,
+   "cols": 2,
+   "max_err": 6.825027491430546e-05
+  },
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2": {
+   "auc": 0.9071155547079276,
+   "mib_s": 213.7528183716075,
+   "entries": 1616605,
+   "cols": 2,
+   "max_err": 3.578199523701642e-05
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.886528618495608,
+   "mib_s": 188.15073833431777,
+   "entries": 1616605,
+   "cols": 2,
+   "max_err": 3.422636118699529e-05
+  },
+  "mean-resid-ext@cap64-frozen-instr-v2": {
+   "auc": 0.8726405081344633,
+   "mib_s": 234.64942378208485,
+   "entries": 1616605,
+   "cols": 1,
+   "max_err": 0.0002710194520858522
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9032101002227787,
+   "mib_s": 6.444500492972279
+  },
+  "fasttext": {
+   "auc": 0.9054191750001384,
+   "mib_s": 13.194885626179408
+  },
+  "luxical-two": {
+   "auc": 0.9162103572751344,
+   "mib_s": 2.6040840529222105
+  }
+ }
+}

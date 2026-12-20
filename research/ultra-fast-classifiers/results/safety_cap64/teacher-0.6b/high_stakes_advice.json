@@ -1,0 +1,14 @@
+{
+ "method": "teacher-0.6b",
+ "category": "high_stakes_advice",
+ "cap_words": 64,
+ "auroc": 0.9048752371429779,
+ "auprc": 0.34250634262580526,
+ "pos_rate": 0.02770018621973929,
+ "cal_auroc": 0.9590414005474452,
+ "epoch": 1,
+ "fit_sec": 128.34743666648865,
+ "eval_sec_gpu": 3.839484691619873,
+ "eval_mib": 0.5602779388427734,
+ "hardware": "1 H100, bf16, batch 512"
+}

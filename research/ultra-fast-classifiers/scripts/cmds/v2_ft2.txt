@@ -1,0 +1,10 @@
+# v2: small fine-tuning, 0.6B lr 1e-5 for 0.3 epoch; 4B lr 3e-6 for 0.5 epoch (8-bit AdamW)
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 phishing_scams
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 jailbreak
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 toxicity
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 high_stakes_advice
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 pii
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 cyber
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 psych_safety
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 prompt_injection
+sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 sexual_minors

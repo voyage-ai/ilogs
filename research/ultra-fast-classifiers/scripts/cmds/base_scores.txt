@@ -1,0 +1,2 @@
+# baseline eval scores (capped) for dev/test comparisons
+sc.base_scores

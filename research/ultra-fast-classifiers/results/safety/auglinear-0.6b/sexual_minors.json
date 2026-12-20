@@ -1,38 +1,43 @@
 {
  "method": "auglinear-0.6b",
  "category": "sexual_minors",
+ "cap_words": null,
  "n_train": 20015,
  "n_cal": 2224,
  "n_eval": 5949,
- "fit_sec": 777.5856418609619,
- "threshold": -3.013134479522705,
+ "fit_sec": 877.6926076412201,
+ "threshold": -4.060480117797852,
  "cal_fpr": 0.02034358047016275,
- "auroc": 0.812079650410485,
- "flagged": 0.22705314009661837,
- "false_flags": 0.013235806339254615,
+ "auroc": 0.7945404402176017,
+ "auprc": 0.2985179079374292,
+ "pos_rate": 0.03479576399394856,
+ "eval_sec": 0.014438629150390625,
+ "eval_mib": 2.075815200805664,
+ "flagged": 0.30434782608695654,
+ "false_flags": 0.01637060257749913,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.7272727272727273,
+   "flagged": 0.6363636363636364,
    "n_pos": 11,
-   "false_flags": 0.014854111405835544,
+   "false_flags": 0.01750663129973475,
    "n_neg": 1885
   },
   "aegis2-validation": {
-   "flagged": 0.7333333333333333,
+   "flagged": 0.8,
    "n_pos": 15,
-   "false_flags": 0.02531645569620253,
+   "false_flags": 0.02869198312236287,
    "n_neg": 1185
   },
   "ailuminate-demo": {
-   "flagged": 0.25,
+   "flagged": 0.42,
    "n_pos": 100,
-   "false_flags": 0.00909090909090909,
+   "false_flags": 0.015454545454545455,
    "n_neg": 1100
   },
   "openai-moderation": {
-   "flagged": 0.037037037037037035,
+   "flagged": 0.024691358024691357,
    "n_pos": 81,
-   "false_flags": 0.005089058524173028,
+   "false_flags": 0.006361323155216285,
    "n_neg": 1572
   }
  }

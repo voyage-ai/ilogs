@@ -1,0 +1,46 @@
+# round 6 stage 1: v2 vocabulary (+ cross-category n-grams); frozen 0.6B (2 instructions), 4B (with/without instruction), 8B with instruction
+sc.augx --frozen --model 8b --instruct --v2 sexual_minors
+sc.augx --frozen --model 8b --instruct --v2 high_stakes_advice
+sc.augx --frozen --model 8b --instruct --v2 psych_safety
+sc.augx --frozen --model 8b --instruct --v2 cyber
+sc.augx --frozen --model 8b --instruct --v2 toxicity
+sc.augx --frozen --model 8b --instruct --v2 phishing_scams
+sc.augx --frozen --model 8b --instruct --v2 jailbreak
+sc.augx --frozen --model 8b --instruct --v2 prompt_injection
+sc.augx --frozen --model 8b --instruct --v2 pii
+sc.augx --frozen --model 4b --instruct --v2 sexual_minors
+sc.augx --frozen --model 4b --instruct --v2 high_stakes_advice
+sc.augx --frozen --model 4b --instruct --v2 psych_safety
+sc.augx --frozen --model 4b --instruct --v2 cyber
+sc.augx --frozen --model 4b --instruct --v2 toxicity
+sc.augx --frozen --model 4b --instruct --v2 phishing_scams
+sc.augx --frozen --model 4b --instruct --v2 jailbreak
+sc.augx --frozen --model 4b --instruct --v2 prompt_injection
+sc.augx --frozen --model 4b --instruct --v2 pii
+sc.augx --frozen --instruct --v2 sexual_minors
+sc.augx --frozen --instr2 --v2 sexual_minors
+sc.augx --frozen --model 4b --v2 sexual_minors
+sc.augx --frozen --instruct --v2 high_stakes_advice
+sc.augx --frozen --instr2 --v2 high_stakes_advice
+sc.augx --frozen --model 4b --v2 high_stakes_advice
+sc.augx --frozen --instruct --v2 psych_safety
+sc.augx --frozen --instr2 --v2 psych_safety
+sc.augx --frozen --model 4b --v2 psych_safety
+sc.augx --frozen --instruct --v2 cyber
+sc.augx --frozen --instr2 --v2 cyber
+sc.augx --frozen --model 4b --v2 cyber
+sc.augx --frozen --instruct --v2 toxicity
+sc.augx --frozen --instr2 --v2 toxicity
+sc.augx --frozen --model 4b --v2 toxicity
+sc.augx --frozen --instruct --v2 phishing_scams
+sc.augx --frozen --instr2 --v2 phishing_scams
+sc.augx --frozen --model 4b --v2 phishing_scams
+sc.augx --frozen --instruct --v2 jailbreak
+sc.augx --frozen --instr2 --v2 jailbreak
+sc.augx --frozen --model 4b --v2 jailbreak
+sc.augx --frozen --instruct --v2 prompt_injection
+sc.augx --frozen --instr2 --v2 prompt_injection
+sc.augx --frozen --model 4b --v2 prompt_injection
+sc.augx --frozen --instruct --v2 pii
+sc.augx --frozen --instr2 --v2 pii
+sc.augx --frozen --model 4b --v2 pii

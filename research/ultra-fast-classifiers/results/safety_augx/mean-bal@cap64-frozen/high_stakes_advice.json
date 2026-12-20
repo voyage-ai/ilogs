@@ -1,0 +1,46 @@
+{
+ "variant": "mean-bal",
+ "weight": "none",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "fit",
+ "balanced": true,
+ "cat": "high_stakes_advice",
+ "tag": "cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9285897582116788,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9110116332116788
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9188383895985401
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9285897582116788
+  }
+ ],
+ "eval": {
+  "auroc": 0.7858983670078038,
+  "auprc": 0.16960232907892758
+ },
+ "eval_seen": {
+  "auroc": 0.9369206042093556,
+  "auprc": 0.3068651591161926
+ },
+ "eval_unseen": {
+  "auroc": 0.6418805019666604,
+  "auprc": 0.12442647038945612
+ },
+ "n_unseen_rows": 1200,
+ "dict_size": 204648,
+ "const": -16.062477671112127,
+ "fit_sec": 2.352112054824829
+}

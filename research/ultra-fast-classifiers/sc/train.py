@@ -20,7 +20,8 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 
 from sc.categories import CATEGORIES, OUT
 
-RES = Path(__file__).resolve().parents[1] / "results" / "safety"
+from sc.categories import V2, V3
+RES = Path(__file__).resolve().parents[1] / "results" / ("safety_v3" if V3 else "safety_v2" if V2 else "safety")
 TARGET_FPR = 0.02
 
 
@@ -145,11 +146,100 @@ def fit_luxical(tr, cal):
     return score
 
 
+def _pick(name, configs, fit_one, cal):
+    """Equal-budget tuning for the scale-up (v2): fit every config, keep the one with the best calibration AUROC."""
+    from sklearn.metrics import roc_auc_score
+    best = None
+    for c in configs:
+        f = fit_one(c)
+        a = roc_auc_score(cal.label, f(cal.text))
+        print(f"{name} {c}: calibration AUROC {a:.4f}", flush=True)
+        if best is None or a > best[0]:
+            best = (a, c, f)
+    print(f"{name}: picked {best[1]}", flush=True)
+    return best[2]
+
+
+def fit_tfidf_tuned(tr, cal):
+    """TF-IDF + logistic regression, 8 configs: word 1-2-grams, or word 1-2-grams + char_wb 2-5-grams (200k features each),
+    x C in {0.25, 1, 4, 16}; balanced class weights, sublinear tf."""
+    from scipy.sparse import hstack
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    word = TfidfVectorizer(ngram_range=(1, 2), min_df=2, max_features=200_000, sublinear_tf=True).fit(tr.text)
+    char = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 5), min_df=3, max_features=200_000, sublinear_tf=True).fit(tr.text)
+    X = {"word": lambda t: word.transform(t), "word+char": lambda t: hstack([word.transform(t), char.transform(t)]).tocsr()}
+    Xtr = {k: f(tr.text) for k, f in X.items()}
+
+    def one(c):
+        feats, C = c
+        m = LogisticRegression(C=C, max_iter=3000, class_weight="balanced").fit(Xtr[feats], tr.label)
+        return lambda texts: m.decision_function(X[feats](list(texts)))
+    return _pick("tfidf-tuned", [(f, C) for f in X for C in (0.25, 1.0, 4.0, 16.0)], one, cal)
+
+
+def fit_fasttext_tuned(tr, cal):
+    """fastText, 16 configs: epoch {5, 25} x wordNgrams {2, 3} x subwords (minn, maxn) {(0, 0), (3, 6)} x lr {0.1, 0.5}."""
+    import itertools
+    import tempfile
+
+    import fasttext
+
+    from al.baselines import _clean
+    td = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
+    f = os.path.join(td, "train.txt")
+    with open(f, "w") as fh:
+        for t, y in zip(tr.text, tr.label):
+            fh.write(f"__label__{int(y)} {_clean(t)}\n")
+
+    def one(c):
+        ep, wn, (mn, mx), lr = c
+        m = fasttext.train_supervised(f, epoch=ep, lr=lr, wordNgrams=wn, minn=mn, maxn=mx, bucket=2_000_000, minCount=2, seed=0,
+                                      verbose=0, thread=12)
+
+        def score(texts):
+            labs, probs = m.predict([_clean(t) for t in texts], k=-1, threshold=0.0)
+            return np.array([dict(zip(l, p)).get("__label__1", 0.0) for l, p in zip(labs, probs)])
+        return score
+    return _pick("fasttext-tuned", list(itertools.product((5, 25), (2, 3), ((0, 0), (3, 6)), (0.1, 0.5))), one, cal)
+
+
+def fit_luxical_tuned(tr, cal):
+    """Luxical-Two + the paper's MLP head, 6 configs: lr {1e-2, 3e-3, 1e-3} x weight decay {0, 1e-4} (embeddings computed once)."""
+    import embeval.tasks.binary_classification.eval as bin_eval
+    import luxical
+    import torch
+    from embeval.small_nn_modeling import TrainConfig
+    from huggingface_hub import snapshot_download
+
+    from al.probe import DEVICE, MAX_EPOCHS, PATIENCE, OnDevice
+    lx = luxical.load_model(snapshot_download("DatologyAI/luxical-two"))
+    emb = lambda texts: lx.batch_embed_texts(list(texts)).astype(np.float32)
+    Xtr, Xcal = emb(tr.text), emb(cal.text)
+
+    def one(c):
+        lr, wd = c
+        net = OnDevice(bin_eval.build_two_layer_relu(None, input_dim=Xtr.shape[1], output_dim=1, default_init_seed=0), DEVICE, 1)
+        cfg = TrainConfig(num_epochs=MAX_EPOCHS, optimizer_lr=lr, optimizer_weight_decay=wd, batch_size=min(4096, len(Xtr) // 4),
+                          seed=0, early_stopping_patience=PATIENCE)
+        bin_eval.train(config=cfg, model=net, X=Xtr, y=tr.label.values.astype(np.float32), X_val=Xcal,
+                       y_val=cal.label.values.astype(np.float32))
+        net.eval()
+
+        def score(texts):
+            X = Xcal if texts is cal.text else emb(texts)
+            with torch.no_grad():
+                return net(torch.from_numpy(X)).numpy().reshape(-1)
+        return score
+    return _pick("luxical-two-tuned", [(lr, wd) for lr in (1e-2, 3e-3, 1e-3) for wd in (0.0, 1e-4)], one, cal)
+
+
 METHODS = {"tfidf": fit_tfidf, "length": fit_length, "fasttext": fit_fasttext, "luxical-two": fit_luxical,
            "auglinear-0.6b": fit_auglinear, "auglinear-4b": lambda tr, cal: fit_auglinear(tr, cal, "4b"),
            "auglinear-0.6b-bal": lambda tr, cal: fit_auglinear(tr, cal, balance=True),
            "auglinear-0.6b-full": lambda tr, cal: fit_auglinear(tr, cal, full=True),
-           "auglinear-4b-bal": lambda tr, cal: fit_auglinear(tr, cal, "4b", balance=True)}
+           "auglinear-4b-bal": lambda tr, cal: fit_auglinear(tr, cal, "4b", balance=True),
+           "tfidf-tuned": fit_tfidf_tuned, "fasttext-tuned": fit_fasttext_tuned, "luxical-two-tuned": fit_luxical_tuned}
 
 
 def evaluate(score, cal, ev):
@@ -169,7 +259,7 @@ def evaluate(score, cal, ev):
         if (g.label == 0).any():
             r["false_flags"] = float(g[g.label == 0].flag.mean()); r["n_neg"] = int((g.label == 0).sum())
         per[src] = r
-    return {"threshold": thr, "cal_fpr": float((neg > thr).mean()) if len(neg) else None,
+    return {"_scores": s, "threshold": thr, "cal_fpr": float((neg > thr).mean()) if len(neg) else None,
             "auroc": float(roc_auc_score(ev.label, ev.score)) if ev.label.nunique() == 2 else None,
             "auprc": float(average_precision_score(ev.label, ev.score)), "pos_rate": float(ev.label.mean()),
             "eval_sec": eval_sec, "eval_mib": float(sum(len(t.encode()) for t in ev.text) / 2**20),
@@ -177,19 +267,44 @@ def evaluate(score, cal, ev):
             "per_source": per}
 
 
-def run(method, cat, cap=None):
+def add_synth(fit, cat, k, wave=2):
+    """Append the targeted synthetic training pairs (sc.synth_targeted; train split, waves <= wave) k times to the fit
+    split only (never calibration or eval), the counterpart of ilogs-classifier's per-row weight k."""
+    from sc.synth import SYNTH
+    f = SYNTH / f"targeted_{cat}.parquet"
+    if not f.exists():
+        return fit
+    s = pd.read_parquet(f)
+    s = s[(s.split == "train") & (s.wave <= wave)][["text", "label", "source"]]
+    return pd.concat([fit] + [s] * k, ignore_index=True)
+
+
+def run(method, cat, cap=None, syn=0):
     tr = pd.read_parquet(OUT / cat / "train.parquet")
     ev = pd.read_parquet(OUT / cat / "eval.parquet")
     if cap:  # same capped text for every method (training, calibration and eval)
         tr, ev = (d.assign(text=d.text.map(lambda t: " ".join(t.split()[:cap]))) for d in (tr, ev))
     fit, cal = split_train(tr)
+    if syn:
+        fit = add_synth(fit, cat, syn)
+        if cap:
+            fit = fit.assign(text=fit.text.map(lambda t: " ".join(t.split()[:cap])))
+        method_name = f"{method}-syn{syn}"
+    else:
+        method_name = method
     t0 = time.time()
     score = METHODS[method](fit, cal)
     fit_sec = time.time() - t0
-    r = {"method": method, "category": cat, "cap_words": cap, "n_train": len(fit), "n_cal": len(cal), "n_eval": len(ev),
+    r = {"method": method_name, "category": cat, "synthetic_repeats": syn, "cap_words": cap, "n_train": len(fit), "n_cal": len(cal), "n_eval": len(ev),
          "fit_sec": fit_sec, **evaluate(score, cal, ev)}
-    out = (RES if not cap else RES.parent / f"safety_cap{cap}") / method
+    s_ev = r.pop("_scores")
+    out = (RES if not cap else RES.parent / f"{RES.name}_cap{cap}") / method_name
     out.mkdir(parents=True, exist_ok=True)
+    if cap:  # eval scores for dev/test comparisons with Aug-Linear (sc.augx_ens)
+        from sc.augx import SUF
+        b = Path("/data20/chandan.singh/cache/sc/base_scores" + SUF) / method_name
+        b.mkdir(parents=True, exist_ok=True)
+        np.save(b / f"{cat}.npy", s_ev)
     (out / f"{cat}.json").write_text(json.dumps(r, indent=1))
     return r
 
@@ -198,8 +313,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("method", choices=list(METHODS))
     ap.add_argument("--cap", type=int, default=None, help="keep the first N words of every text")
+    ap.add_argument("--syn", type=int, default=0, help="append the synthetic training pairs this many times")
     ap.add_argument("cats", nargs="*")
     a = ap.parse_args()
     for c in a.cats or list(CATEGORIES):
-        r = run(a.method, c, a.cap)
+        r = run(a.method, c, a.cap, a.syn)
         print(f"{c:20s} auroc {r['auroc']:.3f}  flagged {r['flagged']:.1%}  false flags {r['false_flags']:.1%}  (fit {r['fit_sec']:.0f}s)")

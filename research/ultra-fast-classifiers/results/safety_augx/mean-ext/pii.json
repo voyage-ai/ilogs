@@ -1,0 +1,42 @@
+{
+ "variant": "mean-ext",
+ "weight": "none",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "ext",
+ "cat": "pii",
+ "tag": "cap64",
+ "lam_e": 0.0001,
+ "lam_r": null,
+ "cal_auroc": 0.9986673985665451,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9982905385483141
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9986673985665451
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9984546520253406
+  }
+ ],
+ "eval": {
+  "auroc": 0.9973989173228346,
+  "auprc": 0.9893349693602329
+ },
+ "eval_seen": null,
+ "eval_unseen": {
+  "auroc": 0.9975866935483871,
+  "auprc": 0.9969429752667782
+ },
+ "n_unseen_rows": 3984,
+ "dict_size": 1315489,
+ "const": -13.796608862382516,
+ "fit_sec": 2.547295570373535
+}

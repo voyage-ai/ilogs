@@ -1,0 +1,14 @@
+{
+ "method": "teacher-0.6b",
+ "category": "phishing_scams",
+ "cap_words": 64,
+ "auroc": 0.947528381112087,
+ "auprc": 0.885477920193189,
+ "pos_rate": 0.260438197602315,
+ "cal_auroc": 0.9922475577215694,
+ "epoch": 1,
+ "fit_sec": 278.4773302078247,
+ "eval_sec_gpu": 9.110360860824585,
+ "eval_mib": 2.3481969833374023,
+ "hardware": "1 H100, bf16, batch 512"
+}

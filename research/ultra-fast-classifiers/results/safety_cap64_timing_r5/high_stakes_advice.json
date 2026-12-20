@@ -1,0 +1,10 @@
+{
+ "category": "high_stakes_advice",
+ "eval_mib": 0.5602779388427734,
+ "mib_s": {
+  "auglinear-ens": 422.8857297102753,
+  "tfidf": 7.621057683888271,
+  "fasttext": 13.754132134663108,
+  "luxical-two": 1.2774510731242206
+ }
+}

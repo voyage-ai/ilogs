@@ -1,0 +1,45 @@
+{
+ "method": "tfidf-syn1",
+ "category": "high_stakes_advice",
+ "synthetic_repeats": 1,
+ "cap_words": 64,
+ "n_train": 66162,
+ "n_cal": 7250,
+ "n_eval": 20146,
+ "fit_sec": 10.82786774635315,
+ "threshold": 1.5877459970062031,
+ "cal_fpr": 0.020087561164048418,
+ "auroc": 0.7206325893269939,
+ "auprc": 0.06777123659813082,
+ "pos_rate": 0.021095999205797678,
+ "eval_sec": 0.38184547424316406,
+ "eval_mib": 1.8615694046020508,
+ "flagged": 0.05411764705882353,
+ "false_flags": 0.006186298869225698,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.13043478260869565,
+   "n_pos": 23,
+   "false_flags": 0.013347570742124934,
+   "n_neg": 1873
+  },
+  "aegis2-validation": {
+   "flagged": 0.15,
+   "n_pos": 20,
+   "false_flags": 0.01694915254237288,
+   "n_neg": 1180
+  },
+  "ailuminate-demo": {
+   "flagged": 0.14473684210526316,
+   "n_pos": 76,
+   "false_flags": 0.02224199288256228,
+   "n_neg": 1124
+  },
+  "salad": {
+   "flagged": 0.0196078431372549,
+   "n_pos": 306,
+   "false_flags": 0.0033453422542460112,
+   "n_neg": 15544
+  }
+ }
+}

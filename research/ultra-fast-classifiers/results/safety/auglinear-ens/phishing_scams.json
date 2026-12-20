@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "phishing_scams",
+ "cap_words": null,
+ "members": {
+  "I": "idf1-p05-resid-ext@full-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@full-frozen-instr2-v2",
+  "Im": "mean-resid-ext@full-frozen-instr-v2"
+ },
+ "auroc": 0.8496530550453832,
+ "auprc": 0.7856484741955406,
+ "pos_rate": 0.260438197602315,
+ "eval_sec": 0.01733231544494629,
+ "eval_mib": 9.112421035766602,
+ "dict_entries": 1708650,
+ "lookup_max_abs_err": 0.012407360141608592,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 1154.7790913581848,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 372.00433897972107,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 348.68923234939575
+ }
+}

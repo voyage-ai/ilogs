@@ -1,0 +1,10 @@
+# v2 data: fine-tuned 0.6B teacher / small-transformer baseline
+sc.teacher sexual_minors
+sc.teacher high_stakes_advice
+sc.teacher psych_safety
+sc.teacher cyber
+sc.teacher toxicity
+sc.teacher phishing_scams
+sc.teacher jailbreak
+sc.teacher prompt_injection
+sc.teacher pii

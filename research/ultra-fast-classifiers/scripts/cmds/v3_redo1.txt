@@ -1,0 +1,29 @@
+# v3 redo for the four categories that keep their v2 data: baselines, teacher (pool unchanged), stage 1
+sc.train tfidf-tuned --cap 64 high_stakes_advice
+sc.train tfidf-tuned --cap 64 phishing_scams
+sc.train tfidf-tuned --cap 64 psych_safety
+sc.train tfidf-tuned --cap 64 prompt_injection
+sc.train fasttext-tuned --cap 64 high_stakes_advice
+sc.train fasttext-tuned --cap 64 phishing_scams
+sc.train fasttext-tuned --cap 64 psych_safety
+sc.train fasttext-tuned --cap 64 prompt_injection
+sc.train luxical-two-tuned --cap 64 high_stakes_advice
+sc.train luxical-two-tuned --cap 64 phishing_scams
+sc.train luxical-two-tuned --cap 64 psych_safety
+sc.train luxical-two-tuned --cap 64 prompt_injection
+sc.train tfidf --cap 64 high_stakes_advice
+sc.train tfidf --cap 64 phishing_scams
+sc.train tfidf --cap 64 psych_safety
+sc.train tfidf --cap 64 prompt_injection
+sc.train fasttext --cap 64 high_stakes_advice
+sc.train fasttext --cap 64 phishing_scams
+sc.train fasttext --cap 64 psych_safety
+sc.train fasttext --cap 64 prompt_injection
+sc.train luxical-two --cap 64 high_stakes_advice
+sc.train luxical-two --cap 64 phishing_scams
+sc.train luxical-two --cap 64 psych_safety
+sc.train luxical-two --cap 64 prompt_injection
+sc.teacher high_stakes_advice
+sc.teacher psych_safety
+sc.teacher phishing_scams
+sc.teacher prompt_injection

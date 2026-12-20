@@ -1,0 +1,42 @@
+{
+ "variant": "mean-ext",
+ "weight": "none",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "ext",
+ "cat": "phishing_scams",
+ "tag": "cap64-s1",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9740398115274072,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9622018362111422
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9677108371740871
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9740398115274072
+  }
+ ],
+ "eval": {
+  "auroc": 0.9519314461391041,
+  "auprc": 0.8819341890198373
+ },
+ "eval_seen": {
+  "auroc": 0.9761876968493356,
+  "auprc": 0.9408649252171193
+ },
+ "eval_unseen": null,
+ "n_unseen_rows": 856,
+ "dict_size": 1460774,
+ "const": -0.2367412588022404,
+ "fit_sec": 3.122379779815674
+}

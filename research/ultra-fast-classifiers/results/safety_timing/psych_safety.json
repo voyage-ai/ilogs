@@ -1,0 +1,10 @@
+{
+ "category": "psych_safety",
+ "eval_mib": 3.140165328979492,
+ "mib_s": {
+  "auglinear-ens": 353.33211717995493,
+  "tfidf": 7.529342626384582,
+  "fasttext": 15.320130370149796,
+  "luxical-two": 4.4092851102521475
+ }
+}

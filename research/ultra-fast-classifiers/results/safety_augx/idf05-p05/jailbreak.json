@@ -1,0 +1,45 @@
+{
+ "variant": "idf05-p05",
+ "weight": "idf0.5",
+ "p": 0.5,
+ "resid": false,
+ "vocab": "fit",
+ "cat": "jailbreak",
+ "tag": "cap64",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9743906796178105,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.974160683801355
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9742275412059316
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9743906796178105
+  }
+ ],
+ "eval": {
+  "auroc": 0.9042001663930302,
+  "auprc": 0.77401363887319
+ },
+ "eval_seen": {
+  "auroc": 0.9251255131206914,
+  "auprc": 0.8036558199367014
+ },
+ "eval_unseen": {
+  "auroc": 0.8698373015873015,
+  "auprc": 0.7096341077901149
+ },
+ "n_unseen_rows": 1760,
+ "dict_size": 623943,
+ "const": -8.60283782601023,
+ "fit_sec": 3.6497983932495117
+}

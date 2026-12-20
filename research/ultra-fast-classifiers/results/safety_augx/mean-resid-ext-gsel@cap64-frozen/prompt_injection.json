@@ -1,0 +1,180 @@
+{
+ "variant": "mean-resid-ext-gsel",
+ "weight": "none",
+ "p": 1.0,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "prompt_injection",
+ "tag": "cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": 1e-07,
+ "cal_auroc": 0.9746021729335063,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.8486086355005444,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.8473572997532856,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.8381384952692515,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.8324497208745333,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.8649856892116382,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.8570513552808029,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.8320237849814405,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.8389721093793933,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.8711016458686771,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.8803165914644682,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.8708928932487112,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.8618510190865457,
+   "folds": [
+    "aegis2",
+    "bipia",
+    "deepset",
+    "gandalf",
+    "hackaprompt"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "cal_auroc": 0.9746021729335063
+  }
+ ],
+ "eval": {
+  "auroc": 0.9619829276978322,
+  "auprc": 0.9068747420333725
+ },
+ "eval_seen": {
+  "auroc": 0.9622572905131045,
+  "auprc": 0.8163032912412669
+ },
+ "eval_unseen": {
+  "auroc": 0.06289906262736042,
+  "auprc": 0.9625071999340292
+ },
+ "n_unseen_rows": 1316,
+ "dict_size": 1155642,
+ "const": 28.30065513274411,
+ "fit_sec": 67.1994960308075
+}

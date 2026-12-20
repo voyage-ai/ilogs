@@ -1,0 +1,294 @@
+{
+ "tfidf": {
+  "choice": {
+   "cyber": "v2:syn5",
+   "phishing_scams": "v2:syn20",
+   "jailbreak": "v3:syn20",
+   "toxicity": "v3:syn20",
+   "psych_safety": "v2:syn0",
+   "high_stakes_advice": "v2:syn20",
+   "prompt_injection": "v2:syn0",
+   "pii": "v3:syn0",
+   "sexual_minors": "v2:syn1"
+  },
+  "per_cat": {
+   "cyber": {
+    "dev": 0.7842055080334462,
+    "dev_unseen": 0.6346195596518178,
+    "test": 0.7857723214285713,
+    "test_unseen": 0.6426652991158865
+   },
+   "phishing_scams": {
+    "dev": 0.9544748390725701,
+    "dev_unseen": 0.6729859647318904,
+    "test": 0.9490022241233931,
+    "test_unseen": 0.6353263114415532
+   },
+   "jailbreak": {
+    "dev": 0.9041868136908038,
+    "dev_unseen": 0.8721963269660639,
+    "test": 0.9051052448805843,
+    "test_unseen": 0.8468294173051957
+   },
+   "toxicity": {
+    "dev": 0.8686550142483611,
+    "dev_unseen": 0.7750802051816139,
+    "test": 0.868912965284363,
+    "test_unseen": 0.7776447773744862
+   },
+   "psych_safety": {
+    "dev": 0.9378883179170949,
+    "dev_unseen": 0.9223325898230018,
+    "test": 0.9485532062515011,
+    "test_unseen": 0.936595116938734
+   },
+   "high_stakes_advice": {
+    "dev": 0.7285580462102553,
+    "dev_unseen": 0.7146837581380967,
+    "test": 0.7121828624251225,
+    "test_unseen": 0.7037530801794402
+   },
+   "prompt_injection": {
+    "dev": 0.9223902439024391,
+    "dev_unseen": 0.7619002567914583,
+    "test": 0.9206798477624654,
+    "test_unseen": 0.7530908448267708
+   },
+   "pii": {
+    "dev": 0.9988829399516894,
+    "dev_unseen": 0.9985334713595583,
+    "test": 0.9986633056616153,
+    "test_unseen": 0.9987744910674016
+   },
+   "sexual_minors": {
+    "dev": 0.92811589785274,
+    "dev_unseen": 0.8966649319108335,
+    "test": 0.9153282473398917,
+    "test_unseen": 0.8701621886381053
+   }
+  },
+  "dev": 0.8919286245421555,
+  "dev_unseen": 0.8054441182838149,
+  "test": 0.8893555805730564,
+  "test_unseen": 0.7960935029875081
+ },
+ "fasttext": {
+  "choice": {
+   "cyber": "v2:syn5",
+   "phishing_scams": "v2:syn5",
+   "jailbreak": "v2:syn0",
+   "toxicity": "v3:syn20",
+   "psych_safety": "v3:syn5",
+   "high_stakes_advice": "v2:syn5",
+   "prompt_injection": "v2:syn20",
+   "pii": "v3:syn0",
+   "sexual_minors": "v3:syn0"
+  },
+  "per_cat": {
+   "cyber": {
+    "dev": 0.7813044017264,
+    "dev_unseen": 0.6208547533708824,
+    "test": 0.7807149906015037,
+    "test_unseen": 0.6184808894636308
+   },
+   "phishing_scams": {
+    "dev": 0.9565863149165675,
+    "dev_unseen": 0.6956808133257929,
+    "test": 0.9532449812480098,
+    "test_unseen": 0.657140644361834
+   },
+   "jailbreak": {
+    "dev": 0.9038306645351225,
+    "dev_unseen": 0.8917966368624264,
+    "test": 0.9044310951292737,
+    "test_unseen": 0.8716811343329175
+   },
+   "toxicity": {
+    "dev": 0.8300778955587957,
+    "dev_unseen": 0.7402790496883072,
+    "test": 0.8334851092717317,
+    "test_unseen": 0.752343238288099
+   },
+   "psych_safety": {
+    "dev": 0.9100996916752311,
+    "dev_unseen": 0.8941612151490678,
+    "test": 0.9249034136564046,
+    "test_unseen": 0.9121767340835955
+   },
+   "high_stakes_advice": {
+    "dev": 0.6745884267941111,
+    "dev_unseen": 0.647457423842648,
+    "test": 0.6618486878560044,
+    "test_unseen": 0.6212372668365592
+   },
+   "prompt_injection": {
+    "dev": 0.9011651031894934,
+    "dev_unseen": 0.7304207775825563,
+    "test": 0.8976116215574315,
+    "test_unseen": 0.7155601355068189
+   },
+   "pii": {
+    "dev": 0.9956674086494932,
+    "dev_unseen": 0.996835833993644,
+    "test": 0.9949190047901536,
+    "test_unseen": 0.9960927048534932
+   },
+   "sexual_minors": {
+    "dev": 0.9127209916683602,
+    "dev_unseen": 0.8647410876919074,
+    "test": 0.8875292779227733,
+    "test_unseen": 0.8152092336132596
+   }
+  },
+  "dev": 0.8740045443015083,
+  "dev_unseen": 0.7869141768341369,
+  "test": 0.8709653535592541,
+  "test_unseen": 0.7733246645933565
+ },
+ "luxical-two": {
+  "choice": {
+   "cyber": "v2:syn1",
+   "phishing_scams": "v2:syn5",
+   "jailbreak": "v2:syn5",
+   "toxicity": "v3:syn5",
+   "psych_safety": "v2:syn1",
+   "high_stakes_advice": "v2:syn5",
+   "prompt_injection": "v2:syn0",
+   "pii": "v3:syn0",
+   "sexual_minors": "v2:syn0"
+  },
+  "per_cat": {
+   "cyber": {
+    "dev": 0.8185000452325599,
+    "dev_unseen": 0.6569831029185867,
+    "test": 0.8190246710526315,
+    "test_unseen": 0.6611010217647589
+   },
+   "phishing_scams": {
+    "dev": 0.8908939836172916,
+    "dev_unseen": 0.26098593902627115,
+    "test": 0.8879669442663379,
+    "test_unseen": 0.27534822616916793
+   },
+   "jailbreak": {
+    "dev": 0.9184772780878999,
+    "dev_unseen": 0.9019921001828897,
+    "test": 0.9182359860196262,
+    "test_unseen": 0.8845174757528702
+   },
+   "toxicity": {
+    "dev": 0.8739798109680221,
+    "dev_unseen": 0.8093226552703484,
+    "test": 0.8766532225127001,
+    "test_unseen": 0.8093571504163056
+   },
+   "psych_safety": {
+    "dev": 0.9359945186707778,
+    "dev_unseen": 0.9257238527742564,
+    "test": 0.9429495675481745,
+    "test_unseen": 0.9332855446373084
+   },
+   "high_stakes_advice": {
+    "dev": 0.7530092819357366,
+    "dev_unseen": 0.7258250071902862,
+    "test": 0.7499675673404432,
+    "test_unseen": 0.7202284422540945
+   },
+   "prompt_injection": {
+    "dev": 0.932860225140713,
+    "dev_unseen": 0.8051358291661035,
+    "test": 0.9359271552426358,
+    "test_unseen": 0.8033110060709245
+   },
+   "pii": {
+    "dev": 0.9971521914642557,
+    "dev_unseen": 0.9954907173103631,
+    "test": 0.9973465449840075,
+    "test_unseen": 0.9959020701306446
+   },
+   "sexual_minors": {
+    "dev": 0.9704531599268442,
+    "dev_unseen": 0.9445832249110938,
+    "test": 0.9734373954359902,
+    "test_unseen": 0.9554909504585997
+   }
+  },
+  "dev": 0.8990356105604557,
+  "dev_unseen": 0.7806713809722443,
+  "test": 0.9001676727113941,
+  "test_unseen": 0.7820602097394083
+ },
+ "teacher-0.6b": {
+  "choice": {
+   "cyber": "v2:syn0",
+   "phishing_scams": "v2:syn0",
+   "jailbreak": "v2:syn0",
+   "toxicity": "v3:syn0",
+   "psych_safety": "v2:syn0",
+   "high_stakes_advice": "v2:syn0",
+   "prompt_injection": "v2:syn0",
+   "pii": "v2:syn0",
+   "sexual_minors": "v2:syn0"
+  },
+  "per_cat": {
+   "cyber": {
+    "dev": 0.7854653185927839,
+    "dev_unseen": 0.6402710360129715,
+    "test": 0.77896875,
+    "test_unseen": 0.6232066018827572
+   },
+   "phishing_scams": {
+    "dev": 0.9171811458232833,
+    "dev_unseen": 0.3039303891830754,
+    "test": 0.9128702278510017,
+    "test_unseen": 0.33438604341640277
+   },
+   "jailbreak": {
+    "dev": 0.9285618191507019,
+    "dev_unseen": 0.9203445691932534,
+    "test": 0.9334953734820988,
+    "test_unseen": 0.9160578367232646
+   },
+   "toxicity": {
+    "dev": 0.9479649773636837,
+    "dev_unseen": 0.9273308882723864,
+    "test": 0.9474328361487738,
+    "test_unseen": 0.9259420146843886
+   },
+   "psych_safety": {
+    "dev": 0.9493004453579993,
+    "dev_unseen": 0.9472375114334772,
+    "test": 0.959504600267447,
+    "test_unseen": 0.9592360371890402
+   },
+   "high_stakes_advice": {
+    "dev": 0.8215903842924316,
+    "dev_unseen": 0.8016987264383131,
+    "test": 0.8164752658296326,
+    "test_unseen": 0.7893725911417198
+   },
+   "prompt_injection": {
+    "dev": 0.9638231707317073,
+    "dev_unseen": 0.863118889940082,
+    "test": 0.9598541220530475,
+    "test_unseen": 0.8431889404133406
+   },
+   "pii": {
+    "dev": 0.9995244118887222,
+    "dev_unseen": 0.9999499441931003,
+    "test": 0.9993911690465559,
+    "test_unseen": 0.9999383662174248
+   },
+   "sexual_minors": {
+    "dev": 0.9589378852536747,
+    "dev_unseen": 0.9301587301587302,
+    "test": 0.9480592919761761,
+    "test_unseen": 0.9174441661860784
+   }
+  },
+  "dev": 0.9191499509394432,
+  "dev_unseen": 0.8148934094250433,
+  "test": 0.9173390707394149,
+  "test_unseen": 0.8120858442060462
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "category": "prompt_injection",
+ "eval_mib": 0.9457616806030273,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2+mean-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9618530867198577,
+   "mib_s": 479.37305135951664,
+   "entries": 2091714,
+   "cols": 3,
+   "max_err": 2.994620810348181e-05
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2": {
+   "auc": 0.9630360268745208,
+   "mib_s": 486.8448699067256,
+   "entries": 2091714,
+   "cols": 2,
+   "max_err": 5.423205527854691e-05
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9596472251668869,
+   "mib_s": 487.143804494658,
+   "entries": 2091714,
+   "cols": 2,
+   "max_err": 9.390897492167483e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9216382756234978,
+   "mib_s": 8.131545825389992
+  },
+  "fasttext": {
+   "auc": 0.8971423406992304,
+   "mib_s": 15.625182670075196
+  },
+  "luxical-two": {
+   "auc": 0.9345301537666378,
+   "mib_s": 2.833240839741818
+  }
+ }
+}

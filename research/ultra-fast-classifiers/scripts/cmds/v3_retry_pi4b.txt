@@ -1,0 +1,2 @@
+# v3 retry: 4B small fine-tune for prompt_injection (OOM in job 2706953), then its fit
+sc.augx --model 4b --instruct --v2 --ft-lr 3e-06 --ft-epochs 0.25 --ft-min-steps 200 --ft-grad-accum 8 prompt_injection

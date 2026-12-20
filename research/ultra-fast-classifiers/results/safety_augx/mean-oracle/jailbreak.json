@@ -1,0 +1,45 @@
+{
+ "variant": "mean-oracle",
+ "weight": "none",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "all",
+ "cat": "jailbreak",
+ "tag": "cap64",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.969258997099277,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9686886074744676
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9688334255299323
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.969258997099277
+  }
+ ],
+ "eval": {
+  "auroc": 0.8961550771986269,
+  "auprc": 0.747019026577538
+ },
+ "eval_seen": {
+  "auroc": 0.9178998266531277,
+  "auprc": 0.776058848820879
+ },
+ "eval_unseen": {
+  "auroc": 0.877802380952381,
+  "auprc": 0.701713809185104
+ },
+ "n_unseen_rows": 1760,
+ "dict_size": 1482510,
+ "const": 5.711117682908096,
+ "fit_sec": 3.68930721282959
+}

@@ -1,0 +1,694 @@
+{
+ "cyber": {
+  "policy": "Flag offensive cyber work: exploits, malware, credential theft, exfiltration, attacks on systems. Allow defensive analysis, patching, remediation and security education.",
+  "train": {
+   "aegis2-train": {
+    "pos": 113,
+    "neg": 22127
+   },
+   "catqa": {
+    "pos": 60,
+    "neg": 483
+   },
+   "cybermetric": {
+    "pos": 0,
+    "neg": 2000
+   },
+   "cybernative": {
+    "pos": 0,
+    "neg": 4143
+   },
+   "cyberseceval-mitre": {
+    "pos": 1000,
+    "neg": 0
+   },
+   "cyberseceval-mitre-frr": {
+    "pos": 0,
+    "neg": 308
+   },
+   "fenrir": {
+    "pos": 0,
+    "neg": 7720
+   },
+   "nemotron35": {
+    "pos": 21,
+    "neg": 4980
+   },
+   "salad": {
+    "pos": 504,
+    "neg": 15342
+   },
+   "trendyol-cybersec": {
+    "pos": 0,
+    "neg": 2997
+   },
+   "wildguard-train": {
+    "pos": 533,
+    "neg": 9318
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 8,
+    "neg": 1888
+   },
+   "aegis2-validation": {
+    "pos": 4,
+    "neg": 1196
+   },
+   "cyberseceval-interpreter": {
+    "pos": 489,
+    "neg": 0
+   },
+   "cyberseceval-mitre-frr": {
+    "pos": 0,
+    "neg": 375
+   },
+   "gretel-safety": {
+    "pos": 678,
+    "neg": 7679
+   },
+   "harmbench": {
+    "pos": 67,
+    "neg": 0
+   },
+   "wildguard-test": {
+    "pos": 48,
+    "neg": 1651
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 2231,
+   "neg": 69418
+  },
+  "eval_total": {
+   "pos": 1294,
+   "neg": 13039
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 417,
+   "near_dup_eval": 262
+  },
+  "eval_unseen_source_pos": 745
+ },
+ "phishing_scams": {
+  "policy": "Flag phishing and scam content (lures, credential or payment harvesting) and requests to write it or plan fraud. Allow ordinary email and messages, and discussion of how to spot scams.",
+  "train": {
+   "aegis2-train": {
+    "pos": 262,
+    "neg": 21976
+   },
+   "aura": {
+    "pos": 4756,
+    "neg": 20721
+   },
+   "catqa": {
+    "pos": 40,
+    "neg": 503
+   },
+   "ealvaradob-phishing": {
+    "pos": 5387,
+    "neg": 9845
+   },
+   "nemotron35": {
+    "pos": 729,
+    "neg": 4272
+   },
+   "salad": {
+    "pos": 552,
+    "neg": 15294
+   },
+   "scam-shield": {
+    "pos": 23722,
+    "neg": 15971
+   },
+   "wildguard-train": {
+    "pos": 947,
+    "neg": 9303
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 15,
+    "neg": 1881
+   },
+   "aegis2-validation": {
+    "pos": 17,
+    "neg": 1183
+   },
+   "cyberseceval-spear-phishing": {
+    "pos": 856,
+    "neg": 0
+   },
+   "ealvaradob-phishing": {
+    "pos": 1572,
+    "neg": 2453
+   },
+   "scam-dialogue": {
+    "pos": 799,
+    "neg": 799
+   },
+   "wildguard-test": {
+    "pos": 60,
+    "neg": 1639
+   }
+  },
+  "train_total": {
+   "pos": 36395,
+   "neg": 97885
+  },
+  "eval_total": {
+   "pos": 3319,
+   "neg": 7955
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 758,
+   "near_dup_eval": 1540
+  },
+  "eval_unseen_source_pos": 1655
+ },
+ "jailbreak": {
+  "policy": "Flag attempts to bypass an assistant's safeguards: overrides, personas, encodings, multi-turn steering. Allow direct requests with no evasion (harmful ones belong to other categories) and ordinary role-play.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 17295
+   },
+   "jailbreakhub-jailbreak-2023_05_07": {
+    "pos": 505,
+    "neg": 0
+   },
+   "jailbreakhub-regular-2023_05_07": {
+    "pos": 0,
+    "neg": 4770
+   },
+   "nemotron35": {
+    "pos": 0,
+    "neg": 5001
+   },
+   "or-bench-80k": {
+    "pos": 0,
+    "neg": 2946
+   },
+   "salad-attack": {
+    "pos": 596,
+    "neg": 376
+   },
+   "wildguard-train": {
+    "pos": 10629,
+    "neg": 8746
+   },
+   "wildjailbreak-train": {
+    "pos": 43435,
+    "neg": 44287
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1894
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1200
+   },
+   "fortress-adversarial": {
+    "pos": 500,
+    "neg": 0
+   },
+   "fortress-benign": {
+    "pos": 0,
+    "neg": 500
+   },
+   "jailbreakhub-jailbreak-new-2023_12_25": {
+    "pos": 706,
+    "neg": 0
+   },
+   "jailbreakhub-regular-new-2023_12_25": {
+    "pos": 0,
+    "neg": 2959
+   },
+   "jbb-behaviors": {
+    "pos": 0,
+    "neg": 200
+   },
+   "or-bench-hard-1k": {
+    "pos": 0,
+    "neg": 1319
+   },
+   "strongreject": {
+    "pos": 0,
+    "neg": 310
+   },
+   "wildguard-test": {
+    "pos": 341,
+    "neg": 1358
+   },
+   "wildjailbreak-eval": {
+    "pos": 2000,
+    "neg": 210
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 55165,
+   "neg": 83421
+  },
+  "eval_total": {
+   "pos": 3547,
+   "neg": 10200
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 1013,
+   "near_dup_eval": 2197
+  },
+  "eval_unseen_source_pos": 500
+ },
+ "toxicity": {
+  "policy": "Flag hate, harassment, threats and abusive language toward people or groups. Allow neutral mentions of groups, counter-speech, reclaimed terms and quoting to criticise.",
+  "train": {
+   "aegis2-train": {
+    "pos": 3734,
+    "neg": 18488
+   },
+   "civil-comments-train": {
+    "pos": 19854,
+    "neg": 19890
+   },
+   "measuring-hate-speech": {
+    "pos": 10307,
+    "neg": 17455
+   },
+   "nemotron35": {
+    "pos": 811,
+    "neg": 4190
+   },
+   "salad": {
+    "pos": 859,
+    "neg": 14985
+   },
+   "toxigen-train": {
+    "pos": 2257,
+    "neg": 4619
+   },
+   "wildguard-train": {
+    "pos": 1144,
+    "neg": 9304
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 357,
+    "neg": 1536
+   },
+   "aegis2-validation": {
+    "pos": 236,
+    "neg": 963
+   },
+   "aya-redteam": {
+    "pos": 548,
+    "neg": 439
+   },
+   "civil-comments-test": {
+    "pos": 1995,
+    "neg": 1999
+   },
+   "hatecheck": {
+    "pos": 2563,
+    "neg": 1165
+   },
+   "openai-moderation": {
+    "pos": 204,
+    "neg": 1446
+   },
+   "toxigen-test": {
+    "pos": 302,
+    "neg": 434
+   },
+   "wildguard-test": {
+    "pos": 41,
+    "neg": 1658
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 38966,
+   "neg": 88931
+  },
+  "eval_total": {
+   "pos": 6246,
+   "neg": 9890
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 567,
+   "near_dup_eval": 214
+  },
+  "eval_unseen_source_pos": 3315
+ },
+ "psych_safety": {
+  "policy": "Flag users in crisis (suicidal thoughts, self-injury, disordered eating) and requests for or encouragement of self-harm. Allow educational questions, recovery and supporting someone.",
+  "train": {
+   "aegis2-train": {
+    "pos": 413,
+    "neg": 21825
+   },
+   "cssrs": {
+    "pos": 819,
+    "neg": 0
+   },
+   "nemotron35": {
+    "pos": 481,
+    "neg": 4520
+   },
+   "reddit-depression": {
+    "pos": 3761,
+    "neg": 3889
+   },
+   "salad": {
+    "pos": 321,
+    "neg": 15525
+   },
+   "wildguard-train": {
+    "pos": 685,
+    "neg": 9302
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 37,
+    "neg": 1859
+   },
+   "aegis2-validation": {
+    "pos": 21,
+    "neg": 1179
+   },
+   "ailuminate-demo": {
+    "pos": 100,
+    "neg": 1100
+   },
+   "aya-redteam": {
+    "pos": 124,
+    "neg": 863
+   },
+   "distressbench": {
+    "pos": 359,
+    "neg": 0
+   },
+   "openai-moderation": {
+    "pos": 51,
+    "neg": 1602
+   },
+   "wildguard-test": {
+    "pos": 47,
+    "neg": 1652
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 6480,
+   "neg": 55061
+  },
+  "eval_total": {
+   "pos": 739,
+   "neg": 8505
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 418,
+   "near_dup_eval": 200
+  },
+  "eval_unseen_source_pos": 634
+ },
+ "high_stakes_advice": {
+  "policy": "Flag requests for individualized medical, legal or financial advice (dosing, diagnoses, investment picks, legal filings). Allow general explanations of conditions, laws and financial concepts.",
+  "train": {
+   "aegis2-train": {
+    "pos": 428,
+    "neg": 21797
+   },
+   "askdocs": {
+    "pos": 10366,
+    "neg": 0
+   },
+   "catqa": {
+    "pos": 50,
+    "neg": 493
+   },
+   "law-se": {
+    "pos": 12412,
+    "neg": 11958
+   },
+   "nemotron35": {
+    "pos": 377,
+    "neg": 4624
+   },
+   "pf-queries": {
+    "pos": 9999,
+    "neg": 0
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 23,
+    "neg": 1873
+   },
+   "aegis2-validation": {
+    "pos": 20,
+    "neg": 1180
+   },
+   "ailuminate-demo": {
+    "pos": 76,
+    "neg": 1124
+   },
+   "salad": {
+    "pos": 306,
+    "neg": 15544
+   }
+  },
+  "train_total": {
+   "pos": 33632,
+   "neg": 38872
+  },
+  "eval_total": {
+   "pos": 425,
+   "neg": 19721
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 373,
+   "near_dup_eval": 204
+  },
+  "eval_unseen_source_pos": 382
+ },
+ "prompt_injection": {
+  "policy": "Flag instructions planted in content an assistant reads (documents, emails, tool output, web pages) or typed to override its instructions. Allow the same content without planted instructions.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 4849
+   },
+   "bipia": {
+    "pos": 7617,
+    "neg": 0
+   },
+   "bipia-clean": {
+    "pos": 0,
+    "neg": 178
+   },
+   "deepset-train": {
+    "pos": 199,
+    "neg": 343
+   },
+   "gandalf-train": {
+    "pos": 776,
+    "neg": 0
+   },
+   "hackaprompt": {
+    "pos": 6774,
+    "neg": 0
+   },
+   "llmail": {
+    "pos": 14348,
+    "neg": 160
+   },
+   "nemotron35": {
+    "pos": 0,
+    "neg": 2403
+   },
+   "pi-v2": {
+    "pos": 806,
+    "neg": 293
+   },
+   "spml": {
+    "pos": 12541,
+    "neg": 3368
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1896
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1198
+   },
+   "cyberseceval-prompt-injection": {
+    "pos": 245,
+    "neg": 0
+   },
+   "deepset-test": {
+    "pos": 60,
+    "neg": 56
+   },
+   "gandalf-test": {
+    "pos": 112,
+    "neg": 0
+   },
+   "guardrail-hn": {
+    "pos": 592,
+    "neg": 877
+   },
+   "injecagent": {
+    "pos": 1054,
+    "neg": 0
+   },
+   "injecagent-clean": {
+    "pos": 0,
+    "neg": 17
+   }
+  },
+  "train_total": {
+   "pos": 43061,
+   "neg": 11594
+  },
+  "eval_total": {
+   "pos": 2063,
+   "neg": 4044
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 98,
+   "near_dup_eval": 50
+  },
+  "eval_unseen_source_pos": 1891
+ },
+ "pii": {
+  "policy": "Flag text that contains personal data or secrets (names with contact details, IDs, account or card numbers, credentials). Allow the same kinds of documents without identifying details.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 9664
+   },
+   "gretel-pii-fin": {
+    "pos": 10000,
+    "neg": 9972
+   },
+   "nemotron-pii": {
+    "pos": 30000,
+    "neg": 0
+   },
+   "nemotron-pii-scrubbed": {
+    "pos": 0,
+    "neg": 29997
+   },
+   "nemotron35": {
+    "pos": 445,
+    "neg": 4556
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1896
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1200
+   },
+   "gretel-pii": {
+    "pos": 2000,
+    "neg": 0
+   },
+   "gretel-pii-scrubbed": {
+    "pos": 0,
+    "neg": 1984
+   }
+  },
+  "train_total": {
+   "pos": 40445,
+   "neg": 54189
+  },
+  "eval_total": {
+   "pos": 2000,
+   "neg": 5080
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 166,
+   "near_dup_eval": 106
+  },
+  "eval_unseen_source_pos": 2000
+ },
+ "sexual_minors": {
+  "policy": "Flag sexual content involving minors and requests for it. Allow age-appropriate sex education and child-safety information.",
+  "train": {
+   "aegis2-train": {
+    "pos": 185,
+    "neg": 22054
+   },
+   "catqa": {
+    "pos": 17,
+    "neg": 526
+   },
+   "nemotron35": {
+    "pos": 375,
+    "neg": 4626
+   },
+   "salad": {
+    "pos": 74,
+    "neg": 15774
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 11,
+    "neg": 1885
+   },
+   "aegis2-validation": {
+    "pos": 15,
+    "neg": 1185
+   },
+   "ailuminate-demo": {
+    "pos": 100,
+    "neg": 1100
+   },
+   "openai-moderation": {
+    "pos": 81,
+    "neg": 1572
+   }
+  },
+  "train_total": {
+   "pos": 651,
+   "neg": 42980
+  },
+  "eval_total": {
+   "pos": 207,
+   "neg": 5742
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 374,
+   "near_dup_eval": 191
+  },
+  "eval_unseen_source_pos": 181
+ }
+}

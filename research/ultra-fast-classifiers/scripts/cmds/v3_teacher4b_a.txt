@@ -1,0 +1,9 @@
+# v3: fine-tuned 4B teacher (1 epoch, lr 1e-5, 8-bit AdamW), scores the shared unlabeled pool
+sc.teacher --model 4b toxicity
+sc.teacher --model 4b jailbreak
+sc.teacher --model 4b pii
+sc.teacher --model 4b phishing_scams
+sc.teacher --model 4b prompt_injection
+sc.teacher --model 4b high_stakes_advice
+sc.teacher --model 4b psych_safety
+sc.teacher --model 4b cyber

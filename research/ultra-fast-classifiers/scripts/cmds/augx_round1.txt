@@ -1,0 +1,22 @@
+# Aug-Linear rounds, stage 2 round 1: foldable pooling, lexical residual, vocabulary; fine-tuned, frozen and seed-1 encoders
+sc.augx_fit cyber
+sc.augx_fit cyber --tag cap64-frozen
+sc.augx_fit phishing_scams
+sc.augx_fit phishing_scams --tag cap64-frozen
+sc.augx_fit jailbreak
+sc.augx_fit jailbreak --tag cap64-frozen
+sc.augx_fit toxicity
+sc.augx_fit toxicity --tag cap64-frozen
+sc.augx_fit psych_safety
+sc.augx_fit psych_safety --tag cap64-frozen
+sc.augx_fit high_stakes_advice
+sc.augx_fit high_stakes_advice --tag cap64-frozen
+sc.augx_fit prompt_injection
+sc.augx_fit prompt_injection --tag cap64-frozen
+sc.augx_fit pii
+sc.augx_fit pii --tag cap64-frozen
+sc.augx_fit sexual_minors
+sc.augx_fit sexual_minors --tag cap64-frozen
+sc.augx_fit phishing_scams --tag cap64-s1
+sc.augx_fit jailbreak --tag cap64-s1
+sc.augx_fit sexual_minors --tag cap64-s1

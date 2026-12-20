@@ -1,0 +1,45 @@
+{
+ "variant": "idf1-p05-ext",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": false,
+ "vocab": "ext",
+ "cat": "cyber",
+ "tag": "cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9871292506918935,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9778594098314151
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9844293752891284
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9871292506918935
+  }
+ ],
+ "eval": {
+  "auroc": 0.9632962420042644,
+  "auprc": 0.9217912465733709
+ },
+ "eval_seen": {
+  "auroc": 0.9963791130644938,
+  "auprc": 0.9803941361917055
+ },
+ "eval_unseen": {
+  "auroc": 0.7624477611940298,
+  "auprc": 0.6766738596458444
+ },
+ "n_unseen_rows": 317,
+ "dict_size": 1287820,
+ "const": -8.693779001847751,
+ "fit_sec": 2.575316905975342
+}

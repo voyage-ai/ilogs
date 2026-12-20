@@ -1,0 +1,180 @@
+{
+ "variant": "idf1-p05-resid-ext-gsel",
+ "weight": "idf1",
+ "p": 0.5,
+ "resid": true,
+ "vocab": "ext",
+ "gsel": true,
+ "cat": "toxicity",
+ "tag": "cap64+cap64-frozen",
+ "lam_e": 0.001,
+ "lam_r": 1e-05,
+ "cal_auroc": 0.8749594383207828,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-08,
+   "group_auroc": 0.8655061743338741,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-07,
+   "group_auroc": 0.8667579655699378,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-06,
+   "group_auroc": 0.8689649850394057,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 1e-05,
+   "lam_r": 1e-05,
+   "group_auroc": 0.8804905390120987,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.8720985831226866,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.873039348466159,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.876202649585738,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.8841687970598624,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-08,
+   "group_auroc": 0.8697413174341291,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-07,
+   "group_auroc": 0.8703965432646577,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-06,
+   "group_auroc": 0.87484234244889,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "group_auroc": 0.8888957446728256,
+   "folds": [
+    "aegis2",
+    "civil-comments",
+    "measuring-hate-speech",
+    "toxigen",
+    "wildguard"
+   ]
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": 1e-05,
+   "cal_auroc": 0.8749594383207828
+  }
+ ],
+ "eval": {
+  "auroc": 0.8326122184444055,
+  "auprc": 0.741835344818309
+ },
+ "eval_seen": {
+  "auroc": 0.874276699961533,
+  "auprc": 0.7852824592815242
+ },
+ "eval_unseen": {
+  "auroc": 0.7420243603552985,
+  "auprc": 0.6997810895604327
+ },
+ "n_unseen_rows": 5628,
+ "dict_size": 1592130,
+ "const": -2.631160987737167,
+ "fit_sec": 132.43517541885376
+}

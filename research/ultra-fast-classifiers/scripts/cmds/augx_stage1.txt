@@ -1,0 +1,22 @@
+# Aug-Linear improvement rounds, stage 1: fine-tuned encoders + wide vocabulary embeddings (cap 64); seed 1 on 3 categories; frozen encoder ablation
+sc.augx sexual_minors
+sc.augx high_stakes_advice
+sc.augx psych_safety
+sc.augx cyber
+sc.augx toxicity
+sc.augx phishing_scams
+sc.augx jailbreak
+sc.augx prompt_injection
+sc.augx pii
+sc.augx --seed 1 phishing_scams
+sc.augx --seed 1 jailbreak
+sc.augx --seed 1 sexual_minors
+sc.augx --frozen sexual_minors
+sc.augx --frozen high_stakes_advice
+sc.augx --frozen psych_safety
+sc.augx --frozen cyber
+sc.augx --frozen toxicity
+sc.augx --frozen phishing_scams
+sc.augx --frozen jailbreak
+sc.augx --frozen prompt_injection
+sc.augx --frozen pii
