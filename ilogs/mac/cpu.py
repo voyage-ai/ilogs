@@ -96,6 +96,11 @@ def _int8_cols(W):
     return W.t().to(torch.int8).t()
 
 
+def kern_numa_slots(kern, t):
+    from . import cpu_kern
+    cpu_kern.numa_slots(kern, t)
+
+
 def _cache_tensors(c):
     c.to_f32()
     return [*c.Kt, *c.V, *c.kpos]
@@ -119,6 +124,7 @@ class CCache:
         self.NS = [(n + 15) // 16 * 16 for n in self.n]
         self.Kt = self.V = self.kpos = self.K4 = self.KS = self.V4 = self.kp8 = None
         self.form = None                                # allocated in the first form asked for (to_f32 / to_i8)
+        self.numa = False                               # i8 slots bound to NUMA nodes at allocation
 
     def reset(self, slots):
         if self.form is None:
@@ -127,14 +133,28 @@ class CCache:
         for k in (self.kpos if self.form == "f32" else self.kp8):
             k.index_fill_(0, idx, -1)
 
-    def to_i8(self):
+    def to_i8(self, place=None):
+        """place (a fresh cache): place(t) binds the empty tensor t's slots to NUMA nodes before its pages are touched
+        (cpu_kern.numa_slots); the tensors are then zeroed, as torch.zeros"""
         if self.form == "i8":
             return
         if self.form is None:
             S_ = self.slots
-            self.K4 = [torch.zeros(S_, h, 32, NS, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
-            self.KS = [torch.zeros(S_, h, NS, dtype=torch.int32) for NS, h in zip(self.NS, self.hk)]
-            self.V4 = [torch.zeros(S_, h, NS // 4, HD, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
+
+            def z(*shape, dtype):
+                if place is None:
+                    return torch.zeros(*shape, dtype=dtype)
+                import math
+                import mmap
+                n = math.prod(shape) * torch.tensor([], dtype=dtype).element_size()
+                mm = mmap.mmap(-1, max(n, 1))               # anonymous: zero pages, each faulted in on first use, on
+                t = torch.frombuffer(mm, dtype=dtype, count=math.prod(shape)).view(*shape)   # the node place() bound it to
+                place(t)
+                return t
+            self.K4 = [z(S_, h, 32, NS, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
+            self.KS = [z(S_, h, NS, dtype=torch.int32) for NS, h in zip(self.NS, self.hk)]
+            self.V4 = [z(S_, h, NS // 4, HD, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
+            self.numa = place is not None
             self.kp8 = [torch.full((S_, NS), -1, dtype=I64) for NS in self.NS]
             self.form = "i8"
             return
@@ -508,7 +528,8 @@ class IV2CPU:
         kern = getattr(fz, "kern", None)
         nat = getattr(fz, "nat", None)
         if kern is not None:
-            c.to_i8()
+            nm = getattr(kern, "numa", None)
+            c.to_i8(None if nm is None or c.slots < 2 else (lambda t: kern_numa_slots(kern, t)))
             idxp = torch.where(pad, torch.full_like(idx, -1), idx).contiguous()
         else:
             c.to_f32()

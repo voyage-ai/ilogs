@@ -99,6 +99,10 @@ def load():
             lib.head_in.argtypes = [P, I, I, P, I, I, P, P, P, I]
             lib.kern_pin.restype = ctypes.c_int
             lib.kern_pin.argtypes = [P, I]
+            lib.kern_numa_set.restype = None
+            lib.kern_numa_set.argtypes = [I, I]
+            lib.kern_numa_bind.restype = ctypes.c_int
+            lib.kern_numa_bind.argtypes = [P, I, I]
             lib.kern_isa.restype = ctypes.c_char_p
             lib.embed_rows.restype = ctypes.c_int
             lib.bstar_rows.restype = None
@@ -139,8 +143,49 @@ def pin(lib, n):
         return
     lib.pinned = n
     cpus = pin_cpus(n)
+    lib.numa = None
     if cpus is not None:
         lib.kern_pin((ctypes.c_int64 * n)(*cpus), n)
+        nodes = cpu_nodes(cpus)
+        if nodes is not None and len(set(nodes)) == 2 and nodes == sorted(nodes) and os.environ.get("ILOGS_CPU_NUMA", "1").strip() != "0":
+            lib.numa = (nodes.count(nodes[0]), nodes[0], nodes[-1])   # (threads on the first node, first node, second node)
+
+
+def cpu_nodes(cpus):
+    """the NUMA node of each logical CPU (Linux sysfs), else None"""
+    out = []
+    for c in cpus:
+        try:
+            nd = [d for d in os.listdir(f"/sys/devices/system/cpu/cpu{c}") if d.startswith("node") and d[4:].isdigit()]
+        except OSError:
+            return None
+        if len(nd) != 1:
+            return None
+        out.append(int(nd[0][4:]))
+    return out
+
+
+def numa_place(lib, c):
+    """two NUMA nodes (lib.numa from pin): the i8 cache c's slots [0, S / 2) on the first node and the rest on the second
+    (decode.decode_spec hands out slots alternating between the halves), so each node's threads (attend_b) read their own
+    node's slots"""
+    nm = getattr(lib, "numa", None)
+    if nm is None or not c.K4:
+        lib.kern_numa_set(0, 0)
+        return
+    if not getattr(c, "numa", False):                   # placed at allocation (cpu.CCache.to_i8), else moved now
+        for l in range(len(c.K4)):
+            for t in (c.K4[l], c.KS[l], c.V4[l]):
+                numa_slots(lib, t)
+    lib.kern_numa_set(nm[0], c.K4[0].shape[0] // 2)
+
+
+def numa_slots(lib, t):
+    """bind tensor t's first half of slots (dim 0) to the first NUMA node and the rest to the second (lib.numa from pin)"""
+    _, a, b = lib.numa
+    bs, sb = t.stride(0) * t.element_size(), t.shape[0] // 2
+    lib.kern_numa_bind(t.data_ptr(), sb * bs, a)
+    lib.kern_numa_bind(t.data_ptr() + sb * bs, (t.shape[0] - sb) * bs, b)
 
 
 class _Layer(ctypes.Structure):
@@ -297,6 +342,7 @@ class Native:
         b = self._scratch(R)
         key = tuple(t.data_ptr() for t in c.K4)
         if self._ccache[0] != key:
+            numa_place(self.lib, c)
             self._ccache = (key, (_LCache * len(self.L))(*[
                 _LCache(K4=c.K4[l].data_ptr(), KS=c.KS[l].data_ptr(), V4=c.V4[l].data_ptr(), kp8=c.kp8[l].data_ptr(),
                         NS=c.NS[l], ring=int(c.ring[l]), sinks=c.sinks[l], Wr=c.Wr[l], hk=c.hk[l],
