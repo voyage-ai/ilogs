@@ -60,6 +60,10 @@ def test_fused_functions_equal_eager(path, S, kern, monkeypatch):
         dl = torch.stack([torch.randint(-1, ids.numel(), (S * E,), generator=g), torch.randint(0, 60000, (S * E,), generator=g)], 1)
         bs = torch.randint(0, 1 << 30, (S * E,), generator=g)
         outs += [e.head_cdf(x, tok, 1, dl=dl), e.head_cdf(None, bs, 0, dl=dl), e.head_cdf(None, bs, 0)]
+        rv = np.arange(S * E)[::-1].copy()                              # head_cdf_np (decode_spec's numpy plumbing)
+        outs += [torch.from_numpy(e.head_cdf_np(x, tok.numpy(), 1, None, dl.numpy())),
+                 torch.from_numpy(e.head_cdf_np(None, bs.numpy()[rv], 0, rv, dl.numpy()[rv])),
+                 torch.from_numpy(e.head_cdf_np(None, bs.numpy(), 0, None))]
         outs += cpu._cache_tensors(c)
         res.append(outs)
     e._fz = None
@@ -124,8 +128,8 @@ def test_kernel_attention_equal_torch(path, monkeypatch):
 
 
 def test_native_cache_struct_follows_new_cache(monkeypatch):
-    """cpu_kern.Native.step keys its lcache_t array on every pointer of the cache: a later cache that reuses some of a
-    freed cache's addresses (here: the same K4 tensors) must not run on the old cache's V4 / KS / kp8 (a third unzip in
+    """cpu_kern.Native.step keys its lcache_t array on the cache's generation (CCache.gen), not on pointers: a later cache
+    that reuses some of a freed cache's addresses (here: the same K4 tensors) must not run on the old cache's V4 / KS / kp8 (a third unzip in
     one process read freed memory: wrong CDFs or a segfault)"""
     path = MODELS[0]
     if not os.path.exists(path):
