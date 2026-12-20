@@ -121,3 +121,35 @@ def test_kernel_attention_equal_torch(path, monkeypatch):
     assert any(c.ring)
     for i, (a, b) in enumerate(zip(*res)):
         assert torch.equal(a, b), i
+
+
+def test_native_cache_struct_follows_new_cache(monkeypatch):
+    """cpu_kern.Native.step keys its lcache_t array on every pointer of the cache: a later cache that reuses some of a
+    freed cache's addresses (here: the same K4 tensors) must not run on the old cache's V4 / KS / kp8 (a third unzip in
+    one process read freed memory: wrong CDFs or a segfault)"""
+    path = MODELS[0]
+    if not os.path.exists(path):
+        pytest.skip("model files not here")
+    from ilogs.mac import cpu, cpu_fused as F, cpu_kern, iv2
+    kern = cpu_kern.load()
+    if kern is None:
+        pytest.skip("no C compiler")
+    monkeypatch.setattr(torch, "compile", lambda f, **kw: f)
+    m = iv2.load_model(path, "cpu")
+    e = cpu.IV2CPU(m)
+    e.set_vpack(None) if not getattr(m, "pairs", None) else e.set_full_pack()
+    fz = F.Fused(m)
+    fz.kern, fz.nat = kern, _native(cpu_kern, m, kern)
+    if fz.nat is None:
+        pytest.skip("model outside the native form")
+    tok = torch.randint(0, m.V, (4,), generator=torch.Generator().manual_seed(5))
+    sl, rp = torch.zeros(4, dtype=torch.int64), torch.arange(4)
+    c1 = e.new_rcache(1, 64, 4)
+    e._step_rows(tok, sl, rp, c1, fz)
+    c2 = e.new_rcache(1, 64, 4)
+    c2.to_i8()
+    c2.K4 = c1.K4                                           # same K4 addresses as the cache the struct was built for
+    e._step_rows(tok, sl, rp, c2, fz)
+    lc = fz.nat._ccache[1]
+    for l in range(len(c2.K4)):
+        assert (lc[l].V4, lc[l].KS, lc[l].kp8) == (c2.V4[l].data_ptr(), c2.KS[l].data_ptr(), c2.kp8[l].data_ptr()), l

@@ -340,8 +340,10 @@ class Native:
         pin(self.lib, torch.get_num_threads())
         R = x.shape[0]
         b = self._scratch(R)
-        key = tuple(t.data_ptr() for t in c.K4)
-        if self._ccache[0] != key:
+        key = tuple((c.K4[l].data_ptr(), c.KS[l].data_ptr(), c.V4[l].data_ptr(), c.kp8[l].data_ptr(), c.NS[l], int(c.ring[l]),
+                     c.sinks[l], c.Wr[l], c.hk[l], wins[l][0].data_ptr(), int(wins[l][1])) for l in range(len(self.L)))
+        if self._ccache[0] != key:                      # every pointer and size of the lcache_t array: a later cache can
+                                                        # reuse some of a freed one's addresses (K4 alone matched: stale V4)
             numa_place(self.lib, c)
             self._ccache = (key, (_LCache * len(self.L))(*[
                 _LCache(K4=c.K4[l].data_ptr(), KS=c.KS[l].data_ptr(), V4=c.V4[l].data_ptr(), kp8=c.kp8[l].data_ptr(),
