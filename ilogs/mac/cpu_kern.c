@@ -28,6 +28,9 @@
 #ifndef CW_PF
 #define CW_PF 2                                             // heads+cache: write-prefetch the cache lines of the task CW_PF ahead
 #endif
+#ifndef ASPLIT
+#define ASPLIT 8                                            // attention: split tasks below ASPLIT tasks a thread
+#endif
 #ifndef PV_SKIP
 #define PV_SKIP 1                                           // attention P.V: skip 4-key groups whose P is 0 for every query
 #endif
@@ -413,7 +416,7 @@ static void pv_vnni_(int nq, const uint8_t *ph, const uint8_t *pl, int64_t NS, c
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
                         const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
-                        int64_t C1, int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t t, int32_t *s,
+                        int64_t C1, int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t t, int64_t b0, int64_t b1, int32_t *s,
                         uint8_t *ph, uint8_t *pl) {
     const int64_t G = H / HK, u = t / HK, g = t % HK, sl = U[u], w = wh[g];
     const int64_t *kp = kpos + sl * NS;
@@ -431,7 +434,7 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
     for (int64_t b = 0; b < NK * HD; b += 64) __builtin_prefetch(Vb + b, 0, 2);
 #endif
 #endif
-    for (int64_t a0 = 0; a0 < nqt; a0 += QB) {
+    for (int64_t a0 = b0 * QB; a0 < nqt && a0 < b1 * QB; a0 += QB) {   // query batches [b0, b1) of the task
         int64_t rr[QB], pp[QB], hh[QB], sh[QB], l[QB];
         uint32_t qu[QB][32];
         int nq = 0;
@@ -598,6 +601,13 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
                      const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
                      int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
                      int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok) {
+    // few tasks for the team (zip: <= 16 slots x 8 kv heads, up to 32 query batches each): split each task's query
+    // batches into nsub pieces (a piece writes only its own queries' outputs)
+    const int64_t nbt = (T * (H / HK) + QB - 1) / QB, ntk = nu * HK;
+    int64_t nsub = ntk >= ASPLIT * kt->nt || nbt <= 1 ? 1 : (ASPLIT * kt->nt + ntk - 1) / ntk;
+    if (nsub > nbt) nsub = nbt;
+    const int64_t ACH = ntk * nsub >= 16 * kt->nt ? 4 : 2;  // tasks per dynamic chunk: 4 with many a thread (1 MB unzip,
+                                                            // 16 threads: attention -8%), else 2 for balance
     if (knuma_n0 > 0 && knuma_n0 < kt->nt && nu <= 4096) {  // two nodes: tasks of own-node slots first
         int16_t lu[2][4096];                                // U indices of first- / second-node slots
         int64_t nl[2] = {0, 0};
@@ -606,16 +616,20 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
         for (int pass = 0; pass < 2; pass++) {
             const int64_t nd = pass ? 1 - me : me, hi = nl[nd] * HK;
             int64_t *q = nd ? &kt->sh->qn1[j] : &kt->sh->qn0[j];
-            for (int64_t k0 = __atomic_fetch_add(q, 2, __ATOMIC_RELAXED); k0 < hi; k0 = __atomic_fetch_add(q, 2, __ATOMIC_RELAXED))
-                for (int64_t k = k0; k < k0 + 2 && k < hi; k++)
+            for (int64_t k0 = __atomic_fetch_add(q, ACH, __ATOMIC_RELAXED); k0 < hi * nsub; k0 = __atomic_fetch_add(q, ACH, __ATOMIC_RELAXED))
+                for (int64_t ku = k0; ku < k0 + ACH && ku < hi * nsub; ku++) {
+                    const int64_t k = ku / nsub, su = ku % nsub;
                     if (ok)
                         attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
-                                    lu[nd][k / HK] * HK + k % HK, s, ph, pl);
+                                    lu[nd][k / HK] * HK + k % HK, su * nbt / nsub, (su + 1) * nbt / nsub, s, ph, pl);
+                }
         }
     } else {
-        KDFOR(t, nu * HK, 2)
+        KDFOR(tu, nu * HK * nsub, ACH) {
             if (ok)
-                attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, t, s, ph, pl);
+                attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, tu / nsub,
+                            tu % nsub * nbt / nsub, (tu % nsub + 1) * nbt / nsub, s, ph, pl);
+        }
     }
     kbar_(kt);
 }
