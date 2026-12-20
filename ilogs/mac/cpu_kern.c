@@ -25,6 +25,15 @@
 
 #define HD 128
 #define QB 8
+#ifndef ATASK_PF
+#define ATASK_PF 1                                          // attention: a task's K / V lines all prefetched at its start
+#endif
+#ifndef APF_K
+#define APF_K 4                                             // attention: 16-key groups of K prefetched ahead (x86)
+#endif
+#ifndef APF_V
+#define APF_V 16                                            // attention: 4-key groups of V prefetched ahead (x86)
+#endif
 #define KCH 2048
 
 // Thread placement (Linux): OpenMP worker t pinned to cpus[t] (one logical CPU per physical core) once; the calling thread
@@ -249,6 +258,111 @@ static int64_t softmax_row_(const int32_t *sa, const int64_t *kp, int64_t NK, in
     return L;
 }
 
+#if defined(KERN_VNNI)
+// attention inner loops with NQ x KG (scores) or 2 NQ x DG (P . V) independent accumulator chains: the dot product's
+// latency is 5 cycles and an unzip task has only ~3 queries, so one chain per query runs at a fifth of the peak
+static inline __attribute__((always_inline)) void sc_blk_(const int NQ, const int KG, uint32_t (*qu)[32], const int8_t *Kb,
+                                                          const int32_t *ks, int64_t NS, int64_t k0, int32_t *s) {
+    __m512i acc[QB][4];
+#pragma GCC unroll 8
+    for (int a = 0; a < NQ; a++)
+#pragma GCC unroll 4
+        for (int g = 0; g < KG; g++) acc[a][g] = _mm512_setzero_si512();
+    for (int dg = 0; dg < 32; dg++) {
+        __m512i kv[4];
+#pragma GCC unroll 4
+        for (int g = 0; g < KG; g++) kv[g] = _mm512_loadu_si512((const void *)(Kb + (dg * NS + k0 + 16 * g) * 4));
+#pragma GCC unroll 8
+        for (int a = 0; a < NQ; a++) {
+            const __m512i xb = _mm512_set1_epi32((int)qu[a][dg]);
+#pragma GCC unroll 4
+            for (int g = 0; g < KG; g++) acc[a][g] = _mm512_dpbusd_epi32(acc[a][g], xb, kv[g]);
+        }
+    }
+#pragma GCC unroll 4
+    for (int g = 0; g < KG; g++) {
+        const __m512i c = _mm512_slli_epi32(_mm512_loadu_si512((const void *)(ks + k0 + 16 * g)), 7);
+#pragma GCC unroll 8
+        for (int a = 0; a < NQ; a++) _mm512_storeu_si512((void *)(s + a * NS + k0 + 16 * g), _mm512_sub_epi32(acc[a][g], c));
+    }
+}
+static inline __attribute__((always_inline)) void sc_run_(const int NQ, const int KG, uint32_t (*qu)[32], const int8_t *Kb,
+                                                          const int32_t *ks, int64_t NS, int64_t NK, int32_t *s) {
+    int64_t k0 = 0;
+    for (; k0 + 16 * KG <= NK; k0 += 16 * KG) sc_blk_(NQ, KG, qu, Kb, ks, NS, k0, s);
+    for (; k0 < NK; k0 += 16) sc_blk_(NQ, 1, qu, Kb, ks, NS, k0, s);
+}
+static void sc_vnni_(int nq, uint32_t (*qu)[32], const int8_t *Kb, const int32_t *ks, int64_t NS, int64_t NK, int32_t *s) {
+    switch (nq) {
+    case 1: sc_run_(1, 4, qu, Kb, ks, NS, NK, s); break;
+    case 2: sc_run_(2, 4, qu, Kb, ks, NS, NK, s); break;
+    case 3: sc_run_(3, 2, qu, Kb, ks, NS, NK, s); break;
+    case 4: sc_run_(4, 2, qu, Kb, ks, NS, NK, s); break;
+    case 5: sc_run_(5, 1, qu, Kb, ks, NS, NK, s); break;
+    case 6: sc_run_(6, 1, qu, Kb, ks, NS, NK, s); break;
+    case 7: sc_run_(7, 1, qu, Kb, ks, NS, NK, s); break;
+    default: sc_run_(8, 1, qu, Kb, ks, NS, NK, s); break;
+    }
+}
+// A[a][(db0 + d) 16 + i] += sum over keys c0 .. c1 - 1 of (64 ph + pl) V, for d < DG
+static inline __attribute__((always_inline)) void pv_blk_(const int NQ, const int DG, const uint8_t *ph, const uint8_t *pl,
+                                                          int64_t NS, const int8_t *Vb, int db0, int64_t c0, int64_t c1,
+                                                          int64_t (*A)[HD]) {
+    __m512i hi[QB][4], lo[QB][4];
+#pragma GCC unroll 8
+    for (int a = 0; a < NQ; a++)
+#pragma GCC unroll 4
+        for (int d = 0; d < DG; d++) hi[a][d] = lo[a][d] = _mm512_setzero_si512();
+    for (int64_t k = c0; k < c1; k += 4) {
+        __m512i v[4];
+#pragma GCC unroll 4
+        for (int d = 0; d < DG; d++) v[d] = _mm512_loadu_si512((const void *)(Vb + (k / 4 * HD + (db0 + d) * 16) * 4));
+#pragma GCC unroll 8
+        for (int a = 0; a < NQ; a++) {
+            int32_t hq, lq;
+            memcpy(&hq, ph + a * NS + k, 4); memcpy(&lq, pl + a * NS + k, 4);
+            const __m512i hb = _mm512_set1_epi32(hq), lb = _mm512_set1_epi32(lq);
+#pragma GCC unroll 4
+            for (int d = 0; d < DG; d++) {
+                hi[a][d] = _mm512_dpbusd_epi32(hi[a][d], hb, v[d]);
+                lo[a][d] = _mm512_dpbusd_epi32(lo[a][d], lb, v[d]);
+            }
+        }
+    }
+#pragma GCC unroll 8
+    for (int a = 0; a < NQ; a++)
+#pragma GCC unroll 4
+        for (int d = 0; d < DG; d++) {
+            int64_t *Ad = A[a] + (db0 + d) * 16;
+            const __m512i h0 = _mm512_cvtepi32_epi64(_mm512_castsi512_si256(hi[a][d]));
+            const __m512i h1 = _mm512_cvtepi32_epi64(_mm512_extracti64x4_epi64(hi[a][d], 1));
+            const __m512i l0 = _mm512_cvtepi32_epi64(_mm512_castsi512_si256(lo[a][d]));
+            const __m512i l1 = _mm512_cvtepi32_epi64(_mm512_extracti64x4_epi64(lo[a][d], 1));
+            _mm512_storeu_si512((void *)Ad, _mm512_add_epi64(_mm512_loadu_si512((const void *)Ad),
+                                                             _mm512_add_epi64(_mm512_slli_epi64(h0, 6), l0)));
+            _mm512_storeu_si512((void *)(Ad + 8), _mm512_add_epi64(_mm512_loadu_si512((const void *)(Ad + 8)),
+                                                                   _mm512_add_epi64(_mm512_slli_epi64(h1, 6), l1)));
+        }
+}
+#define PV_RUN_(NQ, DG) for (int db0 = 0; db0 < HD / 16; db0 += (DG)) pv_blk_(NQ, DG, ph, pl, NS, Vb, db0, c0, c1, A)
+static void pv_vnni_(int nq, const uint8_t *ph, const uint8_t *pl, int64_t NS, const int8_t *Vb, int64_t NK, int64_t (*A)[HD]) {
+    for (int64_t c0 = 0; c0 < NK; c0 += KCH) {              // int32 sums folded to int64 every KCH keys
+        const int64_t c1 = c0 + KCH < NK ? c0 + KCH : NK;
+        switch (nq) {
+        case 1: PV_RUN_(1, 4); break;
+        case 2: PV_RUN_(2, 4); break;
+        case 3: PV_RUN_(3, 2); break;
+        case 4: PV_RUN_(4, 2); break;
+        case 5: PV_RUN_(5, 1); break;
+        case 6: PV_RUN_(6, 1); break;
+        case 7: PV_RUN_(7, 1); break;
+        default: PV_RUN_(8, 1); break;
+        }
+    }
+}
+#undef PV_RUN_
+#endif
+
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
                         const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
@@ -259,6 +373,15 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
     const int8_t *Kb = K4 + (sl * HK + g) * NS * HD, *Vb = V4 + (sl * HK + g) * NS * HD;
     const int32_t *ks = KS + (sl * HK + g) * NS;
     const int64_t nqt = T * G;
+#if ATASK_PF
+    // an unzip task is short (~185 keys, ~3 queries): its K and V come from DRAM one latency at a time unless every
+    // line is requested up front (K: 32 planes of NK x 4 bytes; V: NK x 128 bytes contiguous)
+    for (int dg = 0; dg < 32; dg++)
+        for (int64_t b = 0; b < NK * 4; b += 64) __builtin_prefetch(Kb + dg * NS * 4 + b, 0, 3);
+    for (int64_t b = 0; b < NK * 4; b += 64) { __builtin_prefetch((const char *)ks + b, 0, 3); }
+    for (int64_t b = 0; b < NK * 8; b += 64) __builtin_prefetch((const char *)kp + b, 0, 3);
+    for (int64_t b = 0; b < NK * HD; b += 64) __builtin_prefetch(Vb + b, 0, 2);
+#endif
     for (int64_t a0 = 0; a0 < nqt; a0 += QB) {
         int64_t rr[QB], pp[QB], hh[QB], sh[QB], l[QB];
         uint32_t qu[QB][32];
@@ -268,6 +391,14 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
             if (r < 0) continue;
             rr[nq] = r; pp[nq] = rpos[r]; hh[nq] = g * G + a % G; sh[nq] = SH[r * H + hh[nq]];
             const int8_t *qh = q8 + (r * H + hh[nq]) * HD;
+#if defined(KERN_VNNI)
+            {                                               // u8 = q + 128 (qu[dg]: bytes 4 dg .. 4 dg + 3)
+                const __m512i m80 = _mm512_set1_epi8((char)0x80);
+                _mm512_storeu_si512((void *)qu[nq], _mm512_xor_si512(_mm512_loadu_si512((const void *)qh), m80));
+                _mm512_storeu_si512((void *)(qu[nq] + 16), _mm512_xor_si512(_mm512_loadu_si512((const void *)(qh + 64)), m80));
+            }
+            if (0)
+#endif
             for (int dg = 0; dg < 32; dg++) {
                 uint32_t v = 0;
                 for (int b = 0; b < 4; b++) {
@@ -283,17 +414,11 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
         }
         if (!nq) continue;
         // scores s[a][k] for the first NK keys (visibility in the softmax pass)
-        for (int64_t k0 = 0; k0 < NK; k0 += 16) {
 #if defined(KERN_VNNI)
-            __m512i acc[QB];
-            for (int a = 0; a < nq; a++) acc[a] = _mm512_setzero_si512();
-            for (int dg = 0; dg < 32; dg++) {
-                const __m512i kv = _mm512_loadu_si512((const void *)(Kb + (dg * NS + k0) * 4));
-                for (int a = 0; a < nq; a++) acc[a] = _mm512_dpbusd_epi32(acc[a], _mm512_set1_epi32((int)qu[a][dg]), kv);
-            }
-            const __m512i c = _mm512_slli_epi32(_mm512_loadu_si512((const void *)(ks + k0)), 7);
-            for (int a = 0; a < nq; a++) _mm512_storeu_si512((void *)(s + a * NS + k0), _mm512_sub_epi32(acc[a], c));
-#elif defined(KERN_SDOT)
+        sc_vnni_(nq, qu, Kb, ks, NS, NK, s);
+#else
+        for (int64_t k0 = 0; k0 < NK; k0 += 16) {
+#if defined(KERN_SDOT)
             for (int a = 0; a < nq; a++) {
                 int32x4_t a0_ = vdupq_n_s32(0), a1_ = a0_, a2_ = a0_, a3_ = a0_;
                 for (int dg = 0; dg < 32; dg++) {
@@ -317,35 +442,51 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
                 }
 #endif
         }
+#endif
         // the int-v3 softmax -> P = 64 ph + pl (u8 halves) and l = max(1, sum P)
         for (int a = 0; a < nq; a++) {
             int64_t L = softmax_row_(s + a * NS, kp, NK, pp[a], w, sinks, sh[a], C1, C2, C3, ph + a * NS, pl + a * NS);
             l[a] = L < 1 ? 1 : L;
         }
+#if defined(KERN_VNNI)
+        {
+            int64_t A[QB][HD];
+            memset(A, 0, sizeof(int64_t) * HD * nq);
+            pv_vnni_(nq, ph, pl, NS, Vb, NK, A);
+            for (int a = 0; a < nq; a++) {
+                int64_t *o = out + rr[a] * H * HD + hh[a] * HD;
+                const int64_t la = l[a];
+                if (la <= ((int64_t)1 << 26) && OSH <= 16) {
+                    // |A| <= 127 l (P >= 0, |V| <= 127), so num < 2^49 is exact as a double and the quotient < 2^24:
+                    // num * (1 / l) is within one of floor(num / l), fixed both ways by one multiply
+                    const double rl = 1.0 / (double)la;
+#pragma omp simd
+                    for (int i = 0; i < HD; i++) {
+                        const int64_t X = (int64_t)((uint64_t)A[a][i] << OSH);
+                        const int64_t ab = X < 0 ? -X : X, num = ab + (la >> 1);
+                        int64_t v = (int64_t)((double)num * rl);
+                        const int64_t r = num - v * la;
+                        v += (r >= la) - (r < 0);
+                        o[i] = X < 0 ? -v : (X > 0 ? v : 0);
+                    }
+                } else {
+                    for (int i = 0; i < HD; i++) {
+                        const int64_t X = (int64_t)((uint64_t)A[a][i] << OSH);
+                        const int64_t ab = X < 0 ? -X : X;
+                        const int64_t v = (ab + (la >> 1)) / la;
+                        o[i] = X < 0 ? -v : (X > 0 ? v : 0);
+                    }
+                }
+            }
+        }
+#else
         // P . V per 16-wide block of d: int32 sums of the halves, folded to int64 every KCH keys
         for (int db = 0; db < HD / 16; db++) {
             int64_t A[QB][16];
             memset(A, 0, sizeof(A));
             for (int64_t c0 = 0; c0 < NK; c0 += KCH) {
                 const int64_t c1 = c0 + KCH < NK ? c0 + KCH : NK;
-#if defined(KERN_VNNI)
-                __m512i hi[QB], lo[QB];
-                for (int a = 0; a < nq; a++) hi[a] = lo[a] = _mm512_setzero_si512();
-                for (int64_t k = c0; k < c1; k += 4) {
-                    const __m512i v = _mm512_loadu_si512((const void *)(Vb + (k / 4 * HD + db * 16) * 4));
-                    for (int a = 0; a < nq; a++) {
-                        int32_t hq, lq;
-                        memcpy(&hq, ph + a * NS + k, 4); memcpy(&lq, pl + a * NS + k, 4);
-                        hi[a] = _mm512_dpbusd_epi32(hi[a], _mm512_set1_epi32(hq), v);
-                        lo[a] = _mm512_dpbusd_epi32(lo[a], _mm512_set1_epi32(lq), v);
-                    }
-                }
-                for (int a = 0; a < nq; a++) {
-                    int32_t h_[16], l_[16];
-                    _mm512_storeu_si512((void *)h_, hi[a]); _mm512_storeu_si512((void *)l_, lo[a]);
-                    for (int i = 0; i < 16; i++) A[a][i] += 64 * (int64_t)h_[i] + l_[i];
-                }
-#elif defined(KERN_SDOT)
+#if defined(KERN_SDOT)
                 for (int a = 0; a < nq; a++) {
                     int32x4_t h0 = vdupq_n_s32(0), h1 = h0, h2 = h0, h3 = h0, l0 = h0, l1 = h0, l2 = h0, l3 = h0;
                     for (int64_t k = c0; k < c1; k += 4) {
@@ -374,14 +515,31 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
             }
             for (int a = 0; a < nq; a++) {
                 int64_t *o = out + rr[a] * H * HD + hh[a] * HD + db * 16;
-                for (int i = 0; i < 16; i++) {
-                    const int64_t X = (int64_t)((uint64_t)A[a][i] << OSH);
-                    const int64_t ab = X < 0 ? -X : X;
-                    const int64_t v = (ab + (l[a] >> 1)) / l[a];
-                    o[i] = X < 0 ? -v : (X > 0 ? v : 0);
+                const int64_t la = l[a];
+                if (la <= ((int64_t)1 << 26) && OSH <= 16) {
+                    // |A| <= 127 l (P >= 0, |V| <= 127), so num < 2^49: exact as a double; the rounded quotient is
+                    // floor(num / l) or one above it, fixed by one multiply (vectorised; the int64 divide was most of an
+                    // unzip task's time)
+                    const double ld = (double)la;
+#pragma omp simd
+                    for (int i = 0; i < 16; i++) {
+                        const int64_t X = (int64_t)((uint64_t)A[a][i] << OSH);
+                        const int64_t ab = X < 0 ? -X : X, num = ab + (la >> 1);
+                        int64_t v = (int64_t)((double)num / ld);
+                        v -= v * la > num;
+                        o[i] = X < 0 ? -v : (X > 0 ? v : 0);
+                    }
+                } else {
+                    for (int i = 0; i < 16; i++) {
+                        const int64_t X = (int64_t)((uint64_t)A[a][i] << OSH);
+                        const int64_t ab = X < 0 ? -X : X;
+                        const int64_t v = (ab + (la >> 1)) / la;
+                        o[i] = X < 0 ? -v : (X > 0 ? v : 0);
+                    }
                 }
             }
         }
+#endif
     }
 }
 
