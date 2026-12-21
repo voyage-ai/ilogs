@@ -151,8 +151,15 @@ static inline void kpause_(void) {
     __builtin_ia32_pause();
 #endif
 }
+#ifdef KERN_PROF
+double kwt_[512 * 8];                                       // per thread: seconds spun in kbar_ (padded to a line)
+double omp_get_wtime(void);
+#endif
 static inline void kbar_(kt_t *k) {                         // sense by generation: the last arrival bumps gen
     if (k->nt <= 1) return;
+#ifdef KERN_PROF
+    const double kw0_ = omp_get_wtime();
+#endif
     kshared_t *b = k->sh;
     const int64_t g = __atomic_load_n(&b->gen, __ATOMIC_ACQUIRE);
     if (__atomic_add_fetch(&b->cnt, 1, __ATOMIC_ACQ_REL) == k->nt) {
@@ -161,6 +168,9 @@ static inline void kbar_(kt_t *k) {                         // sense by generati
     } else {
         while (__atomic_load_n(&b->gen, __ATOMIC_ACQUIRE) == g) kpause_();
     }
+#ifdef KERN_PROF
+    kwt_[k->it * 8] += omp_get_wtime() - kw0_;
+#endif
 }
 static inline int64_t kdyn_(kt_t *k) {                      // the next dynamic loop's counter; thread 0 clears the other one
     const int64_t j = k->seq++ & 1;
@@ -825,9 +835,11 @@ static inline void kmap2_(int64_t ki, int64_t c0, int64_t ncl, int64_t r0, int64
 
 #ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds)
 #include <omp.h>
-double kprof[32];
-static double kp_t;
-#define KPROF(i) kbar_(kt); if (kt->it == 0) { const double t_ = omp_get_wtime(); if (i) kprof[i] += t_ - kp_t; kp_t = t_; }
+double kprof[32], kpw[32];                                  // kpw: mean seconds a thread waited in barriers, per phase
+static double kp_t, kp_w;
+#define KPROF(i) kbar_(kt); if (kt->it == 0) { const double t_ = omp_get_wtime(); double w_ = 0;                         \
+    for (int j_ = 0; j_ < kt->nt; j_++) w_ += kwt_[j_ * 8];                                                        \
+    w_ /= kt->nt; if (i) { kprof[i] += t_ - kp_t; kpw[i] += w_ - kp_w; } kp_t = t_; kp_w = w_; }
 #else
 #define KPROF(i)
 #endif
@@ -1473,9 +1485,22 @@ int layer_post(const layer_t *L, int64_t R, const int64_t *x, int64_t *xo, const
 
 // decode.bstar: b*[i] = the largest b in [0, 2^30) with (b / 2^30) * w < pos + 1 (win [n, 2] = (w, pos) float64), by
 // bisection with the same IEEE double operations as range.c's scaled (a division by 2^30, one product: nothing fused)
-void bstar_rows(const double *win, int64_t n, int64_t *out) {
-    for (int64_t i = 0; i < n; i++) {
+static inline int bs_ok_(int64_t b, double w, double p1) {   // b in [0, 2^30]: (b / 2^30) * w < p1 (b = 2^30: false)
+    if (b >= ((int64_t)1 << 30)) return 0;
+    const volatile double sc = ((double)b / 1073741824.0) * w;
+    return sc < p1;
+}
+void bstar_rows(const double *win, int64_t n, int64_t *out) {   // ok(b) is monotone in b (exact b / 2^30, rounding is
+    for (int64_t i = 0; i < n; i++) {                          // monotone): a guess with ok(g), not ok(g + 1) is b*
         const double w = win[2 * i], p1 = win[2 * i + 1] + 1.0;
+        if (w > 0 && p1 > 0 && p1 / w < 1.0) {              // guess floor(p1 / w 2^30), moved by the predicate a few steps
+            int64_t g = (int64_t)(p1 / w * 1073741824.0);
+            if (g > ((int64_t)1 << 30) - 1) g = ((int64_t)1 << 30) - 1;
+            if (g < 0) g = 0;
+            for (int k = 0; k < 4 && g > 0 && !bs_ok_(g, w, p1); k++) g--;
+            for (int k = 0; k < 4 && bs_ok_(g + 1, w, p1); k++) g++;
+            if (bs_ok_(g, w, p1) && !bs_ok_(g + 1, w, p1)) { out[i] = g; continue; }
+        }
         int64_t lo = 0, hi = (int64_t)1 << 30;            // ok(lo), not ok(hi)
         while (hi - lo > 1) {
             const int64_t mid = (lo + hi) >> 1;

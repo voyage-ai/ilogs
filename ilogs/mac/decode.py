@@ -96,6 +96,7 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
     both head_cdf calls."""
     HPL = bool(metal.HPLUMB) and getattr(e, "_pk", None) is not None
     probe = int(getattr(e, "draft_probe", 8))     # a stream that accepts few drafts still drafts one every `probe` steps
+    crit = bool(getattr(e, "draft_crit", False))  # queue empty: only streams that could set the step count draft (rows saved)
     D0 = D                                        # drafts per stream while most slots are busy
     D = max(D, D2 or 0)                           # D2: the cap once fewer than half the slots are alive (the drain)
     E = D + 1
@@ -159,12 +160,17 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
         rt, rsl, rp, base, nrow = [], [], [], [], []
         mkr = []
         dcap = D if 2 * len(ids) < slots else D0                                                           # per stream: 1 on a marker step
+        hz = -1.0                                 # crit: the steps the slowest stream still needs at its accept rate; a stream
+        if crit and q >= len(order):              # with fewer tokens left than that ends in time without drafts
+            hz = max((segs[i][0] - len(act[i]["toks"])) / (1.0 + max(act[i]["ema"], 0.0)) for i in ids)
         for k, i in enumerate(ids):
             a = act[i]; p = len(a["toks"]); rem = segs[i][0] - p
             dk = int(nreal[k]) if dr is not None else 0                   # verify real drafts only,
             if adapt and dk:                                               # and per stream about as many as it accepts
                 dk = min(dk, int(a["ema"]) + 1) if a["ema"] >= 0.25 else (1 if a["n"] % probe == 0 else 0)
             dk = min(dk, dcap)
+            if rem < hz:
+                dk = 0
             a["n"] += 1
             mk = int(a["mk"][a["nm"]] == p)
             dk = min(dk, a["mk"][a["nm"] + mk] - 1 - p)                    # no draft at or past the next marker
