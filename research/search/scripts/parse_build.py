@@ -17,7 +17,7 @@ def main():
     rss_kb = int(re.search(r"Maximum resident set size \(kbytes\): (\d+)", tv).group(1))
     du = [l.split() for l in open(a.du) if l.strip()]
     steps = {}
-    if a.engine == "igm":
+    if a.engine.startswith("igm"):
         # Step 2 runs twice (data, then meta); cpp_indexing (sdsl wavelet tree + SA/ISA samples) is the remainder
         mode = "data"
         for l in log.splitlines():

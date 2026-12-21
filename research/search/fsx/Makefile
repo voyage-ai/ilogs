@@ -1,25 +1,31 @@
-# Builds fsx_build (CLI) and the fsx Python module into $(B)/. libsais is compiled from its source checkout.
+# Builds fsx_build (CLI) and the fsx Python module into $(B)/. libsais is compiled from its source checkout; zstd is the
+# static library of its checkout (make -C $(ZSTD)/lib libzstd.a CFLAGS="-O3 -fPIC").
 LIBSAIS ?= /data20/chandan.singh/fast-search/src/libsais
+ZSTD ?= /data20/chandan.singh/fast-search/src/zstd/lib
 PY ?= /data20/chandan.singh/fast-search/.venv/bin/python
-CXXFLAGS = -DLIBSAIS_OPENMP -O3 -march=native -std=c++17 -fopenmp -Wall -Wno-unused-result -I$(LIBSAIS)/include
+CXXFLAGS = -DLIBSAIS_OPENMP -O3 -march=native -std=c++17 -fopenmp -Wall -Wno-unused-result -I$(LIBSAIS)/include -I$(ZSTD)
 B ?= build
 LIBCUBWT ?= /data20/chandan.singh/fast-search/src/libcubwt_old
 CUDA ?= /usr/local/cuda
 SUFFIX := $(shell $(PY) -c "import sysconfig;print(sysconfig.get_config_var('EXT_SUFFIX'))")
 
-all: $(B)/fsx_build $(B)/fsx$(SUFFIX) $(B)/fsx_build2 $(B)/fsx_build2_gpu
+all: $(B)/fsx_build $(B)/fsx$(SUFFIX) $(B)/fsx_build2 $(B)/fsx_build2_gpu $(B)/fsx_ztext $(B)/fsx_qtab
 
 $(B)/libsais.o: $(LIBSAIS)/src/libsais.c
 	mkdir -p $(B) && gcc -O3 -march=native -fopenmp -DLIBSAIS_OPENMP -I$(LIBSAIS)/include -c $< -o $@
 $(B)/libsais64.o: $(LIBSAIS)/src/libsais64.c
 	mkdir -p $(B) && gcc -O3 -march=native -fopenmp -DLIBSAIS_OPENMP -I$(LIBSAIS)/include -c $< -o $@
 $(B)/fsx_build: build.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o
-	g++ $(CXXFLAGS) build.cpp $(B)/libsais.o $(B)/libsais64.o -o $@
+	g++ $(CXXFLAGS) build.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@
 $(B)/fsx$(SUFFIX): py.cpp fsx.hpp
-	g++ $(CXXFLAGS) -shared -fPIC $$($(PY) -m pybind11 --includes) py.cpp -o $@
+	g++ $(CXXFLAGS) -shared -fPIC $$($(PY) -m pybind11 --includes) py.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_build2: build2.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o
-	g++ $(CXXFLAGS) build2.cpp $(B)/libsais.o $(B)/libsais64.o -o $@ -lpthread
+	g++ $(CXXFLAGS) build2.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@ -lpthread
 $(B)/libcubwt.o: cubwt_ext.cu $(LIBCUBWT)/libcubwt.cu
 	mkdir -p $(B) && $(CUDA)/bin/nvcc -O3 -arch=sm_90 -I$(LIBCUBWT) -c cubwt_ext.cu -o $@
 $(B)/fsx_build2_gpu: build2.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o $(B)/libcubwt.o
-	g++ $(CXXFLAGS) -DFSX_GPU -I$(LIBCUBWT) -I$(CUDA)/include build2.cpp $(B)/libsais.o $(B)/libsais64.o $(B)/libcubwt.o -o $@ -L$(CUDA)/lib64 -lcudart -lpthread
+	g++ $(CXXFLAGS) -DFSX_GPU -I$(LIBCUBWT) -I$(CUDA)/include build2.cpp $(B)/libsais.o $(B)/libsais64.o $(B)/libcubwt.o $(ZSTD)/libzstd.a -o $@ -L$(CUDA)/lib64 -lcudart -lpthread
+$(B)/fsx_ztext: ztext.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) ztext.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_qtab: qtab.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) qtab.cpp $(ZSTD)/libzstd.a -o $@

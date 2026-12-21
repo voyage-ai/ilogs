@@ -3,7 +3,7 @@
 Chunks are written in a fixed order (parquet file order, row order), so subsets are prefixes:
   data_root/data/fw10bt_jsonl/chunks/chunk_FF_KK.jsonl  (parquet file FF, part KK; ~1e9 bytes of UTF-8 text each, the last part of a file smaller)
   data_root/data/fw10bt_jsonl/s{K}g/ -> symlinks to the first K chunks (subsets used as datasets s1g, s10g, s45g, ...)
-Each line keeps the FineWeb fields: {"text", "id", "url", "dump", "date", "language", "language_score", "token_count"}.
+Each line keeps all parquet columns (FineWeb: text, id, url, dump, date, language, ...; FineWeb-Edu also score, int_score).
 Usage: python scripts/make_jsonl.py --raw data_root/data/fineweb_raw/sample/10BT --out data_root/data/fw10bt_jsonl --subsets 1 10 all
 """
 import argparse, glob, json, os
@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 CHUNK = 10**9
 
 
-COLS = ["text", "id", "url", "dump", "date", "language", "language_score", "token_count"]
+COLS = None  # every column of the parquet file (FineWeb: text, id, url, dump, date, ...; FineWeb-Edu adds score, int_score)
 
 
 def convert(fi, f, cdir):

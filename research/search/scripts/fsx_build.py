@@ -63,9 +63,14 @@ def main():
     ap.add_argument("--chunk_bytes", type=float, default=0, help="prepare: split input files into parts of this size")
     ap.add_argument("--prep_limit", type=int, default=0, help="prepare: only the first N input files")
     ap.add_argument("--prep_procs", type=int, default=0, help="prepare: processes (default --threads)")
+    ap.add_argument("--split_key", default="", help="prepare one part stream per value of this metadata field (e.g. "
+                    "int_score); shards never mix values and record theirs in label.txt (filtered search)")
+    ap.add_argument("--arity", type=int, default=2, choices=[2, 4], help="v2: wavelet tree arity (4 = 2-bit digits, half the levels)")
+    ap.add_argument("--qtab", action="store_true", help="write q3.bin (fsx_qtab: ranges of all 2/3-byte suffixes) into each shard")
     ap.add_argument("--textref", action="store_true", help="v2: shards reference the prepare parts instead of copying text")
     ap.add_argument("--fsx_build_dir", default=os.environ.get("FSX_BUILD", "build"))
     a = ap.parse_args()
+    os.environ["FSX_ARITY"] = str(a.arity)  # read by fsx_build2
     prep = os.path.join(a.work, "prep")
     t0 = time.time()
     cmd = [PY, os.path.join(FSX, "prepare.py"), "--data_dir", a.data_dir, "--out", prep, "--procs", str(a.prep_procs or a.threads)]
@@ -73,22 +78,28 @@ def main():
         cmd += ["--chunk_bytes", str(int(a.chunk_bytes))]
     if a.prep_limit:
         cmd += ["--limit", str(a.prep_limit)]
+    if a.split_key:
+        cmd += ["--split_key", a.split_key]
     r = subprocess.run(cmd, capture_output=True, text=True, check=True)
     prep_s = time.time() - t0
     print(r.stdout.strip(), f"(wall {prep_s:.1f} s)", flush=True)
     chunks = sorted(p[:-5] for p in glob.glob(os.path.join(prep, "*.moff")))
     k = a.shard_chunks or len(chunks)
     groups = [chunks[i:i + k] for i in range(0, len(chunks), k)]
-    if a.shard_bytes:  # greedy packing by text size, in order
+    label_of = lambda c: (re.search(r"_k([^_/]+)_p\d+$", c) or [None, ""])[1] if a.split_key else ""
+    if a.split_key:  # chunks of one label together (shards never mix labels)
+        chunks = sorted(chunks, key=lambda c: (label_of(c), c))
+    if a.shard_bytes:  # greedy packing by text size, in order, within each label
         groups, cur, size = [], [], 0
         for c in chunks:
             b = os.path.getsize(c + ".text")
-            if cur and size + b > a.shard_bytes:
+            if cur and (size + b > a.shard_bytes or label_of(c) != label_of(cur[0])):
                 groups.append(cur); cur, size = [], 0
             cur.append(c); size += b
         if cur:
             groups.append(cur)
         k = 0
+    labels = [label_of(g[0]) for g in groups]
     idx = os.path.join(a.work, f"index{a.tag}")
     shutil.rmtree(idx, ignore_errors=True)
     os.makedirs(idx)
@@ -111,7 +122,14 @@ def main():
                 assert p.returncode == 0, logs[i]
                 running.remove((i, p))
         time.sleep(0.05)
+    if a.qtab:
+        r = subprocess.run([os.path.join(FSX, a.fsx_build_dir, "fsx_qtab"), idx, str(a.threads)], capture_output=True, text=True, check=True)
+        logs[max(logs) + 1 if logs else 0] = "".join(f"[step] q-gram table: {json.loads(l)['seconds']} s\n" for l in r.stdout.splitlines() if l.startswith("{"))
     build_s = time.time() - t1
+    if a.split_key:
+        for i, lab in enumerate(labels):
+            out = os.path.join(idx, f"shard_{i:03d}") if len(groups) > 1 else idx
+            open(os.path.join(out, "label.txt"), "w").write(lab + "\n")
     steps, text_bytes = {}, 0
     for i in sorted(logs):
         for m in re.finditer(r"^\[step\] (.+?): ([\d.]+) s", logs[i], re.M):
@@ -127,6 +145,7 @@ def main():
                shard_chunks=k, concurrent=a.concurrent, sample=a.sample, text_bytes=text_bytes, builder=a.builder,
                backend=a.backend if a.builder == "v2" else "cpu", gpus=a.gpus if a.backend == "gpu" else 0, mode=a.mode,
                shard_bytes=a.shard_bytes, shard_text_bytes=[sum(os.path.getsize(c + ".text") for c in g) for g in groups],
+               split_key=a.split_key, shard_labels=labels, arity=a.arity, qtab=a.qtab,
                wall_s=prep_s + build_s, prepare_s=prep_s, build_s=build_s, steps_sum_over_shards=steps,
                peak_rss_gb=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1e6, files=files,
                log0=logs[0])

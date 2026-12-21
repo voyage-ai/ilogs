@@ -104,8 +104,9 @@ def summary(ts):
     return {"mean": statistics.mean(ts), "median": statistics.median(ts), "p90": sorted(ts)[int(0.9 * len(ts))], "n": len(ts)}
 
 
-def run(eng, queries, cold, nq=100):
+def run(eng, queries, cold, nq=100, squeries=None):
     queries = {L: qs[:nq] for L, qs in queries.items()}
+    squeries = {L: qs[:nq] for L, qs in (squeries or queries).items()}  # snippets: other queries, so counts warm nothing
     out = {"count": {}, "snippet": {}, "snip10": {}, "counts": {}}
     for L in COUNT_LENS:
         qs = queries[str(L)]
@@ -118,7 +119,7 @@ def run(eng, queries, cold, nq=100):
     for ctx in CTX:
         for L in SNIP_LENS:
             ts = []
-            for q in queries[str(L)]:
+            for q in squeries[str(L)]:
                 def f():
                     if getattr(eng, "fast", False):
                         return eng.snippets(q, 1, ctx)
@@ -130,7 +131,7 @@ def run(eng, queries, cold, nq=100):
             out["snippet"][f"{L}_{ctx}"] = summary(ts)
     for L in SNIP_LENS:
         ts = []
-        for q in queries[str(L)]:
+        for q in squeries[str(L)]:
             def f():
                 if getattr(eng, "fast", False):
                     return eng.snippets(q, 10, 100)
@@ -150,17 +151,20 @@ def main():
     ap.add_argument("--set", required=True)
     ap.add_argument("--mode", choices=["ram", "mmap", "cold"], required=True)
     ap.add_argument("--tag", default="")
+    ap.add_argument("--queries", default=os.path.join(HERE, "..", "results", "queries.json"))
+    ap.add_argument("--snip_queries", default="", help="separate queries for the snippet timings (default: --queries)")
     ap.add_argument("--nq", type=int, default=100, help="first N queries per length (fewer for slow cold runs)")
     ap.add_argument("--fast", action="store_true", help="fsx: count_fast and snippets() (early verification in the text)")
     a = ap.parse_args()
-    queries = json.load(open(os.path.join(HERE, "..", "results", "queries.json")))
+    queries = json.load(open(a.queries))
+    sq = json.load(open(a.snip_queries)) if a.snip_queries else None
     t = time.perf_counter()
     eng = (IGM if a.engine == "igm" else FSX)(a.index, a.mode)
     eng.fast = a.fast
     load_s = time.perf_counter() - t
     if a.mode == "mmap":
-        run(eng, queries, False, a.nq)  # warm the page cache
-    res = run(eng, queries, a.mode == "cold", a.nq)
+        run(eng, queries, False, a.nq, sq)  # warm the page cache
+    res = run(eng, queries, a.mode == "cold", a.nq, sq)
     res.update(engine=a.engine + a.tag, set=a.set, mode=a.mode, nq=a.nq, load_s=load_s, host=os.uname().nodename,
                index_bytes=sum(os.path.getsize(f) for f in eng.files),
                date=time.strftime("%Y-%m-%d %H:%M"))

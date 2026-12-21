@@ -10,10 +10,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "data_root", "data", "fw10bt_jsonl", "chunks", "chunk_00_00.jsonl")
 
 
-def make_queries(n, seed=0):
+def make_queries(n, seed=0, src=SRC):
     rng = random.Random(seed)
     docs = []
-    with open(SRC, encoding="utf-8") as f:
+    with open(src, encoding="utf-8") as f:
         for i, line in enumerate(f):
             if i >= 20000:
                 break
@@ -44,8 +44,9 @@ def main():
     ap.add_argument("--n", type=int, default=10000)
     ap.add_argument("--threads", type=int, nargs="+", default=[1, 128])
     ap.add_argument("--tag", default="")
+    ap.add_argument("--src", default=SRC, help="jsonl file the queries are cut from")
     a = ap.parse_args()
-    qs = make_queries(a.n)
+    qs = make_queries(a.n, src=a.src)
     if a.engine == "igm":
         sys.path.insert(0, "/data20/chandan.singh/fast-search/src/infini-gram-mini/engine/src")
         import cpp_engine

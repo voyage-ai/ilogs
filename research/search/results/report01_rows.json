@@ -1,0 +1,60 @@
+{
+ "rows": [
+  {
+   "eng": "igm_fin",
+   "name": "infini-gram mini",
+   "change": "reference: the authors' code (suffix array merge in Rust, sdsl FM-index), one index over all 46 GB"
+  },
+  {
+   "eng": "fsx_start",
+   "name": "fsx start",
+   "change": "FM-index with the raw text kept for snippets: 24 shards of 2 GB built by 6 processes, binary Huffman wavelet tree, positions sampled every 32 suffix-array rows, text check once a match range has 4 rows or fewer"
+  },
+  {
+   "eng": "fsx_it1",
+   "name": "+ query fixes",
+   "change": "same index. The text check waits until the range has stayed small for 4 more bytes (a string absent from a shard usually runs out within a few bytes, much cheaper than finding positions), and the 24 search threads keep spinning between queries instead of sleeping"
+  },
+  {
+   "eng": "fsx_it2",
+   "name": "+ 8 GB shards, text-order samples",
+   "change": "6 shards of 8 GB (fewer searches per query) and positions sampled every 32 text bytes with a bitvector marking the sampled rows, so finding a position takes 16 steps on average instead of 32"
+  },
+  {
+   "eng": "fsx_it3",
+   "name": "+ 4-ary wavelet tree",
+   "change": "2-bit digits instead of bits: each byte of a query walks about half as many tree levels, so half the memory misses (disk reads when cold)"
+  },
+  {
+   "eng": "fsx_it4",
+   "name": "+ one 46 GB shard",
+   "change": "one shard: one search per query and no threads; the suffix array of 46 GB is built by one process (libsais64), which is what costs the fit time"
+  },
+  {
+   "eng": "fsx_it5",
+   "name": "+ 3-byte lookup table",
+   "change": "a 268 MB table holds the match range of every 2- and 3-byte suffix, so a query skips its first, widest steps"
+  }
+ ],
+ "explored": [
+  "Sampling rate (8 GB shards, warm, microseconds for 20 / 100 / 1000-byte queries, repeated queries): every 32 rows (SA order) 8.4 / 52.5 / 29.5; every 32 text bytes 8.7 / 23.7 / 21.5; every 16: 10.4 / 25.8 / 18.2; every 8: 13.6 / 16.7 / 17.2, for 7, 14 and 28 GB of samples. Kept every 32 text bytes.",
+  "Delay of the text check (2 GB shards, warm, 1000-byte queries): checking at once 124 us, after 4 bytes 56 us, 8 bytes 33 us, 16 bytes 32 us, 32 bytes 37 us; with fresh queries on the single shard 4 bytes was best. Kept 4.",
+  "Threads per query (2 GB shards): one thread interleaving all 24 shards was 5-7x slower than one thread per shard; letting threads sleep between queries (OMP_WAIT_POLICY=passive) made every query 0.1-0.3 ms slower.",
+  "Compressed text (zstd blocks, 1 GB shards): 1.89x to 1.19x the text with no change in latency once the text check is skipped for compressed text, but +1.7 min of fit time; not in the main rows because size was not the priority.",
+  "Huge pages for the in-RAM index: the code asks for them, but transparent huge pages are disabled on these nodes (needs root), so it could not be measured."
+ ],
+ "next": [
+  "Fit time of the single shard: the 46 GB suffix array takes about 21 min in one libsais64 process (poor thread scaling); a parallel suffix-array builder or merging the suffix arrays of 8 GB parts would bring it near the 5 min of 8 GB shards.",
+  "Long queries spend most of their time finding one position (16 tree walks on average); sampling every 16 text bytes would cut that further for 0.16x the text in size.",
+  "Cold queries: fetch the two pages of a wide range at the same time (they are read one after the other now).",
+  "Size: zstd text blocks bring the index from about 2x to about 1.3x the text at no latency cost (tested on 1 GB shards).",
+  "Run on a machine with transparent huge pages enabled: fewer TLB misses on a 60 GB index."
+ ],
+ "jobs": [
+  "ilfs02-fwe",
+  "ilfs02-fwe-split",
+  "ilfs02-fwe-z6",
+  "ilfs01-dev",
+  "ilfs01-final"
+ ]
+}
