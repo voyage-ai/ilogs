@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Submit one 1-GPU lphp02_sweep job per line of a sweep file: ilhp02_submit.sh research/hutter_prize/sweeps/s01.txt [time]
-cd /data/chandan.singh/misc/ilogs/research/compress_v1
+cd /data/chandan.singh/misc/ilogs/research/compress
 T=${2:-02:30:00}
 grep -v '^#' "$1" | cut -f1 | while read -r n; do
   [ -z "$n" ] && continue

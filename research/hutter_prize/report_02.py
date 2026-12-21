@@ -7,7 +7,7 @@ with Fable's critique (notes/fail_critique.md).
 Inputs (research/hutter_prize/): results/fail_profile.json (scripts/fail/03_analyze.py), results/clus.jsonl (per-cluster
 delta runs, logic of scripts/clus_table.py), results/phrase_probe/sel_B_L*.tsv (scripts/phrase_probe/), rows ts_* of
 results/score.jsonl (timestamp arms), and the numbers of notes/fail_critique.md Sec. 2 and 4 (copied into the constants
-below, marked CRITIQUE). Reruns research/compress_v1/reports/make_index.py.
+below, marked CRITIQUE). Reruns research/compress/reports/make_index.py.
 Run:  python3 research/hutter_prize/report_02.py
 """
 import csv, html, json, math, os, re, subprocess
@@ -190,14 +190,14 @@ def render():
         f"on the new base cmix-neif 2.0 (S = {NEIF2_S:,} B) none of these findings is a new saving (Sec. <a href='#sec-7'>7</a>). Generated {now()} ET.</li></ul>")
 
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Hutter Prize 02: examples of failure</title><link rel=stylesheet href="../../compress_v1/reports/theme.css">
+<title>Hutter Prize 02: examples of failure</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}}
 td,th{{text-align:left}} td.r{{text-align:right;font-variant-numeric:tabular-nums}} .posb{{color:var(--accent)}} .negb{{color:var(--bad)}}
 ul{{margin:.3em 0 .6em}} li{{margin:.1em 0}} h2{{margin-top:1.1em}} h3{{margin-top:.9em}}</style>
 <script>addEventListener('DOMContentLoaded',()=>{{const o=()=>{{const t=document.getElementById(location.hash.slice(1));
 if(t){{let d=t.closest('details');while(d){{d.open=true;d=d.parentElement.closest('details');}}}}}};o();addEventListener('hashchange',o);}});</script>
 </head><body>
-<nav class=topnav><a href="../../compress_v1/reports/index.html">&larr; All reports</a></nav>
+<nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
 <h1>02. Hutter Prize: examples of failure (where the fx2-cmix-T transformer loses nats, and three attempts at a guaranteed gain)</h1>
 <div class=box><b>Summary.</b> {summary}</div>
 
@@ -320,7 +320,7 @@ Python: /data20/chandan.singh/venvs/hutter-fx2-fla061/bin/python ($PY). Working 
    LIST=research/hutter_prize/sweeps/s_ts.txt sbatch --job-name=ilhp01-ts-score scripts/ilhp01_score.sbatch (rows ts_* of results/score.jsonl).
    Header field costs (Table 7), the predictor comparison (Table 9) and the cmix-neif 2.0 check: notes/fail_critique.md Sec. 2 and 4
    (constants HDR, TS, CAUSAL in report_02.py).
-8. python3 research/hutter_prize/report_02.py   (also reruns research/compress_v1/reports/make_index.py)
+8. python3 research/hutter_prize/report_02.py   (also reruns research/compress/reports/make_index.py)
 Conventions: KB = nats / (8000 ln 2); pass-through {PT} from report 01 Sec. 3.10; change of S negative = better (blue); only short text snippets.
 </pre></details>
 </body></html>
@@ -331,7 +331,7 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, "w").write(render())
     print("wrote", OUT)
-    subprocess.run(["python3", os.path.join(ROOT, "research/compress_v1/reports/make_index.py")], check=True)
+    subprocess.run(["python3", os.path.join(ROOT, "research/compress/reports/make_index.py")], check=True)
 
 
 if __name__ == "__main__":

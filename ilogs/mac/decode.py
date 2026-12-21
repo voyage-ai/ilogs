@@ -4,7 +4,7 @@ Exact by construction: the range decoder's only float is scaled(b, w) = (uint64)
 in b, so for each stream the CPU finds b* = the largest b with scaled(b, w) <= position (bstar: 31 float64 steps, the same IEEE
 operations as range.c), the GPU finds the symbol s with cdf(s) <= b* < cdf(s + 1) by integer comparisons (head_cdf mode 0), and
 range.c's decoders_accept narrows each stream to [cdf(s), cdf(s + 1)) and refuses if the code value is not inside: a wrong
-model, file or device shows up as an error, not as wrong tokens. Ported from research/compress_v1/xplat/iv2_unzip.py.
+model, file or device shows up as an error, not as wrong tokens. Ported from research/compress/xplat/iv2_unzip.py.
 """
 import time
 

@@ -867,7 +867,7 @@ class IntV3Fast(IntV3):
         # the v15 draft), False / None (meta "k4_layers", else none). v17.5: K4 also on windowed layers (ring caches; v24w 3, 10)
         super().__init__(path, "cuda", k4=k4)
         assert not self.k4_layers or self.q8, "K4 keys need int8 q"
-        self.k4 = bool(self.k4_layers)  # research/compress_v1/ilogs_research/finetune/intv4_k4_draft.py: K4 layers keep K4 + m (4 per key head) + E
+        self.k4 = bool(self.k4_layers)  # research/compress/ilogs_research/finetune/intv4_k4_draft.py: K4 layers keep K4 + m (4 per key head) + E
         from safetensors import safe_open
         with safe_open(path, "pt", device="cuda") as f:
             for i, p in enumerate(self.layers):

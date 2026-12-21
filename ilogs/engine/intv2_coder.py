@@ -141,7 +141,7 @@ import triton  # noqa: E402
 import triton.language as tl  # noqa: E402
 
 
-# CDF format of the installed engine: 0 the int-v1 CDF (counts against the row max), 1 the tile-octave CDF (research/compress_v1/ilogs_research/cdf_tile.py).
+# CDF format of the installed engine: 0 the int-v1 CDF (counts against the row max), 1 the tile-octave CDF (research/compress/ilogs_research/cdf_tile.py).
 # Set by EngineCoder (cdf_tile) before any kernel is compiled or captured; every count site passes it as a constexpr.
 CDF_FMT = [0]
 

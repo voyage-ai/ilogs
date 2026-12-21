@@ -528,7 +528,7 @@ def make_step(c, R, K, g, st, dr, full, ordb, row_slot, tiles, lg, ctk, csc, cal
     dummy_f = torch.zeros(1, dtype=torch.float32, device=dev)
     NC = cal[0].numel()
     calc = torch.zeros(2 * NC, **i32)  # this step's calibration counts (always zero between steps)
-    # ILOGS_SEL_LOG (selector probe, research/compress_v1/ilogs_research/sel_log.py; off by default): keep the GPU chain before the CPU override and the
+    # ILOGS_SEL_LOG (selector probe, research/compress/ilogs_research/sel_log.py; off by default): keep the GPU chain before the CPU override and the
     # step's calibrated table, and expose this bucket's buffers to the decoder's sampler. Off: no extra kernels in the graph.
     slog = dict(gfull=torch.zeros_like(full), cp=torch.zeros_like(cal[0])) if os.environ.get("ILOGS_SEL_LOG") else None
     if slog is not None:

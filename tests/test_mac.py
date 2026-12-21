@@ -1,5 +1,5 @@
 """ilogs/mac on any machine: the Mac coder's archive fingerprint equals EngineCoder's (H100 release check values), with the
-model on the CPU (the Metal self-check and passes need a Mac: research/compress_v1/xplat). Skips without the model files."""
+model on the CPU (the Metal self-check and passes need a Mac: research/compress/xplat). Skips without the model files."""
 import os
 
 import pytest

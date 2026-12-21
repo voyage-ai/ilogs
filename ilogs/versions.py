@@ -2,7 +2,7 @@
 
 model and int_model name directories, not paths: the API finds the files in a bundle under $ILOGS_HOME or downloads them from
 the Hugging Face Hub (api.HUB), and the directory names are part of the archive fingerprint. The research coders, with local
-paths, are in research/compress_v1/ilogs_research/versions.py, which adds them to VERSIONS when imported.
+paths, are in research/compress/ilogs_research/versions.py, which adds them to VERSIONS when imported.
 """
 VERSIONS = {'ilogs-gpu-v21.1': {'kind': 'engine',
                      'model': 'merged',

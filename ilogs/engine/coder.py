@@ -337,7 +337,7 @@ ZIP_GROUP = int(os.environ.get("ILOGS_ZIP_GROUP", str(32 << 20)))
 # ILOGS_ZIP_SORT=1 (default off, same bytes): with a ring cache, zip groups segments by length (longest first) instead of in
 # order, so a group's calls stay full; slots are the segments' places in their group (packing probe 2026-12-12)
 ZIP_SORT = os.environ.get("ILOGS_ZIP_SORT", "0") == "1"
-SEL_LOG = os.environ.get("ILOGS_SEL_LOG")  # set (a dir): selector probe, research/compress_v1/ilogs_research/sel_log.py (off by default)
+SEL_LOG = os.environ.get("ILOGS_SEL_LOG")  # set (a dir): selector probe, research/compress/ilogs_research/sel_log.py (off by default)
 SMALL_REUSE = os.environ.get("ILOGS_SMALL_REUSE", "1") == "1"  # small archives (small_max_tokens): reuse captured larger row buckets
 INIT_PAR = os.environ.get("ILOGS_INIT_PAR", "1") == "1"  # EngineCoder init: tokenizer and weights sha in threads (same coder)
 POOL_RENEW = os.environ.get("ILOGS_POOL_RENEW", "1") == "1"  # _gpool: a fresh graph pool per decode (several archives per process)
@@ -372,7 +372,7 @@ GATE_K = float(os.environ.get("ILOGS_GATE_K", "0"))  # speculative unzip with a 
 
 @triton.jit
 def _clook(S, OUTT, OUTS, TOK, OFF, N, ORD, KEY, DTOK, DSC, NORD: tl.constexpr, T, MASK, DMC: tl.constexpr, DMP: tl.constexpr):
-    """cpu_draft: the CPU table entry (draft tokens, scores) of each row's fresh context, longest order first (research/compress_v1/ilogs_research/specx/engine.py)."""
+    """cpu_draft: the CPU table entry (draft tokens, scores) of each row's fresh context, longest order first (research/compress/ilogs_research/specx/engine.py)."""
     r = tl.program_id(0)
     ar = tl.arange(0, DMP)
     s = tl.load(S + r)
@@ -405,7 +405,7 @@ class EngineCoder(ZipFraming, vc.VllmCoder):
         self.segment, self.prime, self.spec, self.n3, self.n3_k, self.n3_stats = segment, 0, int(spec), n3, n3_k, None
         self.gate_k = GATE_K if gate_k is None or "ILOGS_GATE_K" in os.environ else float(gate_k)  # ILOGS_GATE_K (sweeps) over the version option (coder gate_k): _graph_gate
         self.cpu_draft = int(os.environ.get("ILOGS_CPU_DRAFT", cpu_draft) or 0)  # with gate_k: CPU draft workers (ilogs/engine/cpu_draft.py); 0: off
-        ix = os.environ.get("ILOGS_NGRAM_INDEX", ngram_index or "")  # with gate_k: corpus n-gram index dir (research/compress_v1/ilogs_research/specx/ngram_gpu.py); "0" / "": off
+        ix = os.environ.get("ILOGS_NGRAM_INDEX", ngram_index or "")  # with gate_k: corpus n-gram index dir (research/compress/ilogs_research/specx/ngram_gpu.py); "0" / "": off
         self.ngram_index = ix if ix and ix != "0" else None
         self.int_model = int_model  # v16 per-archive gains: the Tuner reads the int file
         if self.spec + 1 > QPT:
@@ -427,7 +427,7 @@ class EngineCoder(ZipFraming, vc.VllmCoder):
             t_ = time.time()
             from ilogs.tok import light as tok_light  # the transformers tokenizer, rebuilt without importing transformers once cached (same object state)
             tok = tok_light.load(model, _tm)
-            if vocab:  # vocab: BPE cut to its first `vocab` tokens and logits over those only (research/compress_v1/ilogs_research/vocab.py); the start input stays
+            if vocab:  # vocab: BPE cut to its first `vocab` tokens and logits over those only (research/compress/ilogs_research/vocab.py); the start input stays
                 tokenizer = _research.load('vocab').tokenizer
                 tok = tokenizer(model, int(vocab))
             fast = getattr(tok, "_tokenizer", None)
@@ -502,7 +502,7 @@ class EngineCoder(ZipFraming, vc.VllmCoder):
                           windows=windows, ring_rows=self.ring_rows, **({"k4": k4l} if k4l else {}),
                           **({"head_windows": head_windows} if head_windows is not None and _E is _I3.IntV3Engine else {}))
             _IC.install_fused(vc)  # this process codes with the int-v2 CDF from now on
-            # cdf_tile (archive format "tile710", research/compress_v1/ilogs_research/cdf_tile.py): counts against each 128-column tile's own reference, so the
+            # cdf_tile (archive format "tile710", research/compress/ilogs_research/cdf_tile.py): counts against each 128-column tile's own reference, so the
             # zip head sums them in its epilogue (IntV3Fast.head_bounds: no logits store, no CDF pass). Another CDF, another
             # archive: the fingerprint carries it, archives without it decode with the old CDF as before. One format per process.
             if os.environ.get("ILOGS_CDF_TILE"):  # probe
@@ -518,7 +518,7 @@ class EngineCoder(ZipFraming, vc.VllmCoder):
         if self.qt * self.eng.G > 32:
             raise ValueError(f"spec must be at most {32 // self.eng.G - 1} with {self.eng.NKV} KV heads")
         self.zip_rows, self.graphs = int(os.environ.get("ILOGS_ZIP_ROWS", zip_rows)), bool(graphs)  # ILOGS_ZIP_ROWS: rows per zip forward call (probe; same bytes)
-        # draft_head: a learned draft head checkpoint (research/compress_v1/ilogs_research/finetune/draft_head.py, trained on this trunk) instead of n-gram
+        # draft_head: a learned draft head checkpoint (research/compress/ilogs_research/finetune/draft_head.py, trained on this trunk) instead of n-gram
         # drafts in speculative unzip; drafts only choose which rows a step verifies, so the bytes do not change
         # spec_adapt: speculative unzip picks the drafts per step from {0, 1, .., spec} at run time by measured tokens per
         # second (step graphs per draft count, timed between the host syncs that already happen; see _decode_spec)
@@ -1164,7 +1164,7 @@ class EngineCoder(ZipFraming, vc.VllmCoder):
                 else:
                     gr["step"]()
                 replays += 1
-                if SEL_LOG and self.gate_k:  # ILOGS_SEL_LOG: log sampled steady steps (research/compress_v1/ilogs_research/sel_log.py)
+                if SEL_LOG and self.gate_k:  # ILOGS_SEL_LOG: log sampled steady steps (research/compress/ilogs_research/sel_log.py)
                     sel_log = _research.load('sel_log'); sel_log.after_step(self, R, cap, replays, t_drain is None, chunk)
             if UNZIP_IDLE:
                 ie1 = torch.cuda.Event(enable_timing=True); ie1.record(); idl["ev"].append((ie0, ie1, t_drain is None))
@@ -1304,7 +1304,7 @@ class EngineCoder(ZipFraming, vc.VllmCoder):
         self.stats.update(unzip_gpu_s=t_end - t0, unzip_steps=replays, syncs=syncs, slots=S, spec=self.spec, small_rows=self._small,
                           accepted_per_step=round(cn[0] / max(cn[1], 1), 4), slot_steps=cn[1], head=self.head is not None,
                           spec_adapt=ad.summary() if ad else None, unzip_pipe=pipe)
-        if SEL_LOG and self.gate_k:  # ILOGS_SEL_LOG: add the decoded events and write the sampled steps (research/compress_v1/ilogs_research/sel_log.py)
+        if SEL_LOG and self.gate_k:  # ILOGS_SEL_LOG: add the decoded events and write the sampled steps (research/compress/ilogs_research/sel_log.py)
             sel_log = _research.load('sel_log'); sel_log.finish(self, g)
         if STEP_LOG and getattr(self, "_slog", None):
             import sys as _sys

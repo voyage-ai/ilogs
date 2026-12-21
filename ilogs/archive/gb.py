@@ -171,7 +171,7 @@ def markers(keep, offs):
 
 
 def _set_gains(eng, deltas, sign):
-    """v16: add (sign=1) or remove (-1) per-archive norm-gain deltas in place (research/compress_v1/ilogs_research/finetune/archive_gains.py names: l{i}.G1/G2/
+    """v16: add (sign=1) or remove (-1) per-archive norm-gain deltas in place (research/compress/ilogs_research/finetune/archive_gains.py names: l{i}.G1/G2/
     Gq/Gk, Gf), in the reference int64 G and the engine's int32 copies, so tensors keep their addresses."""
     import torch
     for n, d in (deltas or {}).items():
@@ -188,7 +188,7 @@ def _set_gains(eng, deltas, sign):
 
 
 def _set_scales(coder, ks, sign, st=None):
-    """archive version 4: fold (sign 1) / restore (-1) per-archive channel scales (research/compress_v1/ilogs_research/archive_scales.py) in the engine's
+    """archive version 4: fold (sign 1) / restore (-1) per-archive channel scales (research/compress/ilogs_research/archive_scales.py) in the engine's
     multipliers, before graph capture; st: also record which fast epilogues stayed on (epi3, qkr32)."""
     if ks is None:
         return
@@ -267,7 +267,7 @@ UNZIP_NP = os.environ.get("ILOGS_UNZIP_NP", "1") == "1"  # unzip: decoded tokens
 TOK_PROC = int(os.environ.get("ILOGS_TOK_PROC", "16"))  # zip: tokenize pieces in this many forked workers (same ids; 0 = one encode_batch)
 HOIST_LEAN = os.environ.get("ILOGS_HOIST_LEAN", "1") == "1"  # default on since v19.4  # [prep speed] hoist workers return None for texts they leave unchanged (same texts)
 TOK_NATIVE = os.environ.get("ILOGS_TOK_NATIVE", "1") == "1"  # [prep speed] zip: native C tokenizer (ilogs/tok/native.py; same ids, HF fallback per text)
-TOK_SEG = os.environ.get("ILOGS_TOK_SEG", "1") == "1"  # default on since v19.4  # [prep speed] zip: tokenize distinct line segments once, speculatively during fields (research/compress_v1/ilogs_research/tok_seg.py; same ids)
+TOK_SEG = os.environ.get("ILOGS_TOK_SEG", "1") == "1"  # default on since v19.4  # [prep speed] zip: tokenize distinct line segments once, speculatively during fields (research/compress/ilogs_research/tok_seg.py; same ids)
 PREP_PROC = os.environ.get("ILOGS_PREP_PROC", "1") == "1"  # zip: PREP_OVERLAP with hoist and field extraction in forked processes (no GIL contention with the gains tuner)
 PREP_OVERLAP = os.environ.get("ILOGS_PREP_OVERLAP", "0") == "1" or PREP_PROC  # zip: hoist + tokenize + parse concurrent with gains tuning (same bytes); off: no gain (gains tuning slowed by as much as the overlap hid, job 2669806)
 GAINS_DROP_PCT = float(os.environ.get("ILOGS_GAINS_DROP_PCT", "-0.1"))  # keep tuned gains only if they cut the archive's bytes (header included, est.) by more than 0.1%
@@ -362,9 +362,9 @@ def _compress_archive_t(coder, texts, *args, size_tiers=None, **kw):
 def _compress_archive(coder, texts, m_far=64, m_near=192, select_thr=None, vmask=True, keep_len=None, marker=None,
                      vmask_min_tokens=None, vmask_max_frac=None, gains=None, vpack=False, pairs=None, fields=None, copy_dp_on=None,
                      scales=None, prep_only=False, prepped=None, fmt=0, vfull_max_tokens=0, compact_max_bytes=0):
-    """prep_only / prepped (research/compress_v1/ilogs_research/gb_multi.py pipelining; plain archives only: no gains, scales, select_thr or copy hints):
+    """prep_only / prepped (research/compress/ilogs_research/gb_multi.py pipelining; plain archives only: no gains, scales, select_thr or copy hints):
     prep_only returns the CPU state up to the GPU (a dict, picklable); prepped=that dict codes it, giving the same bytes.
-    scales (research/compress_v1/ilogs_research/archive_scales.py; archive version byte VERSION + 2): per-archive channel scales, dict(lr=4e-3,
+    scales (research/compress/ilogs_research/archive_scales.py; archive version byte VERSION + 2): per-archive channel scales, dict(lr=4e-3,
     sample_bytes=16e6, seed=0, sample_texts=None); alone, or tuned jointly with the norm gains when gains is set too. The k blob
     follows the (optional) gains blob in the header; kept only if the tuner's held-out estimate pays for it (GAINS_DROP_PCT).
     copy_dp_on: zip-time copy hints (ilogs/archive/copy_dp.py, gated); None = env ILOGS_COPY_DP (default off), True/False = the version's choice.

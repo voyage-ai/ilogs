@@ -5,22 +5,22 @@ build/
 .pytest_cache/
 dist/
 .venv
-research/compress_v1/slurm_scripts/slurm_logs
+research/compress/slurm_scripts/slurm_logs
 
 # symlinks into /data20 (spec study arrays): local only; GitHub Pages fails on links that leave the repo
-research/compress_v1/data/agent_logs/results/spec/**/*.npz
+research/compress/data/agent_logs/results/spec/**/*.npz
 
 # demos page, its videos & the code that makes them: local only (user, 2026-12-14); the link card (og_card) stays tracked
-research/compress_v1/demos.html
-research/compress_v1/media/alice_*
-research/compress_v1/media/fig1_speedup*
-research/compress_v1/ilogs_research/demos.py
-research/compress_v1/ilogs_research/demos_page.py
-research/compress_v1/ilogs_research/demo_video.py
-research/compress_v1/ilogs_research/demo_video_render.py
-research/compress_v1/ilogs_research/cli_demo.py
-research/compress_v1/ilogs_research/cli_demo_render.py
-research/compress_v1/ilogs_research/fig1_video.py
-research/compress_v1/data/benchmarks/results/demos/
-research/compress_v1/slurm_scripts/il00_demos.sh
-research/compress_v1/slurm_scripts/il00_cli_demo.sh
+research/compress/demos.html
+research/compress/media/alice_*
+research/compress/media/fig1_speedup*
+research/compress/ilogs_research/demos.py
+research/compress/ilogs_research/demos_page.py
+research/compress/ilogs_research/demo_video.py
+research/compress/ilogs_research/demo_video_render.py
+research/compress/ilogs_research/cli_demo.py
+research/compress/ilogs_research/cli_demo_render.py
+research/compress/ilogs_research/fig1_video.py
+research/compress/data/benchmarks/results/demos/
+research/compress/slurm_scripts/il00_demos.sh
+research/compress/slurm_scripts/il00_cli_demo.sh

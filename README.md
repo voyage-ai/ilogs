@@ -16,9 +16,13 @@
   <img src="https://img.shields.io/badge/torch-%E2%89%A52.5-blue">
   <img src="https://img.shields.io/badge/status-Early%20research-023430">
 </p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/voyage-ai/ilogs/main/.github/fig_overview.svg" width="100%"
+    alt="Left: compression ratio against time per GB; ilogs-compress reaches 12.7x at about 20 minutes per GB (zip + unzip), faster than language-model compressors. Right: classification score against time per GB; ilogs-classifier scores 77.0 at under a second per GB, faster than TF-IDF, fastText and Luxical-Two.">
+</p>
 
 <!-- user-written:start (the user's own text: agents must not edit, reword, move or delete anything up to user-written:end) -->
-We will soon be swamped with agent logs, like agent traces recording how swarms built our software or did something sketchy (ex. the HF incident produced [petabytes](https://x.com/sama/status/2103567198690349362) of logs). This project builds monitorability by helping to [(1) compress](#step-1-compression), [(2) classify](#step-2-classification), and [(3) search](#step-3-search) those logs. We're pretty early in this project, so still fleshing it out!
+We will soon be swamped with agent logs, like agent traces recording how swarms built our software or did something sketchy (ex. the HF incident produced [petabytes](https://x.com/sama/status/2103567198690349362) of logs). This project builds monitorability by helping to [(1)](#step-1-compression) compress, [(2)](#step-2-classification) classify, and [(3)](#step-3-search) search those logs. We're pretty early in this project, so still fleshing it out!
 
 # Step 1: Compression
 <!-- user-written:end -->
@@ -59,7 +63,7 @@ troubleshooting.
 
 Flagging logs (ex. for jailbreaks or prompt injection) needs a classifier cheap enough to run over every byte. ilogs-classifier
 uses an LLM only during training, so at test time it's just a dictionary lookup on the CPU
-([blog post](https://voyage-ai.github.io/ilogs/research/ultra-fast-classifiers/)):
+([blog post](https://voyage-ai.github.io/ilogs/research/classify/)):
 
 1. Fine-tune an LLM embedding model ([Qwen3-Embedding](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)) on the task's labeled texts.
 2. Embed every word 1- and 2-gram seen in training and fit a linear model on top, which reduces to one score per n-gram.
@@ -77,7 +81,7 @@ Results on 12 CPU cores:
   with 4B), and the model only knows n-grams seen in training.
 
 The code is in [imodelsX](https://github.com/csinva/imodelsX), with the experiments in
-[`research/ultra-fast-classifiers/`](https://github.com/voyage-ai/ilogs/tree/main/research/ultra-fast-classifiers/).
+[`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/).
 
 <a id="step-3-search"></a>
 
@@ -85,14 +89,14 @@ The code is in [imodelsX](https://github.com/csinva/imodelsX), with the experime
 
 # Research mini projects
 
-- **Further compression speedups** ([`research/compress_v1/`](https://github.com/voyage-ai/ilogs/tree/main/research/compress_v1/)): the finetuning, benchmarks and reports behind ilogs
+- **Further compression speedups** ([`research/compress/`](https://github.com/voyage-ai/ilogs/tree/main/research/compress/)): the finetuning, benchmarks and reports behind ilogs
   (see the [blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/)).
 - **Congruent decoding** ([`research/congruent_decoding/`](https://github.com/voyage-ai/ilogs/tree/main/research/congruent_decoding)): steering an agent's
   generation so its logs come out cheaper to compress.
 - **Hutter Prize** ([`research/hutter_prize/`](https://github.com/voyage-ai/ilogs/tree/main/research/hutter_prize/)): ongoing attempt to improve the current best solutions on the hutter prize.
-- **Ultra-fast classifiers** ([`research/ultra-fast-classifiers/`](https://github.com/voyage-ai/ilogs/tree/main/research/ultra-fast-classifiers/)): the
+- **Ultra-fast classifiers** ([`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/)): the
   benchmarks and safety classifiers behind [Step 2](#step-2-classification).
-- **Fast corpus search** ([`research/fast-search/`](https://github.com/voyage-ai/ilogs/tree/main/research/fast-search/)): groundwork for
+- **Fast corpus search** ([`research/search/`](https://github.com/voyage-ai/ilogs/tree/main/research/search/)): groundwork for
   [Step 3](#step-3-search). fsx, an FM-index with GPU suffix-array builds, indexes FineWeb text 9x (CPU) to 38x (GPU)
   faster than [infini-gram mini](https://infini-gram-mini.io/) and 1 TB in 24 min on one node; counts are 6x faster and
   snippets 27x faster, at 3.9x the index size.
