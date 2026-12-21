@@ -31,6 +31,16 @@
 #ifndef AQF
 #define AQF 1                                               // step_native: A quant fused into the attention tasks
 #endif
+#ifndef HCF                                                 // step_native: heads+cache in the attention tasks when each
+#if defined(KERN_VNNI)                                      // (slot, kv head) is one task of at most HCF_TMAX rows (unzip):
+#define HCF 1                                               // one barrier less a layer (zip's long tasks: slower). x86 only:
+#else                                                       // Mac CPU unzip 30% slower with it (Apple, 2026-12-21)
+#define HCF 0
+#endif
+#endif
+#ifndef HCF_TMAX
+#define HCF_TMAX 16
+#endif
 #ifndef ASPLIT
 #define ASPLIT 8                                            // attention: split tasks below ASPLIT tasks a thread
 #endif
@@ -678,16 +688,24 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
 
 // out [R, H * 128] int64: the rows idx [u, T] (-1: padding) of slots U [u]; rows not in idx are not written.
 // Returns 0, or -1 when a scratch allocation failed.
+struct hc_s;                                                // heads+cache of one attention task's rows (HCF), below
+static void hc_task_(const struct hc_s *c, int64_t t, int64_t HK, int64_t H, int64_t T, const int64_t *idx);
+// query-batch pieces per attention task (attend_b): split when there are few tasks for the team
+static int64_t att_nsub_(int64_t T, int64_t H, int64_t HK, int64_t nu, int64_t nt) {
+    const int64_t nbt = (T * (H / HK) + QB - 1) / QB, ntk = nu * HK;
+    int64_t nsub = ntk >= ASPLIT * nt || nbt <= 1 ? 1 : (ASPLIT * nt + ntk - 1) / ntk;
+    return nsub > nbt ? nbt : nsub;
+}
 static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                      const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
                      int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
                      int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok,
-                     uint8_t *Aq, const int64_t *ev, int64_t sa, int64_t ring, int64_t csk, int64_t Wr) {
+                     uint8_t *Aq, const int64_t *ev, int64_t sa, int64_t ring, int64_t csk, int64_t Wr, const struct hc_s *hc) {
     // few tasks for the team (zip: <= 16 slots x 8 kv heads, up to 32 query batches each): split each task's query
-    // batches into nsub pieces (a piece writes only its own queries' outputs)
+    // batches into nsub pieces (a piece writes only its own queries' outputs). hc (only with nsub 1): each task first
+    // computes its rows' heads and writes their keys / values (layer_pre_b's heads+cache phase, skipped)
     const int64_t nbt = (T * (H / HK) + QB - 1) / QB, ntk = nu * HK;
-    int64_t nsub = ntk >= ASPLIT * kt->nt || nbt <= 1 ? 1 : (ASPLIT * kt->nt + ntk - 1) / ntk;
-    if (nsub > nbt) nsub = nbt;
+    const int64_t nsub = att_nsub_(T, H, HK, nu, kt->nt);
     const int64_t ACH = ntk * nsub >= 16 * kt->nt ? 4 : 2;  // tasks per dynamic chunk: 4 with many a thread (1 MB unzip,
                                                             // 16 threads: attention -8%), else 2 for balance
     if (knuma_n0 > 0 && knuma_n0 < kt->nt && nu <= 4096) {  // two nodes: tasks of own-node slots first
@@ -701,6 +719,7 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
             for (int64_t k0 = __atomic_fetch_add(q, ACH, __ATOMIC_RELAXED); k0 < hi * nsub; k0 = __atomic_fetch_add(q, ACH, __ATOMIC_RELAXED))
                 for (int64_t ku = k0; ku < k0 + ACH && ku < hi * nsub; ku++) {
                     const int64_t k = ku / nsub, su = ku % nsub;
+                    if (hc) hc_task_(hc, lu[nd][k / HK] * HK + k % HK, HK, H, T, idx);
                     if (ok)
                         attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
                                     lu[nd][k / HK] * HK + k % HK, su * nbt / nsub, (su + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa, ring, csk, Wr);
@@ -708,6 +727,7 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
         }
     } else {
         KDFOR(tu, nu * HK * nsub, ACH) {
+            if (hc) hc_task_(hc, tu / nsub, HK, H, T, idx);
             if (ok)
                 attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, tu / nsub,
                             tu % nsub * nbt / nsub, (tu % nsub + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa, ring, csk, Wr);
@@ -728,7 +748,7 @@ int attend(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t 
             const int ok = s && ph && pl;
             if (!ok) kerr_(kt);
             attend_b(kt, q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, nu, C1, C2, C3, OSH, out,
-                     s, ph, pl, ok, NULL, NULL, 0, -1, 0, 0);
+                     s, ph, pl, ok, NULL, NULL, 0, -1, 0, 0, NULL);
             free(s); free(ph); free(pl);
         }
         err = ksh_.err;
@@ -1255,10 +1275,62 @@ static inline void qk_row(const int32_t *raw, const int64_t *Gn, int64_t mm, int
 // values written into the int8 cache (cpu.CCache i8 form: K4, KS, V4, kp8 of this layer, stride NS) at slot rslot[r] and
 // cache index cs = pos (global) or the ring's (pos < sinks + Wr: pos, else sinks + (pos - sinks) mod Wr).
 // Scratch: Xs u8 [R, dm], qkv int32 [R, (H + 2 hk) 128].
+// one row's head h of layer_pre_b's heads+cache: q heads (RoPE, int8, shift) into q8 / SH, k heads (RoPE) and v heads
+// into the slot's cache (K4 / KS / kp8, V4) at the position's cache slot
+struct hc_s {
+    const layer_t *L; const int32_t *qkv; const int64_t *rpos, *rslot, *cosT, *sinT;
+    int8_t *q8; int64_t *SH; int8_t *K4; int32_t *KS; int8_t *V4; int64_t *kp8; int64_t NS, ring, sinks, Wr;
+};
+static inline void hc_item_(const struct hc_s *hc, int64_t r, int64_t h) {
+    const layer_t *L = hc->L;
+    const int64_t H = L->H, hk = L->hk, N = (H + 2 * hk) * HD, NS = hc->NS, p = hc->rpos[r], sl = hc->rslot[r];
+    const int64_t cs = !hc->ring || p < hc->sinks + hc->Wr ? p : hc->sinks + (p - hc->sinks) % hc->Wr;
+    const int32_t *raw = hc->qkv + r * N + h * HD;
+    const int64_t *c = hc->cosT + p * (HD / 2), *s = hc->sinT + p * (HD / 2);
+    int64_t o[HD];
+    if (h < H) {
+        qk_row(raw, L->Gq, L->mq, L->shq, 16383, c, s, o);
+        int64_t m = 0;
+#pragma omp simd reduction(max : m)
+        for (int i = 0; i < HD; i++) { const int64_t a = o[i] < 0 ? -o[i] : o[i]; m = a > m ? a : m; }
+        int64_t e = blen_(m) - 7; if (e < 0) e = 0;
+        int8_t *qo = hc->q8 + (r * H + h) * HD;
+#if KERN_VNNI
+        q8_rq_(o, e, qo, HD);
+#else
+#pragma omp simd
+        for (int i = 0; i < HD; i++) { const int64_t v = rqp_(o[i], e); qo[i] = (int8_t)(v < -127 ? -127 : (v > 127 ? 127 : v)); }
+#endif
+        hc->SH[r * H + h] = L->SHp - e;
+    } else if (h < H + hk) {
+        qk_row(raw, L->Gk, L->mk, L->shk, 127, c, s, o);
+        const int64_t g = h - H, base = (sl * hk + g) * 32 * NS;
+        int32_t ks = 0;
+        for (int i = 0; i < HD; i++) { hc->K4[(base + (i >> 2) * NS + cs) * 4 + (i & 3)] = (int8_t)o[i]; ks += (int32_t)o[i]; }
+        hc->KS[(sl * hk + g) * NS + cs] = ks;
+        __atomic_store_n(hc->kp8 + sl * NS + cs, p, __ATOMIC_RELAXED);   // every kv head writes the same p (HCF: concurrently)
+    } else {
+        const int64_t g = h - H - hk, base = ((sl * hk + g) * (NS / 4) + cs / 4) * HD * 4 + cs % 4;
+        for (int i = 0; i < HD; i++) hc->V4[base + i * 4] = (int8_t)clamp_(raw[i], -127, 127);
+    }
+}
+// HCF: the heads of attention task t's rows (slot U[t / HK], kv head g = t % HK): k, v and the q heads of g's group;
+// that task alone reads them (its slot's cache, its queries), so no barrier between
+static void hc_task_(const struct hc_s *c, int64_t t, int64_t HK, int64_t H, int64_t T, const int64_t *idx) {
+    const int64_t u = t / HK, g = t % HK, G = H / HK;
+    for (int64_t j = 0; j < T; j++) {
+        const int64_t r = idx[u * T + j];
+        if (r < 0) continue;
+        hc_item_(c, r, H + g);
+        hc_item_(c, r, H + HK + g);
+        for (int64_t a = 0; a < G; a++) hc_item_(c, r, g * G + a);
+    }
+}
+
 static void layer_pre_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos, const int64_t *cosT,
               const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
               const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
-              int64_t *rw) {
+              int64_t *rw, int hcf) {
     const int64_t dm = L->dm, H = L->H, hk = L->hk, N = (H + 2 * hk) * HD, nrb = (R + RBS - 1) / RBS, ncb = N / 32;
     {
 KPROF(0)
@@ -1297,9 +1369,10 @@ KPROF(1)
         }
 KBAR
 KPROF(2)
+        if (!hcf) {                                         // (HCF: in the attention tasks)
+        const struct hc_s hc = {L, qkv, rpos, rslot, cosT, sinT, q8, SH, K4, KS, V4, kp8, NS, ring, sinks, Wr};
         KFOR(t, R * (H + 2 * hk)) {
-            const int64_t r = t / (H + 2 * hk), h = t % (H + 2 * hk), p = rpos[r];
-            const int64_t cs = !ring || p < sinks + Wr ? p : sinks + (p - sinks) % Wr, sl = rslot[r];
+            const int64_t r = t / (H + 2 * hk), h = t % (H + 2 * hk);
 #if CW_PF
             if (t + CW_PF < t_e) {                          // the cache lines a later task writes (cold: read for ownership)
                 const int64_t t2 = t + CW_PF, r2 = t2 / (H + 2 * hk), h2 = t2 % (H + 2 * hk), p2 = rpos[r2];
@@ -1313,36 +1386,10 @@ KPROF(2)
                 }
             }
 #endif
-            const int32_t *raw = qkv + r * N + h * HD;
-            const int64_t *c = cosT + rpos[r] * (HD / 2), *s = sinT + rpos[r] * (HD / 2);
-            int64_t o[HD];
-            if (h < H) {
-                qk_row(raw, L->Gq, L->mq, L->shq, 16383, c, s, o);
-                int64_t m = 0;
-#pragma omp simd reduction(max : m)
-                for (int i = 0; i < HD; i++) { const int64_t a = o[i] < 0 ? -o[i] : o[i]; m = a > m ? a : m; }
-                int64_t e = blen_(m) - 7; if (e < 0) e = 0;
-                int8_t *qo = q8 + (r * H + h) * HD;
-#if KERN_VNNI
-                q8_rq_(o, e, qo, HD);
-#else
-#pragma omp simd
-                for (int i = 0; i < HD; i++) { const int64_t v = rqp_(o[i], e); qo[i] = (int8_t)(v < -127 ? -127 : (v > 127 ? 127 : v)); }
-#endif
-                SH[r * H + h] = L->SHp - e;
-            } else if (h < H + hk) {
-                qk_row(raw, L->Gk, L->mk, L->shk, 127, c, s, o);
-                const int64_t g = h - H, base = (sl * hk + g) * 32 * NS;
-                int32_t ks = 0;
-                for (int i = 0; i < HD; i++) { K4[(base + (i >> 2) * NS + cs) * 4 + (i & 3)] = (int8_t)o[i]; ks += (int32_t)o[i]; }
-                KS[(sl * hk + g) * NS + cs] = ks;
-                kp8[sl * NS + cs] = p;
-            } else {
-                const int64_t g = h - H - hk, base = ((sl * hk + g) * (NS / 4) + cs / 4) * HD * 4 + cs % 4;
-                for (int i = 0; i < HD; i++) V4[base + i * 4] = (int8_t)clamp_(raw[i], -127, 127);
-            }
+            hc_item_(&hc, r, h);
         }
         kbar_(kt);
+        }
 KPROF(3)
     }
 }
@@ -1351,7 +1398,7 @@ int layer_pre(const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos
               const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
               const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
               int64_t *rw, int64_t nthreads) {
-    KTEAM(nthreads) layer_pre_b(kt, L, R, x, rpos, cosT, sinT, q8, SH, K4, KS, V4, kp8, rslot, NS, ring, sinks, Wr, Xs, qkv, rw);
+    KTEAM(nthreads) layer_pre_b(kt, L, R, x, rpos, cosT, sinT, q8, SH, K4, KS, V4, kp8, rslot, NS, ring, sinks, Wr, Xs, qkv, rw, 0);
     return 0;
 }
 
@@ -1847,12 +1894,16 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
             for (int64_t l = 0; l < nL; l++) {
                 const layer_t *L = Ls + l;
                 const lcache_t *C = Cs + l;
+                const int hcf = HCF && T <= HCF_TMAX && att_nsub_(T, L->H, C->hk, nu, kt->nt) == 1;
+                const struct hc_s hc = {L, qkv, rpos, rslot, cosT, sinT, q8, SH, C->K4, C->KS, C->V4, C->kp8, C->NS, C->ring,
+                                        C->sinks, C->Wr};
                 layer_pre_b(kt, L, R, xa, rpos, cosT, sinT, q8, SH, C->K4, C->KS, C->V4, C->kp8, rslot, C->NS, C->ring, C->sinks,
-                            C->Wr, Xs, qkv, rw);
+                            C->Wr, Xs, qkv, rw, hcf);
                 int64_t NK = C->NS;
                 if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
                 attend_b(kt, q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T,
-                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok, AQF ? A : NULL, L->ev, L->sa, C->ring, C->sinks, C->Wr);
+                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok, AQF ? A : NULL, L->ev, L->sa, C->ring, C->sinks, C->Wr,
+                         hcf ? &hc : NULL);
 KPROF(5)
 #ifdef KERN_PROF
                 if (kt->it == 0) katt[l] += kprof_last_;
