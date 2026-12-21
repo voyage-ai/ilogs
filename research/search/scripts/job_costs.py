@@ -1,4 +1,4 @@
-"""Record the cost of every report-01 Slurm job (name starts with ilfs01) from sacct into results/jobs.json:
+"""Record the cost of every report-01 Slurm job (name starts with ilfs01 or ilfs02) from sacct into results/jobs.json:
 job id, name, node, state, start/end (ET), elapsed hours, CPUs and GPUs allocated (GPUs from the GPUS map). Rerun after jobs finish.
   .venv/bin/python scripts/job_costs.py
 """
@@ -18,7 +18,7 @@ def main():
     jobs = []
     for line in out.splitlines():
         jid, name, node, state, start, end, el, tres = line.split("|")
-        if not name.startswith("ilfs01") or int(el or 0) == 0:
+        if not name.startswith(("ilfs01", "ilfs02")) or int(el or 0) == 0:
             continue
         t = dict(kv.split("=", 1) for kv in tres.split(",") if "=" in kv)
         jobs.append(dict(id=jid, name=name, node=node, state=state.split()[0], start=start, end=end,

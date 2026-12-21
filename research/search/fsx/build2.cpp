@@ -163,8 +163,9 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
         for (int c = 0; c < 256; c++) freq[c] += f[c];
     }
     for (int c = 0; c < 256; c++) h.C[c + 1] = h.C[c] + freq[c];
-    huffman_shape(freq.data(), h);
-    Line* L = build_wt(st.B, n, h, threads);
+    const bool ar4 = getenv("FSX_ARITY") && atoi(getenv("FSX_ARITY")) == 4;  // 4-ary wavelet tree
+    if (ar4) huffman_shape4(freq.data(), h); else huffman_shape(freq.data(), h);
+    Line* L = ar4 ? (Line*)build_wt4(st.B, n, h, threads) : build_wt(st.B, n, h, threads);
     big_free(st.B, n);
     tm.step("wavelet tree");
     if (st.MK) h.samp_mode = 1;

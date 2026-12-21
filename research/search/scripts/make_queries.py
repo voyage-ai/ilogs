@@ -3,7 +3,7 @@
 
 For each byte length L in LENS, N queries: pick a random document, a random start at a word boundary (after a space), take
 L bytes and back off to a UTF-8 character boundary (so a query may be up to 3 bytes shorter than L). Spans with a
-byte < 0x20 (newline, tab) are skipped: infini-gram mini's index stores newlines as byte 0, so it returns 0 for them. Writes results/queries.json.
+byte < 0x20 (newline, tab) are skipped: infini-gram mini's index stores newlines as byte 0, so it returns 0 for them. Writes results/queries.json (--src / --out for another corpus, e.g. results/queries_fwe.json).
 """
 import json, os, random
 
@@ -14,9 +14,15 @@ SRC = os.path.join(HERE, "..", "data_root", "data", "fw10bt_jsonl", "chunks", "c
 
 
 def main():
-    rng = random.Random(0)
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", default=SRC, help="jsonl file the queries are cut from (its first 200k documents)")
+    ap.add_argument("--out", default=os.path.join(HERE, "..", "results", "queries.json"))
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args()
+    rng = random.Random(a.seed)
     docs = []
-    with open(SRC, encoding="utf-8") as f:
+    with open(a.src, encoding="utf-8") as f:
         for i, line in enumerate(f):
             if i >= 200000:
                 break
@@ -43,7 +49,7 @@ def main():
             if q:
                 qs.append(q.decode("utf-8"))
         out[str(L)] = qs
-    json.dump(out, open(os.path.join(HERE, "..", "results", "queries.json"), "w"), ensure_ascii=False, indent=0)
+    json.dump(out, open(a.out, "w"), ensure_ascii=False, indent=0)
     print({L: sum(len(q.encode()) for q in out[str(L)]) / N for L in LENS})
 
 

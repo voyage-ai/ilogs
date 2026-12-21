@@ -1,5 +1,6 @@
 // Python bindings: fsx.Index(path, ram) over one shard dir (has hdr.bin) or a dir of shard dirs (shard_*), searched together.
 #include "fsx.hpp"
+#include <map>
 #include <dirent.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -10,6 +11,7 @@ using namespace fsx;
 struct Index {
     std::vector<Shard*> shards;
     std::vector<u64> doc_base;
+    std::vector<std::string> label;  // per shard, "" if the index was not split
     Index(const std::string& path, bool ram) {
         std::vector<std::string> dirs;
         if (access((path + "/hdr.bin").c_str(), F_OK) == 0) dirs.push_back(path);
@@ -22,6 +24,12 @@ struct Index {
         }
         shards.resize(dirs.size());
         for (size_t i = 0; i < dirs.size(); i++) { shards[i] = new Shard(); shards[i]->open(dirs[i], ram); }
+        label.resize(dirs.size());
+        for (size_t i = 0; i < dirs.size(); i++) {  // label.txt: the class every document of the shard has (split_key)
+            FILE* f = fopen((dirs[i] + "/label.txt").c_str(), "r");
+            char buf[256] = {0};
+            if (f) { if (fscanf(f, "%255s", buf) == 1) label[i] = buf; fclose(f); }
+        }
         u64 b = 0;
         for (auto* s : shards) { doc_base.push_back(b); b += s->h.ndocs; }
     }
@@ -115,6 +123,38 @@ struct Index {
     }
     // one query over all shards: shards spread over up to 32 threads (one per shard when S <= 32, so page faults and
     // dependent steps run in parallel), each thread interleaving the shards it gets
+    // per shard counts over the shards in `sel` (all if empty), as count_il computes them
+    std::vector<u64> count_sel(const std::string& q, const std::vector<size_t>& sel) const {
+        std::vector<size_t> ids = sel;
+        if (ids.empty()) for (size_t i = 0; i < shards.size(); i++) ids.push_back(i);
+        const size_t S = ids.size();
+        std::vector<u64> per(shards.size(), 0);
+        if (q.size() <= 1) {
+            for (size_t i : ids) { auto* s = shards[i]; per[i] = q.empty() ? s->h.n : s->h.C[(u8)q[0] + 1] - s->h.C[(u8)q[0]]; }
+            return per;
+        }
+        const int T = (int)std::max<size_t>(1, std::min<size_t>(32, S));
+        const int G = (int)((S + T - 1) / T);
+#pragma omp parallel for schedule(static) num_threads(T) if (T > 1)
+        for (int j = 0; j < T; j++) {
+            size_t a = S * j / T, e = S * (j + 1) / T, nx = a;
+            run_tasks(G, true,
+                [&](Task& t) {
+                    if (nx >= e) return false;
+                    size_t i = ids[nx++];
+                    t = Task{shards[i], (const u8*)q.data(), (uint32_t)q.size(), 0, 0, 0, 0, i};
+                    return true;
+                },
+                [&](const Task& t) { per[t.out] = t.hi - t.lo; });
+        }
+        return per;
+    }
+    std::vector<size_t> shards_with(const std::vector<std::string>& labels) const {
+        std::vector<size_t> r;
+        for (size_t i = 0; i < shards.size(); i++)
+            if (std::find(labels.begin(), labels.end(), label[i]) != labels.end()) r.push_back(i);
+        return r;
+    }
     u64 count_il(const std::string& q) const {
         const size_t S = shards.size();
         if (q.size() <= 1) {  // answered by the C arrays in the shard headers: no threads, no index pages
@@ -122,7 +162,8 @@ struct Index {
             for (auto* s : shards) t += q.empty() ? s->h.n : s->h.C[(u8)q[0] + 1] - s->h.C[(u8)q[0]];
             return t;
         }
-        const int T = (int)std::min<size_t>(32, S);
+        static const int TMAX = getenv("FSX_IL_THREADS") ? atoi(getenv("FSX_IL_THREADS")) : 32;  // threads per query
+        const int T = (int)std::min<size_t>(TMAX, S);
         const int G = (int)((S + T - 1) / std::max(1, T));
         u64 total = 0;
 #pragma omp parallel for schedule(static) num_threads(std::max(1, T)) reduction(+ : total) if (T > 1)
@@ -144,6 +185,7 @@ struct Index {
         for (auto* s : shards) {
             for (const char* b : {"/hdr.bin", "/wt.bin", "/samp.bin", "/doff.bin", "/moff.bin"}) f.push_back(s->dir + b);
             if (s->h.samp_mode == 1) f.push_back(s->dir + "/marks.bin");
+            if (s->Q3) f.push_back(s->dir + "/q3.bin");
             for (auto& p : s->text.paths) f.push_back(p);
             for (auto& p : s->meta.paths) f.push_back(p);
         }
@@ -177,6 +219,26 @@ PYBIND11_MODULE(fsx, m) {
         .def("count_many", [](const Index& x, std::vector<std::string> qs, int threads) {
             py::gil_scoped_release g; return x.count_many(qs, threads); })
         .def("count_il", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.count_il(s); })
+        .def("count_label", [](const Index& x, py::bytes q, std::vector<std::string> labels) {
+            // occurrences in the shards whose label is in `labels` (the others are not searched)
+            std::string s = q;
+            auto sel = x.shards_with(labels);
+            if (sel.empty()) return (u64)0;
+            py::gil_scoped_release g;
+            auto per = x.count_sel(s, sel);
+            u64 t = 0; for (size_t i : sel) t += per[i];
+            return t;
+        })
+        .def("count_by_label", [](const Index& x, py::bytes q) {
+            // {label: occurrences} over every shard in one pass
+            std::string s = q;
+            std::vector<u64> per;
+            { py::gil_scoped_release g; per = x.count_sel(s, {}); }
+            std::map<std::string, u64> r;
+            for (size_t i = 0; i < per.size(); i++) r[x.label[i]] += per[i];
+            return r;
+        })
+        .def_property_readonly("labels", [](const Index& x) { return x.label; })
         .def("count_many_il", [](const Index& x, std::vector<std::string> qs, int threads, int G) {
             py::gil_scoped_release g; return x.count_many_il(qs, threads, G); })
         .def("files", &Index::files)

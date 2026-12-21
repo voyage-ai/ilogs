@@ -48,23 +48,27 @@ class Writer:
             os.replace(self.base + ext + ".tmp", self.base + ext)
 
 
-def one(path, rel, out, chunk_bytes, delete_input):
+def one(path, rel, out, chunk_bytes, delete_input, split_key=""):
     name = os.path.join(out, os.path.basename(path).rsplit(".", 1)[0])
     if os.path.exists(name + ".done"):  # every part of this file is finished
         return
     for f in glob.glob(glob.escape(name) + ".*") + glob.glob(glob.escape(name) + "_p[0-9][0-9]*"):
         os.remove(f)  # parts of an interrupted run (a finished first part does not mean the file is done)
-    parts, w = [], None
+    parts, cur, nparts = [], {}, {}  # with split_key: one stream of parts per label, named NAME_k<label>_pNN
     for i, (text, meta) in enumerate(records(path)):
+        lab = str(meta.get(split_key)) if split_key else None
+        w = cur.get(lab)
         if w is None:
-            w = Writer(f"{name}_p{len(parts):02d}")
+            k = nparts.get(lab, 0); nparts[lab] = k + 1
+            w = cur[lab] = Writer(f"{name}_k{lab}_p{k:02d}" if split_key else f"{name}_p{k:02d}")
             parts.append(w)
         w.add(b"\xff" + text.encode("utf-8"), orjson.dumps({"path": rel, "linenum": i, "metadata": meta}) + b"\n")
         if w.t >= chunk_bytes:
-            w.close(); w = None
-    if w is not None:
-        w.close()
-    if len(parts) == 1:  # a file that fits one part keeps its own name
+            w.close(); cur[lab] = None
+    for w in cur.values():
+        if w is not None:
+            w.close()
+    if len(parts) == 1 and not split_key:  # a file that fits one part keeps its own name
         for ext in (".text", ".meta", ".doff", ".moff"):
             os.replace(parts[0].base + ext, name + ext)
     open(name + ".done", "w").close()
@@ -80,6 +84,7 @@ def main():
     ap.add_argument("--chunk_bytes", type=int, default=1 << 62)
     ap.add_argument("--delete_input", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="only the first N input files (sorted)")
+    ap.add_argument("--split_key", default="", help="metadata field (e.g. int_score): separate parts per value")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     paths = sorted(glob.glob(os.path.join(a.data_dir, "**", "*.jsonl"), recursive=True) +
@@ -88,7 +93,8 @@ def main():
         paths = paths[:a.limit]
     t = time.time()
     with mp.Pool(min(a.procs, len(paths))) as p:
-        p.starmap(one, [(x, os.path.relpath(x, a.data_dir), a.out, a.chunk_bytes, a.delete_input) for x in paths], chunksize=1)
+        p.starmap(one, [(x, os.path.relpath(x, a.data_dir), a.out, a.chunk_bytes, a.delete_input, a.split_key) for x in paths],
+                  chunksize=1)
     print(f"[step] prepare: {time.time() - t:.3f} s ({len(paths)} files)")
 
 
