@@ -265,12 +265,13 @@ static inline void ytile_(const int32_t *Y, int64_t ldy, int nr, int32_t t[8][32
 // one query's int-v3 softmax over keys 0 .. NK - 1 (branch-free, vectorised): P_k = 64 ha[k] + la[k] (0 for keys it may not
 // see), returns sum P. Equal to the scalar form: distances past 2047 (after the shift) give P = 0 either way (y > 0 for
 // f < 64, a < 2^12), so dd is clamped to [0, 2047] and the polynomial runs in int32.
-static int64_t softmax_row_(const int32_t *sa, const int64_t *kp, int64_t NK, int64_t p, int64_t w, int64_t sinks, int64_t sh,
-                            int64_t C1_, int64_t C2_, int64_t C3_, uint8_t *ha, uint8_t *la) {
-    int32_t m = INT32_MIN;
+static int64_t softmax_row_(const int32_t *sa, const int64_t *kp, const int64_t (*rg)[2], int nr, int64_t p, int64_t w,
+                            int64_t sinks, int64_t sh, int64_t C1_, int64_t C2_, int64_t C3_, uint8_t *ha, uint8_t *la) {
+    int32_t m = INT32_MIN;                                  // over the key slot ranges rg[0 .. nr - 1] (att_ranges_)
     const int64_t lo = p - (w - 1);
+    for (int ri = 0; ri < nr; ri++)
 #pragma omp simd reduction(max : m)
-    for (int64_t k = 0; k < NK; k++) {
+    for (int64_t k = rg[ri][0]; k < rg[ri][1]; k++) {
         const int64_t kk = kp[k];
         const int v = kk >= 0 && kk <= p && (kk >= lo || kk < sinks);
         const int32_t x = v ? sa[k] : INT32_MIN;
@@ -279,7 +280,7 @@ static int64_t softmax_row_(const int32_t *sa, const int64_t *kp, int64_t NK, in
     const int32_t C1 = (int32_t)C1_, C2 = (int32_t)C2_, C3 = (int32_t)C3_;
     int64_t L = 0;
 #define SOFT_BODY(DD) \
-    for (int64_t k = 0; k < NK; k++) { \
+    for (int64_t k = r0_; k < r1_; k++) { \
         const int64_t kk = kp[k]; \
         const int v = kk >= 0 && kk <= p && (kk >= lo || kk < sinks); \
         const int64_t d = (int64_t)m - sa[k]; \
@@ -292,13 +293,16 @@ static int64_t softmax_row_(const int32_t *sa, const int64_t *kp, int64_t NK, in
         const int32_t P = v ? (a_ >> e) : 0; \
         ha[k] = (uint8_t)(P >> 6); la[k] = (uint8_t)(P & 63); L += P; \
     }
-    if (sh >= 0) {
+    for (int ri = 0; ri < nr; ri++) {
+        const int64_t r0_ = rg[ri][0], r1_ = rg[ri][1];
+        if (sh >= 0) {
 #pragma omp simd reduction(+ : L)
-        SOFT_BODY(d >> sh)
-    } else {
-        const int64_t ls = -sh;
+            SOFT_BODY(d >> sh)
+        } else {
+            const int64_t ls = -sh;
 #pragma omp simd reduction(+ : L)
-        SOFT_BODY((int64_t)((uint64_t)d << ls))
+            SOFT_BODY((int64_t)((uint64_t)d << ls))
+        }
     }
 #undef SOFT_BODY
     return L;
@@ -427,27 +431,64 @@ static void pv_vnni_(int nq, const uint8_t *ph, const uint8_t *pl, int64_t NS, c
 #endif
 
 static inline void aq_row_(const int64_t *o, const int64_t *ev, int64_t sa, uint8_t *A);   // below rqp_
+#ifndef ATT_RNG
+#define ATT_RNG 1
+#endif
+// the cache slots queries at positions [pmin, pmax] can see (window w, visible sinks vs): key positions [0, vs) and
+// [pmin - w + 1, pmax]; position p sits in slot p, or in a ring (ring > 0: cs sinks + Wr slots) in cs + (p - cs) % Wr
+// from p = cs on. Up to 4 slot ranges, rounded out to 16 keys, clipped to NK, sorted and merged; slots outside them hold
+// no visible key (P = 0 exactly), so scores, softmax and P.V over the ranges give the same integers. ring < 0 (the
+// standalone attend) or ATT_RNG 0: [0, NK).
+static int att_ranges_(int64_t pmin, int64_t pmax, int64_t w, int64_t vs, int64_t ring, int64_t cs, int64_t Wr, int64_t NK,
+                       int64_t (*rg)[2]) {
+    int n = 0;
+    int64_t t[6][2];
+    if (!ATT_RNG || ring < 0 || (ring > 0 && (vs > cs || Wr <= 0))) { rg[0][0] = 0; rg[0][1] = NK; return 1; }
+    if (vs > 0) { t[n][0] = 0; t[n][1] = vs; n++; }         // sink positions (< cs: slot = position)
+    int64_t lo = pmin - w + 1;
+    if (lo < 0) lo = 0;
+    if (lo <= pmax) {
+        const int64_t e = ring > 0 ? cs : INT64_MAX;        // positions below e: slot = position
+        if (lo < e) { t[n][0] = lo; t[n][1] = (pmax < e ? pmax : e - 1) + 1; n++; }
+        if (ring > 0 && pmax >= cs) {
+            const int64_t a0 = lo > cs ? lo : cs;
+            if (pmax - a0 + 1 >= Wr) { t[n][0] = cs; t[n][1] = cs + Wr; n++; }
+            else {
+                const int64_t a = cs + (a0 - cs) % Wr, b = cs + (pmax - cs) % Wr;
+                if (a <= b) { t[n][0] = a; t[n][1] = b + 1; n++; }
+                else { t[n][0] = a; t[n][1] = cs + Wr; n++; t[n][0] = cs; t[n][1] = b + 1; n++; }
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {                           // round out to 16, clip
+        t[i][0] &= ~(int64_t)15; t[i][1] = (t[i][1] + 15) & ~(int64_t)15;
+        if (t[i][1] > NK) t[i][1] = NK;
+    }
+    for (int i = 1; i < n; i++)                             // sort by start (n <= 4)
+        for (int j = i; j > 0 && t[j][0] < t[j - 1][0]; j--) {
+            const int64_t x0 = t[j][0], x1 = t[j][1];
+            t[j][0] = t[j - 1][0]; t[j][1] = t[j - 1][1]; t[j - 1][0] = x0; t[j - 1][1] = x1;
+        }
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        if (t[i][0] >= t[i][1]) continue;
+        if (m && t[i][0] <= rg[m - 1][1]) { if (t[i][1] > rg[m - 1][1]) rg[m - 1][1] = t[i][1]; }
+        else { rg[m][0] = t[i][0]; rg[m][1] = t[i][1]; m++; }
+    }
+    return m;
+}
 static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t *KS, const int8_t *V4,
                         const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos,
                         const int64_t *wh, int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T,
                         int64_t C1, int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int64_t t, int64_t b0, int64_t b1, int32_t *s,
-                        uint8_t *ph, uint8_t *pl, uint8_t *Aq, const int64_t *ev, int64_t sa) {
+                        uint8_t *ph, uint8_t *pl, uint8_t *Aq, const int64_t *ev, int64_t sa, int64_t ring, int64_t csk,
+                        int64_t Wr) {
     const int64_t G = H / HK, u = t / HK, g = t % HK, sl = U[u], w = wh[g];
     const int64_t *kp = kpos + sl * NS;
     const int8_t *Kb = K4 + (sl * HK + g) * NS * HD, *Vb = V4 + (sl * HK + g) * NS * HD;
     const int32_t *ks = KS + (sl * HK + g) * NS;
     const int64_t nqt = T * G;
-#if ATASK_PF
-    // an unzip task is short (~185 keys, ~3 queries): its K and V come from DRAM one latency at a time unless every
-    // line is requested up front (K: 32 planes of NK x 4 bytes; V: NK x 128 bytes contiguous)
-    for (int dg = 0; dg < 32; dg++)
-        for (int64_t b = 0; b < NK * 4; b += 64) __builtin_prefetch(Kb + dg * NS * 4 + b, 0, 3);
-    for (int64_t b = 0; b < NK * 4; b += 64) { __builtin_prefetch((const char *)ks + b, 0, 3); }
-    for (int64_t b = 0; b < NK * 8; b += 64) __builtin_prefetch((const char *)kp + b, 0, 3);
-#if !PV_SKIP
-    for (int64_t b = 0; b < NK * HD; b += 64) __builtin_prefetch(Vb + b, 0, 2);
-#endif
-#endif
+    int first = 1;
     for (int64_t a0 = b0 * QB; a0 < nqt && a0 < b1 * QB; a0 += QB) {   // query batches [b0, b1) of the task
         int64_t rr[QB], pp[QB], hh[QB], sh[QB], l[QB];
         uint32_t qu[QB][32];
@@ -479,11 +520,33 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
             nq++;
         }
         if (!nq) continue;
-        // scores s[a][k] for the first NK keys (visibility in the softmax pass)
+        int64_t pmin = pp[0], pmax = pp[0];
+        for (int a = 1; a < nq; a++) { pmin = pp[a] < pmin ? pp[a] : pmin; pmax = pp[a] > pmax ? pp[a] : pmax; }
+        int64_t rg[4][2];
+        const int nr = att_ranges_(pmin, pmax, w, sinks, ring, csk, Wr, NK, rg);
+#if ATASK_PF
+        // an unzip task is short (~185 keys, ~3 queries): its K and V come from DRAM one latency at a time unless every
+        // line is requested up front (K: 32 planes of the ranges' keys x 4 bytes; V: keys x 128 bytes contiguous)
+        if (first)
+            for (int ri = 0; ri < nr; ri++) {
+                const int64_t r0 = rg[ri][0], rn = rg[ri][1] - rg[ri][0];
+                for (int dg = 0; dg < 32; dg++)
+                    for (int64_t b = 0; b < rn * 4; b += 64) __builtin_prefetch(Kb + (dg * NS + r0) * 4 + b, 0, 3);
+                for (int64_t b = 0; b < rn * 4; b += 64) __builtin_prefetch((const char *)(ks + r0) + b, 0, 3);
+                for (int64_t b = 0; b < rn * 8; b += 64) __builtin_prefetch((const char *)(kp + r0) + b, 0, 3);
+#if !PV_SKIP
+                for (int64_t b = 0; b < rn * HD; b += 64) __builtin_prefetch(Vb + r0 * HD + b, 0, 2);
+#endif
+            }
+#endif
+        first = 0;
+        // scores s[a][k] for the keys of the ranges (visibility in the softmax pass)
 #if defined(KERN_VNNI)
-        sc_vnni_(nq, qu, Kb, ks, NS, NK, s);
+        for (int ri = 0; ri < nr; ri++)
+            sc_vnni_(nq, qu, Kb + rg[ri][0] * 4, ks + rg[ri][0], NS, rg[ri][1] - rg[ri][0], s + rg[ri][0]);
 #else
-        for (int64_t k0 = 0; k0 < NK; k0 += 16) {
+        for (int ri = 0; ri < nr; ri++)
+        for (int64_t k0 = rg[ri][0]; k0 < rg[ri][1]; k0 += 16) {
 #if defined(KERN_SDOT)
             for (int a = 0; a < nq; a++) {
                 int32x4_t a0_ = vdupq_n_s32(0), a1_ = a0_, a2_ = a0_, a3_ = a0_;
@@ -511,14 +574,15 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
 #endif
         // the int-v3 softmax -> P = 64 ph + pl (u8 halves) and l = max(1, sum P)
         for (int a = 0; a < nq; a++) {
-            int64_t L = softmax_row_(s + a * NS, kp, NK, pp[a], w, sinks, sh[a], C1, C2, C3, ph + a * NS, pl + a * NS);
+            int64_t L = softmax_row_(s + a * NS, kp, (const int64_t (*)[2])rg, nr, pp[a], w, sinks, sh[a], C1, C2, C3, ph + a * NS, pl + a * NS);
             l[a] = L < 1 ? 1 : L;
         }
 #if defined(KERN_VNNI)
         {
             int64_t A[QB][HD];
             memset(A, 0, sizeof(int64_t) * HD * nq);
-            pv_vnni_(nq, ph, pl, NS, Vb, NK, A);
+            for (int ri = 0; ri < nr; ri++)
+                pv_vnni_(nq, ph + rg[ri][0], pl + rg[ri][0], NS, Vb + rg[ri][0] * HD, rg[ri][1] - rg[ri][0], A);
             for (int a = 0; a < nq; a++) {
                 int64_t *o = out + rr[a] * H * HD + hh[a] * HD;
                 const int64_t la = l[a];
@@ -550,8 +614,9 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
         for (int db = 0; db < HD / 16; db++) {
             int64_t A[QB][16];
             memset(A, 0, sizeof(A));
-            for (int64_t c0 = 0; c0 < NK; c0 += KCH) {
-                const int64_t c1 = c0 + KCH < NK ? c0 + KCH : NK;
+            for (int ri = 0; ri < nr; ri++)
+            for (int64_t c0 = rg[ri][0]; c0 < rg[ri][1]; c0 += KCH) {
+                const int64_t c1 = c0 + KCH < rg[ri][1] ? c0 + KCH : rg[ri][1];
 #if defined(KERN_SDOT)
                 for (int a = 0; a < nq; a++) {
                     int32x4_t h0 = vdupq_n_s32(0), h1 = h0, h2 = h0, h3 = h0, l0 = h0, l1 = h0, l2 = h0, l3 = h0;
@@ -617,7 +682,7 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
                      const int64_t *kpos, const int64_t *U, const int64_t *idx, const int64_t *rpos, const int64_t *wh,
                      int64_t sinks, int64_t H, int64_t HK, int64_t NS, int64_t NK, int64_t T, int64_t nu, int64_t C1,
                      int64_t C2, int64_t C3, int64_t OSH, int64_t *out, int32_t *s, uint8_t *ph, uint8_t *pl, int ok,
-                     uint8_t *Aq, const int64_t *ev, int64_t sa) {
+                     uint8_t *Aq, const int64_t *ev, int64_t sa, int64_t ring, int64_t csk, int64_t Wr) {
     // few tasks for the team (zip: <= 16 slots x 8 kv heads, up to 32 query batches each): split each task's query
     // batches into nsub pieces (a piece writes only its own queries' outputs)
     const int64_t nbt = (T * (H / HK) + QB - 1) / QB, ntk = nu * HK;
@@ -638,14 +703,14 @@ static void attend_b(kt_t *kt, const int8_t *q8, const int64_t *SH, const int8_t
                     const int64_t k = ku / nsub, su = ku % nsub;
                     if (ok)
                         attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out,
-                                    lu[nd][k / HK] * HK + k % HK, su * nbt / nsub, (su + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa);
+                                    lu[nd][k / HK] * HK + k % HK, su * nbt / nsub, (su + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa, ring, csk, Wr);
                 }
         }
     } else {
         KDFOR(tu, nu * HK * nsub, ACH) {
             if (ok)
                 attend_task(q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, C1, C2, C3, OSH, out, tu / nsub,
-                            tu % nsub * nbt / nsub, (tu % nsub + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa);
+                            tu % nsub * nbt / nsub, (tu % nsub + 1) * nbt / nsub, s, ph, pl, Aq, ev, sa, ring, csk, Wr);
         }
     }
     kbar_(kt);
@@ -663,7 +728,7 @@ int attend(const int8_t *q8, const int64_t *SH, const int8_t *K4, const int32_t 
             const int ok = s && ph && pl;
             if (!ok) kerr_(kt);
             attend_b(kt, q8, SH, K4, KS, V4, kpos, U, idx, rpos, wh, sinks, H, HK, NS, NK, T, nu, C1, C2, C3, OSH, out,
-                     s, ph, pl, ok, NULL, NULL, 0);
+                     s, ph, pl, ok, NULL, NULL, 0, -1, 0, 0);
             free(s); free(ph); free(pl);
         }
         err = ksh_.err;
@@ -835,11 +900,11 @@ static inline void kmap2_(int64_t ki, int64_t c0, int64_t ncl, int64_t r0, int64
 
 #ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds)
 #include <omp.h>
-double kprof[32], kpw[32];                                  // kpw: mean seconds a thread waited in barriers, per phase
-static double kp_t, kp_w;
+double kprof[32], kpw[32], katt[64];                       // kpw: mean seconds a thread waited in barriers, per phase;
+static double kp_t, kp_w, kprof_last_;                      // katt: attention seconds per layer
 #define KPROF(i) kbar_(kt); if (kt->it == 0) { const double t_ = omp_get_wtime(); double w_ = 0;                         \
     for (int j_ = 0; j_ < kt->nt; j_++) w_ += kwt_[j_ * 8];                                                        \
-    w_ /= kt->nt; if (i) { kprof[i] += t_ - kp_t; kpw[i] += w_ - kp_w; } kp_t = t_; kp_w = w_; }
+    w_ /= kt->nt; kprof_last_ = t_ - kp_t; if (i) { kprof[i] += t_ - kp_t; kpw[i] += w_ - kp_w; } kp_t = t_; kp_w = w_; }
 #else
 #define KPROF(i)
 #endif
@@ -1758,8 +1823,11 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
                 int64_t NK = C->NS;
                 if (!C->ring) { const int64_t nk = (maxpos + 16) / 16 * 16; if (nk < NK) NK = nk; }
                 attend_b(kt, q8, SH, C->K4, C->KS, C->V4, C->kp8, U, idxp, rpos, C->wh, C->vsinks, L->H, C->hk, C->NS, NK, T,
-                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok, AQF ? A : NULL, L->ev, L->sa);
+                         nu, C1, C2, C3, OSH, o, s, ph, pl, ok, AQF ? A : NULL, L->ev, L->sa, C->ring, C->sinks, C->Wr);
 KPROF(5)
+#ifdef KERN_PROF
+                if (kt->it == 0) katt[l] += kprof_last_;
+#endif
                 layer_post_b(kt, L, R, xa, xb, o, sig, A, x1, X2, h, d8, e, rw, h64, AQF);
                 int64_t *t = xa; xa = xb; xb = t;
             }
