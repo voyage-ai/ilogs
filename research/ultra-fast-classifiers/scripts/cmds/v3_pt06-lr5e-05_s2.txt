@@ -1,0 +1,19 @@
+# stage 2 on post-trained encoder pt06-lr5e-05: embed only (frozen), and the small per-category fine-tune (-nt)
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 toxicity
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 jailbreak
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 pii
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 phishing_scams
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 high_stakes_advice
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 cyber
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 prompt_injection
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 psych_safety
+sc.augx --pt pt06-lr5e-05 --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 sexual_minors
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 toxicity
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 jailbreak
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 pii
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 phishing_scams
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 high_stakes_advice
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 cyber
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 prompt_injection
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 psych_safety
+sc.augx --pt pt06-lr5e-05 --frozen --instruct --v2 sexual_minors

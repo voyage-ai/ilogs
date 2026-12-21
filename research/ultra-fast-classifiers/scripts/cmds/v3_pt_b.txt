@@ -1,0 +1,3 @@
+# stage 1 (sc.posttrain): as v3_pt_a with lr 5e-5
+sc.posttrain --name smoke-b --max-docs 300 --syn 1
+sc.posttrain --name pt06-lr5e-05 --lr 5e-5

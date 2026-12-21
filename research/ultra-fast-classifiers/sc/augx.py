@@ -124,9 +124,14 @@ def main(a):
     from imodelsx.auglinear import fast
 
     small = (a.ft_lr, a.ft_epochs, a.ft_min_steps) != (5e-5, 1.0, 600)  # a "small" fine-tune: its settings go in the tag
-    ft = f"lr{a.ft_lr:g}-e{a.ft_epochs:g}-m{a.ft_min_steps}" if small and not a.frozen else ""
-    out = AUGX / tag_of(a.cap, a.frozen, a.seed, a.model, a.instruct, a.instr2, a.v2, ft) / a.cat
-    ckpt = CKPTS[a.model]
+    # "-nt": fine-tuned on the full tokens of each n-gram (imodelsx patch sc/patches/imodelsx_1.1.0_ngram_max_tokens.patch);
+    # earlier small fine-tunes cut prefixed n-grams to their first 15 tokens, i.e. the instruction only
+    ft = f"lr{a.ft_lr:g}-e{a.ft_epochs:g}-m{a.ft_min_steps}-nt" if small and not a.frozen else ""
+    tag = tag_of(a.cap, a.frozen, a.seed, a.model, a.instruct, a.instr2, a.v2, ft)
+    if a.pt:  # start from a post-trained encoder (sc.posttrain); with --frozen it is only embedded
+        tag = tag.replace(f"cap{a.cap}", f"cap{a.cap}-pt{a.pt}", 1)
+    out = AUGX / tag / a.cat
+    ckpt = str(Path("/data20/chandan.singh/models/sc_posttrain" + SUF) / a.pt) if a.pt else CKPTS[a.model]
     prefix = (f"Instruct: {INSTR[a.cat]}\nQuery:" if a.instruct else f"Instruct: {INSTR2[a.cat]}\nQuery:" if a.instr2 else "")
     out.mkdir(parents=True, exist_ok=True)
     t = {}
@@ -184,5 +189,6 @@ if __name__ == "__main__":
     ap.add_argument("--ft-epochs", type=float, default=1.0)
     ap.add_argument("--ft-min-steps", type=int, default=600)
     ap.add_argument("--ft-grad-accum", type=int, default=2)
+    ap.add_argument("--pt", default="", help="name of a post-trained encoder (sc.posttrain) to start from")
     ap.add_argument("--v2", action="store_true", help="vocabulary also holds n-grams from all categories' fit texts")
     main(ap.parse_args())

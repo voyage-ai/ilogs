@@ -1,0 +1,10 @@
+# final model with the fixed fine-tunes among the candidates (sc.pick_combo_per_cat --combine v2:v2_combo v3:v3_combo_nt), timed with refit baselines in one job
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-dist4b@cap64-instr-v2-ftlr1e-05-e0.3-m100 cyber
+sc.run_round v2 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2 phishing_scams
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2+idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2 jailbreak
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100+mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr2-v2+mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt toxicity
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2 psych_safety
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2 high_stakes_advice
+sc.run_round v2 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2+mean-rext-ext-dist@cap64-frozen-instr-v2 prompt_injection
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt pii
+sc.run_round v3 sc.augx_bench --out safety_final_bench --cands idf1-p05-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+idf1-p05-rext-ext-distavg@cap64-instr-v2-ftlr1e-05-e0.3-m100 sexual_minors

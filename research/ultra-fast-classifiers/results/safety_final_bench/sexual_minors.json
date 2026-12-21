@@ -2,26 +2,26 @@
  "category": "sexual_minors",
  "eval_mib": 1.0222759246826172,
  "cands": {
-  "idf1-p05-rext-ext-dist4b-syn20w2@cap64-4b-instr-v2-ftlr3e-06-e0.25-m200+idf1-p05-rext-ext-distavg@cap64-instr-v2-ftlr1e-05-e0.3-m100": {
-   "auc": 0.9578989966296314,
-   "mib_s": 609.6596047206028,
+  "idf1-p05-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+idf1-p05-rext-ext-distavg@cap64-instr-v2-ftlr1e-05-e0.3-m100": {
+   "auc": 0.9583491082741458,
+   "mib_s": 602.6333099086437,
    "entries": 2910835,
    "cols": 2,
-   "max_err": 6.2116931154321264e-06
+   "max_err": 3.6185752861683795e-05
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.9245263731770479,
-   "mib_s": 7.1840145833752205
+   "mib_s": 6.7590033639461895
   },
   "fasttext": {
-   "auc": 0.8994290733421169,
-   "mib_s": 11.90743399548445
+   "auc": 0.8997622400920751,
+   "mib_s": 13.011710653690571
   },
   "luxical-two": {
    "auc": 0.9717973504830077,
-   "mib_s": 1.9127580519893597
+   "mib_s": 2.8040692898885107
   }
  }
 }

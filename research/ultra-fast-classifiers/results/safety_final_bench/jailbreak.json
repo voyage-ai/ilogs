@@ -4,7 +4,7 @@
  "cands": {
   "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2+idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2": {
    "auc": 0.895141005655152,
-   "mib_s": 206.92126916303374,
+   "mib_s": 351.3386112404716,
    "entries": 3397434,
    "cols": 2,
    "max_err": 8.301988404824101e-05
@@ -13,15 +13,15 @@
  "baselines": {
   "tfidf": {
    "auc": 0.9005177255565322,
-   "mib_s": 7.109301387860449
+   "mib_s": 7.357386661684499
   },
   "fasttext": {
-   "auc": 0.8969418647075407,
-   "mib_s": 14.541391581689586
+   "auc": 0.8979201009414197,
+   "mib_s": 14.710680902944546
   },
   "luxical-two": {
    "auc": 0.914571054246339,
-   "mib_s": 3.075275936248091
+   "mib_s": 3.1857240232370887
   }
  }
 }

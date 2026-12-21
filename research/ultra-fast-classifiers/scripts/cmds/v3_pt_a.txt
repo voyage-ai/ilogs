@@ -1,0 +1,3 @@
+# stage 1 (sc.posttrain): smoke test, then post-train 0.6B on all categories, lr 2e-5, 1 epoch, <= 60k fit docs per category + synthetic x5
+sc.posttrain --name smoke-a --max-docs 300 --syn 1
+sc.posttrain --name pt06-lr2e-05 --lr 2e-5
