@@ -123,6 +123,30 @@ const char *kern_isa(void) {
     return "c";
 #endif
 }
+// Weight prep (cpu_kern.Native, once per model): int8 W [K, N] row-major -> CS [K / blk, N] int32 column sums per blk
+// rows, AS [N] int32 column sums of |w| (NULL: none), P [N / 32, K / kg, 32, kg] (cpu_kern._pack; NULL: none). Same
+// integers as the torch reductions; one pass over W per 32-column block (torch: ~220 ms a layer of v21.1, 2.9 s cold).
+void kern_wprep(const int8_t *W, int64_t K, int64_t N, int64_t blk, int64_t kg, int32_t *CS, int32_t *AS, int8_t *P) {
+#pragma omp parallel for schedule(dynamic, 4)
+    for (int64_t cb = 0; cb < N / 32; cb++) {
+        int32_t cs[32], as[32];
+        for (int j = 0; j < 32; j++) as[j] = 0;
+        for (int64_t k0 = 0; k0 < K; k0 += blk) {
+            for (int j = 0; j < 32; j++) cs[j] = 0;
+            for (int64_t k = k0; k < k0 + blk; k++) {
+                const int8_t *w = W + k * N + cb * 32;
+                int8_t *pp = P ? P + (cb * (K / kg) + k / kg) * 32 * kg + k % kg : NULL;
+                for (int j = 0; j < 32; j++) {
+                    cs[j] += w[j]; as[j] += w[j] < 0 ? -w[j] : w[j];
+                    if (pp) pp[j * kg] = w[j];
+                }
+            }
+            for (int j = 0; j < 32; j++) CS[(k0 / blk) * N + cb * 32 + j] = cs[j];
+        }
+        if (AS) for (int j = 0; j < 32; j++) AS[cb * 32 + j] = as[j];
+    }
+}
+
 int kern_kg(void) {                                         // k per packed group of the GEMM weights: [N / 32, K / kg, 32, kg]
 #if defined(KERN_I8MM)
     return 8;

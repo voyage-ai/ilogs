@@ -34,6 +34,10 @@ class FastDetok:
         vocab = fast.get_vocab(with_added_tokens=True)
         added = {i: t.content for i, t in fast.get_added_tokens_decoder().items()}
         bd = _byte_decoder()
+        # char -> byte as str.translate + latin-1 (one C pass a token; a per-char generator took ~0.9 s at 152K tokens):
+        # a char outside the table becomes U+FFFF, which latin-1 refuses (the KeyError of a per-char lookup)
+        tr = {c: 0xFFFF for c in range(256)}
+        tr.update({ord(ch): b for ch, b in bd.items()})
         n = max(vocab.values()) + 1
         pieces, ok = [b""] * n, np.zeros(n + 1, dtype=bool)  # ok[n]: ids past the table map to the sentinel n (not ok)
         for s, i in vocab.items():
@@ -41,8 +45,8 @@ class FastDetok:
                 pieces[i] = added[i].encode("utf-8")
             else:
                 try:
-                    pieces[i] = bytes(bd[ch] for ch in s)
-                except KeyError:
+                    pieces[i] = s.translate(tr).encode("latin-1")
+                except UnicodeEncodeError:
                     continue
             ok[i] = True
         self.n, self.ok = n, ok

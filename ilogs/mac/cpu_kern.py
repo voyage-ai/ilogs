@@ -111,6 +111,8 @@ def load():
             lib.embed_rows.argtypes = [P, I, P, P, I, I, P, I]
             lib.isa, lib.openmp, lib.path, lib.errors = lib.kern_isa().decode(), omp, str(out), err
             lib.kern_kg.restype = ctypes.c_int
+            lib.kern_wprep.restype = None
+            lib.kern_wprep.argtypes = [P, I, I, I, I, P, P, P]
             lib.kg = int(lib.kern_kg())
             _LIB = lib
             return lib
@@ -209,6 +211,21 @@ def _pack(W, kg=4):
     return W.t().contiguous().view(N // 32, 32, K // kg, kg).permute(0, 2, 1, 3).contiguous()
 
 
+def _wprep(lib, W, kg, blk=0, pack=True, absum=False):
+    """int8 W [K, N] -> (packed _pack(W, kg) or None, column sums int32 [N] (blk: [K / blk, N] per blk rows), sum |W| int32
+    [N] or None): one C pass (cpu_kern.c kern_wprep), the same integers as the torch ops"""
+    import torch
+    W = W.contiguous()
+    K, N = W.shape
+    blk = blk or K
+    P_ = torch.empty(N // 32, K // kg, 32, kg, dtype=torch.int8) if pack else None
+    CS = torch.empty(K // blk, N, dtype=torch.int32)
+    AS = torch.empty(N, dtype=torch.int32) if absum else None
+    lib.kern_wprep(W.data_ptr(), K, N, blk, kg, CS.data_ptr(), None if AS is None else AS.data_ptr(),
+                   None if P_ is None else P_.data_ptr())
+    return P_, (CS[0] if blk == K else CS), AS
+
+
 class Native:
     """cpu_kern.layer_pre / layer_post for every layer of an iv3.IntV3M: cpu_fused.Fused.pre / post's integers.
     Raises NotImplementedError for layers outside the kernels' form (dynamic norm or attention-output sites, no down
@@ -236,17 +253,21 @@ class Native:
                     raise NotImplementedError("GEMM shapes")
             q = p["qkv"]
             sh = q.sh.to(I64)
+            Pq, CSq, ASq = _wprep(lib, q.wt, kg, absum=True)
+            Po, CSo, _ = _wprep(lib, p["o"].wt, kg)
+            Pgu, CSgu, ASgu = _wprep(lib, p["gu"].wt, kg, absum=True)
+            Pd, CSd, _ = _wprep(lib, p["down"].wt, kg, 128 if dblock else 0)
             # qkv requants are stored as int32. Static norm: |X8| <= 127. Dynamic (iv2 norm8): X8_i = round(127 u_i / M),
             # u = xs G, and rs 2^rs0 <= v <= 2^16 M / |xs|, so by Cauchy-Schwarz |t v| <= 2^16 (127 |G W_j|_2 +
             # max|G| / 2 sum|W_j|) for column j (t = X8 . W_j); the int64 product t rs m <= 127 sum|W_j| 2^16 m.
-            Wa = q.wt.to(I64).abs()
+            Was = ASq.double()                              # sum |W_j| (exact in int32: K 127)
             if s1:
-                tv = 127 * Wa.sum(0).double()
+                tv = 127 * Was
             else:
                 G = p["G1"].to(torch.float64)[:, None]
-                tv = 2.0 ** 16 * (127 * (q.wt.double() * G).norm(dim=0) + G.abs().max() / 2 * Wa.sum(0).double()) + 1
+                tv = 2.0 ** 16 * (127 * (q.wt.double() * G).norm(dim=0) + G.abs().max() / 2 * Was) + 1
             big = (tv * q.m.double() * 2.0 ** (-sh.double())).max() + 1
-            prod = (127 * Wa.sum(0).double() * (1 if s1 else 2.0 ** 16) * q.m.double()).max()
+            prod = (127 * Was * (1 if s1 else 2.0 ** 16) * q.m.double()).max()
             if float(big) >= 2.0 ** 31 * 0.99 or float(prod) >= 2.0 ** 62:
                 raise NotImplementedError("qkv range")
             if (s1 and int(sh.min()) < 0) or int(p["o"].sh.min()) < 0 or int(p["sa"]) < 0 \
@@ -258,21 +279,20 @@ class Native:
             hk, dm = m.hk(l), m.dm
             gu = p["gu"]                                    # gu32: |g|, |u| < 2^30 and int32 multipliers (static norm 2)
             gm, gs = gu.m.to(I64), gu.sh.to(I64)
-            gb = (127 * gu.wt.to(I64).abs().sum(0).double() * gm.abs().double() * 2.0 ** (-gs.double())).max() + 1
+            gb = (127 * ASgu.double() * gm.abs().double() * 2.0 ** (-gs.double())).max() + 1
             gu32 = int(bool(s2 and dblock and sigp is not None and int(gs.min()) >= 0 and int(gm.abs().max()) < 1 << 31
                             and float(gb) < 2.0 ** 30 * 0.99))
             dff = p["down"].wt.shape[0]
             Wd = p["down"].wt
             L = _Layer(G1=ptr(p["G1"].to(I64)), mN1=int(n1[0]), shN1=int(n1[1]),
-                       Wqkv=ptr(_pack(q.wt, kg)), CSqkv=ptr(q.wt.sum(0, dtype=torch.int32)), mqkv=ptr(q.m.to(I64)), shqkv=ptr(sh),
+                       Wqkv=ptr(Pq), CSqkv=ptr(CSq), mqkv=ptr(q.m.to(I64)), shqkv=ptr(sh),
                        Gq=ptr(p["Gq"].to(I64)), Gk=ptr(p["Gk"].to(I64)), mq=int(p["mq"]), shq=int(p["shq"]), mk=int(p["mk"]),
                        shk=int(p["shk"]), SHp=int(p["SH"]), ev=ptr(p["ev"].to(I64)), sa=int(p["sa"]),
-                       Wo=ptr(_pack(p["o"].wt, kg)), CSo=ptr(p["o"].wt.sum(0, dtype=torch.int32)), mo=ptr(p["o"].m.to(I64)),
+                       Wo=ptr(Po), CSo=ptr(CSo), mo=ptr(p["o"].m.to(I64)),
                        sho=ptr(p["o"].sh.to(I64)), G2=ptr(p["G2"].to(I64)), mN2=int(n2[0]), shN2=int(n2[1]),
-                       Wgu=ptr(_pack(p["gu"].wt, kg)), CSgu=ptr(p["gu"].wt.sum(0, dtype=torch.int32)), mgu=ptr(p["gu"].m.to(I64)),
-                       shgu=ptr(p["gu"].sh.to(I64)), Wd=ptr(_pack(Wd, kg)),
-                       CSd=ptr(Wd.reshape(dff // 128, 128, dm).sum(1, dtype=torch.int32) if dblock
-                               else Wd.sum(0, dtype=torch.int32)), md=ptr(p["down"].m.to(I64)),
+                       Wgu=ptr(Pgu), CSgu=ptr(CSgu), mgu=ptr(p["gu"].m.to(I64)),
+                       shgu=ptr(p["gu"].sh.to(I64)), Wd=ptr(Pd),
+                       CSd=ptr(CSd), md=ptr(p["down"].m.to(I64)),
                        shd=ptr(p["down"].sh.to(I64)), H=int(m.nh), hk=int(hk), dm=int(dm), dff=int(dff),
                        decap=int(getattr(m, "decap", 0)), s1=s1, s2=s2, sd=0, sdv=0,                    # site d without blocks: req8 + rowscale (cpu_fused.post)
                        dblock=dblock, gu32=gu32, mgu32=ptr(gm.to(torch.int32)) if gu32 else None, sigp=sigp if gu32 else None)
