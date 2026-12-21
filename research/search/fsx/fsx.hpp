@@ -1216,27 +1216,60 @@ struct Shard {
         const uint32_t K = (uint32_t)KH->K, sh = 64 - (uint32_t)KH->b;
         if (m < 2 * (size_t)K - 1 || K > 64) return false;
         // bucket = top b bits of the hash (directory of 2^b u32 starts, small enough to stay mostly in cache); entries of a
-        // bucket sorted by the next 32 bits (fp), so the position of fp is interpolated: one line of entries per probe
-        u64 hs[64];
-        for (uint32_t o = 0; o < K; o++) { hs[o] = kg_hash(q + o, K); hint(KD + (hs[o] >> sh)); }
-        uint32_t a[64], e[64], g[64], fq[64];
+        // bucket sorted by the next 32 bits (fp), so the position of fp is interpolated: one line of entries per probe.
+        // Probe (o, j) = the aligned block q[o + jK, o + (j+1)K) of phase o; all blocks of a phase must occur at aligned text
+        // positions, so a phase whose first block is frequent (a common phrase) takes its candidates from its rarest block.
+        struct Pr { uint32_t o, j, a, e, g, fp, y0, y1; };
+        Pr pr[64 * 5];
+        size_t np = 0;
+        auto issue = [&](uint32_t o, uint32_t j) {
+            const u64 hh = kg_hash(q + o + (size_t)j * K, K);
+            Pr& r = pr[np++];
+            r.o = o; r.j = j; r.fp = (uint32_t)(hh >> (32 - KH->b));
+            r.a = (uint32_t)(hh >> sh);  // bucket id for now
+            hint(KD + r.a);
+        };
+        auto fetch = [&](size_t a0, size_t a1) {  // directory, then the guessed entry line, of probes a0..a1
+            for (size_t x = a0; x < a1; x++) {
+                Pr& r = pr[x];
+                const u64 bk = r.a;
+                r.a = KD[bk]; r.e = KD[bk + 1];
+                r.g = r.a + (uint32_t)(((u64)(r.e - r.a) * r.fp) >> 32);
+                if (r.e > r.a) hint(KE + r.g);
+            }
+            for (size_t x = a0; x < a1; x++) {  // run of entries with this fingerprint
+                Pr& r = pr[x];
+                uint32_t y = r.g;
+                while (y > r.a && (uint32_t)(KE[y - 1] >> 32) >= r.fp) y--;
+                while (y < r.e && (uint32_t)(KE[y] >> 32) < r.fp) y++;
+                uint32_t z = y;
+                while (z < r.e && (uint32_t)(KE[z] >> 32) == r.fp) z++;
+                r.y0 = y; r.y1 = z;
+            }
+        };
+        for (uint32_t o = 0; o < K; o++) issue(o, 0);
+        fetch(0, K);
+        Pr best[64];
+        const size_t first = np;
         for (uint32_t o = 0; o < K; o++) {
-            const u64 x = hs[o] >> sh;
-            a[o] = KD[x]; e[o] = KD[x + 1];
-            fq[o] = (uint32_t)(hs[o] >> (32 - KH->b));
-            g[o] = a[o] + (uint32_t)(((u64)(e[o] - a[o]) * fq[o]) >> 32);
-            if (e[o] > a[o]) hint(KE + g[o]);
+            best[o] = pr[o];
+            if (pr[o].y1 - pr[o].y0 <= 8) continue;
+            const uint32_t J = (uint32_t)((m - o) / K);  // aligned blocks of phase o inside the pattern
+            for (uint32_t j = 1; j < std::min<uint32_t>(J, 5); j++) issue(o, j);
+        }
+        if (np > first) {
+            fetch(first, np);
+            for (size_t x = first; x < np; x++)
+                if (pr[x].y1 - pr[x].y0 < best[pr[x].o].y1 - best[pr[x].o].y0) best[pr[x].o] = pr[x];
         }
         std::vector<u64> cand;
         for (uint32_t o = 0; o < K; o++) {
-            const uint32_t fp = fq[o];
-            uint32_t y = g[o];
-            while (y > a[o] && (uint32_t)(KE[y - 1] >> 32) >= fp) y--;
-            while (y < e[o] && (uint32_t)(KE[y] >> 32) < fp) y++;
-            for (; y < e[o] && (uint32_t)(KE[y] >> 32) == fp; y++) {
+            const Pr& r = best[o];
+            const u64 off = o + (u64)r.j * K;  // pattern offset of the probed block
+            for (uint32_t y = r.y0; y < r.y1; y++) {
                 const u64 blk = (KE[y] & 0xFFFFFFFFULL) * K;
-                if (blk < o) continue;
-                const u64 t = blk - o;
+                if (blk < off) continue;
+                const u64 t = blk - off;
                 if (t + m > text.end()) continue;
                 cand.push_back(t);
                 if (cand.size() > g_kg_cap) return false;

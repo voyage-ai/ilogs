@@ -30,6 +30,7 @@ def main():
     ap.add_argument("--seed0", type=int, default=10)
     ap.add_argument("--op", default="count_il", help="count_il or snippets")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--lens", nargs="+", default=LENS)
     a = ap.parse_args()
     cold = a.mode == "cold"
     t0 = time.time()
@@ -44,7 +45,7 @@ def main():
     for ci, cfg in enumerate(a.configs):
         qs = json.load(open(os.path.join(a.qdir, f"q{a.seed0 + ci}.json")))
         r, bad = {}, 0
-        for L in LENS:
+        for L in a.lens:
             ts = []
             for q in qs[L][:a.nq]:
                 qb = q.encode()
@@ -59,7 +60,7 @@ def main():
             r[L] = sum(ts) / len(ts)
         mean = sum(r.values()) / len(r) * 1e3
         res["configs"][cfg] = {"per_len_s": r, "mean_ms": mean, "mismatch": bad, "qset": a.seed0 + ci}
-        print(f"{cfg:40s} mean {mean:8.4f} ms  mismatch {bad}  " + " ".join(f"{L}:{r[L] * 1e6:.1f}" for L in LENS), flush=True)
+        print(f"{cfg:40s} mean {mean:8.4f} ms  mismatch {bad}  " + " ".join(f"{L}:{r[L] * 1e6:.1f}" for L in a.lens), flush=True)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump(res, open(a.out, "w"), indent=1)
 

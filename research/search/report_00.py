@@ -205,9 +205,9 @@ IDEAS = [
     ("4. Marks in the root line; 4-byte samples", "LF reads the root line of a row anyway: store its sampled bit and rank there; "
      "samples as position/32", "locate about 25% faster; -1.4 GB", "1.5", "after 3"),
     ("5. Skip table of frequent k-grams", "[lo, hi) of every 4- to 8-gram with at least 65,536 rows (about 90 MB, pinned): skips the "
-     "widest backward steps, where lo and hi are on different pages", "5-20 bytes: 20-30% in RAM, 30-40% cold", "2", "yes"),
+     "widest backward steps, where lo and hi are on different pages", "5-20 bytes: 20-30% in RAM, 30-40% cold", "2", "done (v8): 376k strings, 32 MB, 1 s; 5/10 bytes 35% faster in RAM, 25-30% cold; down to 256 rows (v10, 21.9M strings, 2.1 GB): 5/10 bytes 1.3/2.3 &micro;s"),
     ("6. 16-ary wavelet tree", "4-bit digits in 128- or 256-byte blocks, SIMD rank; about 1.35 levels per byte instead of 2.6",
-     "per-byte cost about 1.9x lower, RAM and cold, at equal or smaller size", "3-4", "built and tested; 46 GB measurement running (it7)"),
+     "per-byte cost about 1.9x lower, RAM and cold, at equal or smaller size", "3-4", "done (report 01, v7): cold 10/20-byte counts 1.54/3.31 to 0.93/1.87 ms, RAM 20 bytes 12 to 8 &micro;s; tree 4% larger"),
     ("7. Segment pruning summaries", "per segment a bitmap of present 3-grams or a Bloom filter of 5-grams, tested before the "
      "segment is searched", "an identifier lives in few segments: fan-out about 30x lower; makes small segments cheap",
      "1-2", "with segments (P1)"),
@@ -380,8 +380,9 @@ probably not. Citations were given from memory and are linked to a search.</p>
 random access costs about two dependent misses (the 36 GB tree spans 9M pages of 4 KB, far more than the TLB covers, and huge pages
 are off on these nodes), and the index is not bound to one of the two sockets. Estimates are back-of-envelope until measured.</p>
 {ideas}
-<p>Measured so far (report 01, row it6): with one socket, the 24-byte table, sampled-row snippets and page-cache hints, counts
-average 9 &micro;s in RAM and 1.1 ms cold (from 29 &micro;s and 7.4 ms), at 2.57x the text. The chunked search was dropped (slower
+<p>Measured so far (report 01, rows v6-v10): with one socket, the 24-byte table, sampled-row snippets, page-cache hints, the 16-ary
+tree, the skip table and probing the rarest aligned block, counts average 6 &micro;s in RAM and 0.65 ms cold at v10 (from 29
+&micro;s and 7.4 ms at v5), at 2.68x the text and a 16.4 min fit. The chunked search was dropped (slower
 than the serial search). Revised order of work: finish the chunked search, sampled-row snippets and document table now being measured; then NUMA binding
 and the throughput benchmark (hours), page-cache hints for cold queries (half a day), a prototype of the sampled k-gram table on
 4 GB (go if the median query checks 4 or fewer positions and under 5% fall back), then the skip table and the 16-ary tree. The
