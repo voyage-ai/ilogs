@@ -68,6 +68,18 @@ VARIANTS = {
     # waves 1 + 2 of the synthetic pairs (wave 2 mined from the wave-1 model, new n-grams only)
     **{f"{w}-rext-ext-dist-syn{k}w2": dict(weight=wt, p=p, resid=True, vocab="ext", rext=True, dist=1.0, syn=float(k), synw=2)
        for w, wt, p in (("idf1-p05", "idf1", 0.5), ("mean", "none", 1.0)) for k in (10, 20, 40)},
+    # waves 1 + 2 + 3 (wave 3 mined from the final model's failures, about 5x wave 2), for each teacher
+    **{f"{w}-rext-ext-dist{t}-syn{k}w3": dict(weight=wt, p=p, resid=True, vocab="ext", rext=True, dist=1.0, syn=float(k), synw=3,
+                                               **({"teacher": t} if t else {}))
+       for w, wt, p in (("idf1-p05", "idf1", 0.5), ("mean", "none", 1.0)) for k in (5, 20, 40) for t in ("", "4b", "avg")},
+    # waves 1 + 2 + 4 (wave 4: full-length matched documents from a sub-type plan, sc.synth_docs; wave 3 left out)
+    **{f"{w}-rext-ext-dist{t}-syn{k}w124": dict(weight=wt, p=p, resid=True, vocab="ext", rext=True, dist=1.0, syn=float(k),
+                                                 synw=(1, 2, 4), **({"teacher": t} if t else {}))
+       for w, wt, p in (("idf1-p05", "idf1", 0.5), ("mean", "none", 1.0)) for k in (5, 10, 20) for t in ("", "4b", "avg")},
+    # wave 5 (sc.synth_docs round 3, high_stakes_advice only): 64 new subjects x 24 variants, with waves 1 + 2 (+ 4)
+    **{f"{w}-rext-ext-dist-syn{k}w{ws}": dict(weight=wt, p=p, resid=True, vocab="ext", rext=True, dist=1.0, syn=float(k),
+                                               synw=tuple(int(c) for c in ws))
+       for w, wt, p in (("idf1-p05", "idf1", 0.5), ("mean", "none", 1.0)) for k in (5, 10, 20) for ws in ("125", "1245")},
     # round 9: distillation. Training rows = gold fit rows + the unlabeled pool (sc.teacher) with the teacher's probability as a
     # soft label, weight `dw` each; rext: the residual covers every fit/FineWeb/cross-category n-gram, not only fit n-grams
     "idf1-p05-resid-ext-dist":  dict(weight="idf1", p=0.5, resid=True, vocab="ext", dist=1.0),
@@ -210,7 +222,9 @@ def run(cat, tag, names, save_dict=False, pool_max=None):
         syn = syn[syn.split == "train"]  # contrast rows are never trained on
         waves = {VARIANTS[n].get("synw", 1) for n in names if VARIANTS[n].get("syn")}
         assert len(waves) == 1, "one synthetic wave setting per run"
-        syn = syn[syn.get("wave", pd.Series(1, index=syn.index)) <= waves.pop()]
+        w = waves.pop()  # an int keeps waves <= w; a tuple keeps exactly those waves
+        wv = syn.get("wave", pd.Series(1, index=syn.index))
+        syn = syn[wv.isin(w) if isinstance(w, tuple) else wv <= w]
         C["fitds"] = sp.vstack([C["fitd"], count_ngrams(list(syn.text), vocab=index)]).tocsc()
         y_fitds = torch.cat([y_fitd, torch.tensor(syn.label.values, dtype=torch.float32, device=DEV)])
         n_pool_end = C["fitd"].shape[0]

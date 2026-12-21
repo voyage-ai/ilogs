@@ -4,7 +4,7 @@
  "cands": {
   "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2": {
    "auc": 0.8361313261169789,
-   "mib_s": 221.97549395877755,
+   "mib_s": 382.3696376101861,
    "entries": 3173871,
    "cols": 3,
    "max_err": 2.2768474564838215e-05
@@ -13,15 +13,15 @@
  "baselines": {
   "tfidf": {
    "auc": 0.7153422001628601,
-   "mib_s": 6.278834393075901
+   "mib_s": 5.0762960405740225
   },
   "fasttext": {
-   "auc": 0.6704126684901435,
-   "mib_s": 11.193253072845138
+   "auc": 0.6657419233602877,
+   "mib_s": 9.176767041628127
   },
   "luxical-two": {
    "auc": 0.7421357346751895,
-   "mib_s": 1.4009614040640503
+   "mib_s": 1.132293172731531
   }
  }
 }

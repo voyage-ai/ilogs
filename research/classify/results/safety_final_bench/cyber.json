@@ -2,26 +2,26 @@
  "category": "cyber",
  "eval_mib": 4.197178840637207,
  "cands": {
-  "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-dist4b@cap64-instr-v2-ftlr1e-05-e0.3-m100": {
-   "auc": 0.8348468445572804,
-   "mib_s": 898.0382594500842,
+  "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-dist4b@cap64-frozen-instr-v2": {
+   "auc": 0.831592133598017,
+   "mib_s": 297.26855791962174,
    "entries": 2974425,
    "cols": 1,
-   "max_err": 3.2051232700780474e-05
+   "max_err": 1.235569749979959e-05
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.7697384010138174,
-   "mib_s": 8.042294096095038
+   "mib_s": 6.38945210590577
   },
   "fasttext": {
-   "auc": 0.7366329853620686,
-   "mib_s": 17.128816567356456
+   "auc": 0.7324944379796053,
+   "mib_s": 13.741056026576288
   },
   "luxical-two": {
    "auc": 0.7919086042312962,
-   "mib_s": 4.364894574777042
+   "mib_s": 3.1172674105223495
   }
  }
 }

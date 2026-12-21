@@ -2,26 +2,26 @@
  "category": "pii",
  "eval_mib": 1.146108627319336,
  "cands": {
-  "idf1-p05-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2+mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt+mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
-   "auc": 0.998275688976378,
-   "mib_s": 569.3625488570414,
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2+mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2+mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "auc": 0.9985582677165353,
+   "mib_s": 440.57629914764914,
    "entries": 3370659,
    "cols": 3,
-   "max_err": 8.276005857510427e-06
+   "max_err": 5.614949088794674e-06
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.998767125984252,
-   "mib_s": 7.354801990195899
+   "mib_s": 6.130672825658612
   },
   "fasttext": {
-   "auc": 0.9947492618110236,
-   "mib_s": 14.164774937237015
+   "auc": 0.9954099409448819,
+   "mib_s": 11.669712476816562
   },
   "luxical-two": {
    "auc": 0.9972508858267716,
-   "mib_s": 2.590993908335049
+   "mib_s": 1.6567568340692098
   }
  }
 }

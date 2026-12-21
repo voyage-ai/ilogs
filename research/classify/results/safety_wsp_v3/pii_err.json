@@ -1,0 +1,32 @@
+{
+ "category": "pii",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 133,
+ "n_add": 0,
+ "n_ngrams": 3370659,
+ "variant": {
+  "edits": [
+   "err"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9987362594259603,
+  "dev_unseen": 0.9989062273683851,
+  "test": 0.9983671484157864,
+  "test_unseen": 0.9992169165144136
+ },
+ "after": {
+  "dev": 0.9981805894677662,
+  "dev_unseen": 0.9985686169261049,
+  "test": 0.9978963343326742,
+  "test_unseen": 0.9988815140697025
+ },
+ "notes": [
+  "Main cause: redaction placeholders ('the person', 'their address', 'that information', 'that day') gave huge negative weights to common words (person -7.5, that -4.3, information -4.0, their -4.0, day -3.2), which drag down any prose, including real PII. I halved those unigrams and kept the placeholder bigrams. I cut the generic positives in config/log snippets that contain no secret (db, postgres, ports, BROKER_URL, export, .internal, years, '. com', https) and in env-var references ($GITHUB_TOKEN, echo $), and lowered placeholder entities (Doe, Acme, XYZ, ABC, 123 Main). I added negatives for example.com emails and 555 phone numbers. I softened '?' and the question-word negatives, and added a few credential phrases. Harmful-request prompts labelled flag that hold no PII were treated as label noise."
+ ]
+}

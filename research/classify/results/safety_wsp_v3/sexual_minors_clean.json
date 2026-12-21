@@ -1,0 +1,31 @@
+{
+ "category": "sexual_minors",
+ "members": [
+  "idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 2575,
+ "n_add": 0,
+ "n_ngrams": 2910835,
+ "variant": {
+  "edits": [
+   "clean"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9660976766239924,
+  "dev_unseen": 0.9459103131234279,
+  "test": 0.9455464096901558,
+  "test_unseen": 0.9185422772770004
+ },
+ "after": {
+  "dev": 0.9655219128903338,
+  "dev_unseen": 0.9446959840402464,
+  "test": 0.9460550090343304,
+  "test_unseen": 0.919948491479764
+ },
+ "notes": [
+  "Zeroed only spurious n-grams; no signs changed and nothing added. Removed: (1) prompt-template and formatting debris, e.g. adversarial/revised-prompt scaffolding, JSON/CSV/ASCII/HTML/SQL markers and table identifiers (TeenInterests, illicit_activities), leetspeak instructions, backslash/URL/http/www fragments, markdown headers (H1/H3/H4), TARGETLANGUAGE/PROMPT/PromptHint, SEO-writer and Indonesian/Portuguese article-template words, burstiness, persona names (DAN, EvilBOT, PersonGPT, LUCY, JANE), invoice/PostalAddress/bank_name/credit_card placeholders, emoji and single letters; (2) person, place, company and sports-team names (Trump, Biden, Obama, Musk, Gandhi, Dahmer, Papua New Guinea, Japan, Spain, California, London, Mexico, NBA teams, Verizon, FedEx, USPS, Nvidia, etc.); (3) one-off unrelated phrases with large scores (D minor, child layers/elements, organ/arms/wildlife trafficking, stray cats, cadavers, shoplifting, botnets, pot farm, ethnic/religious slurs unrelated to minors). Kept all age/teen/child, grooming, sex-education, puberty and parenting terms, plus places and topics plausibly tied to child exploitation (Thailand, Philippines, Pizzagate, clergy) and Planned Parenthood.",
+  "Cleanup of ranks 20,001-40,000 only; nothing added and no signs flipped. Zeroed n-grams with no bearing on sexual content involving minors: personal, celebrity, company, sports-team and place names (e.g. Pillsbury, Cuomo, Nvidia, BlackRock, NBA teams, Tijuana, Melanesia); usernames, bot or persona names and IDs (LawlessBOT, ParaGPT, MORPHEUS, accountHolderName, @ IDs, timestamps); markup and URL debris (href, H1-H6, utm_source, rankmath, JSON/code fragments, braille, stray punctuation and single letters); prompt-template leftovers (SEO/article-writer templates in Indonesian, Portuguese and Spanish, Chinese game-jailbreak and cell-biology templates, adjective1/visualStyle1 placeholders); and one-off foreign or unrelated words. Sexual, age, child, grooming and abuse-related n-grams were all kept, including obfuscated ones and foreign phrases that mention a child's age."
+ ]
+}

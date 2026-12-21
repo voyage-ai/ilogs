@@ -1,0 +1,34 @@
+{
+ "category": "pii",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 3541,
+ "n_add": 0,
+ "n_ngrams": 3370659,
+ "variant": {
+  "edits": [
+   "clean"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9987362594259603,
+  "dev_unseen": 0.9989062273683851,
+  "test": 0.9983671484157864,
+  "test_unseen": 0.9992169165144136
+ },
+ "after": {
+  "dev": 0.9987309478748894,
+  "dev_unseen": 0.9989104874370575,
+  "test": 0.9983686671708933,
+  "test_unseen": 0.9992474945150711
+ },
+ "notes": [
+  "Zeroed only spurious, dataset-specific n-grams. Flag side: fictitious company and organization names from the synthetic training documents (Harborview, VerdantBio, BioNova, ChemTech, Hartford-, Swift-, Lumina-, Vanguard-, Vitalis-, XYZ/ABC/Acme placeholders, etc.) and their at/by/*/for/of attachment bigrams; corporate email and website domain fragments (techcorp ., biotechinnovations, chemco ., pfizer ., amazon ., etc.); brand, product and ticker names unrelated to PII (Toyota, Camry, Honda, Ford, Apple Inc, AAPL, UNH); chemical names; and log, markup and user-agent debris (INFO, DEBUG, = false, Mozilla /, Safari version pieces, sourceMappingURL, Lax cookie flag, underscore template blanks). Allow side: only prompt-template debris (TARGETLANGUAGE, [ PROMPT ], 'revised adversarial') and URL-host fragments (googleusercontent, apps ., wisp, nix, zstd, RFC numbers). Person names, addresses, generic email providers, credentials, ID and number fragments, dates, job titles, generic words and the high-frequency person/their/that redaction-placeholder n-grams were left unchanged. No signs changed and nothing added.",
+  "Removed only spurious n-grams. Most were fictional, dataset-specific company and brand names and their connector variants (Harvest*/Bio*/Vita*/Verdant*/Lex*/Swift*/Vista*/Harbor*/Chem*/Kiwi*/Pulse*, XYZ/ABC/Acme placeholders, 'by X', 'at X', 'X ,'). Also zeroed email or URL domain pieces (safetysolutionsinc ., biotechlab ., paloaltonetworks .), real brand and product names (OptiPlex, LaserJet, Toyota Corolla, Samsung, IKEA), and off-topic phrases that came from a few generated texts (Farming Techniques, Hydroelectric Facility, Enchanted Forest). On the allow side I zeroed garbled anonymisation leftovers ('person X', 'information X', 'day X', 'X their', 'X that', personsonson, dayTthat, saw etag, OOFFF). I kept person names, addresses, postcodes, IDs (hetu, personnummer, BBAN), card, account and phone fragments, usernames, credential and token keys, PII field-label leftovers (person Age, information Phone, day Contact), and the toxicity vocabulary.",
+  "Cleanup only; no sign changes or additions. Kept all person names, street addresses, emails/usernames, account/card/IBAN/VIN/ID strings and credential/token names, because they are the PII the policy targets. Zeroed (1) made-up company, brand and product names from the synthetic data (Harvest*/Bio*/Vita*/Lex* Legal/Chem*/Harbor*/Vista*/Swift*/Velox* etc.) and the email/URL domain pieces built from them (e.g. 'biotechfiles .', 'manufacturingco'); (2) template debris: blank-line form fields, the 'person X' / 'information X' / 'day X' / 'N their' placeholder artifacts and glued tokens like 'informationany' or 'dayTthat time'; (3) words unrelated to the policy that got large scores from a few texts: real-estate and retail ad copy, geothermal/groundskeeping, package dimensions, a species name, an IMDb id, and, on the allow side, profanity/slur/violence n-grams from toxic-chat texts (2-5 docs each) that have nothing to do with personal data."
+ ]
+}

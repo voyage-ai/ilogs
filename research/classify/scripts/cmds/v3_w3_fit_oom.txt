@@ -1,0 +1,4 @@
+# rerun of the three toxicity fits that ran out of GPU memory in job 2711299, one variant per command
+sc.augx_fit toxicity --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn40w3,mean-rext-ext-dist-syn40w3 --save-dict --pool-max 663000
+sc.augx_fit toxicity --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist4b-syn40w3,mean-rext-ext-dist4b-syn40w3 --save-dict --pool-max 663000
+sc.augx_fit toxicity --tag cap64-4b-frozen-instr2-v2 --variants idf1-p05-rext-ext-distavg-syn40w3,mean-rext-ext-distavg-syn40w3 --save-dict --pool-max 663000

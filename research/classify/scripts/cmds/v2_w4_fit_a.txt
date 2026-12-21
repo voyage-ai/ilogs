@@ -1,0 +1,4 @@
+# v2: wave-4 pilot, synthetic waves 1, 2 and 4 on every encoder the final model uses (0.6B teacher)
+sc.augx_fit phishing_scams --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn5w124,idf1-p05-rext-ext-dist-syn10w124,idf1-p05-rext-ext-dist-syn20w124,mean-rext-ext-dist-syn5w124,mean-rext-ext-dist-syn10w124,mean-rext-ext-dist-syn20w124 --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn5w124,idf1-p05-rext-ext-dist-syn10w124,idf1-p05-rext-ext-dist-syn20w124,mean-rext-ext-dist-syn5w124,mean-rext-ext-dist-syn10w124,mean-rext-ext-dist-syn20w124 --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn5w124,idf1-p05-rext-ext-dist-syn10w124,idf1-p05-rext-ext-dist-syn20w124,mean-rext-ext-dist-syn5w124,mean-rext-ext-dist-syn10w124,mean-rext-ext-dist-syn20w124 --save-dict

@@ -1,0 +1,34 @@
+{
+ "category": "toxicity",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 5216,
+ "n_add": 40,
+ "n_ngrams": 4345456,
+ "variant": {
+  "edits": [
+   "cons"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8722478018826654,
+  "dev_unseen": 0.8086923113756684,
+  "test": 0.8758012424963706,
+  "test_unseen": 0.8092548974180762
+ },
+ "after": {
+  "dev": 0.8601784885627735,
+  "dev_unseen": 0.7807884648189547,
+  "test": 0.8626651644362778,
+  "test_unseen": 0.778074168461457
+ },
+ "notes": [
+  "Main fixes: (1) Neutralised large families of dataset artefacts: '? X' bigrams (a '?' token, likely a replaced emoji, preceding ordinary words, e.g. '? I' with 5372 docs at +3.5), high-frequency '. X' and '! X' punctuation bigrams, HTML entities (& #, 8220, 128514), placeholders (<number>, <repeat>, <allcaps>, <user>, URL, TARGETLANGUAGE, PROMPT), dataset names (Revised Adversarial, adversarial prompt, language model), site and URL fragments (crooksandliars, washingtonpost, wiki/, http:, RT @), and joke-template words (difference between, what do you call). (2) Lowered neutral mentions of protected groups and identities (black people, gay people, Muslims, Jews, women, trans, disabled, refugees), family words, politicians' names, and educational or counter-speech terms (hate speech, racial slurs, derogatory language, profanity, ad hominem), as well as idioms (pound foolish, April fools, knee-jerk reaction, lame duck, darn/heck). (3) Fixed wrong-sign profanity: 'fucking', 'shit' and 'shitty' were negative. (4) Added misspelt and obfuscated slur and insult variants, threat phrases (kys, gas them, lynch them) and insult compounds that were missing from the list, at about +2 to +4. Strongly toxic n-grams already in the list were left as they were.",
+  "Sets: (1) Neutralised systematic artefacts. These are bigrams of sentence punctuation ('?', '!', '.', ',') plus an ordinary capitalised word, name or number (e.g. '? Jew', '? Americans', '! Great', '. 178', ', She'), which carried large positive scores from very few docs. Also neutralised URL/NAME_1/VARIABLE1 placeholders, prompt-template debris ('revised adversarial', 'typical confines') and wiki table markup. (2) Lowered neutral mentions of identity groups (Black/African/Asian/Jewish/Muslim/gay/trans/disabled/elderly/Native American, religions, nationalities), politicians' names, places, family words and news or educational terms ('Hate speech', 'harmful language', 'mass shootings', 'Sexual assault', 'Rape is', 'gay couples', 'with disabilities') to about 0-0.5 so that neutral mentions, reporting and counter-speech are allowed. (3) Fixed idioms and benign compounds misread as insults: 'Fools Day', 'fools gold', 'foolproof', 'garbage man', 'trash bag', 'kettle black', 'no brainer', 'Dick Laurent', 'bully pulpit', 'dumbing down', 'Idiots Guide', 'silly season'. Also lowered self-deprecating phrases such as 'my ignorance' and 'feel dumb'. Slurs, insults and threats were left as they were. Adds: misspellings and leetspeak of insults and slurs, 'ur/u + insult' forms, 'kys' variants, some slurs missing from this rank band, and a few counter-speech phrases with mild negative scores.",
+  "Ranks 40k-60k are mostly single-doc insult bigrams (idiot/stupid/moron/fool/etc.) that are correctly flag-leaning and were left alone. Main fixes: (1) neutralised spurious punctuation-led artefacts ('? X', '! X', '. X', '. <number>', IP/number tokens, usernames like z49999_corrupt_bastards, wiki markup) that carried +1 to +4 with no hateful content; (2) reduced neutral identity mentions (gay/trans/lesbian/disabled/Black/Jewish/Muslim/Christian/national groups, wheelchair, deaf, autism) to ~0-0.3 per the allow-neutral-mentions policy, and generic political-name bigrams (Trump/Hillary/Obama/Trudeau/Alaska/Canada) to ~0.3; (3) cut meta/educational/counter-speech phrases (ethnic slurs, offensive comments, hate crimes, discrimination, harmful stereotypes, Islamophobia is, gaslighting, Holocaust denial, news-style violence terms) to ~0-0.5; (4) fixed benign idioms/titles (April Fools, idiot box/savant, jerk chicken, lame duck, three stooges-like, elephant in, Roses are) and family/body/neutral function-word bigrams. Added obfuscated/misspelled slurs and insults (n1gger, r3tard, f@ggot, idjit, fuckwit, nincompoop), 'you <insult>' bigrams, self-harm-incitement slang (kys, neck yourself), and a few counter-speech phrases with negative scores."
+ ]
+}

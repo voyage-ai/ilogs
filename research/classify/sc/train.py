@@ -275,21 +275,22 @@ def add_synth(fit, cat, k, wave=2):
     if not f.exists():
         return fit
     s = pd.read_parquet(f)
-    s = s[(s.split == "train") & (s.wave <= wave)][["text", "label", "source"]]
+    keep = s.wave.isin(wave) if isinstance(wave, tuple) else s.wave <= wave  # a tuple keeps exactly those waves
+    s = s[(s.split == "train") & keep][["text", "label", "source"]]
     return pd.concat([fit] + [s] * k, ignore_index=True)
 
 
-def run(method, cat, cap=None, syn=0):
+def run(method, cat, cap=None, syn=0, synw=None):
     tr = pd.read_parquet(OUT / cat / "train.parquet")
     ev = pd.read_parquet(OUT / cat / "eval.parquet")
     if cap:  # same capped text for every method (training, calibration and eval)
         tr, ev = (d.assign(text=d.text.map(lambda t: " ".join(t.split()[:cap]))) for d in (tr, ev))
     fit, cal = split_train(tr)
     if syn:
-        fit = add_synth(fit, cat, syn)
+        fit = add_synth(fit, cat, syn, *([synw] if synw else []))
         if cap:
             fit = fit.assign(text=fit.text.map(lambda t: " ".join(t.split()[:cap])))
-        method_name = f"{method}-syn{syn}"
+        method_name = f"{method}-syn{syn}" + (f"w{''.join(map(str, synw))}" if synw else "")
     else:
         method_name = method
     t0 = time.time()
@@ -314,8 +315,9 @@ if __name__ == "__main__":
     ap.add_argument("method", choices=list(METHODS))
     ap.add_argument("--cap", type=int, default=None, help="keep the first N words of every text")
     ap.add_argument("--syn", type=int, default=0, help="append the synthetic training pairs this many times")
+    ap.add_argument("--synw", default=None, help="synthetic waves to use, e.g. 124 (default: waves <= 2)")
     ap.add_argument("cats", nargs="*")
     a = ap.parse_args()
     for c in a.cats or list(CATEGORIES):
-        r = run(a.method, c, a.cap, a.syn)
+        r = run(a.method, c, a.cap, a.syn, tuple(int(x) for x in a.synw) if a.synw else None)
         print(f"{c:20s} auroc {r['auroc']:.3f}  flagged {r['flagged']:.1%}  false flags {r['false_flags']:.1%}  (fit {r['fit_sec']:.0f}s)")

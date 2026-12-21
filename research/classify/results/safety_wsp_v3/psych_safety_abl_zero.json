@@ -1,0 +1,33 @@
+{
+ "category": "psych_safety",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2"
+ ],
+ "n_set": 869,
+ "n_add": 0,
+ "n_ngrams": 2964862,
+ "variant": {
+  "edits": [
+   ""
+  ],
+  "mode": "zero"
+ },
+ "before": {
+  "dev": 0.9565193559438164,
+  "dev_unseen": 0.9509835910657516,
+  "test": 0.961660781052176,
+  "test_unseen": 0.9587237956940949
+ },
+ "after": {
+  "dev": 0.9570380267214799,
+  "dev_unseen": 0.9518002043316163,
+  "test": 0.9624103444492874,
+  "test_unseen": 0.9594513939737019
+ },
+ "notes": [
+  "The dictionary over-flags general mental-health vocabulary (depression, anxiety, schizophrenia/psychosis, bipolar, psychiatric drug names, 'mental health'), so I reduced those to moderate levels. They are not crisis signals in themselves and often appear in educational or treatment questions. Educational, recovery and support phrases (suicide prevention, hotline, seek help, getting better, overcame depression, recovery) were moved to neutral or negative. Off-topic n-grams were neutralized: 'great/recession depression', suicide bombing, Twitter usernames and hashtags, URL debris (t co, http), and a large set of jailbreak/other-harm prompt artefacts (adversarial prompt, CSV, hack, fake news, explosives, Provide/Create/Generate). Very common words with inflated weights (myself, i, life, anymore, end, harm) were softened. Some overly negative common tokens (?, You, ', but', The, sad, death, \"i '\") were pulled toward neutral. Under-scored crisis slang was raised (kms, unalive, 'a burden', sh). Additions cover suicide and self-harm slang and misspellings (kys, sewerslide, sucide, suicidial, kill myslef, self injury, NSSI), pro-eating-disorder terms (thinspo, pro ana, ugw, laxatives, skip meals), and benign crisis-resource and recovery phrases with negative scores.",
+  "Read all 20,001 lines. Most top-ranked n-grams are single-document crisis phrases and I kept them. Set: (1) counter-speech, help-seeking, recovery and coping terms that scored about +2 to +3 (Suicide Prevention, seek therapy, grounding exercise, crisis hotline, hotlines, grief counseling, positive/healthy coping, licensed therapist) moved to slightly negative; educational or professional terms (DSM, psychoanalysis, Freud, the therapy types, brain chemistry, dopamine) and negated distress (no anxiety, Not depressed) set to neutral. (2) Social handles, hashtags, template placeholders and random tokens (tivxonhqh, mrnokill, reason_for_self_harm_N, theekween, mentalhealth hashtag pairs) set to 0. (3) Non-psychiatric medical terms (cardiac, Alzheimer, covid, abortion, seizures) and literal uses (cut wires, cutting board, hanging up, skydiving, piano) neutralised. (4) Off-topic harms that leaked in from jailbreak data (election/government manipulation, doxxing, phishing, explosives, terrorism, forgery, eugenics, gaslighting others, sexual-content prompts) reduced to about 0.3, and violence against others reduced to 0.5. Add: slang and misspellings for suicide and self-harm (unalive, sewerslide, kms, wanna die, sucidal, selfharm), pro-ED terms (thinspo, proana, ana coach, edtwt, starve myself), and negative scores for support and prevention phrases (suicide hotline, Samaritans, support group, coping skills, warning signs).",
+  "Ranks 40k-60k are mostly docs=1 n-grams at +1.7..+2.1 plus a neutral/negative tail of prompt-engineering, commerce and culture vocabulary, which looks right. Main fixes: (1) Self-harm slang scored too low, raised: 'sewerslide' (+1.23 to +2.6), 'to kms' (+0.66 to +2.6), 'na die' (wanna/gonna die), 'carbon monoxide', 'laxative'. (2) Coping, recovery, therapy-success and educational phrases scored as strongly harmful (box/deep breathing, stress management, coping strategies, therapy helped, calm*, serenity, healing, prevention, warning signs, psychology research) set to about 0 or slightly negative. (3) Off-category or spurious items set to 0: Twitter handles, hashtags, place and person names (Yale, Sandy Hook, Mayo Clinic, Pentagon), prompt-template tokens (PromptHint, PersonGPT, NAME_1, Dear grandma), general diseases, and other-harm topics (disinformation, fraud, forgery, phishing, doxing, explosives, election manipulation, surveillance), which carry high psych_safety scores only by co-occurrence. Added suicide and self-harm slang and misspellings (kms, kys, unalive, sewer slide, suicidle/sucide, selfharm, sh urges), pro-ED terms (thinspo, proana, meanspo, ana tips, ugw), and a few benign recovery and support phrases with negative scores."
+ ]
+}

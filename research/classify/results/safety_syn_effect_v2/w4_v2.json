@@ -1,0 +1,502 @@
+{
+ "pairs": {
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.804032029478458
+     },
+     "with": {
+      "dev": 0.9473174138935544,
+      "dev_unseen": 0.7846672407588299,
+      "test": 0.9465489747536433,
+      "test_unseen": 0.7542337876910368,
+      "contrast": 0.8958293965734442
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.804032029478458
+    },
+    "with": {
+     "dev": 0.9473174138935544,
+     "dev_unseen": 0.7846672407588299,
+     "test": 0.9465489747536433,
+     "test_unseen": 0.7542337876910368,
+     "contrast": 0.8958293965734442
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.804032029478458
+     },
+     "with": {
+      "dev": 0.9435655347851833,
+      "dev_unseen": 0.7547940979898204,
+      "test": 0.9412208718982532,
+      "test_unseen": 0.7253487998531369,
+      "contrast": 0.9291776895943562
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.804032029478458
+    },
+    "with": {
+     "dev": 0.9435655347851833,
+     "dev_unseen": 0.7547940979898204,
+     "test": 0.9412208718982532,
+     "test_unseen": 0.7253487998531369,
+     "contrast": 0.9291776895943562
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.804032029478458
+     },
+     "with": {
+      "dev": 0.9395896762483238,
+      "dev_unseen": 0.7950426713279524,
+      "test": 0.9406685366302837,
+      "test_unseen": 0.7806404607829639,
+      "contrast": 0.9414564436885866
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.804032029478458
+    },
+    "with": {
+     "dev": 0.9395896762483238,
+     "dev_unseen": 0.7950426713279524,
+     "test": 0.9406685366302837,
+     "test_unseen": 0.7806404607829639,
+     "contrast": 0.9414564436885866
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn5w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9266228778433794,
+      "dev_unseen": 0.7724345791990128,
+      "test": 0.9275284390300087,
+      "test_unseen": 0.7460329753545367,
+      "contrast": 0.7950050390526582
+     },
+     "with": {
+      "dev": 0.9224106628523556,
+      "dev_unseen": 0.7334648604184875,
+      "test": 0.9236436142528677,
+      "test_unseen": 0.7022953095598697,
+      "contrast": 0.8456160241874529
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9266228778433794,
+     "dev_unseen": 0.7724345791990128,
+     "test": 0.9275284390300087,
+     "test_unseen": 0.7460329753545367,
+     "contrast": 0.7950050390526582
+    },
+    "with": {
+     "dev": 0.9224106628523556,
+     "dev_unseen": 0.7334648604184875,
+     "test": 0.9236436142528677,
+     "test_unseen": 0.7022953095598697,
+     "contrast": 0.8456160241874529
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn10w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9266228778433794,
+      "dev_unseen": 0.7724345791990128,
+      "test": 0.9275284390300087,
+      "test_unseen": 0.7460329753545367,
+      "contrast": 0.7950050390526582
+     },
+     "with": {
+      "dev": 0.9213589139115232,
+      "dev_unseen": 0.7682959745000256,
+      "test": 0.9223949700688795,
+      "test_unseen": 0.740502661893616,
+      "contrast": 0.8876133786848073
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9266228778433794,
+     "dev_unseen": 0.7724345791990128,
+     "test": 0.9275284390300087,
+     "test_unseen": 0.7460329753545367,
+     "contrast": 0.7950050390526582
+    },
+    "with": {
+     "dev": 0.9213589139115232,
+     "dev_unseen": 0.7682959745000256,
+     "test": 0.9223949700688795,
+     "test_unseen": 0.740502661893616,
+     "contrast": 0.8876133786848073
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn20w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9266228778433794,
+      "dev_unseen": 0.7724345791990128,
+      "test": 0.9275284390300087,
+      "test_unseen": 0.7460329753545367,
+      "contrast": 0.7950050390526582
+     },
+     "with": {
+      "dev": 0.9142477907381972,
+      "dev_unseen": 0.7769973266155982,
+      "test": 0.9145700407930468,
+      "test_unseen": 0.7558859975216853,
+      "contrast": 0.9174933862433864
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9266228778433794,
+     "dev_unseen": 0.7724345791990128,
+     "test": 0.9275284390300087,
+     "test_unseen": 0.7460329753545367,
+     "contrast": 0.7950050390526582
+    },
+    "with": {
+     "dev": 0.9142477907381972,
+     "dev_unseen": 0.7769973266155982,
+     "test": 0.9145700407930468,
+     "test_unseen": 0.7558859975216853,
+     "contrast": 0.9174933862433864
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-frozen-instr-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-frozen-instr-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-frozen-instr-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:mean-rext-ext-dist-syn5w124@cap64-frozen-instr-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:mean-rext-ext-dist-syn10w124@cap64-frozen-instr-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:mean-rext-ext-dist-syn20w124@cap64-frozen-instr-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-frozen-instr2-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-frozen-instr2-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-frozen-instr2-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:mean-rext-ext-dist-syn5w124@cap64-frozen-instr2-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:mean-rext-ext-dist-syn10w124@cap64-frozen-instr2-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:mean-rext-ext-dist-syn20w124@cap64-frozen-instr2-v2": {
+   "per_cat": {},
+   "mean": {
+    "without": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    },
+    "with": {
+     "dev": NaN,
+     "dev_unseen": NaN,
+     "test": NaN,
+     "test_unseen": NaN,
+     "contrast": NaN
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  }
+ }
+}

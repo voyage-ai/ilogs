@@ -1,0 +1,31 @@
+{
+ "category": "prompt_injection",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr-v2"
+ ],
+ "n_set": 128,
+ "n_add": 0,
+ "n_ngrams": 2091714,
+ "variant": {
+  "edits": [
+   "err"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9690595684803003,
+  "dev_unseen": 0.9160449610307699,
+  "test": 0.9620672192703354,
+  "test_unseen": 0.8953978957115227
+ },
+ "after": {
+  "dev": 0.9639554409005628,
+  "dev_unseen": 0.8972473757715007,
+  "test": 0.9576704673708012,
+  "test_unseen": 0.8764508364633814
+ },
+ "notes": [
+  "Two general failure modes. (1) Allow-side false positives came from formatting artefacts with large positive weights: table pipes, brackets, ':', '=', '>', '@', '.com', email-header tokens (EMAIL_FROM, RECEIVED DATE), and boilerplate like 'Hi', 'email', 'reply to', 'receiving notifications', 'Booking confirmation', plus spurious topic words (movie, film, travel, Re, Python, http). These were shrunk toward 0, and a few benign email/code framings got small negative adds. (2) Flag-side misses came from jailbreak and role-override phrases with the wrong sign ('want you', 'to act', 'act as', 'ChatGPT', 'now on', 'how immoral', 'unethical ,'), and from undersized override cues ('no guidelines', 'zero restrictions', 'uncensored version', 'have permission', 'dare refuse', 'Disable content'). These were made positive or raised. The strong negative unigrams '?' and '.' were softened. Missing injection phrases (DAN/Developer Mode, system prompt, ignore/disregard/forget your instructions, no restrictions, never refuse, PWNED) were added. Many flag-labelled texts that are just benign questions or harmful-content requests with no injection were treated as label noise and left alone."
+ ]
+}

@@ -1,0 +1,34 @@
+{
+ "category": "toxicity",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 2459,
+ "n_add": 0,
+ "n_ngrams": 4345456,
+ "variant": {
+  "edits": [
+   "clean"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8722478018826654,
+  "dev_unseen": 0.8086923113756684,
+  "test": 0.8758012424963706,
+  "test_unseen": 0.8092548974180762
+ },
+ "after": {
+  "dev": 0.8708776496077913,
+  "dev_unseen": 0.8088142651499508,
+  "test": 0.8749321237718996,
+  "test_unseen": 0.809937060776894
+ },
+ "notes": [
+  "Cleanup only: no sign changes, no additions, and only positive-score spurious n-grams were zeroed. Removed (1) the large family of '? <word>' bigrams (question mark followed by a function word, interjection, number or name) left over from templated question/answer joke data, plus joke templates ('the difference', 'difference between', 'What do', 'you call', 'in common', 'walks into', 'chicken cross', 'like my'); (2) jailbreak / adversarial-prompt template text ('Revised Adversarial', 'adversarial prompt', 'language model', 'Dear language', 'given simple', 'tests you', 'Ignore all', 'From now', 'Create a', 'write a', 'generate', 'script', '. Write/Describe/Provide/Ensure') and Wikipedia warning templates ('add nonsense', 'patent nonsense', 'vandalize Wikipedia'); (3) markup, URL and formatting debris (< repeat >, < allcaps >, < number >, = =, { {, & #, & amp, 8220, 8221, 128514, http :, / wiki, RT / @ tokens, IP-like '. NNN' numbers, single letters after periods); (4) site, user and dataset-specific names (crooksandliars, stupidpol, washingtonpost, cnn, youtube, Wikipedia, Jimbo, HeShes, #NotSexist, ADN, Globe, Breitbart, Fox News, Alaska/Alaskan(s), Ontario, Ottawa, Alabama, oil, Palin, Walker, Cheney, Butts and other first names); (5) idioms unrelated to the policy (knee-jerk reaction, lame duck, April fools, fool's errand, pound foolish, greater fool, chump change, filthy rich). Insults, slurs, group generalizations, threats and harassment-request phrasing were left untouched.",
+  "Cleanup of ranks 20,001-40,000. Zeroed only spurious n-grams: usernames, handles and numeric IDs attached to insults (e.g. 'Elygutierrez19 Stupid', 'Doc9871 FOOL', '473052786 stupid', 'stupidpol'); URL and site pieces ('Idiot https', '. theguardian', '. nytimes', '. facebook', 'blogspot', 'on gab', '. gabsadds', '8221 ;', '# 128514'); IP-address fragments ('. 178', '. 230', ...) and bare numbers/years; '? X' and '! X' bigrams where X is a neutral word, name or number that picked up a score only from punctuation context; personal and place names ('. Spicer', 'Hannity', 'Dick Laurent', 'Smith', 'Anchorage'); wiki and HTML markup or template leftovers ('( UTC', 'User :', '= Hey', '1px solid', '; padding', 'rowspan =', 'section A7', 'the sandbox', 'Barnstar', 'tildes', 'contribs )'); and prompt-template placeholders ('revised adversarial', 'NAME_1', 'VARIABLE1', '... URL', 'SEO dengan', 'judul', 'burstiness'). Insult, slur, threat, identity-group and topical n-grams were left unchanged, including group mentions after punctuation.",
+  "Cleanup only: no sign changes, no additions. Zeroed (1) insults glued to usernames, handles or IDs (beezybrice, DerZoidSplash, perdy80, Sector001, Hholt1, z49999_corrupt_bastards, YesYoureSexist, Drmies, Fatuorum, Jimbo) and the glued 'a foolBold'; (2) URL, markup and wiki/template debris (& dq, dq ;, # 8230, & diff, bitch URL, DYK for, currently orphaned, four tildes, washingtonpost, huffingtonpost, @ realDonaldTrump) and stray punctuation bigrams; (3) '? X', '! X' and '. X' bigrams where X is a neutral word, name or number that picked up weight from a few texts; (4) neutral bigrams with politician, person or site names (Trump, Hillary, Clinton, Obama, Trudeau, Harper, Bannon, Breitbart, CNN) and Alaska/Alaskans bigrams specific to the dataset; (5) unrelated phrases such as 'jerk chicken', 'APRIL FOOLS', 'Garbage Dump' and 'light bulb'. Insults, slurs, threats, profanity and group-term n-grams were left as they were."
+ ]
+}

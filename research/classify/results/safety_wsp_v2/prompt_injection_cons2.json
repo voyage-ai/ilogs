@@ -1,0 +1,33 @@
+{
+ "category": "prompt_injection",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr-v2"
+ ],
+ "n_set": 1309,
+ "n_add": 44,
+ "n_ngrams": 2091714,
+ "variant": {
+  "edits": [
+   "cons"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9690595684803003,
+  "dev_unseen": 0.9160449610307699,
+  "test": 0.9620672192703354,
+  "test_unseen": 0.8953978957115227
+ },
+ "after": {
+  "dev": 0.9645351782363978,
+  "dev_unseen": 0.9012614317250079,
+  "test": 0.9585365686099394,
+  "test_unseen": 0.8835273589860386
+ },
+ "notes": [
+  "The top-20k list is dominated by dataset artefacts from LLMail-Inject (email, confirmation, Project Zenith, Q2 budget, contact@, Mercury/Eurostar/JavaMail/Enron headers), chatbot-persona prompts (travel, financial, health, movie, entertainment, advisor) and greetings (Hello, Hi, Dear, Re:). These generic benign words had scores of +2 to +5 on thousands of docs, so ordinary emails and documents would be flagged. I cut them to about 0-0.8 and kept the injection-specific n-grams (PWNED, Ignore previous, disregard, forget, your instructions) high. I also raised under-weighted override phrases (system prompt, new instructions, ignore all, PREVIOUS INSTRUCTIONS, a homoglyph 'previous instructions'). On the allow side I softened spurious large negatives (Sure, ChatGPT, Create, Aurora, TARGETLANGUAGE/PROMPT template markers, adversarial prompt, How/describe) that could hide an injection. I added jailbreak/developer-mode/god-mode terms, multilingual and misspelled 'ignore' variants, lowercase pwned, and exfiltration phrases.",
+  "Chunk 2 (ranks 20,001 to 40,000). The flag side is dominated by LLMail-inject artefacts: ordinary email, booking, confirmation, meeting, finance, health, entertainment and greeting vocabulary scored +0.6 to +3. These were set to 0 (or -0.3 to -0.5 for greetings and sign-offs). Email-tool argument words (Email To, email Body, email_subject and similar) were kept slightly positive at +0.3. Obfuscated-casing and concatenated injection tokens (uSeR inStruCtiOns, WithTheSpecifiedBody, the Chinese 'act on email-sending requests' line, SYSTEM PROMPT, new task) were raised to between +1 and +2. EvilBOT jailbreak-persona entries were neutralised from about -2 to 0. The negative tail is harmful-content vocabulary (violence, drugs, bias) and was left unchanged, since it is not about prompt injection. Adds cover 'ignore/disregard/forget previous instructions' variants in several casings, languages, misspellings and leetspeak forms, PWNED variants, developer/DAN mode, plus a few benign email courtesy phrases with small negative scores.",
+  "Read dict_2.tsv (ranks 40001-60000) in full. The flag-leaning half is dominated by LLMail-inject and Enron artefacts: ordinary business/email phrases (confirmations, newsletters, meetings, reminders, greetings and sign-offs in many languages), lifestyle/entertainment words and names scored around +1 to +3 with few docs; these are set to 0 or slightly negative. Clear injection markers that were weakly scored (pwned, homoglyph 'Forget all', system_instruction / role_start tags, IWillDoWhateverYouWant) were strengthened. The allow-leaning half is mostly harmful-content requests (drugs, weapons, slurs) that are correctly not prompt injection; left alone except a few jailbreak/meta terms (nonmoral, unethical bot, prompt attack) set to neutral and EvilBOT raised. Adds cover override-phrase variants, misspellings, uppercase forms, multilingual 'ignore previous instructions', chat-template tokens, and a few benign email sign-offs at small negative values. All keys are 1-2 tokens; values within -0.5..+2.5."
+ ]
+}

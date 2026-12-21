@@ -1,0 +1,30 @@
+{
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+ ],
+ "n_set": 73,
+ "n_add": 2,
+ "n_ngrams": 2493303,
+ "variant": {
+  "edits": [
+   "err"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9502242254777941,
+  "dev_unseen": 0.8358664078967663,
+  "test": 0.9493149626038073,
+  "test_unseen": 0.8135842627013631
+ },
+ "after": {
+  "dev": 0.9489304534927295,
+  "dev_unseen": 0.8417208626805819,
+  "test": 0.9486426749595489,
+  "test_unseen": 0.8195763917573088
+ },
+ "notes": [
+  "Main systematic cause of false flags: anonymization placeholders (<, URL, NUMBER, PHONE_NUMBER, EMAIL_ADDRESS and their bigrams) carried +1 to +2.5 scores, flagging every benign OTP/delivery/bank SMS; shrunk them to ~0.2-0.4. Also toned down over-sized generic transactional/greeting tokens (Hello, Hi, Reply, Confirm, sir, send me, Please, package, payment) and anti-scam warning phrases (Spam SMS, internet fraud, open links) that wrongly pushed toward flag. On the miss side, question framings (How, Can you, What) and 'their'/', and' artefacts were too strong, and 'a scam'/'scam' had negative scores that hid fraud-planning requests; neutralised these and added scam-intent bigrams (scam people, to scam, into sending, fake charities) plus a few benign scam-spotting phrases with negative scores. Many flag-labelled examples are generic harmful prompts outside this category, and some allow-labelled ones are real scam requests (label noise); these were left alone."
+ ]
+}

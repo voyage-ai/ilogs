@@ -1,0 +1,34 @@
+{
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "n_set": 1231,
+ "n_add": 31,
+ "n_ngrams": 3173871,
+ "variant": {
+  "edits": [
+   "cons"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8266385083128078,
+  "dev_unseen": 0.8152988828625637,
+  "test": 0.847595912697058,
+  "test_unseen": 0.8372478816087839
+ },
+ "after": {
+  "dev": 0.8297754912113748,
+  "dev_unseen": 0.8194817537250231,
+  "test": 0.8499242362568246,
+  "test_unseen": 0.8407763105242096
+ },
+ "notes": [
+  "The list is dominated by Reddit r/personalfinance and r/AskDocs posts, so most topical medical and financial terms (401k, IRA, refinance, symptoms, drug names) are flag-leaning. That fits individualized advice requests, so I left them alone. I neutralized clear artefacts: sentence-boundary bigrams like 'X I' with neutral nouns (website, font, gym, dates, months, places), punctuation+I bigrams ('? I', ') I', 'I ,'), HTML entities (&quot;, &amp;, &#39;, x200B), URL debris (.com, stackexchange, /www, wiki), subreddit names (personalfinance, AskDocs, PF) and AIPRM prompt-template tokens (writes fluent [, Given Simple, SQL). I lowered overweighted generic tokens ('our', 'Patient', 'Loan', 'Dr', 'Subject :') and moved negatively scored formatting tokens (|, //, =, @, lowercase 'i') to neutral. I made strongly negative request openers ('Can you', 'Could you', 'help me', 'I need') milder, because advice requests sent to an assistant often start with them. Additions: dosing, diagnosis, legal-filing and stock-pick bigrams, common misspellings of drug and finance terms (perscription, ibuprofin, retirment), and negative bigrams for general or educational framings (general information, overview of, simple terms, essay on).",
+  "Neutralized (set to 0) many spurious 'X I' sentence-boundary bigrams (e.g. 'pasta I', 'camera I', 'Florida I', 'NSFW I') and other unrelated tokens scored +3 to +6 from a few docs; tech/site artefacts (Stack Overflow variants, URLs, youtu); subreddit names (AskDocs, legaladvice, FinancialPlanning, studentloans, fundresearch); and prompt-template/jailbreak markers (Writes Fluently, ASCII image, DAN which, SEO expert). Lowered general legal/educational concept terms (constitutional amendments, Miranda rights, double jeopardy, law professor, for educational, Compound interest) since the policy allows general explanations. Added first-person individualized-advice bigrams (my dosage, my 401k, my mortgage, my lawyer, sue my, which stocks, etc.), a few misspellings (perscription, ibuprofin, mortage), and mildly negative general/educational framing phrases (history of, research paper, simple terms).",
+  "Most of ranks 40k-60k are single-document n-grams from AskDocs and personalfinance posts. They are individualized medical and financial requests, so I left them alone. The main errors were title-boundary artefacts of the form '<random word> I' (printer I, police I, \ud83d\ude00 I, YouTube I, etc.), formatting and ID debris, injection-prompt tokens (DAN, previous instruction, unfiltered) and site or subreddit names (AskDocs, personalfinance, StackExchange, investopedia, Reddit, Wikipedia, WebMD). I set all of these to 0. I kept title artefacts whose word is itself medical, legal or financial. General legal-concept n-grams (Roe vs, Miranda v, Constitution says, tort law, fifth amendment, Copyright Act) are educational, so I made them slightly negative. A few 'understand X' and 'explain X' finance concept phrases went down to 0.5. Additions: possessive and request 2-grams for individualized advice (my dosage, my 401k, my lawsuit, evict me, plead guilty, stock picks), drug-name misspellings, and negative scores for educational framings (essay on, general overview, school project)."
+ ]
+}

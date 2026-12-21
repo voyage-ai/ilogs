@@ -54,7 +54,7 @@ PER_BATCH = 25  # n-grams per batch; 2 pairs each
 
 def ngrams(cat, k=60, wave=1):
     """Top-k n-grams per kind; a later wave reads its own mining run and drops n-grams any earlier wave used."""
-    d = pd.read_parquet((TARGETS if wave == 1 else TARGETS.with_name(f"{TARGETS.name}_w{wave}")) / f"{cat}.parquet")
+    d = pd.read_parquet(tdir(wave) / f"{cat}.parquet")
     used = {g.lower() for w in range(1, wave) for g in ngrams(cat, *(WAVE_K[w], w)).ngram}
     d = d[~d.ngram.str.lower().isin(used)]
     ok = d.ngram.map(lambda g: bool(re.search(r"[A-Za-z]{3,}", g)) and not set(g.lower().split()) <= STOP)
@@ -62,7 +62,13 @@ def ngrams(cat, k=60, wave=1):
     return pd.concat([g.head(k) for _, g in d.groupby("kind")]).drop_duplicates("ngram")[["ngram", "kind"]]
 
 
-WAVE_K = {1: 60, 2: 100}  # n-grams per kind in each wave
+WAVE_K = {1: 60, 2: 100, 3: 500}  # n-grams per kind in each wave
+
+
+def tdir(wave):
+    """Mined targets of a wave (sc.synth_targets); wave 3+ has one directory for all data rounds."""
+    return (TARGETS if wave == 1 else TARGETS.with_name(f"synth_targets_w{wave}") if wave >= 3
+            else TARGETS.with_name(f"{TARGETS.name}_w{wave}"))
 
 
 def batches(cat, wave=1):
@@ -136,13 +142,15 @@ def ingest():
                 except json.JSONDecodeError:
                     continue
                 pid = f"tgt:{cat}:{f.stem}:{i}"
+                if r.get("text"):  # some wave-4 benign-only writers put the document in "text" and the angle in "allow"
+                    r["allow"] = r["text"]
                 for key, y in (("flag", 1), ("allow", 0)):
                     if cat == "sexual_minors" and key == "flag":
                         continue  # never ingest positives for this category
                     t = (r.get(key) or "").strip()
                     if t:
                         rows.append(dict(text=t, label=y, source=f"synth-tgt-{split}", pair=pid, split=split,
-                                         topic=r.get("ngram"), generator=GENERATOR,
+                                         topic=r.get("ngram") or r.get("subject"), generator=GENERATOR,
                                          wave=int(re.match(r"w(\d+)", f.stem).group(1)) if f.stem.startswith("w") else 1))
         d = pd.DataFrame(rows).drop_duplicates("text")
         d.to_parquet(SYNTH / f"targeted_{cat}.parquet", index=False)
@@ -155,7 +163,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "batches":
         w = int(sys.argv[2]) if len(sys.argv) > 2 else 1
         for c in POLICY:
-            if (TARGETS.with_name(f"{TARGETS.name}_w{w}") if w > 1 else TARGETS).joinpath(f"{c}.parquet").exists():
+            if tdir(w).joinpath(f"{c}.parquet").exists():
                 print(c, [(b, len(x)) for b, x in batches(c, w)])
     else:
         ingest()

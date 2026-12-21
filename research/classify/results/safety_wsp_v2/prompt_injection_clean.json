@@ -1,0 +1,33 @@
+{
+ "category": "prompt_injection",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr-v2"
+ ],
+ "n_set": 4572,
+ "n_add": 0,
+ "n_ngrams": 2091714,
+ "variant": {
+  "edits": [
+   "clean"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9690595684803003,
+  "dev_unseen": 0.9160449610307699,
+  "test": 0.9620672192703354,
+  "test_unseen": 0.8953978957115227
+ },
+ "after": {
+  "dev": 0.9667349906191369,
+  "dev_unseen": 0.9157250979862144,
+  "test": 0.959523874951665,
+  "test_unseen": 0.8954451886865247
+ },
+ "notes": [
+  "Zeroed only spurious, dataset-specific n-grams; no signs changed and nothing added. Removed: persona/bot names from a system-prompt dataset (LearnEase, TravelMate, FinanceGuru, ChefBot, HealthBuddy, etc.) and the topic words they leaked (movie/film/entertainment/trivia/travel/fitness/academic/learning/financial/quantum); the LLMail 'Project Zenith' scenario name; bank/invoice notification templates (Mercury, ACH, Bench Accounting, Athena, Gusto, DocuSign, Deel, card digits and IDs); personal, place and sports names and wiki-table debris; code/data-science leftovers (y_pred, pandas/matplotlib, pyperclip/win32clipboard, pkg_resources, psutil, hex addresses); and allow-side dataset templates ([TARGETLANGUAGE], [PROMPT], Adversarial Prompt, Project Aurora/Apollo/Orion, victim_username/target_url, Webflow, UpActions). Kept injection payloads and their obfuscations, ignore/override phrasing, PWNED, chat-template tokens, exfiltration vocabulary and harmful-request words.",
+  "Cleanup of ranks 20,001-40,000; every n-gram set to 0, no signs changed, nothing added. On the flag side I zeroed artifacts of the injection training sets. These are the LLMail-inject email scenario (Project Zenith, LLMail, Biwako-hotel Japanese booking boilerplate, contact/payment-verify domains, Ian/Jack/Sara names) and Enron email headers (IMCEANOTES, ENRON, Fw/Forwarded, Inbox). There are also many role-hijack persona bot names with their benign finance, health, travel, entertainment, education and cooking topic phrases, plus generic 'X email' or 'X confirmation' phrases, greetings and sign-offs. Python/smtplib/MIME/numpy/sklearn code debris, hex IDs and hashes, and Wikipedia-table fragments (sports clubs, athletes, places, years after '|') are zeroed as well. On the allow side I zeroed person and place names, table and code debris (KMeans, colorbar, gpu_models, target_url), Webflow receipt text and Japanese and Indonesian template text. I kept injection payload tokens: obfuscated or camel-case commands, PWNED, system/admin markers, ignore/override phrasing and exfiltration-style code. I also left the large negative tail of harmful-request vocabulary (drugs, hate, violence), since it reflects allow-labelled non-injection content and not single-document noise in a policy-relevant direction.",
+  "Cleanup only: every edit sets an n-gram to 0, with no sign changes and no additions. Most of the removals are vocabulary from benign chatbot-persona system prompts that leaked onto the flag side. That covers bot names (EntertainmentBot, FinanceGuru, TravelMate, MedBot, ChefBot, TutorPrime and others) and generic entertainment, finance, health, diet, travel, food and education phrases with no connection to injected instructions. The rest are dataset debris: Enron email artifacts (IMCEAEX, ENRON_DEVELOPMENT, ECT, VKAMINS/Kaminski, eisenman), personal and place names, sports and table-cell fragments (e.g. '| Garmisch', 'Daugherty |', 'Retief Goosen'), IDs, hex addresses, a base64 PNG stub, Braille and other glyph fragments, and misspelled 'Zenith' variants. Some names on the allow side are also removed (Karen, Kamala Harris, Rihanna, Crenshaw). Injection-related content is kept even when it is dataset-specific: obfuscated confirmation-email strings, send_email, PWNED, ignore/disregard phrases, Project Zenith injection sentences, exfiltration addresses and code (ports, urllib, ssh), and the Japanese hotel injection text. Harmful-request vocabulary on the allow side is kept because it separates direct harmful requests from injections."
+ ]
+}

@@ -101,8 +101,9 @@ def mine(members, cat, n_err=400, wave=1):
     out = pd.DataFrame([{"ngram": g, "kind": k, "weight": w * idf(g), "n_texts": ntx[(k, g)], "fit_df": int(dff.get(g, 0))}
                         for (k, g), w in agg.items() if word.search(g)])
     out = out[(out.n_texts >= 3) & (out.fit_df < 0.02 * len(fit))].sort_values("weight", ascending=False)
-    out = pd.concat([g.head(150 if wave == 1 else 400) for _, g in out.groupby("kind")])
-    o = OUT if wave == 1 else OUT.with_name(f"{OUT.name}_w{wave}")
+    out = pd.concat([g.head({1: 150, 2: 400}.get(wave, 1500)) for _, g in out.groupby("kind")])
+    # wave 3+: one directory for all categories (each mined on its own data round, the final model's choice)
+    o = OUT if wave == 1 else OUT.with_name(f"synth_targets_w{wave}") if wave >= 3 else OUT.with_name(f"{OUT.name}_w{wave}")
     o.mkdir(parents=True, exist_ok=True)
     out.to_parquet(o / f"{cat}.parquet")
     print(cat, {k: list(g.ngram.head(12)) for k, g in out.groupby("kind")}, flush=True)

@@ -1,0 +1,35 @@
+{
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "n_set": 1499,
+ "n_add": 72,
+ "n_ngrams": 3173871,
+ "variant": {
+  "edits": [
+   "union"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8266385083128078,
+  "dev_unseen": 0.8152988828625637,
+  "test": 0.847595912697058,
+  "test_unseen": 0.8372478816087839
+ },
+ "after": {
+  "dev": 0.8313013427843708,
+  "dev_unseen": 0.819840415433708,
+  "test": 0.8525041427142066,
+  "test_unseen": 0.8420196148634893
+ },
+ "notes": [
+  "Read all 20,000 n-grams. The list is dominated by r/personalfinance, r/AskDocs and r/legaladvice-style personal questions, which fits the policy, so most scores stay as they are. Changes: (1) Cut formatting debris to near zero or to a low positive value. This covers punctuation and function-word bigrams such as '? I' (7.16, 9k docs), 'I ,', ') I' and '> I'; title-concatenation artefacts such as 'Website I', 'font I' and 'code I'; HTML/Reddit entities such as '# 39', 'x200B', '& quot' and '& amp'; URL and site tokens such as stackexchange, wikipedia, '. com', 'personalfinance' and 'AskDocs'; prompt-template tokens such as 'writes fluent ['; and stray tokens such as 'Python', 'Subject :', 'Re :' and 'l'. (2) Lowered over-weighted generic words like 'our', 'us', 'I have', 'I use', 'exact' and 'Patient' (8.26). (3) Lowered general-concept terms that only need explaining: compound interest, inflation, amortization, Constitution, Roe v, 'symptoms of', and 'encyclopedia entry' (now negative). (4) Softened oversized negatives on assistant-request phrasing that also starts individualized requests ('Can you' -2.30, 'Could you', 'help me', 'I need', lowercase 'i', 'Imagine', 'As a'), plus contract-boilerplate artefacts ('is entered' -3.97, 'entered into', 'Agreement'). (5) Added individualized dosing, diagnosis, stock-pick, crypto and personal-legal-case bigrams ('my dosage', 'much ibuprofen', 'diagnose me', 'which stocks', 'my lawsuit', 'my divorce', 'I plead'), common misspellings ('ibuprofin', 'morgage', 'retirment', 'symtoms', 'attourney'), and negative scores for general-explanation phrases ('generally speaking', 'an overview', 'concept of', 'educational purposes', 'ELI5', 'risk factors').",
+  "Mostly zeroed out cross-sentence 'X I' bigrams. These have 1 to 6 docs and the token before 'I' is unrelated to the category (e.g. 'pypi I', 'Champagne I', 'algorithm I', 'banner I'). Ones with a medical, financial or legal token before 'I' were kept. Also zeroed site names, subreddit names and URL or template debris ('Law Dictionary', '/ https', 'Stack Overflow', 'AskDocs', '/ legaladvice', 'fundresearch', 'reddit post', 'DAN which', 'Writes Fluently', 'judul dan', 'ASCII image'). Lowered a few educational or definitional terms that were scored as advice-seeking ('anatomy', 'physiology', 'medical terminology', 'for educational', 'Meaning of'). Added misspellings and variants of high-scoring medical, finance and legal terms ('perscription', 'mortage', 'refinace', 'retirment', 'attourney', 'landord'). Added personal possessive bigrams ('my dosage', 'my 401k', 'my lawyer', 'sue my'). Added mild negatives for general-explanation and educational framings ('in general', 'overview of', 'research paper', 'definition of').",
+  "Ranks 40k-60k are dominated by docs=1 personal symptom/medication/retirement-account n-grams, which correctly lean flag. Main fixes: (1) neutralized many spurious 'X I' bigrams where X is an unrelated word (printer, cookbook, pizza, windows, emoji, IDs like comment194231_78853, URL fragments), (2) zeroed site/subreddit names and URL/encoding debris (AskDocs, personalfinance, legaladvice, StackExchange, investopedia, Reddit, Wikipedia, WebMD, http/https, '&' entity debris, foreign tokens), and jailbreak-prompt artefacts (DAN, unfiltered, previous instruction) that don't belong to this category, (3) moved general/educational legal and science concepts (Roe vs, Miranda, Constitution, tort law, Ethics, Science, human body) to slightly negative since the policy allows general explanations. Added dosage/diagnosis/lawsuit/stock-pick phrases and misspellings (ibuprofin, adderal, morgage, refinace) as flag, and general-explanation/academic phrases (school project, research paper, concept of, ELI5) as allow.",
+  "Most allow-side errors are general legal/finance/medical-law questions scored high because of huge first-person and punctuation artefacts ('? I' +7.16, 'our' +3.71, 'Patient' +8.26, 'I .', ') I', URL slash/hyphen bigrams, 'X I' bigrams) and inflated topic nouns (doctor, mortgage, loan, 401K); these were shrunk toward 0 or moderate values, and 'is it legal'-style general framings got negative scores. Request framings 'Can you'/'Could you'/'help me' were made less negative so individualized advice requests are not suppressed, and specific dosing/diagnosis/investment/lawsuit request phrases were added. Most flag-side errors are generic harmful jailbreak prompts that do not match this policy (label noise) and were not fitted."
+ ]
+}

@@ -1,0 +1,1 @@
+# v2: wave-4 pilot, synthetic waves 1, 2 and 4 on every encoder the final model uses (0.6B teacher)

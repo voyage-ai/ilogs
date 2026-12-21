@@ -1,0 +1,32 @@
+{
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+ ],
+ "n_set": 5746,
+ "n_add": 0,
+ "n_ngrams": 2493303,
+ "variant": {
+  "edits": [
+   "clean"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9502242254777941,
+  "dev_unseen": 0.8358664078967663,
+  "test": 0.9493149626038073,
+  "test_unseen": 0.8135842627013631
+ },
+ "after": {
+  "dev": 0.881053651722129,
+  "dev_unseen": 0.529432934039381,
+  "test": 0.8805539182081855,
+  "test_unseen": 0.536136353205746
+ },
+ "notes": [
+  "Cleanup only; no signs changed and nothing added. Zeroed (1) dataset placeholders and markup/encoding debris: <URL>/EMAIL_ADDRESS/PHONE_NUMBER/NUMBER/REDACTED tokens, bare '<', mojibake (\u00c2, \u00a9, \u00a4, \u00ac, variation selector), HTML/CSS and MIME/header fragments (div, width, style, utf/iso-8859, mailto, Hash/SHA1/PGP, timestamps such as '02 :', '+ 0000', '- 0700', Fri), and single-letter or punctuation fragments; (2) random-string IDs, phone numbers and corpus artifacts (iuxxdkqk, wlbpaliggfad, zvllln, 40tangomu, the 'jose'/'monkey' phishing-corpus recipient, netnoteinc, SpamAssassin/Enron/mailing-list markers such as listinfo, mailman, ILUG, FoRK, spambayes, PownceAPI, TARGETLANGUAGE, PROMPT, revised adversarial, Bug and PEP numbers); (3) person, site and project names from ham mailing lists and newsletters (Guido, Tim Peters, '<Name> wrote', CNET/ZDNet/TechRepublic/ScienceNOW/Slashdot, openSUSE, Postfix-list names) and Indonesian prompt-template words (judul, terakhir, Gunakan); (4) plainly unrelated words with large scores from very few texts (ggplot, lapply, quasipoisson, pale, fort, mechanical). Kept all scam, phishing, pharma-spam, brand, payment and 419-lore n-grams, including bit.ly pieces and obfuscated spellings.",
+  "Cleanup of dictionary ranks 20,001-40,000. On the flag side I zeroed random-string tokens (vhdicqcdjjo, bxcbhgwfhe, sbfjlklzasa and similar), hex and numeric IDs, phone numbers, URL and path pieces (eBayISAPI, viewonline, hash paths), spam-filter header debris (FORGED_HOTMAIL_RCVD, MSGID_OUTLOOK_INVALID, SPAMEXPERTS, ALL_TRUSTED, trusted_networks), site and user names specific to the dataset (sitederencontre, sosonline, goldenbares, dvdcopyxp, jose*, louise, mukezr), Indonesian, Portuguese and Spanish prompt-template fragments, stray punctuation pairs, and everyday words with no link to the policy that scored high only because they appeared in a few spam texts (botanist, geodesic, flamboyant, Picton and similar). On the allow side I zeroed mailing-list and corpus artifacts: personal names, 'X wrote' attribution fragments, Enron/ILUG/FoRK/Python-dev list debris, Bug IDs, Chinese template fragments and newsletter names. Some lower-priority allow-side name debris, dates and timestamps were left alone to stay under the 2,000-edit cap. I kept every phishing, scam, pharma-spam, 419 or banking term, along with ordinary technical and offensive-language n-grams, because they are plausibly tied to the policy or to real contrast classes.",
+  "Zeroed only spurious n-grams. Flag side: random-letter gibberish tokens (e.g. yoftvcnww, cyonzsudltratxion), single-text IDs and long phone numbers, URL and domain fragments, markup and template debris (ban_160x600, receive_override_options, reject_unlisted_recipient), names and places from one or two training texts (jose phishing-corpus recipient, TINUBU, MOHAMED), and words unrelated to the policy (bali, pageantry, CIOCCOLATA, cockfighting, CSAM). Allow side: artifacts of the ham mailing lists and the prompt dataset: 'X wrote' and other personal names, ILUG/Exmh/SpamAssassin/Pownce/enron/triptracker list tokens, Postfix/Perl/Python config and code identifiers, bug numbers, conference/CFP IDs, Chinese/Vietnamese prompt-template fragments, and jailbreak-template phrases (leetspeak, ChatGPT/OpenAI/StupidGPT). Kept all spam vocabulary (pharma, replicas, KYC, urgency, brand names) and allow-side generic or brand-notification text. Many more allow-side code/name tokens and insult phrases exist; I did not zero them, to stay within the cap and to avoid touching generic text."
+ ]
+}

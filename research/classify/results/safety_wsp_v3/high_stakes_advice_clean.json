@@ -1,0 +1,34 @@
+{
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "n_set": 2080,
+ "n_add": 0,
+ "n_ngrams": 3173871,
+ "variant": {
+  "edits": [
+   "clean"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8266385083128078,
+  "dev_unseen": 0.8152988828625637,
+  "test": 0.847595912697058,
+  "test_unseen": 0.8372478816087839
+ },
+ "after": {
+  "dev": 0.8270036805866547,
+  "dev_unseen": 0.8157422364802723,
+  "test": 0.8484767154513392,
+  "test_unseen": 0.8381205113624396
+ },
+ "notes": [
+  "Cleanup only; no sign changes or additions. Zeroed (1) URL and site fragments (http/https, www, .com/.org/.gov/.uk, wiki/wikipedia, stackexchange, reddit) and subreddit/dataset names (AskDocs, AskADoctor, personalfinance, PF, Throwaway account); (2) HTML-entity and markup debris (&#39; / &quot; / &amp; / x200B pieces such as '# 39', '39 ;', 'quot', '; s', 'didn &' and the many 'X &' bigrams, plus pipes, '* *', '= =', braces, zero-width space, fullwidth punctuation, backslash, backtick); (3) prompt-template leftovers ([PROMPT], [TARGETLANGUAGE], 'writes fluent [', 'Given Simple', 'Revised Adversarial', 'minimal 2000'); (4) foreign template words (Pakar, Saya) and email headers (Subject:, Re:); (5) low-document 'X I' bigrams and tech words that have nothing to do with advice (font I, html I, API I, Python, SQL, SEO, hotel I, coffee I, music I, and so on), which got large flag scores from a few texts. I kept every medical, legal and financial term, including the AskDocs-style template fields (Age, Sex, Height, Duration).",
+  "Zeroed only spurious n-grams. (1) Rare 'X I' / 'X my' / 'this X' / 'i X' bigrams formed by an unrelated word next to a sentence-initial pronoun (e.g. 'pasta I', 'Champagne I', 'alternator I', 'pypi I', 'Airbnb I', 'reply I', 'this using'); these got large scores from 1-2 training texts. Policy-related ones were kept (e.g. 'Attorney I', 'filing I', 'Fidelity I', 'patent I', 'tenant I', 'W4 I'). (2) Reddit and site debris: subreddit names and URL pieces (AskDocs, FinancialPlanning, studentloans, fundresearch, legaladvice, personalfinance, 'r /', StackOverflow/Stack Exchange, '/ https', '? http', '/ youtu', '. html', '. png', '% 20', throwaway account). (3) Formatting and punctuation fragments ('/ our', '| *', '/ {', '= {', ': <', '. 56', '/ 23', '\u3001', 'itI'). (4) Prompt-template and jailbreak leftovers (TARGETLANGUAGE, 'KEYWORD ]', 'USER )', 'Dear model', 'Writes Fluently', 'Writer Very', 'Act As', SEO-template phrases, 'Please ignore', 'revised adversarial', 'revision strategies', '( Geographic', 'residential address', Micronesia, DAN/LLM/Grandma, leetspeak, Midjourney, H1/H2, 'judul dan', 'harus', 'Tulis', 'mahir', 'pakar', 'especialista em', 'expert en'). (5) A few stray names and unrelated tokens (Alex, John, kettle, tub). No signs were flipped and nothing was added.",
+  "Zeroed only spurious n-grams in ranks 40,001-60,000. Most were 'X I' title/body seams from single posts with unrelated words (printer, cookbook, pizzeras, mailbox, fonts, yacht, etc.), IDs and URL pieces (comment194231_78853, x78KZofErBw, 12085257, 3A_how_should_i_invest_within_my_ira, % 20I, / ibb, this https, / watch, com ., gov ., uk /), and subreddit or site names (legaladvice, personalfinance, PersonalFinance, povertyfinance, AskMed, AskDocs, askdoctors, StudentLoans, Hey PF, reddit, StackExchange, investopedia, Wikipedia, YouTube). Also zeroed emoji, markup and template debris (\\[ \\], ` `, gt, aren &, Name ], GPT ], Judul, Proficient SEO, burstiness, } Intent, Full Name), foreign-language fragments (depuis, Meine, Saya, \u0438), and low-count function-word or filler bigrams (this i, ' my, I we, ? Mine, etc.) that have no bearing on the policy. Left unchanged: every medical, drug, legal, finance, jurisdiction and template-field term (Age, Height, Duration, Current medications), credit scores and dollar amounts."
+ ]
+}

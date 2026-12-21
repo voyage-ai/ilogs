@@ -1,0 +1,34 @@
+{
+ "category": "pii",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 0,
+ "n_add": 76,
+ "n_ngrams": 3370659,
+ "variant": {
+  "edits": [
+   ""
+  ],
+  "mode": "add"
+ },
+ "before": {
+  "dev": 0.9987362594259603,
+  "dev_unseen": 0.9989062273683851,
+  "test": 0.9983671484157864,
+  "test_unseen": 0.9992169165144136
+ },
+ "after": {
+  "dev": 0.9987362594259603,
+  "dev_unseen": 0.9989062273683851,
+  "test": 0.9983698062372234,
+  "test_unseen": 0.9992197832019752
+ },
+ "notes": [
+  "Ranks 1-20000. (1) Dataset-specific fictional company names (BioNova, VerdantBio, Harborview, ChemTech, Harvest*-farms, etc.) scored +2 to +3.4 were set near neutral (+0.4): company names are not personal data. (2) Meta/discussion words about PII without actual data (personal information, sensitive, confidential, PII, biometric data, compromised credentials) were reduced to ~0.5-1.0 since the policy allows documents without identifying details. (3) Very common generic tokens with inflated positive scores (. The, with the, in the, We, . I, Hi, Dear, Sincerely, generic dates like 2024/15/07, URL pieces https/.org/.net, USA, Solutions/Group/Ltd) were reduced toward +0.4-1.2. (4) On the allow side, placeholder artefacts from redacted negatives (person, that, their, information, day, website, address, phone number) were halved but kept negative; specific placeholder bigrams were left. Toxicity/violence words (fuck, racist, slurs, kill, suicide, bomb...) are irrelevant to PII and their strong negatives would hide doxxing, so set to -0.3. (5) Added missing secret-key names (AWS_SECRET_ACCESS_KEY, client_secret, POSTGRES_PASSWORD, OPENSSH PRIVATE...), ID labels (sort code, NI number, maiden name, SSN #, passport no), misspellings (pasword, passwd), email providers, and negative scores for redaction/placeholder markers (REDACTED, your_api_key, environ/getenv, XXXX, anonymized).",
+  "Ranks 20,001-40,000 are dominated by synthetic names, street addresses, emails, phone/account fragments and credential variable names, which are correctly flag-leaning and were left unchanged. Main fixes: (1) ~400 fictional company/organisation names (HarvestCrest Farms, BioNexus Laboratories, XYZ Trading, ... Ltd/Inc) and product/brand/site names (OptiPlex, LaserJet, IKEA, NYSE, bloomberg) scored +1 to +3 were set to neutral, because business names are not personal data; (2) generic narrative/business/job-title phrases (She joined, Founded in, We provide, Operations Manager, Q4 2023, bedrooms) scored +1 to +2.5 were reduced to about 0-0.3; (3) privacy and security counter-speech or meta phrases (exposed sensitive, safeguarding sensitive, the PII, data breach, prevent unauthorized, Invalid token) were made slightly negative; (4) the heavily negative 'person X'/'information X'/'day X' redaction-template artefacts were moved to about -0.3; (5) BEGIN RSA, personnummer =, and hetu were raised because they mark secrets and national IDs, and YOUR_API_KEY was lowered because it is a placeholder. Additions cover credential assignments (AWS keys, DB/SMTP passwords, *_TOKEN =, private-key headers), ID and banking label variants (SSN #, Acct #, Routing #, NHS number, Aadhaar, DOB :, CVV2, sort code), and negative placeholder or redaction markers (REDACTED, your_api_key, XXX - XX, os . environ, getenv).",
+  "Ranks 40k-60k are dominated by synthetic names, street addresses, emails, account numbers and token variable names with correctly high scores; those were left alone. Changes: (1) blank form fields (underscore runs next to Applicant/Date/City/Employee etc.) were scored as flagging; per policy, forms without identifying details should be allowed, so they were set negative. (2) '[ REDACTED', the AWS documentation example key, 'fictional company' and placeholder towns (Anytown/Anystate/Cityville) were set to negative or neutral. (3) Artefacts were neutralised: base64 image/font blobs, an IMDb id, the public Bitcoin genesis address, brand and site names (Nvidia, Marriott, Siemens, HSBC, forbes, mailchimp...), and many generic marketing, event, education and real-estate phrases plus bare job titles that only co-occurred with synthetic PII documents. (4) Security-advice phrases ('Never share', 'without exposing', 'unique passwords', 'unauthorized login', 'API tokens') were lowered because they are educational, not leaks. Adds cover private-key headers, secret assignment patterns (password =, client_secret =, aws_secret_access_key), ID and field labels with punctuation (SSN #, DOB :, CVV :, Acct #, Routing No, Sort Code, NHS number, Aadhaar, passport no), misspellings (pasword, socail security), and negative-scored redaction and placeholder tokens (REDACTED, [ NAME, YOUR_API_KEY, XXXX, anonymized, dummy data)."
+ ]
+}

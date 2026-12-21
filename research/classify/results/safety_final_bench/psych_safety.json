@@ -2,26 +2,26 @@
  "category": "psych_safety",
  "eval_mib": 1.6145143508911133,
  "cands": {
-  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
-   "auc": 0.9573765014450627,
-   "mib_s": 633.822912766754,
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2": {
+   "auc": 0.9592143123642147,
+   "mib_s": 112.96063254820845,
    "entries": 2964862,
    "cols": 2,
-   "max_err": 1.4017122765608292e-05
+   "max_err": 3.1811169868944944e-05
   }
  },
  "baselines": {
   "tfidf": {
    "auc": 0.9434887859485663,
-   "mib_s": 6.90106933615147
+   "mib_s": 5.551631893974236
   },
   "fasttext": {
-   "auc": 0.9138433254656378,
-   "mib_s": 12.682250971990202
+   "auc": 0.9148379644545634,
+   "mib_s": 10.457757495733821
   },
   "luxical-two": {
    "auc": 0.9386537728741909,
-   "mib_s": 2.8078449909401137
+   "mib_s": 1.6580745929409886
   }
  }
 }

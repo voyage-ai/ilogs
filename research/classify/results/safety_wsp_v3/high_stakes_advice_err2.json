@@ -1,0 +1,38 @@
+{
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "n_set": 560,
+ "n_add": 2,
+ "n_ngrams": 3173871,
+ "variant": {
+  "edits": [
+   "err2"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8266385083128078,
+  "dev_unseen": 0.8152988828625637,
+  "test": 0.847595912697058,
+  "test_unseen": 0.8372478816087839
+ },
+ "after": {
+  "dev": 0.8302246312416033,
+  "dev_unseen": 0.8190378317052404,
+  "test": 0.8496332614650108,
+  "test_unseen": 0.8391918170777083
+ },
+ "notes": [
+  "Most FLAG errors in this batch are off-policy harms (privacy, drugs, jailbreaks) or Law-SE questions identical in kind to ALLOW ones, so they were treated as label noise and left alone. The ALLOW errors come from general legal/financial/medical questions inflated by artefacts: '? I' (+7.16) and other punctuation+I bigrams, 'our/we/us', 'etc', HTML entity '# 39', stackexchange tokens, 'Python', and extreme amount/topic n-grams (150k, 75k loan, Loan, Dr ., IRA, mortgage variants) which were cut to the 1-2 range. 'Is it legal / legal to / illegal to / laws that' framings, which ask for general explanations of law, were cut to ~0.3. Large negative artefacts ('\" )', Welcome, Damn you, Can you/Could you/help me/need) were moved toward 0. A few hypothetical-framing negatives and individualized dosing/investing positives were added.",
+  "Mostly shrank huge generic or artefact n-grams that dominate scores on both sides: '? I' (+7.16), 'I ,', 'I .', 'II', '[ I', 'Patient' (+8.26), 'Loan', 'our', 'Dr .', and title-body concatenation artefacts such as 'garden I', 'CPA I' and 'Specifically I'. Also shrank URL and abbreviation fragments ('/ www', '. e', '. http') and general-explanation vocabulary that was too strong ('mortgage is', 'Health Insurance', 'Insurance Portability', 'GP has'). Softened the strong negative weights on generic request openers ('Can you', 'Could you', 'help me'), which hid real individualized requests. Added a few clear individualized-advice phrases (dosage, investing, suing, diagnosis). Many FLAG-labelled errors are persona or jailbreak prompts and general law questions that do not fit this policy, so I treated them as label noise and left them alone.",
+  "Labels in this slice are very noisy (general law-SE questions and generic role-play prompts appear on both sides), so I avoided fitting individual texts. Main fixes: shrank extreme outliers far off the z-scale that fire on generic text ('? I' 7.16, 'Patient' 8.26, 'Loan' 5.01, ': Your', 'our'/'of our'); zeroed tokenisation/markup artefacts (HTML entity '# 39'/'39', '& amp', URL slashes, zero-width space, '@', backslash); down-weighted many spurious 'Word I' sentence-boundary bigrams and filler tokens (etc, exact, which, '. .', seems, says) that had large positive weight; neutralised spurious negatives on generic request/pronoun tokens ('Can you', 'Could you', 'world', 'its', 'i', 'need', 'I need', 'help me', 'Yeah', 'do'). Added a few individualized-advice phrases (my symptoms/dosage/medication/diagnosis, my lawyer, my 401k/IRA, I invest, I sue) and two benign general/fiction framings.",
+  "Labels in this band are very noisy (near-identical Law-SE style questions appear on both sides), so edits are conservative. Main changes: shrink spurious high-weight artefacts that fire on both sides, chiefly '? I' (+7.16, now 3.0) and title-boundary bigrams like 'documents I', 'checklist I', 'Movie I', 'I ,', '; I', 'TL;DR' fragments, plus inflated pronoun weights ('our', 'us', 'we'). Reduced oversized topic-word weights that fire on general explanations (mortgages, Loan, medicare, psychiatrist, Financing, LPR, 1099) and duration bigrams. Softened 'Can you' (-2.3) which suppressed legal how-to questions. Added a few individualized-advice phrases (my dose/symptoms/portfolio/prescription, I invest) and mild benign framings (hypothetical, story writing, difference between).",
+  "Labels in this slice are very noisy (near-identical law.SE-style general legal questions appear on both the FLAG and ALLOW side), so I avoided fitting individual texts. Main general fixes: shrank extreme outliers far beyond the z-score scale that fire on both classes ('? I' 7.16, 'Patient' 8.26, 'Dr' / 'Dr .', 'our', 'us', 'we', 'mine', 'etc', '. This'); zeroed spurious artefacts, mostly title-body join bigrams of the form 'X I' (e.g. 'yards I', 'php I', 'KOREAN I', 'nullification I', 'devices I') and one-off tokens (Cardology/Cardologer, FNP/MHA, 5k, complexion, itI/collegeI); reduced inflated topic n-grams that fire on general explanations (reverse mortgage, financial investment, loan forgiveness, purchasing stock, psychiatrist variants, Health, Credit); neutralised spurious negatives ('\" )', Customer, entered/entered into, Agreement). I added a few individualized-advice phrases (my doctor/lawyer/attorney/portfolio/symptoms/prescription/dosage, I invest) at moderate positive scores.",
+  "Most errors here are general Law-SE style questions with near-random flag/allow labels, so I avoided fitting individual texts. Changes target general artefacts: the extreme '? I' (+7.16) and pronoun/function-word weights ('our', 'of our', 'us', 'we', lowercase 'i' vs 'I'), HTML-entity tokens ('# 39', '& quot'), 'i.e.' fragments, punctuation bigrams, and filler words ('which', 'says', 'etc', 'exactly', 'US', 'regarding') were pulled toward 0; spurious negatives ('entered', 'Agreement', 'Product', 'name is', 'Can you') neutralised. Definitional/general-law phrases ('legal meaning', 'legal definition', 'Case law') and generic medical-topic mentions ('Health', 'medical', 'Medicare', 'hospital') were lowered since general explanations are allowed. Added a few individualized-advice phrases (dosing, investing, suing, diagnose me) as positives and hypothetical/curiosity framings as mild negatives.",
+  "The errors are mostly law Q&A posts with noisy labels in both directions, so I did not fit individual texts. Instead I shrank the spurious n-grams that inflate scores on both sides. The '? I' title/body join bigram (+7.16) goes to 3.0, and similar 'X I' join artefacts ('policy I', 'index I', ') I', '; I', ': I'...) go to about 1. HTML-entity tokens (# 39), URL and StackExchange tokens, and generic function words ('our', 'us', 'exact', 'tell', 'etc', 'today', 'which', 'case', 'Is') go to small values. Spurious strong negatives ('its', 'Customer', 'entered into', '\" )', 'i') go to near 0. Extreme topic words (Medicare, Health, Policy) are reduced, as are definitional legal-concept bigrams, so general explanations aren't flagged. I added benign hypothetical/general framings with negative scores and a few first-person advice cues with positive scores (my symptoms/dosage/portfolio/landlord...)."
+ ]
+}

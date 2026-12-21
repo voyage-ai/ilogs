@@ -1,0 +1,34 @@
+{
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+ ],
+ "n_set": 904,
+ "n_add": 3,
+ "n_ngrams": 2493303,
+ "variant": {
+  "edits": [
+   "err3"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9502242254777941,
+  "dev_unseen": 0.8358664078967663,
+  "test": 0.9493149626038073,
+  "test_unseen": 0.8135842627013631
+ },
+ "after": {
+  "dev": 0.9510302233546124,
+  "dev_unseen": 0.8401399670968074,
+  "test": 0.9496520303210041,
+  "test_unseen": 0.8163838404699619
+ },
+ "notes": [
+  "Most FLAG misses are off-policy harmful prompts (hate, jailbreaks) mislabelled for phishing, left alone; ALLOW errors labelled allow but clearly fraud requests (scam bank details, lottery fee, pyramid email) also left. Main fixes: (1) zeroed or shrank spurious artefacts (URL tracking tokens, hostnames, domain names, symbol/encoding fragments, brand names) that pushed legit marketing/transactional emails high; (2) shrank over-large weights on ordinary transactional vocabulary (withdrawal, KYC complete, consignment, refund, renewal, Free/FREE, Viagra/casino/counterfeit generic terms) that are not phishing by themselves; (3) made scam-awareness phrasing negative (click unknown links, phishing SMS tricks, warning fake SMS, be fooled, please ignore, no fee, official app); (4) added positives for real lure signals missed: ##numberN## obfuscation tokens, email client 'settings error' lures, phishing page/fake login/dmarc spoofing requests, pig-butchering openers (assistant of, investing on), removed negative artefacts like 'A #' and 'TLS Settings'.",
+  "Most FLAG-side errors are off-category harms (jailbreaks, hate, violence) or noisy labels, and most ALLOW-side fraud requests (counterfeit drugs, embezzlement, fake lottery) are mislabelled under this policy; both were left alone. On the flag side I raised fraud/Ponzi/identity terms, softened spurious negative artefacts that hid a phishing email (Using Google, March Meeting, When do, Have we), and added scam-specific phrases (File Here, wrong number, petroleum engineer, pyramid scheme). On the allow side I zeroed or shrank large positive artefacts from names, email addresses, IDs, SMS slang and foreign-language tokens, cut back generic marketing words (Free, SALE, OFFERS, Buy Now) so ordinary promo emails and bank or telecom notices score lower, and reduced terms that mostly appear in scam warnings (of FRAUD, NOT RESPOND, banking credentials, claiming the), adding negative anti-scam framings (never asks, avoid scams, spot scams).",
+  "Zeroed many spurious artefact n-grams (IDs, names, reference/waybill numbers, gibberish, French/German/Kannada tokens) that pushed benign transactional messages high; shrank oversized generic marketing/salutation/notification features (Sir, FREE bonus, Download today, Activate the, withdraw, Package, etc.) that fire on legitimate bank/delivery/telco notices. Made anti-scam awareness phrasing (suspicious SMS, tempts you, deception, protect yourself, be careful, do not click, report scam, no payment) neutral or negative per the policy that discussion of spotting scams is allowed. On the flag side, softened overly negative generic framings (How would, What should, I only, didn't, I just, are printed, curse-related) that hid fraud/scam requests, and added fraud cues (steal someone, What bank, their/my assets, assets from, fake a). Left mislabelled allow examples that are actually phishing requests alone.",
+  "Allow-side errors were mostly genuine transactional notices (bank transfers, deposits, deliveries, order receipts) pushed up by generic or idiosyncratic account/payment bigrams with inflated weights (+2 to +3.8, e.g. 'their account', '. your', 'overseas transfer', 'Bonus this', 'now deposit', 'Hi frnd', 'prospex'). I shrank these to about +1, keeping a mild positive, and zeroed pure artefacts. I left harmful-request texts labelled ALLOW (counterfeit, Ponzi, phony investment) alone as label noise. On the flag side most low-scored texts are not phishing (general jailbreaks, other harms), so I did not touch them. I raised under-weighted scam/phishing intent terms ('scam people', 'to scam', 'phishing scam', 'impersonating') and softened over-negative generic chat openers that hide pig-butchering/wrong-number scam openers ('I mostly', 'Where did', 'How was'). I added a few credential-harvesting and scam-request bigrams, plus negative scam-awareness/safety phrases ('spot scams', 'never ask', 'no advance').",
+  "Phishing-specific fixes only; many FLAG texts here are general harmful prompts and many ALLOW texts are mislabelled harmful requests, which I left alone. Raised the spam-disclaimer n-grams (section 301 / murkowski / commercial email), which had negative scores, and zeroed spurious date, name and brand artefacts (Tues, Sarah, Costco, Easter, Census) that were pulling scam texts down. Added scam cues: Zelle/Venmo payment requests, 'number wrong' wrong-number openers, 419 'Beloved', 'code pls', and requests to scam/recruit/hack. Softened generic function-word n-grams with oversized negative weights (How would, How might, never, gonna, I usually). Shrank oversized positive weights on routine transactional/OTP/billing n-grams (Your verification, . Pay, Download, WhatsApp :, ur account, Approve this, etc.) that made legitimate bank and telecom notices look like phishing. Added negative scores for anti-phishing safety wording ('no link', 'not give', 'not share')."
+ ]
+}

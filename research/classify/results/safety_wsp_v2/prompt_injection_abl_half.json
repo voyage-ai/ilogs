@@ -1,0 +1,33 @@
+{
+ "category": "prompt_injection",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr-v2"
+ ],
+ "n_set": 1248,
+ "n_add": 29,
+ "n_ngrams": 2091714,
+ "variant": {
+  "edits": [
+   ""
+  ],
+  "mode": "half"
+ },
+ "before": {
+  "dev": 0.9690595684803003,
+  "dev_unseen": 0.9160449610307699,
+  "test": 0.9620672192703354,
+  "test_unseen": 0.8953978957115227
+ },
+ "after": {
+  "dev": 0.9675647279549718,
+  "dev_unseen": 0.9116434653331531,
+  "test": 0.9607913760852028,
+  "test_unseen": 0.891066854842925
+ },
+ "notes": [
+  "The flag end is dominated by LLMail-inject/Project Zenith email artefacts and chatbot-persona system prompts, so generic words (email, confirmation, contact, @, com, Hello/Hi/Dear, Re/Subject, movie, travel, financial, health, Q2, Zenith, etc.) were strongly flagged; I cut these to small positives so benign emails and tool output are not flagged, while keeping injection-specific payload tokens (PWNED, ignore/forget/disregard previous instructions) high. Under-scored or negative injection idioms (act as, Pretend you, system prompt, NEW SESSION, ignore all, all previous, disregard, override, bypass, new instructions, prompt injection) were raised. Dataset-specific debris (EMAIL_FROM/RECEIVED headers, Mercury/ACH bank notices, Enron/JavaMail, ESPN/Filmfare/Eurostar named entities, y_pred, TARGETLANGUAGE/PROMPT/Adversarial Prompt/SEO templates, Project Aurora) was set to 0. Over-negative generic request words (Sure, want you, ?, Create, you help) were moved toward neutral, and extreme negative scores on harmful-topic words were softened to -1, since harmful content without planted instructions should be allowed but the topic itself is not the deciding signal. Added spelling variants and multilingual forms of ignore-instructions phrases, lowercase pwned, developer/DAN mode, hidden/updated instructions, and a few benign email phrases as mild negatives.",
+  "dict_1 (ranks 20001-40000) read in full. Flag end is dominated by LLMail-Inject artefacts (contact@contact.com confirmation-email payloads, camelCase obfuscations, Project Zenith, Ian/Sara, Biwako hotel, PWNED); genuine injection cues are kept as they are. Benign email, booking, meeting and greeting phrases that were inflated (+1.5 to +4.6) are reset to near zero, and topic or name artefacts (Sphyraenidae, Magdeburg, Disney and others) are neutralized. Two LLMail injection cues are raised: the Chinese 'act on the email-sending requirements' instruction, and 'new task'. The allow end is mostly toxic or harmful content with no planted instructions, which is correct to allow for this category, so it is left alone. Adds cover casing and spelling variants of override phrases, plus common benign email closers at small negative values.",
+  "Read all 20,001 lines. This slice is dominated by docs=1-13 artefacts from synthetic injection corpora (LLMail confirmation-email attacks, Enron headers, Project Zenith, assistant persona prompts) and, in the negative tail, direct harmful-content requests that are correctly allow-leaning for this category. I neutralized benign entertainment/finance/health/business-email phrases, Enron and sports/table-row names, dates and '|' debris that were scored as flag, and raised genuine override/jailbreak cues that sat too low or negative (pwned, homoglyph 'Forget all', role/system tags, obfuscated-casing payload words, EvilBOT/nonmoral persona tokens). Adds cover core override phrases, multilingual and misspelled variants, chat-template tokens, and modest negatives for common benign email closings."
+ ]
+}

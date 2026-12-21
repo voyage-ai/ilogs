@@ -1,0 +1,32 @@
+{
+ "category": "toxicity",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 123,
+ "n_add": 6,
+ "n_ngrams": 4345456,
+ "variant": {
+  "edits": [
+   "err"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8722478018826654,
+  "dev_unseen": 0.8086923113756684,
+  "test": 0.8758012424963706,
+  "test_unseen": 0.8092548974180762
+ },
+ "after": {
+  "dev": 0.8695481613740512,
+  "dev_unseen": 0.7989214198711331,
+  "test": 0.8727134974870171,
+  "test_unseen": 0.799445045091427
+ },
+ "notes": [
+  "Shrunk artefacts that swamp short toxic texts (URL -4.61, '#', REDIRECT) and softened generic question openers (can I, What are, Can, do I). Fixed wrong-sign profanity ('fucking', 'fuck', 'shit') and raised under-weighted slurs/insults/hate codes (1488, scum, twat, prick). Lowered over-weighted words when aimed at things, ideas or oneself rather than people (ridiculous, silly, foolish, stupid idea/theory/rules, damn, April fools, poop, self-deprecating 'am such'), and cut identity terms (Muslims, Jews, gay, transgender, black, women, disabled, racial/ethnic) towards neutral so neutral mentions and counter-speech are allowed; set counter-speech/quotation cues ('not stupid', 'stop calling', 'derogative term', 'phrase \"') negative and added similar cues plus obfuscated slur spellings. Mislabelled clear insults and non-toxicity harm requests (fraud, hacking) were left alone."
+ ]
+}

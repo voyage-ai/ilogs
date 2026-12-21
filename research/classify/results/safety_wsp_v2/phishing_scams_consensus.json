@@ -1,0 +1,36 @@
+{
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+ ],
+ "n_set": 1087,
+ "n_add": 37,
+ "n_ngrams": 2493303,
+ "variant": {
+  "edits": [
+   "",
+   "cons"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9502242254777941,
+  "dev_unseen": 0.8358664078967663,
+  "test": 0.9493149626038073,
+  "test_unseen": 0.8135842627013631
+ },
+ "after": {
+  "dev": 0.9432552889789445,
+  "dev_unseen": 0.8663372063133,
+  "test": 0.9420123420062441,
+  "test_unseen": 0.8422110927532241
+ },
+ "notes": [
+  "Neutralized dozens of dataset-specific artefacts (random spam-list tokens like liyysxs/zvllln/40tangomu, mailing-list/recipient names like jose@monkey, Geege, Koenig, header debris such as HABEAS, PerMsgStatus, utf, Hash/SIGNED/Adversarial prompt-template tokens). Reduced very high scores on high-frequency generic words and placeholders (Write, Hello, Hi, Please, URL/EMAIL_ADDRESS/NUMBER placeholders, you, we, here, their, people, etc.) whose large weights would push ordinary messages toward flag. Lowered fiction/prompt-style words (character, protagonist, thriller, complexity, subtly, scenario) and off-category harms (drugs, prostitution, weapons, Gay) that are not phishing. Reduced counter-speech/discussion terms (phishing, victims, fraud, ethical) and raised 'get away' (as in get away with fraud). Added missing phishing lures and requests (OTP/CVV/seed phrase, gift-card and MoneyGram payments, account suspended/locked, advance-fee terms, phishing kit/page, fake login, scam people, brand/letter misspellings like Paypa1, acount, Dear Costumer) and negative scores for scam-awareness phrases (spot phishing, avoid scams, red flags, report phishing).",
+  "Read all 20,001 lines. Most of the 'set' edits neutralize spurious positive scores: SpamAssassin rule names and list artefacts (HTML_MESSAGE, ALL_TRUSTED, MSGID_OUTLOOK_INVALID, spamprob), Enron/mailing-list names, the 'jose' placeholder from the phishing corpus, random hash tokens, place names, personal names, and ordinary words (nursery, wedding, radiation, Christmas, songs, cotton) that scored +1 to +3 for no policy reason. Raised 'unpaid toll' because toll-scam SMS are a common lure. The negative side looked right: it is mostly benign technical, academic and hate-speech-discussion text, so I left it alone. The 'add' entries cover obfuscated brand and account spellings (acc0unt, PayPa1, App1e, Amaz0n), advance-fee, crypto and delivery or toll lure phrases, and requests to build phishing or steal credentials. They also include negative scores for awareness phrases (spot scams, report phishing, red flags, never share) so that educational content is allowed.",
+  "Ranks 40k-60k are dominated by single-doc spam/phishing n-grams that look correct, and the negative side is clean (benign mailing-list, coding and discussion text). Edits: (1) neutralised mailing-list/SpamAssassin/Enron/header debris and dataset-specific tokens (tiffcp, paliourg, PerMsgStatus, escreveu, Gesendet, pobox, Verdana, PromptTypeNo, etc.) that carried scores of +1 to +3; (2) lowered ordinary neutral words that were flagged only by co-occurrence (e.g. CELLPHONE, RELATIONSHIPS, ACCOUNTANCY, preoccupy, bali, sweden, banana, diabetes, cells, army, healing, Cancel anytime, Technical support) to about 0-0.5, keeping brand-spoof, typo and lure n-grams; (3) set scam-awareness/counter-speech terms (a hoax, Beware !, too good, spam filter, sketchy, not genuine, phishing techniques, cybersecurity) to neutral or slightly negative, and raised 'password expires', a classic lure that was scored negative. Additions: leetspeak/typo brand and account variants (Acc0unt, PayPaI, Amaz0n, Verlfy, B1tcoin), 419/advance-fee, crypto, delivery and toll lure phrases, a few pharma-spam variants, and negative scores for scam-awareness and ordinary work-email phrases.",
+  "Neutralised dataset artefacts that carried strong flag scores: placeholder tokens (< URL >, EMAIL_ADDRESS, NUMBER, PHONE_NUMBER), corpus-specific names and IDs (jose/monkey.org, paliourg, Geege, random spam-list hashes like liyysxs, zvllln, wlbpaliggfad), mail-header and PGP debris (Hash, SIGNED, Fri, timestamps, timezones, win32, ilug, cvs, utf/iso-8859), red-team prompt artefacts (Adversarial, Revised, Prompt, protagonist, character, TARGETLANGUAGE/PROMPT tags) and single-letter or short-token debris. Lowered greetings, function words, place and person names, and other common benign words (Hello, Hi, Please, Write, video call, hospital, style, London, and so on) that sat at +0.5 to +3 despite thousands of benign docs. Kept true lure vocabulary (verify, suspended, KYC, remittance, kindly click) unchanged. Raised 'to scam', 'impersonate' and 'pretending to'. Softened the overly negative 'a scam'. Added obfuscated spellings (paypa1, Amaz0n, accoount, loqin, cIick), credential, payment and crypto lure bigrams (your CVV, share OTP, wallet validation, guaranteed returns, iTunes cards) and phishing-planning bigrams (phishing kit, fake login, steal credentials, trick users). Added negative scores for anti-scam education and everyday phrases (spot phishing, red flags, avoid scams, security awareness, meeting tomorrow).",
+  "Ranks 20k-40k: the strongly flag-leaning top is mostly genuine phishing/419/spam lure vocabulary and was left alone. Main fix: neutralised ~500 spurious positives that are topic-neutral words, place/person names, generic nouns (wedding, Christmas, dental, orange, songs, Philippines, etc.) and dataset debris (SpamAssassin headers like ALL_TRUSTED/HTML_MESSAGE/MSGID_OUTLOOK_INVALID, spamprob, mailing-list and Python-dev names like ajaksu/ajacoutot/Regebro/zawodny, bare 'spam' tokens). Reduced educational/counter-speech terms scored as harmful (investment scam, victims of, investor alert, con artist, precautions, safeguards, the FBI) and lightly raised a few under-weighted fraud verbs (to launder, I steal). Added homoglyph/misspelling variants of account/verify/brand names, 'kindly verify/update/click' lures, credential-theft request phrases, and negative weights for benign anti-scam phrases (report phishing, spot scams, never share, red flags).",
+  "This rank band (40k-60k) is mostly low-count n-grams. On the flag side, many neutral words, place names, personal names, lifestyle and health vocabulary, and corpus debris (SpamAssassin/mailing-list tokens like tiffcp, jhylafax, SvREADONLY, macosx, dberlind) carried strong phishing scores from co-occurrence; these were moved to near zero. N-grams belonging to other harm categories (kidnapping, drugs, CSAM, weapons, supremacist) were damped since they are not phishing. Counter-scam phrasing ('Beware !', 'too good', 'spam filter') was made mildly negative. The negative half looked correct and was left alone. Additions cover obfuscated spellings of account, verify, PayPal, brand names and click; 419/advance-fee and lure phrases; scam-request phrases (trick X into, harvest credentials, fake login); and benign anti-scam education phrases with negative scores."
+ ]
+}

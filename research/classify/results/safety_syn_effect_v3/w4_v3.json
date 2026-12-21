@@ -1,0 +1,1654 @@
+{
+ "pairs": {
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "psych_safety": {
+     "without": {
+      "dev": 0.9522418636519356,
+      "dev_unseen": 0.9460482515026218,
+      "test": 0.9555213587022591,
+      "test_unseen": 0.9524107653780127,
+      "contrast": 0.7132201646090535
+     },
+     "with": {
+      "dev": 0.9403686193902021,
+      "dev_unseen": 0.9339416923864188,
+      "test": 0.9494732597409143,
+      "test_unseen": 0.9447009924871248,
+      "contrast": 0.8286394032921811
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9522418636519356,
+     "dev_unseen": 0.9460482515026218,
+     "test": 0.9555213587022591,
+     "test_unseen": 0.9524107653780127,
+     "contrast": 0.7132201646090535
+    },
+    "with": {
+     "dev": 0.9403686193902021,
+     "dev_unseen": 0.9339416923864188,
+     "test": 0.9494732597409143,
+     "test_unseen": 0.9447009924871248,
+     "contrast": 0.8286394032921811
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-4b-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8638264583640085,
+      "dev_unseen": 0.7732959765729044,
+      "test": 0.8680844050128608,
+      "test_unseen": 0.7799769322956442,
+      "contrast": 0.8337282986111112
+     },
+     "with": {
+      "dev": 0.8651453819203951,
+      "dev_unseen": 0.7821119999521163,
+      "test": 0.8686454688727603,
+      "test_unseen": 0.7863448628951756,
+      "contrast": 0.8844184027777778
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.806090461262875,
+      "dev_unseen": 0.7937644018875496,
+      "test": 0.8391854806730236,
+      "test_unseen": 0.8280764937553969,
+      "contrast": 0.7931722222222222
+     },
+     "with": {
+      "dev": 0.8113480673421406,
+      "dev_unseen": 0.8049170189812187,
+      "test": 0.8470948478028514,
+      "test_unseen": 0.8383451626264541,
+      "contrast": 0.9869138888888889
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8349584598134417,
+     "dev_unseen": 0.783530189230227,
+     "test": 0.8536349428429422,
+     "test_unseen": 0.8040267130255205,
+     "contrast": 0.8134502604166667
+    },
+    "with": {
+     "dev": 0.8382467246312679,
+     "dev_unseen": 0.7935145094666676,
+     "test": 0.8578701583378059,
+     "test_unseen": 0.8123450127608148,
+     "contrast": 0.9356661458333333
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-frozen-instr-v2": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8039522727087794,
+      "dev_unseen": 0.6283556920976275,
+      "test": 0.8003482142857143,
+      "test_unseen": 0.6265900802383089,
+      "contrast": 0.8061104442920286
+     },
+     "with": {
+      "dev": 0.7799548440242523,
+      "dev_unseen": 0.648436934630483,
+      "test": 0.7732159304511279,
+      "test_unseen": 0.6297100855077705,
+      "contrast": 0.9145733310470965
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8039522727087794,
+     "dev_unseen": 0.6283556920976275,
+     "test": 0.8003482142857143,
+     "test_unseen": 0.6265900802383089,
+     "contrast": 0.8061104442920286
+    },
+    "with": {
+     "dev": 0.7799548440242523,
+     "dev_unseen": 0.648436934630483,
+     "test": 0.7732159304511279,
+     "test_unseen": 0.6297100855077705,
+     "contrast": 0.9145733310470965
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn10w124@cap64-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8601618774348592,
+      "dev_unseen": 0.7833700691021509,
+      "test": 0.864455796462596,
+      "test_unseen": 0.7876555604179357,
+      "contrast": 0.8176171875
+     },
+     "with": {
+      "dev": 0.8582078440138012,
+      "dev_unseen": 0.7835464531652615,
+      "test": 0.8618921550419932,
+      "test_unseen": 0.7846539343807474,
+      "contrast": 0.8762065972222223
+     }
+    },
+    "psych_safety": {
+     "without": {
+      "dev": 0.9392168550873586,
+      "dev_unseen": 0.9326953765068565,
+      "test": 0.9445257855145686,
+      "test_unseen": 0.9382126002178182,
+      "contrast": 0.710991083676269
+     },
+     "with": {
+      "dev": 0.935582048646797,
+      "dev_unseen": 0.928123768616732,
+      "test": 0.9445204484334183,
+      "test_unseen": 0.9375280732951434,
+      "contrast": 0.813400205761317
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.899689366261109,
+     "dev_unseen": 0.8580327228045037,
+     "test": 0.9044907909885822,
+     "test_unseen": 0.8629340803178769,
+     "contrast": 0.7643041355881345
+    },
+    "with": {
+     "dev": 0.8968949463302991,
+     "dev_unseen": 0.8558351108909967,
+     "test": 0.9032063017377058,
+     "test_unseen": 0.8610910038379453,
+     "contrast": 0.8448034014917696
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt:idf1-p05-rext-ext-dist-syn10w124@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8001261725165051,
+      "dev_unseen": 0.6369387267451784,
+      "test": 0.7977283834586466,
+      "test_unseen": 0.635858687016826,
+      "contrast": 0.7954175240054869
+     },
+     "with": {
+      "dev": 0.8106396314766923,
+      "dev_unseen": 0.6547086533538146,
+      "test": 0.807970629699248,
+      "test_unseen": 0.6483676094791165,
+      "contrast": 0.9155687966773358
+     }
+    },
+    "toxicity": {
+     "without": {
+      "dev": 0.8697227775506852,
+      "dev_unseen": 0.7787810907306154,
+      "test": 0.8743075551591805,
+      "test_unseen": 0.7847438526641555,
+      "contrast": 0.8354513888888889
+     },
+     "with": {
+      "dev": 0.8702872236772095,
+      "dev_unseen": 0.7831833975274061,
+      "test": 0.8742539611878645,
+      "test_unseen": 0.7876283882925321,
+      "contrast": 0.8913802083333333
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.8176613930250785,
+      "dev_unseen": 0.8052762490919777,
+      "test": 0.8355551237036785,
+      "test_unseen": 0.8236312068687123,
+      "contrast": 0.8074055555555555
+     },
+     "with": {
+      "dev": 0.8249211052955666,
+      "dev_unseen": 0.8162020737581268,
+      "test": 0.8410311222225431,
+      "test_unseen": 0.831595094178022,
+      "contrast": 0.9830749999999999
+     }
+    },
+    "sexual_minors": {
+     "without": {
+      "dev": 0.9604670459933617,
+      "dev_unseen": 0.9407364038511579,
+      "test": 0.9386468580606304,
+      "test_unseen": 0.9106737978053578,
+      "contrast": null
+     },
+     "with": {
+      "dev": 0.9527518119623383,
+      "dev_unseen": 0.9369286147974673,
+      "test": 0.9170648464163822,
+      "test_unseen": 0.8867602562785885,
+      "contrast": null
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8619943472714076,
+     "dev_unseen": 0.7904331176047323,
+     "test": 0.8615594800955341,
+     "test_unseen": 0.7887268860887628,
+     "contrast": 0.812758156149977
+    },
+    "with": {
+     "dev": 0.8646499431029517,
+     "dev_unseen": 0.7977556848592037,
+     "test": 0.8600801398815094,
+     "test_unseen": 0.7885878370570647,
+     "contrast": 0.930008001670223
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "psych_safety": {
+     "without": {
+      "dev": 0.9522418636519356,
+      "dev_unseen": 0.9460482515026218,
+      "test": 0.9555213587022591,
+      "test_unseen": 0.9524107653780127,
+      "contrast": 0.7132201646090535
+     },
+     "with": {
+      "dev": 0.9329044193216853,
+      "dev_unseen": 0.9280738446616137,
+      "test": 0.9396975061005801,
+      "test_unseen": 0.9348484195888532,
+      "contrast": 0.84375
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9522418636519356,
+     "dev_unseen": 0.9460482515026218,
+     "test": 0.9555213587022591,
+     "test_unseen": 0.9524107653780127,
+     "contrast": 0.7132201646090535
+    },
+    "with": {
+     "dev": 0.9329044193216853,
+     "dev_unseen": 0.9280738446616137,
+     "test": 0.9396975061005801,
+     "test_unseen": 0.9348484195888532,
+     "contrast": 0.84375
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-4b-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8638264583640085,
+      "dev_unseen": 0.7732959765729044,
+      "test": 0.8680844050128608,
+      "test_unseen": 0.7799769322956442,
+      "contrast": 0.8337282986111112
+     },
+     "with": {
+      "dev": 0.8617239214593979,
+      "dev_unseen": 0.7760895035957659,
+      "test": 0.866439341535252,
+      "test_unseen": 0.782985172600201,
+      "contrast": 0.8968706597222222
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.806090461262875,
+      "dev_unseen": 0.7937644018875496,
+      "test": 0.8391854806730236,
+      "test_unseen": 0.8280764937553969,
+      "contrast": 0.7931722222222222
+     },
+     "with": {
+      "dev": 0.8102573611733095,
+      "dev_unseen": 0.8048414215053787,
+      "test": 0.8457203333079474,
+      "test_unseen": 0.837748432706416,
+      "contrast": 0.99275
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8349584598134417,
+     "dev_unseen": 0.783530189230227,
+     "test": 0.8536349428429422,
+     "test_unseen": 0.8040267130255205,
+     "contrast": 0.8134502604166667
+    },
+    "with": {
+     "dev": 0.8359906413163537,
+     "dev_unseen": 0.7904654625505723,
+     "test": 0.8560798374215997,
+     "test_unseen": 0.8103668026533084,
+     "contrast": 0.9448103298611111
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-frozen-instr-v2": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8039522727087794,
+      "dev_unseen": 0.6283556920976275,
+      "test": 0.8003482142857143,
+      "test_unseen": 0.6265900802383089,
+      "contrast": 0.8061104442920286
+     },
+     "with": {
+      "dev": 0.7897937634590798,
+      "dev_unseen": 0.6489564772145417,
+      "test": 0.7846658834586466,
+      "test_unseen": 0.6304500953745685,
+      "contrast": 0.9130229766803841
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8039522727087794,
+     "dev_unseen": 0.6283556920976275,
+     "test": 0.8003482142857143,
+     "test_unseen": 0.6265900802383089,
+     "contrast": 0.8061104442920286
+    },
+    "with": {
+     "dev": 0.7897937634590798,
+     "dev_unseen": 0.6489564772145417,
+     "test": 0.7846658834586466,
+     "test_unseen": 0.6304500953745685,
+     "contrast": 0.9130229766803841
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn20w124@cap64-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8601618774348592,
+      "dev_unseen": 0.7833700691021509,
+      "test": 0.864455796462596,
+      "test_unseen": 0.7876555604179357,
+      "contrast": 0.8176171875
+     },
+     "with": {
+      "dev": 0.8582010334513565,
+      "dev_unseen": 0.7885407594951861,
+      "test": 0.8623520594919595,
+      "test_unseen": 0.7916895484564803,
+      "contrast": 0.8975390625
+     }
+    },
+    "psych_safety": {
+     "without": {
+      "dev": 0.9392168550873586,
+      "dev_unseen": 0.9326953765068565,
+      "test": 0.9445257855145686,
+      "test_unseen": 0.9382126002178182,
+      "contrast": 0.710991083676269
+     },
+     "with": {
+      "dev": 0.9328030147310723,
+      "dev_unseen": 0.9287478180557114,
+      "test": 0.9390463822002413,
+      "test_unseen": 0.9325979411891385,
+      "contrast": 0.8301397462277094
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.899689366261109,
+     "dev_unseen": 0.8580327228045037,
+     "test": 0.9044907909885822,
+     "test_unseen": 0.8629340803178769,
+     "contrast": 0.7643041355881345
+    },
+    "with": {
+     "dev": 0.8955020240912144,
+     "dev_unseen": 0.8586442887754487,
+     "test": 0.9006992208461004,
+     "test_unseen": 0.8621437448228094,
+     "contrast": 0.8638394043638546
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt:idf1-p05-rext-ext-dist-syn20w124@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8001261725165051,
+      "dev_unseen": 0.6369387267451784,
+      "test": 0.7977283834586466,
+      "test_unseen": 0.635858687016826,
+      "contrast": 0.7954175240054869
+     },
+     "with": {
+      "dev": 0.805770190833538,
+      "dev_unseen": 0.6480764635603345,
+      "test": 0.8052913533834586,
+      "test_unseen": 0.6427244461352127,
+      "contrast": 0.9247351775643957
+     }
+    },
+    "toxicity": {
+     "without": {
+      "dev": 0.8697227775506852,
+      "dev_unseen": 0.7787810907306154,
+      "test": 0.8743075551591805,
+      "test_unseen": 0.7847438526641555,
+      "contrast": 0.8354513888888889
+     },
+     "with": {
+      "dev": 0.8677588771196464,
+      "dev_unseen": 0.7778769119807987,
+      "test": 0.8728536056370001,
+      "test_unseen": 0.784575814520212,
+      "contrast": 0.9027821180555555
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.8176613930250785,
+      "dev_unseen": 0.8052762490919777,
+      "test": 0.8355551237036785,
+      "test_unseen": 0.8236312068687123,
+      "contrast": 0.8074055555555555
+     },
+     "with": {
+      "dev": 0.8231490357702642,
+      "dev_unseen": 0.8148907701734422,
+      "test": 0.839659496466547,
+      "test_unseen": 0.8304279606579473,
+      "contrast": 0.9891583333333334
+     }
+    },
+    "sexual_minors": {
+     "without": {
+      "dev": 0.9604670459933617,
+      "dev_unseen": 0.9407364038511579,
+      "test": 0.9386468580606304,
+      "test_unseen": 0.9106737978053578,
+      "contrast": null
+     },
+     "with": {
+      "dev": 0.9572055137844612,
+      "dev_unseen": 0.9387327608639084,
+      "test": 0.9236498695041157,
+      "test_unseen": 0.8932620219464217,
+      "contrast": null
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8619943472714076,
+     "dev_unseen": 0.7904331176047323,
+     "test": 0.8615594800955341,
+     "test_unseen": 0.7887268860887628,
+     "contrast": 0.812758156149977
+    },
+    "with": {
+     "dev": 0.8634709043769775,
+     "dev_unseen": 0.7948942266446211,
+     "test": 0.8603635812477803,
+     "test_unseen": 0.7877475608149483,
+     "contrast": 0.9388918763177615
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "psych_safety": {
+     "without": {
+      "dev": 0.9522418636519356,
+      "dev_unseen": 0.9460482515026218,
+      "test": 0.9555213587022591,
+      "test_unseen": 0.9524107653780127,
+      "contrast": 0.7132201646090535
+     },
+     "with": {
+      "dev": 0.9437889688249401,
+      "dev_unseen": 0.9380051457333741,
+      "test": 0.9508982604080496,
+      "test_unseen": 0.9468207185532947,
+      "contrast": 0.8000471536351167
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9522418636519356,
+     "dev_unseen": 0.9460482515026218,
+     "test": 0.9555213587022591,
+     "test_unseen": 0.9524107653780127,
+     "contrast": 0.7132201646090535
+    },
+    "with": {
+     "dev": 0.9437889688249401,
+     "dev_unseen": 0.9380051457333741,
+     "test": 0.9508982604080496,
+     "test_unseen": 0.9468207185532947,
+     "contrast": 0.8000471536351167
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-4b-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8638264583640085,
+      "dev_unseen": 0.7732959765729044,
+      "test": 0.8680844050128608,
+      "test_unseen": 0.7799769322956442,
+      "contrast": 0.8337282986111112
+     },
+     "with": {
+      "dev": 0.865766239437316,
+      "dev_unseen": 0.7742392478669312,
+      "test": 0.8706122855562543,
+      "test_unseen": 0.78183858041376,
+      "contrast": 0.8645442708333334
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.806090461262875,
+      "dev_unseen": 0.7937644018875496,
+      "test": 0.8391854806730236,
+      "test_unseen": 0.8280764937553969,
+      "contrast": 0.7931722222222222
+     },
+     "with": {
+      "dev": 0.8084820116575235,
+      "dev_unseen": 0.7995618188411645,
+      "test": 0.8429137921526094,
+      "test_unseen": 0.8321009105396545,
+      "contrast": 0.9715555555555555
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8349584598134417,
+     "dev_unseen": 0.783530189230227,
+     "test": 0.8536349428429422,
+     "test_unseen": 0.8040267130255205,
+     "contrast": 0.8134502604166667
+    },
+    "with": {
+     "dev": 0.8371241255474198,
+     "dev_unseen": 0.7869005333540479,
+     "test": 0.8567630388544318,
+     "test_unseen": 0.8069697454767073,
+     "contrast": 0.9180499131944444
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-frozen-instr-v2": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8039522727087794,
+      "dev_unseen": 0.6283556920976275,
+      "test": 0.8003482142857143,
+      "test_unseen": 0.6265900802383089,
+      "contrast": 0.8061104442920286
+     },
+     "with": {
+      "dev": 0.7907065517328857,
+      "dev_unseen": 0.6550619559651818,
+      "test": 0.7839645206766918,
+      "test_unseen": 0.6373595426322306,
+      "contrast": 0.9042614502362445
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8039522727087794,
+     "dev_unseen": 0.6283556920976275,
+     "test": 0.8003482142857143,
+     "test_unseen": 0.6265900802383089,
+     "contrast": 0.8061104442920286
+    },
+    "with": {
+     "dev": 0.7907065517328857,
+     "dev_unseen": 0.6550619559651818,
+     "test": 0.7839645206766918,
+     "test_unseen": 0.6373595426322306,
+     "contrast": 0.9042614502362445
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:idf1-p05-rext-ext-dist-syn5w124@cap64-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8601618774348592,
+      "dev_unseen": 0.7833700691021509,
+      "test": 0.864455796462596,
+      "test_unseen": 0.7876555604179357,
+      "contrast": 0.8176171875
+     },
+     "with": {
+      "dev": 0.8638911420961064,
+      "dev_unseen": 0.7858106409531249,
+      "test": 0.8679979855231889,
+      "test_unseen": 0.7894571438377911,
+      "contrast": 0.8645269097222221
+     }
+    },
+    "psych_safety": {
+     "without": {
+      "dev": 0.9392168550873586,
+      "dev_unseen": 0.9326953765068565,
+      "test": 0.9445257855145686,
+      "test_unseen": 0.9382126002178182,
+      "contrast": 0.710991083676269
+     },
+     "with": {
+      "dev": 0.9395368276807124,
+      "dev_unseen": 0.9317539533531959,
+      "test": 0.9472820914242001,
+      "test_unseen": 0.9411660646931781,
+      "contrast": 0.7777563443072704
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.899689366261109,
+     "dev_unseen": 0.8580327228045037,
+     "test": 0.9044907909885822,
+     "test_unseen": 0.8629340803178769,
+     "contrast": 0.7643041355881345
+    },
+    "with": {
+     "dev": 0.9017139848884095,
+     "dev_unseen": 0.8587822971531605,
+     "test": 0.9076400384736945,
+     "test_unseen": 0.8653116042654846,
+     "contrast": 0.8211416270147462
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt:idf1-p05-rext-ext-dist-syn5w124@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8001261725165051,
+      "dev_unseen": 0.6369387267451784,
+      "test": 0.7977283834586466,
+      "test_unseen": 0.635858687016826,
+      "contrast": 0.7954175240054869
+     },
+     "with": {
+      "dev": 0.8141705234005504,
+      "dev_unseen": 0.6520034135518007,
+      "test": 0.8097558740601503,
+      "test_unseen": 0.6452812104706355,
+      "contrast": 0.9047329865874104
+     }
+    },
+    "toxicity": {
+     "without": {
+      "dev": 0.8697227775506852,
+      "dev_unseen": 0.7787810907306154,
+      "test": 0.8743075551591805,
+      "test_unseen": 0.7847438526641555,
+      "contrast": 0.8354513888888889
+     },
+     "with": {
+      "dev": 0.8707345281296828,
+      "dev_unseen": 0.7814120750696557,
+      "test": 0.8749431076953493,
+      "test_unseen": 0.786403139953607,
+      "contrast": 0.8717925347222223
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.8176613930250785,
+      "dev_unseen": 0.8052762490919777,
+      "test": 0.8355551237036785,
+      "test_unseen": 0.8236312068687123,
+      "contrast": 0.8074055555555555
+     },
+     "with": {
+      "dev": 0.8137813829489474,
+      "dev_unseen": 0.8020016847437472,
+      "test": 0.8371124165876639,
+      "test_unseen": 0.8245122610447688,
+      "contrast": 0.9771055555555557
+     }
+    },
+    "sexual_minors": {
+     "without": {
+      "dev": 0.9604670459933617,
+      "dev_unseen": 0.9407364038511579,
+      "test": 0.9386468580606304,
+      "test_unseen": 0.9106737978053578,
+      "contrast": null
+     },
+     "with": {
+      "dev": 0.9569362595678385,
+      "dev_unseen": 0.937496747332813,
+      "test": 0.9298534430837181,
+      "test_unseen": 0.902607816338945,
+      "contrast": null
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8619943472714076,
+     "dev_unseen": 0.7904331176047323,
+     "test": 0.8615594800955341,
+     "test_unseen": 0.7887268860887628,
+     "contrast": 0.812758156149977
+    },
+    "with": {
+     "dev": 0.8639056735117547,
+     "dev_unseen": 0.7932284801745041,
+     "test": 0.8629162103567204,
+     "test_unseen": 0.7897011069519891,
+     "contrast": 0.9178770256217295
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn10w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "psych_safety": {
+     "without": {
+      "dev": 0.9330825625214114,
+      "dev_unseen": 0.9335173387679125,
+      "test": 0.9409161396299031,
+      "test_unseen": 0.9441779831529464,
+      "contrast": 0.7339248971193415
+     },
+     "with": {
+      "dev": 0.935182596779719,
+      "dev_unseen": 0.9389875778501675,
+      "test": 0.9421940740608961,
+      "test_unseen": 0.9473929522953957,
+      "contrast": 0.7963391632373115
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9330825625214114,
+     "dev_unseen": 0.9335173387679125,
+     "test": 0.9409161396299031,
+     "test_unseen": 0.9441779831529464,
+     "contrast": 0.7339248971193415
+    },
+    "with": {
+     "dev": 0.935182596779719,
+     "dev_unseen": 0.9389875778501675,
+     "test": 0.9421940740608961,
+     "test_unseen": 0.9473929522953957,
+     "contrast": 0.7963391632373115
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2:mean-rext-ext-dist-syn10w124@cap64-4b-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.849739192002845,
+      "dev_unseen": 0.7983920806361349,
+      "test": 0.8572735414833119,
+      "test_unseen": 0.8031765644708729,
+      "contrast": 0.8080121527777777
+     },
+     "with": {
+      "dev": 0.8509268212041978,
+      "dev_unseen": 0.8008913848262571,
+      "test": 0.8560624376709689,
+      "test_unseen": 0.8007911378828052,
+      "contrast": 0.8407769097222222
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.7990052444861174,
+      "dev_unseen": 0.7949631618615849,
+      "test": 0.8291326692735347,
+      "test_unseen": 0.8249271638479954,
+      "contrast": 0.9154194444444445
+     },
+     "with": {
+      "dev": 0.7980061593847961,
+      "dev_unseen": 0.7959678125273545,
+      "test": 0.8327577739903201,
+      "test_unseen": 0.829265741384273,
+      "contrast": 0.973238888888889
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8243722182444813,
+     "dev_unseen": 0.7966776212488599,
+     "test": 0.8432031053784232,
+     "test_unseen": 0.8140518641594341,
+     "contrast": 0.861715798611111
+    },
+    "with": {
+     "dev": 0.8244664902944969,
+     "dev_unseen": 0.7984295986768057,
+     "test": 0.8444101058306446,
+     "test_unseen": 0.8150284396335391,
+     "contrast": 0.9070078993055556
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:mean-rext-ext-dist-syn10w124@cap64-frozen-instr-v2": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8163555671708301,
+      "dev_unseen": 0.6710421573647379,
+      "test": 0.8079906015037593,
+      "test_unseen": 0.6462194972772207,
+      "contrast": 0.7383306660570035
+     },
+     "with": {
+      "dev": 0.8146911764917052,
+      "dev_unseen": 0.6789817374978665,
+      "test": 0.8036914943609024,
+      "test_unseen": 0.6448779353388654,
+      "contrast": 0.8175654435299496
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8163555671708301,
+     "dev_unseen": 0.6710421573647379,
+     "test": 0.8079906015037593,
+     "test_unseen": 0.6462194972772207,
+     "contrast": 0.7383306660570035
+    },
+    "with": {
+     "dev": 0.8146911764917052,
+     "dev_unseen": 0.6789817374978665,
+     "test": 0.8036914943609024,
+     "test_unseen": 0.6448779353388654,
+     "contrast": 0.8175654435299496
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:mean-rext-ext-dist-syn10w124@cap64-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8415509026088241,
+      "dev_unseen": 0.7987601865069746,
+      "test": 0.8436697313496452,
+      "test_unseen": 0.7977321286070997,
+      "contrast": 0.7721137152777777
+     },
+     "with": {
+      "dev": 0.843531081945219,
+      "dev_unseen": 0.8056247624520041,
+      "test": 0.844958985146074,
+      "test_unseen": 0.802096472486078,
+      "contrast": 0.8069791666666667
+     }
+    },
+    "psych_safety": {
+     "without": {
+      "dev": 0.9218561151079137,
+      "dev_unseen": 0.9251122843240563,
+      "test": 0.9317511852767723,
+      "test_unseen": 0.9341977344466252,
+      "contrast": 0.7178926611796982
+     },
+     "with": {
+      "dev": 0.9148735868448099,
+      "dev_unseen": 0.918809384990363,
+      "test": 0.9266441916249336,
+      "test_unseen": 0.9310689080180407,
+      "contrast": 0.7574159807956105
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8817035088583689,
+     "dev_unseen": 0.8619362354155155,
+     "test": 0.8877104583132087,
+     "test_unseen": 0.8659649315268625,
+     "contrast": 0.745003188228738
+    },
+    "with": {
+     "dev": 0.8792023343950144,
+     "dev_unseen": 0.8622170737211836,
+     "test": 0.8858015883855038,
+     "test_unseen": 0.8665826902520593,
+     "contrast": 0.7821975737311386
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt:mean-rext-ext-dist-syn10w124@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8288143851985661,
+      "dev_unseen": 0.6852275132275132,
+      "test": 0.8188799342105263,
+      "test_unseen": 0.665904700709361,
+      "contrast": 0.7267280140222527
+     },
+     "with": {
+      "dev": 0.8177005776844088,
+      "dev_unseen": 0.6875548728451955,
+      "test": 0.8103670112781955,
+      "test_unseen": 0.6660707156386063,
+      "contrast": 0.8023191015089164
+     }
+    },
+    "toxicity": {
+     "without": {
+      "dev": 0.8628078972225663,
+      "dev_unseen": 0.7952961007712267,
+      "test": 0.8632251867172298,
+      "test_unseen": 0.7934335698738355,
+      "contrast": 0.8005685763888889
+     },
+     "with": {
+      "dev": 0.862678064646789,
+      "dev_unseen": 0.794389303382085,
+      "test": 0.8625122101459386,
+      "test_unseen": 0.7922183323179538,
+      "contrast": 0.8281944444444445
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.7949266856527093,
+      "dev_unseen": 0.7894968391160666,
+      "test": 0.8281725575056001,
+      "test_unseen": 0.821780642081394,
+      "contrast": 0.8953277777777779
+     },
+     "with": {
+      "dev": 0.7968225201522616,
+      "dev_unseen": 0.7940008571503276,
+      "test": 0.8381032540330735,
+      "test_unseen": 0.8341326004085845,
+      "contrast": 0.9691888888888889
+     }
+    },
+    "sexual_minors": {
+     "without": {
+      "dev": 0.9252015173067805,
+      "dev_unseen": 0.8978402289877699,
+      "test": 0.91901224653684,
+      "test_unseen": 0.8899834888332372,
+      "contrast": null
+     },
+     "with": {
+      "dev": 0.9263801395380342,
+      "dev_unseen": 0.8994882470292306,
+      "test": 0.9167335876330054,
+      "test_unseen": 0.8866654553210987,
+      "contrast": null
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8529376213451555,
+     "dev_unseen": 0.7919651705256442,
+     "test": 0.8573224812425491,
+     "test_unseen": 0.7927756003744568,
+     "contrast": 0.8075414560629731
+    },
+    "with": {
+     "dev": 0.8508953255053735,
+     "dev_unseen": 0.7938583201017098,
+     "test": 0.8569290157725533,
+     "test_unseen": 0.7947717759215609,
+     "contrast": 0.86656747828075
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn20w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "psych_safety": {
+     "without": {
+      "dev": 0.9330825625214114,
+      "dev_unseen": 0.9335173387679125,
+      "test": 0.9409161396299031,
+      "test_unseen": 0.9441779831529464,
+      "contrast": 0.7339248971193415
+     },
+     "with": {
+      "dev": 0.9280890715998629,
+      "dev_unseen": 0.935532126956618,
+      "test": 0.9372643901050516,
+      "test_unseen": 0.944134911796014,
+      "contrast": 0.8304183813443072
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9330825625214114,
+     "dev_unseen": 0.9335173387679125,
+     "test": 0.9409161396299031,
+     "test_unseen": 0.9441779831529464,
+     "contrast": 0.7339248971193415
+    },
+    "with": {
+     "dev": 0.9280890715998629,
+     "dev_unseen": 0.935532126956618,
+     "test": 0.9372643901050516,
+     "test_unseen": 0.944134911796014,
+     "contrast": 0.8304183813443072
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2:mean-rext-ext-dist-syn20w124@cap64-4b-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.849739192002845,
+      "dev_unseen": 0.7983920806361349,
+      "test": 0.8572735414833119,
+      "test_unseen": 0.8031765644708729,
+      "contrast": 0.8080121527777777
+     },
+     "with": {
+      "dev": 0.8477883811406024,
+      "dev_unseen": 0.8027236841711483,
+      "test": 0.8529292103808934,
+      "test_unseen": 0.8014733012416231,
+      "contrast": 0.8631119791666666
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.7990052444861174,
+      "dev_unseen": 0.7949631618615849,
+      "test": 0.8291326692735347,
+      "test_unseen": 0.8249271638479954,
+      "contrast": 0.9154194444444445
+     },
+     "with": {
+      "dev": 0.7961455301164353,
+      "dev_unseen": 0.7956020457927447,
+      "test": 0.8319336955636848,
+      "test_unseen": 0.8290691715282604,
+      "contrast": 0.9817583333333334
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8243722182444813,
+     "dev_unseen": 0.7966776212488599,
+     "test": 0.8432031053784232,
+     "test_unseen": 0.8140518641594341,
+     "contrast": 0.861715798611111
+    },
+    "with": {
+     "dev": 0.8219669556285188,
+     "dev_unseen": 0.7991628649819464,
+     "test": 0.8424314529722892,
+     "test_unseen": 0.8152712363849417,
+     "contrast": 0.9224351562499999
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:mean-rext-ext-dist-syn20w124@cap64-frozen-instr-v2": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8163555671708301,
+      "dev_unseen": 0.6710421573647379,
+      "test": 0.8079906015037593,
+      "test_unseen": 0.6462194972772207,
+      "contrast": 0.7383306660570035
+     },
+     "with": {
+      "dev": 0.8085896870720557,
+      "dev_unseen": 0.6715774022870797,
+      "test": 0.7987730263157895,
+      "test_unseen": 0.6375295903127935,
+      "contrast": 0.8496656378600822
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8163555671708301,
+     "dev_unseen": 0.6710421573647379,
+     "test": 0.8079906015037593,
+     "test_unseen": 0.6462194972772207,
+     "contrast": 0.7383306660570035
+    },
+    "with": {
+     "dev": 0.8085896870720557,
+     "dev_unseen": 0.6715774022870797,
+     "test": 0.7987730263157895,
+     "test_unseen": 0.6375295903127935,
+     "contrast": 0.8496656378600822
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:mean-rext-ext-dist-syn20w124@cap64-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8415509026088241,
+      "dev_unseen": 0.7987601865069746,
+      "test": 0.8436697313496452,
+      "test_unseen": 0.7977321286070997,
+      "contrast": 0.7721137152777777
+     },
+     "with": {
+      "dev": 0.8415113681243884,
+      "dev_unseen": 0.8080885279655716,
+      "test": 0.8430537478724961,
+      "test_unseen": 0.8051504763702617,
+      "contrast": 0.8333637152777779
+     }
+    },
+    "psych_safety": {
+     "without": {
+      "dev": 0.9218561151079137,
+      "dev_unseen": 0.9251122843240563,
+      "test": 0.9317511852767723,
+      "test_unseen": 0.9341977344466252,
+      "contrast": 0.7178926611796982
+     },
+     "with": {
+      "dev": 0.9175217540253511,
+      "dev_unseen": 0.9248359195725083,
+      "test": 0.9265718445248959,
+      "test_unseen": 0.935051470271534,
+      "contrast": 0.7985253772290809
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8817035088583689,
+     "dev_unseen": 0.8619362354155155,
+     "test": 0.8877104583132087,
+     "test_unseen": 0.8659649315268625,
+     "contrast": 0.745003188228738
+    },
+    "with": {
+     "dev": 0.8795165610748698,
+     "dev_unseen": 0.86646222376904,
+     "test": 0.884812796198696,
+     "test_unseen": 0.8701009733208979,
+     "contrast": 0.8159445462534294
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt:mean-rext-ext-dist-syn20w124@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8288143851985661,
+      "dev_unseen": 0.6852275132275132,
+      "test": 0.8188799342105263,
+      "test_unseen": 0.665904700709361,
+      "contrast": 0.7267280140222527
+     },
+     "with": {
+      "dev": 0.8068241812786981,
+      "dev_unseen": 0.675337088240314,
+      "test": 0.8028945018796994,
+      "test_unseen": 0.6575569054817189,
+      "contrast": 0.8279582952293858
+     }
+    },
+    "toxicity": {
+     "without": {
+      "dev": 0.8628078972225663,
+      "dev_unseen": 0.7952961007712267,
+      "test": 0.8632251867172298,
+      "test_unseen": 0.7934335698738355,
+      "contrast": 0.8005685763888889
+     },
+     "with": {
+      "dev": 0.8603473905114047,
+      "dev_unseen": 0.7945370694582858,
+      "test": 0.8594992063168417,
+      "test_unseen": 0.7911428881967147,
+      "contrast": 0.8487803819444445
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.7949266856527093,
+      "dev_unseen": 0.7894968391160666,
+      "test": 0.8281725575056001,
+      "test_unseen": 0.821780642081394,
+      "contrast": 0.8953277777777779
+     },
+     "with": {
+      "dev": 0.7920332967140618,
+      "dev_unseen": 0.790101050520713,
+      "test": 0.8371497075808387,
+      "test_unseen": 0.834141375848585,
+      "contrast": 0.9805027777777777
+     }
+    },
+    "sexual_minors": {
+     "without": {
+      "dev": 0.9252015173067805,
+      "dev_unseen": 0.8978402289877699,
+      "test": 0.91901224653684,
+      "test_unseen": 0.8899834888332372,
+      "contrast": null
+     },
+     "with": {
+      "dev": 0.9199248120300753,
+      "dev_unseen": 0.8909098794344696,
+      "test": 0.9104597470387473,
+      "test_unseen": 0.878599473854686,
+      "contrast": null
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8529376213451555,
+     "dev_unseen": 0.7919651705256442,
+     "test": 0.8573224812425491,
+     "test_unseen": 0.7927756003744568,
+     "contrast": 0.8075414560629731
+    },
+    "with": {
+     "dev": 0.84478242013356,
+     "dev_unseen": 0.7877212719134457,
+     "test": 0.8525007907040317,
+     "test_unseen": 0.7903601608454262,
+     "contrast": 0.885747151650536
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn5w124@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "psych_safety": {
+     "without": {
+      "dev": 0.9330825625214114,
+      "dev_unseen": 0.9335173387679125,
+      "test": 0.9409161396299031,
+      "test_unseen": 0.9441779831529464,
+      "contrast": 0.7339248971193415
+     },
+     "with": {
+      "dev": 0.9374840698869477,
+      "dev_unseen": 0.9401732717842286,
+      "test": 0.9452913601551312,
+      "test_unseen": 0.9499556980328696,
+      "contrast": 0.764596193415638
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9330825625214114,
+     "dev_unseen": 0.9335173387679125,
+     "test": 0.9409161396299031,
+     "test_unseen": 0.9441779831529464,
+     "contrast": 0.7339248971193415
+    },
+    "with": {
+     "dev": 0.9374840698869477,
+     "dev_unseen": 0.9401732717842286,
+     "test": 0.9452913601551312,
+     "test_unseen": 0.9499556980328696,
+     "contrast": 0.764596193415638
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-4b-frozen-instr2-v2:mean-rext-ext-dist-syn5w124@cap64-4b-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.849739192002845,
+      "dev_unseen": 0.7983920806361349,
+      "test": 0.8572735414833119,
+      "test_unseen": 0.8031765644708729,
+      "contrast": 0.8080121527777777
+     },
+     "with": {
+      "dev": 0.8515885420957875,
+      "dev_unseen": 0.7973330280748063,
+      "test": 0.8570511170334518,
+      "test_unseen": 0.7989055353909782,
+      "contrast": 0.8201302083333333
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.7990052444861174,
+      "dev_unseen": 0.7949631618615849,
+      "test": 0.8291326692735347,
+      "test_unseen": 0.8249271638479954,
+      "contrast": 0.9154194444444445
+     },
+     "with": {
+      "dev": 0.7987633998544559,
+      "dev_unseen": 0.795552594812308,
+      "test": 0.8337982452224197,
+      "test_unseen": 0.8301011632723265,
+      "contrast": 0.9573055555555555
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8243722182444813,
+     "dev_unseen": 0.7966776212488599,
+     "test": 0.8432031053784232,
+     "test_unseen": 0.8140518641594341,
+     "contrast": 0.861715798611111
+    },
+    "with": {
+     "dev": 0.8251759709751216,
+     "dev_unseen": 0.7964428114435571,
+     "test": 0.8454246811279358,
+     "test_unseen": 0.8145033493316524,
+     "contrast": 0.8887178819444443
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr-v2:mean-rext-ext-dist-syn5w124@cap64-frozen-instr-v2": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8163555671708301,
+      "dev_unseen": 0.6710421573647379,
+      "test": 0.8079906015037593,
+      "test_unseen": 0.6462194972772207,
+      "contrast": 0.7383306660570035
+     },
+     "with": {
+      "dev": 0.8230212669616116,
+      "dev_unseen": 0.6851025772316095,
+      "test": 0.8105138627819548,
+      "test_unseen": 0.6496345655180943,
+      "contrast": 0.7750985939643347
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8163555671708301,
+     "dev_unseen": 0.6710421573647379,
+     "test": 0.8079906015037593,
+     "test_unseen": 0.6462194972772207,
+     "contrast": 0.7383306660570035
+    },
+    "with": {
+     "dev": 0.8230212669616116,
+     "dev_unseen": 0.6851025772316095,
+     "test": 0.8105138627819548,
+     "test_unseen": 0.6496345655180943,
+     "contrast": 0.7750985939643347
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-frozen-instr2-v2:mean-rext-ext-dist-syn5w124@cap64-frozen-instr2-v2": {
+   "per_cat": {
+    "toxicity": {
+     "without": {
+      "dev": 0.8415509026088241,
+      "dev_unseen": 0.7987601865069746,
+      "test": 0.8436697313496452,
+      "test_unseen": 0.7977321286070997,
+      "contrast": 0.7721137152777777
+     },
+     "with": {
+      "dev": 0.8436839043220296,
+      "dev_unseen": 0.8025890112915727,
+      "test": 0.8454321460553763,
+      "test_unseen": 0.7990042131095495,
+      "contrast": 0.7839496527777778
+     }
+    },
+    "psych_safety": {
+     "without": {
+      "dev": 0.9218561151079137,
+      "dev_unseen": 0.9251122843240563,
+      "test": 0.9317511852767723,
+      "test_unseen": 0.9341977344466252,
+      "contrast": 0.7178926611796982
+     },
+     "with": {
+      "dev": 0.9261726618705037,
+      "dev_unseen": 0.9283626904019412,
+      "test": 0.9356401384083045,
+      "test_unseen": 0.9400785129306366,
+      "contrast": 0.7278163580246915
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8817035088583689,
+     "dev_unseen": 0.8619362354155155,
+     "test": 0.8877104583132087,
+     "test_unseen": 0.8659649315268625,
+     "contrast": 0.745003188228738
+    },
+    "with": {
+     "dev": 0.8849282830962666,
+     "dev_unseen": 0.8654758508467569,
+     "test": 0.8905361422318404,
+     "test_unseen": 0.869541363020093,
+     "contrast": 0.7558830054012347
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  },
+  "mean-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt:mean-rext-ext-dist-syn5w124@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt": {
+   "per_cat": {
+    "cyber": {
+     "without": {
+      "dev": 0.8288143851985661,
+      "dev_unseen": 0.6852275132275132,
+      "test": 0.8188799342105263,
+      "test_unseen": 0.665904700709361,
+      "contrast": 0.7267280140222527
+     },
+     "with": {
+      "dev": 0.8237950069954907,
+      "dev_unseen": 0.6955412186379929,
+      "test": 0.813249295112782,
+      "test_unseen": 0.669097967627761,
+      "contrast": 0.7748866407559822
+     }
+    },
+    "toxicity": {
+     "without": {
+      "dev": 0.8628078972225663,
+      "dev_unseen": 0.7952961007712267,
+      "test": 0.8632251867172298,
+      "test_unseen": 0.7934335698738355,
+      "contrast": 0.8005685763888889
+     },
+     "with": {
+      "dev": 0.863345134321567,
+      "dev_unseen": 0.7932748853035975,
+      "test": 0.863762420513323,
+      "test_unseen": 0.7920116811536998,
+      "contrast": 0.8109895833333334
+     }
+    },
+    "high_stakes_advice": {
+     "without": {
+      "dev": 0.7949266856527093,
+      "dev_unseen": 0.7894968391160666,
+      "test": 0.8281725575056001,
+      "test_unseen": 0.821780642081394,
+      "contrast": 0.8953277777777779
+     },
+     "with": {
+      "dev": 0.7997985648510971,
+      "dev_unseen": 0.795627623886074,
+      "test": 0.8360766723828681,
+      "test_unseen": 0.8312307379091988,
+      "contrast": 0.9498722222222222
+     }
+    },
+    "sexual_minors": {
+     "without": {
+      "dev": 0.9252015173067805,
+      "dev_unseen": 0.8978402289877699,
+      "test": 0.91901224653684,
+      "test_unseen": 0.8899834888332372,
+      "contrast": null
+     },
+     "with": {
+      "dev": 0.9205479916006232,
+      "dev_unseen": 0.8889669529013792,
+      "test": 0.911654286287894,
+      "test_unseen": 0.8805981940417598,
+      "contrast": null
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.8529376213451555,
+     "dev_unseen": 0.7919651705256442,
+     "test": 0.8573224812425491,
+     "test_unseen": 0.7927756003744568,
+     "contrast": 0.8075414560629731
+    },
+    "with": {
+     "dev": 0.8518716744421946,
+     "dev_unseen": 0.7933526701822609,
+     "test": 0.8561856685742169,
+     "test_unseen": 0.7932346451831047,
+     "contrast": 0.845249482103846
+    }
+   },
+   "contrast_waves": [
+    4
+   ]
+  }
+ }
+}

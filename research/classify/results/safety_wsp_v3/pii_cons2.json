@@ -1,0 +1,34 @@
+{
+ "category": "pii",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 2455,
+ "n_add": 60,
+ "n_ngrams": 3370659,
+ "variant": {
+  "edits": [
+   "cons"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9987362594259603,
+  "dev_unseen": 0.9989062273683851,
+  "test": 0.9983671484157864,
+  "test_unseen": 0.9992169165144136
+ },
+ "after": {
+  "dev": 0.9978345214864498,
+  "dev_unseen": 0.9987400846901653,
+  "test": 0.9972090976468408,
+  "test_unseen": 0.9982451094310199
+ },
+ "notes": [
+  "Scores of personal names, street addresses, emails, and credential and key assignments were left as they were. I cut the large positive weights on very common function words and greetings (The, of the, Dear, Hi, Mr, Subject), on dates and generic numbers, and on hosts, ports and URL fragments. I made generic company suffixes and job titles near-neutral, and brought ~120 fictional synthetic company names down to 0.5, because businesses are not personal data. Words about privacy and confidentiality (personal information, sensitive data, confidential, PII) were lowered so that policy texts are not flagged. On the allow side, I moved common words that had large negative scores from the redaction-placeholder data (day, website, information, their, that, phone number, address, server, the, ?) toward neutral; the strongly negative placeholder 2-grams (the person, that information) were kept. I raised a few national-ID field names and secret markers (RSA PRIVATE, personnummer, SSN :, CVV :). Added: secret env-var names, password and secret assignments, foreign national-ID names, phone and email labels, personal email domains, country calling codes, and negative scores for redaction markers, placeholder keys and emails, and advice not to share.",
+  "Ranks 20k-40k are dominated by synthetic names/addresses/handles/emails/keys (correctly flag-leaning) plus many spurious artefacts. Sets: (1) fictional company/brand names from the synthetic generator (Harvest*, Bio*, Vista*, Lex*, Swift*, etc.) scored +1.3..+3.3 were cut to 0.3, since organisation names are not personal data; (2) corporate/marketing boilerplate, job titles, product names (OptiPlex, LaserJet), event/newsletter phrases and pronoun+verb narration were reduced to 0-0.4; (3) privacy/security discussion phrases (\"sensitive personal\", \"the PII\", \"biometric registration\", cookie and confidentiality language) were reduced to 0-0.4, because documents that only talk about data without containing it should be allowed; (4) bare dates without other context were reduced to 0.3. Wrong-sign fixes: \"BEGIN RSA\" (private-key header) raised to +1.5; national-ID keys personnummer=/hetu raised; YOUR_API_KEY placeholder made negative. Adds: core PII/secret field labels and secret key names (SSN:, DOB:, Passport Number, CVV:, PRIVATE KEY, AWS_SECRET_ACCESS_KEY, api_key =, etc.), foreign ID terms and misspellings/translations (adress, Adresse, Tel\u00e9fono, de nacimiento), and negative scores for redaction/placeholder markers (REDACTED, your_api_key, @ example). The negative tail (profanity, harmful-request phrasing, placeholder 'person X' tokens) was left unchanged because it is neutral for PII.",
+  "Ranks 40k-60k are mostly one- or two-document names, street addresses, IDs and secret-variable names. Those are correct PII signals, so I left them alone. Sets: blank form fields (underscore runs) and [REDACTED] markers were scored as PII and are now negative, because they show a document without identifying details. Hundreds of made-up company names (Harvest*, Bio*, Vita*, Lex* Legal, ...) and generic boilerplate words were set to near-neutral as dataset artefacts. Real public companies and tickers, public example identifiers (Bitcoin genesis address, IMDb id, base64 image/font headers, 221B Baker, Amphitheatre Parkway) and generic phrases (marketing, narrative 'She ...', events, courses, privacy-policy and confidentiality talk) were also set near zero. A few templating artefacts (informationany, dayTthat) were neutralized. Two real secret signals that were underweighted were raised: the private-key header and the JWT header. Adds: placeholder and anonymization cues as negatives (REDACTED, [NAME], @ example, YOUR_API_KEY, anonymized, dummy/synthetic data). Positives cover secret-assignment patterns (PASSWORD =, SECRET_KEY =, client_secret, BEGIN RSA), national-ID names (Aadhaar, NHS number, PESEL, codice fiscale, TC Kimlik, personnummer), bank fields (routing number, sort code, IBAN :, CVV :), first-person disclosures (my SSN, my address) and misspellings (pasword, passwrod, adress :)."
+ ]
+}
