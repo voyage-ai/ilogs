@@ -1,0 +1,7 @@
+# build outputs and links into /data20
+fsx/build*/
+data_root
+.venv
+slurm_logs
+__pycache__/
+!results/build/

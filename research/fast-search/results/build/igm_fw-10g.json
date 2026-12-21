@@ -1,0 +1,31 @@
+{
+ "engine": "igm",
+ "set": "fw-10g",
+ "host": "voyage-gpu-15.eu-iceland1-a.compute.internal",
+ "cpus": 128,
+ "wall_s": 465.90999999999997,
+ "peak_rss_gb": 25.099748,
+ "peak_disk_gb": 110.829353377,
+ "text_bytes": 8450488624,
+ "steps": {
+  "1 prepare": 152.55,
+  "2.1 make-part [data]": 37.66,
+  "2.2 merge [data]": 58.48,
+  "2.3 concat [data]": 37.75,
+  "2 build_sa_bwt [data]": 133.88,
+  "2.1 make-part [meta]": 3.42,
+  "2.2 merge [meta]": 7.65,
+  "2.3 concat [meta]": 3.0,
+  "2 build_sa_bwt [meta]": 14.07,
+  "4 csa-alphabet [meta]": 2.0,
+  "5 wavetree [meta]": 8.0,
+  "3 cpp_indexing (sdsl csa_wt)": 165.40999999999997
+ },
+ "files": {
+  "data.fm9": 3655948037,
+  "data_offset": 21944000,
+  "memory_traces.html": 9986,
+  "meta.fm9": 336581849,
+  "meta_offset": 21944000
+ }
+}

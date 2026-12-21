@@ -1,0 +1,14 @@
+{
+ "engine": "igm_cmp",
+ "set": "fw-46g",
+ "mode": "mmap",
+ "n": 10000,
+ "host": "voyage-gpu-5.eu-iceland1-a.compute.internal",
+ "date": "2026-12-21 07:55",
+ "qps": {
+  "1": 5806.963700240458,
+  "16": 32238.837793703333,
+  "128": 28019.41958624683
+ },
+ "checksum": 2644501020
+}

@@ -26,9 +26,12 @@ CARDS = {
         "Verified issue prompts and LAMBADA; compression under GPT-2 coding against degeneration and accuracy.",
     "../../ultra-fast-classifiers/index.html": "Aug-Linear (a linear model on LLM embeddings of word n-grams, run as a dictionary of n-gram "
         "scores) against Luxical 2.0 on its 8 classification tasks: accuracy, CPU throughput and fit time of every method (blog post).",
+    "../../fast-search/reports/01_infinigram_mini_fsx.html": "Search a large text corpus for any byte string (count and surrounding "
+        "text): infini-gram mini against fsx, an FM-index with GPU suffix arrays, on 1 GB to 1 TB of FineWeb; build time, index size, "
+        "query latency warm and cold, and throughput.",
 }
 SERIES = {"../../hutter_prize/reports": "Hutter Prize", "../../congruent_decoding/reports": "Congruent decoding",
-          "../../ultra-fast-classifiers/index.html": "Aug-Linear vs Luxical"}  # folder or single page (relative to reports/) -> heading on the index
+          "../../ultra-fast-classifiers/index.html": "Aug-Linear vs Luxical", "../../fast-search/reports": "Fast search"}  # folder or single page (relative to reports/) -> heading on the index
 
 
 def date(path):

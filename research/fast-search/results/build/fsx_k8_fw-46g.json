@@ -1,0 +1,50 @@
+{
+ "engine": "fsx_k8",
+ "textref": false,
+ "set": "fw-46g",
+ "host": "voyage-gpu-45",
+ "cpus": 128,
+ "shards": 8,
+ "shard_chunks": 8,
+ "concurrent": 2,
+ "sample": 32,
+ "text_bytes": 46144850890,
+ "builder": "v1",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 0,
+ "shard_bytes": 0,
+ "shard_text_bytes": [
+  6449835640,
+  6452906324,
+  6460595614,
+  6470954265,
+  6482466327,
+  6493316320,
+  6471870759,
+  862905633
+ ],
+ "wall_s": 700.7480397224426,
+ "prepare_s": 12.641602277755737,
+ "build_s": 688.1064374446869,
+ "steps_sum_over_shards": {
+  "read chunks": 5.8629999999999995,
+  "suffix array (libsais64)": 1092.8120000000001,
+  "BWT + SA samples": 60.237,
+  "wavelet tree": 15.836,
+  "write": 47.974000000000004,
+  "total": 1242.8910000000003,
+  "suffix array (libsais, 32-bit)": 20.167
+ },
+ "peak_rss_gb": 65.080332,
+ "files": {
+  "samp.bin": 7183167168,
+  "text.bin": 46144850890,
+  "wt.bin": 30854511040,
+  "meta.bin": 4764802775,
+  "hdr.bin": 90624,
+  "doff.bin": 118950896,
+  "moff.bin": 118950960
+ },
+ "log0": "text_bytes 6449835641 docs 2095196 chunks 8\n[step] read chunks: 0.703 s\n[step] suffix array (libsais64): 158.325 s\n[step] BWT + SA samples: 9.152 s\n[step] wavelet tree: 2.523 s\n[step] write: 6.546 s\n[step] total: 177.250 s\nhuffman_bits_per_byte 4.6828 wt_bytes 4314717248 samp_bytes 1007786820\n"
+}

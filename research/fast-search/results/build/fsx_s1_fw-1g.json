@@ -1,0 +1,42 @@
+{
+ "engine": "fsx_s1",
+ "textref": false,
+ "set": "fw-1g",
+ "host": "voyage-gpu-45",
+ "cpus": 128,
+ "shards": 1,
+ "shard_chunks": 1,
+ "concurrent": 1,
+ "sample": 32,
+ "text_bytes": 1000345623,
+ "builder": "v1",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 0,
+ "shard_bytes": 0,
+ "shard_text_bytes": [
+  1000345622
+ ],
+ "wall_s": 27.27394199371338,
+ "prepare_s": 4.069936037063599,
+ "build_s": 23.20400595664978,
+ "steps_sum_over_shards": {
+  "read chunks": 0.125,
+  "suffix array (libsais, 32-bit)": 20.974,
+  "BWT + SA samples": 0.574,
+  "wavelet tree": 0.283,
+  "write": 1.052,
+  "total": 23.009
+ },
+ "peak_rss_gb": 6.07804,
+ "files": {
+  "samp.bin": 125043204,
+  "text.bin": 1000345623,
+  "wt.bin": 669229248,
+  "meta.bin": 104090329,
+  "hdr.bin": 11328,
+  "doff.bin": 2594032,
+  "moff.bin": 2594040
+ },
+ "log0": "text_bytes 1000345623 docs 324254 chunks 1\n[step] read chunks: 0.125 s\n[step] suffix array (libsais, 32-bit): 20.974 s\n[step] BWT + SA samples: 0.574 s\n[step] wavelet tree: 0.283 s\n[step] write: 1.052 s\n[step] total: 23.009 s\nhuffman_bits_per_byte 4.6829 wt_bytes 669229248 samp_bytes 125043204\n"
+}
