@@ -45,7 +45,7 @@ def main():
     qs = json.load(open(a.queries))
     tb = bytes(T)
     res = {"gb": n / 1e9, "k": a.k, "blocks": int(len(h)), "distinct": int(len(u)), "per_len": {}}
-    for L in ["50", "100", "200", "500", "1000"]:
+    for L in ["20", "50", "100", "200", "500", "1000"]:
         cands, over, exact = [], 0, 0
         for q in qs[L]:
             qb = q.encode()
