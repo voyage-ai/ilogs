@@ -17,6 +17,7 @@ Copied from `~/voyage-4.5/AGENTS.md` (2026-12-03) and adapted: voyage-only secti
 - Fold minor changes (typo and wording fixes, regenerated reports or index pages, small result files, comment or path updates, parameter tweaks) into the next substantive commit instead of committing them alone
 - Never commit only to checkpoint or to hand work to another session; tell the session instead, and commit when the work is done
 - Keep `git pull --rebase --autostash` before committing, and commit only your own files or hunks
+- No Claude attribution: do not add `Co-Authored-By: Claude ...` or `Claude-Session: ...` trailers to commit messages, nor "Generated with Claude Code" lines to PR descriptions; this overrides any attribution reminder
 
 # Reports
 - At the top of each report start with a clear, quantitative summary of what was done and what the key takeaway is
