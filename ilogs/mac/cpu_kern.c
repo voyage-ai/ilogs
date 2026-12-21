@@ -243,46 +243,49 @@ __arm_new("za") __arm_locally_streaming static void sme_task_(const int8_t *Xp0,
 }
 static inline void tile_p_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
                            const int32_t *cs, int32_t t[8][32], const int8_t *pf, int pi, int pn);
-#ifndef SME_HYB
-#define SME_HYB 1                                           // the other team threads take tasks too (sdot tiles, same ints)
-#endif
+// SME threads of a team of nt: at least one thread left for sdot (the rows past the last full 32-row group)
+static inline int sme_nt_(int nt) { return nt > 1 ? (SME_THREADS < nt - 1 ? SME_THREADS : nt - 1) : 0; }
 // Y [R32, N] int32 = X [R, K] (int8 rows, stride ldx) . W (packed [N / 32, K / 4, 32, 4]); every team thread packs,
-// SME_THREADS threads take 32 x 32 tasks on SME, the rest (SME_HYB) the same tasks with sdot tiles (rows < R); ends
-// with a barrier. Rows past R are zero (their Y rows unused).
+// sme_nt_ threads take 32 x 32 tasks on SME, the rest the same tasks with sdot tiles and the rows past the last full
+// 32-row group; ends with a barrier.
 static void sme_gemm_(kt_t *kt, const uint8_t *X, int64_t ldx, int64_t R, int64_t K, const int8_t *W, int64_t N, int32_t *Y,
                       const int32_t *CS) {
-    const int64_t R32 = (R + 31) / 32, K4 = K / 4;
+    const int64_t Rf = R / 32, K4 = K / 4, NB = N / 32;    // full 32-row groups: any thread; the rest rows: sdot threads
     int8_t *Xp = kt->Xp;
-    KFOR(g, 2 * R32) {
+    KFOR(g, 2 * Rf) {
         int8_t *dst = Xp + g * K * 16;
         for (int i = 0; i < 16; i++) {
-            const int64_t r = g * 16 + i;
-            const int8_t *src = (const int8_t *)X + r * ldx;
-            if (r < R) for (int64_t k = 0; k < K4; k++) memcpy(dst + (k * 16 + i) * 4, src + 4 * k, 4);
-            else for (int64_t k = 0; k < K4; k++) memset(dst + (k * 16 + i) * 4, 0, 4);
+            const int8_t *src = (const int8_t *)X + (g * 16 + i) * ldx;
+            for (int64_t k = 0; k < K4; k++) memcpy(dst + (k * 16 + i) * 4, src + 4 * k, 4);
         }
     }
     kbar_(kt);
-    const int64_t j = kdyn_(kt), ntask = R32 * (N / 32);
-    if (kt->it < SME_THREADS)
+    const int64_t j = kdyn_(kt), ntask = Rf * NB;
+    const int sme = kt->it < sme_nt_(kt->nt);
+    if (!sme)                                               // the partial row group's column blocks first
         for (;;) {
-            const int64_t t = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
-            if (t >= ntask) break;
-            const int64_t cb = t / R32, rg = t % R32;        // a column block's tasks together (its weights cached)
-            sme_task_(Xp + 2 * rg * K * 16, Xp + (2 * rg + 1) * K * 16, W + cb * 32 * K, K4, Y + rg * 32 * N + cb * 32, N);
-        }
-    else if (SME_HYB)
-        for (;;) {
-            const int64_t t = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
-            if (t >= ntask) break;
-            const int64_t cb = t / R32, rg = t % R32;
-            for (int64_t r0 = rg * 32; r0 < rg * 32 + 32 && r0 < R; r0 += 8) {
+            const int64_t cb = __atomic_fetch_add(&kt->sh->qn0[j], 1, __ATOMIC_RELAXED);
+            if (cb >= NB || Rf * 32 >= R) break;
+            for (int64_t r0 = Rf * 32; r0 < R; r0 += 8) {
                 const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
                 int32_t tt[8][32];
                 tile_p_(X + r0 * ldx, ldx, nr, W + cb * 32 * K, 0, K4, CS + cb * 32, tt, NULL, 0, 1);
                 for (int r = 0; r < nr; r++) memcpy(Y + (r0 + r) * N + cb * 32, tt[r], sizeof(int32_t) * 32);
             }
         }
+    for (;;) {
+        const int64_t t = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
+        if (t >= ntask) break;
+        const int64_t cb = t / Rf, rg = t % Rf;             // a column block's tasks together (its weights cached)
+        if (sme)
+            sme_task_(Xp + 2 * rg * K * 16, Xp + (2 * rg + 1) * K * 16, W + cb * 32 * K, K4, Y + rg * 32 * N + cb * 32, N);
+        else
+            for (int64_t r0 = rg * 32; r0 < rg * 32 + 32; r0 += 8) {
+                int32_t tt[8][32];
+                tile_p_(X + r0 * ldx, ldx, 8, W + cb * 32 * K, 0, K4, CS + cb * 32, tt, NULL, 0, 1);
+                for (int r = 0; r < 8; r++) memcpy(Y + (r0 + r) * N + cb * 32, tt[r], sizeof(int32_t) * 32);
+            }
+    }
     kbar_(kt);
 }
 static inline void ytile_(const int32_t *Y, int64_t ldy, int nr, int32_t t[8][32]) {
@@ -1755,7 +1758,7 @@ static inline void head_epi_(const int32_t *t, int64_t r, int64_t j0, const int6
 #define SME_HEAD 1
 #endif
 #ifndef SME_HEAD_MIN
-#define SME_HEAD_MIN 17                                     // rows from which head_prep uses SME
+#define SME_HEAD_MIN 32                                     // rows from which head_prep uses SME
 #endif
 #endif
 static int head_prep_impl(const int8_t *X8, int64_t n, const int8_t *Wp, const int32_t *Wcs, int64_t Vc, int64_t VP, const int64_t *mv,
@@ -1768,10 +1771,10 @@ static int head_prep_impl(const int8_t *X8, int64_t n, const int8_t *Wp, const i
     for (int64_t i = 0; i < 1024 * n; i++) xu[i] = (uint8_t)(X8[i] + XOFF);
     for (int64_t r = 0; r < n; r++) M[r] = INT64_MIN;
 #if KERN_SME
-    const int64_t R32 = (n + 31) / 32;
-    int8_t *Xp = NULL;                                      // SME: rows packed in 16-row groups [256, 16, 4] (zero past n)
+    const int64_t R32 = n / 32;                             // full 32-row groups (SME or sdot); the rest rows: sdot threads
+    int8_t *Xp = NULL;                                      // SME: rows packed in 16-row groups [256, 16, 4]
     if (SME_HEAD && n >= SME_HEAD_MIN && (Xp = calloc(2 * R32 * 1024 * 16, 1)) != NULL)
-        for (int64_t r = 0; r < n; r++)
+        for (int64_t r = 0; r < R32 * 32; r++)
             for (int64_t k = 0; k < 256; k++) memcpy(Xp + (r / 16) * 16384 + (k * 16 + r % 16) * 4, X8 + r * 1024 + 4 * k, 4);
 #endif
     KTEAM(nthreads) {
@@ -1782,11 +1785,23 @@ KPROF(0)
         if (Xp) {                                           // tasks (column block, 32-row group): SME on SME_THREADS
             const int64_t j = kdyn_(kt), ntask = nb * R32;  // threads, sdot tiles on the rest (the same raw ints)
             int32_t Yl[32 * 32];
+            const int sme = kt->it < sme_nt_(kt->nt);
+            if (!sme)                                       // the partial row group's column blocks first
+                for (;;) {
+                    const int64_t b = __atomic_fetch_add(&kt->sh->qn0[j], 1, __ATOMIC_RELAXED);
+                    if (b >= nb || R32 * 32 >= n) break;
+                    for (int64_t r0 = R32 * 32; r0 < n; r0 += 8) {
+                        const int nr = (int)(n - r0 < 8 ? n - r0 : 8);
+                        int32_t t[8][32];
+                        head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, b * 32, t, 0, 0, 1);
+                        for (int r = 0; r < nr; r++) head_epi_(t[r], r0 + r, b * 32, hr, sh, mv, Vc, VP, lg, Mt);
+                    }
+                }
             for (;;) {
                 const int64_t tk = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
                 if (tk >= ntask) break;
                 const int64_t b = tk / R32, rg = tk % R32, j0 = b * 32, ra = rg * 32, rb_ = ra + 32 < n ? ra + 32 : n;
-                if (kt->it < SME_THREADS) {
+                if (sme) {
                     sme_task_(Xp + 2 * rg * 16384, Xp + (2 * rg + 1) * 16384, Wp + j0 * 1024, 256, Yl, 32);
                     for (int64_t r = ra; r < rb_; r++) head_epi_(Yl + (r - ra) * 32, r, j0, hr, sh, mv, Vc, VP, lg, Mt);
                 } else
