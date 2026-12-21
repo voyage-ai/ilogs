@@ -9,7 +9,7 @@ LIBCUBWT ?= /data20/chandan.singh/fast-search/src/libcubwt_old
 CUDA ?= /usr/local/cuda
 SUFFIX := $(shell $(PY) -c "import sysconfig;print(sysconfig.get_config_var('EXT_SUFFIX'))")
 
-all: $(B)/fsx_build $(B)/fsx$(SUFFIX) $(B)/fsx_build2 $(B)/fsx_build2_gpu $(B)/fsx_ztext $(B)/fsx_qtab
+all: $(B)/fsx_build $(B)/fsx$(SUFFIX) $(B)/fsx_build2 $(B)/fsx_build2_gpu $(B)/fsx_ztext $(B)/fsx_qtab $(B)/fsx_kgram
 
 $(B)/libsais.o: $(LIBSAIS)/src/libsais.c
 	mkdir -p $(B) && gcc -O3 -march=native -fopenmp -DLIBSAIS_OPENMP -I$(LIBSAIS)/include -c $< -o $@
@@ -29,3 +29,5 @@ $(B)/fsx_ztext: ztext.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) ztext.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_qtab: qtab.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) qtab.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_kgram: kgram.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) kgram.cpp $(ZSTD)/libzstd.a -o $@

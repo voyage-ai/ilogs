@@ -339,5 +339,71 @@
   "hours": 1.2827777777777778,
   "cpus": 128,
   "gpus": 0
+ },
+ {
+  "id": "2712746",
+  "name": "ilfs01-dev-chunk",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-21T14:35:46",
+  "end": "2026-12-21T14:52:48",
+  "hours": 0.2838888888888889,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2712773",
+  "name": "ilfs01-dev-cheap",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-21T14:53:46",
+  "end": "2026-12-21T14:59:19",
+  "hours": 0.0925,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2712774",
+  "name": "ilfs01-kgram",
+  "node": "voyage-gpu-10",
+  "state": "FAILED",
+  "start": "2026-12-21T14:54:18",
+  "end": "2026-12-21T14:55:29",
+  "hours": 0.01972222222222222,
+  "cpus": 16,
+  "gpus": 0
+ },
+ {
+  "id": "2712859",
+  "name": "ilfs01-dev-kg",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-21T15:30:02",
+  "end": "2026-12-21T15:34:28",
+  "hours": 0.07388888888888889,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2712986",
+  "name": "ilfs01-it6",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-21T15:56:53",
+  "end": "2026-12-21T16:02:39",
+  "hours": 0.0961111111111111,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2712989",
+  "name": "ilfs01-it7",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-21T16:04:19",
+  "end": "2026-12-21T16:22:56",
+  "hours": 0.31027777777777776,
+  "cpus": 128,
+  "gpus": 0
  }
 ]

@@ -1,0 +1,48 @@
+{
+ "engine": "fsx_dev6",
+ "textref": true,
+ "set": "fwe",
+ "host": "voyage-gpu-5.eu-iceland1-a.compute.internal",
+ "cpus": 128,
+ "shards": 1,
+ "shard_chunks": 0,
+ "concurrent": 1,
+ "sample": 32,
+ "text_bytes": 45984029987,
+ "builder": "v2",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 1,
+ "shard_bytes": 60000000000.0,
+ "shard_text_bytes": [
+  45984029986
+ ],
+ "split_key": "",
+ "shard_labels": [
+  ""
+ ],
+ "arity": 4,
+ "qtab": false,
+ "wall_s": 906.1295762062073,
+ "prepare_s": 7.772114038467407,
+ "build_s": 898.3574621677399,
+ "steps_sum_over_shards": {
+  "read chunks": 10.849,
+  "suffix array + BWT + samples (cpu)": 830.277,
+  "wavelet tree": 14.805,
+  "write": 31.414,
+  "total": 898.348
+ },
+ "peak_rss_gb": 467.034624,
+ "files": {
+  "samp.bin": 7185004690,
+  "marks.bin": 6569147200,
+  "moff.bin": 77376816,
+  "wt.bin": 36022928128,
+  "doff.bin": 77376808,
+  "hdr.bin": 15432,
+  "text (prepare parts)": 45984029986,
+  "meta (prepare parts)": 4503258481
+ },
+ "log0": "shard /scratch/chandan.singh/fast-search/dev/fsx/index_dev6 text_bytes 45984029987 docs 9672101\n[step] read chunks: 10.849 s\n[step] suffix array + BWT + samples (cpu): 830.277 s\n[step] wavelet tree: 14.805 s\n[step] write: 31.414 s\n[step] total: 898.348 s\n"
+}

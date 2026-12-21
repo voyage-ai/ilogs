@@ -70,6 +70,34 @@
   "snip_cold_ms": 9.883289503632113
  },
  {
+  "engine": "fsx_it6",
+  "build_s": 1399.0845464706422,
+  "shards": 1,
+  "split_key": "",
+  "zstd": null,
+  "index_bytes": 118164115261,
+  "text_bytes": 45984029987,
+  "size_x": 2.5696772399984473,
+  "count_ram_ms": 0.009492483950452879,
+  "snip_ram_ms": 0.010241534560918808,
+  "count_cold_ms": 1.1099324154201895,
+  "snip_cold_ms": 2.6847336010541767
+ },
+ {
+  "engine": "fsx_it7",
+  "build_s": 963.7930286026001,
+  "shards": 1,
+  "split_key": "",
+  "zstd": null,
+  "index_bytes": 123136935229,
+  "text_bytes": 45984029987,
+  "size_x": 2.677819566136584,
+  "count_ram_ms": 0.00870445292093791,
+  "snip_ram_ms": 0.00889595621265471,
+  "count_cold_ms": 0.8752597746934043,
+  "snip_cold_ms": 1.9516951905097815
+ },
+ {
   "engine": "fsx_lab1g6",
   "build_s": 166.90368390083313,
   "shards": 55,

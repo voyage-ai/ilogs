@@ -63,10 +63,10 @@ struct Index {
     u64 count_fast(const std::string& q) const {
         u64 c = 0;
         if (shards.size() <= 8) {
-            for (auto* s : shards) c += s->search((const u8*)q.data(), q.size()).count();
+            for (auto* s : shards) c += search2(*s, (const u8*)q.data(), q.size()).count();
         } else {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32)) reduction(+ : c)
-            for (size_t i = 0; i < shards.size(); i++) c += shards[i]->search((const u8*)q.data(), q.size()).count();
+            for (size_t i = 0; i < shards.size(); i++) c += search2(*shards[i], (const u8*)q.data(), q.size()).count();
         }
         return c;
     }
@@ -74,10 +74,10 @@ struct Index {
     std::pair<u64, std::vector<std::pair<size_t, Shard::Snip>>> snippets(const std::string& q, size_t k, u64 ctx) const {
         std::vector<Shard::Hits> H(shards.size());
         if (shards.size() <= 8) {
-            for (size_t i = 0; i < shards.size(); i++) H[i] = shards[i]->search((const u8*)q.data(), q.size());
+            for (size_t i = 0; i < shards.size(); i++) H[i] = search2(*shards[i], (const u8*)q.data(), q.size());
         } else {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32))
-            for (size_t i = 0; i < shards.size(); i++) H[i] = shards[i]->search((const u8*)q.data(), q.size());
+            for (size_t i = 0; i < shards.size(); i++) H[i] = search2(*shards[i], (const u8*)q.data(), q.size());
         }
         u64 total = 0;
         std::vector<std::pair<size_t, Shard::Snip>> out;
@@ -86,7 +86,13 @@ struct Index {
             if (H[i].direct) {
                 for (u64 p : H[i].pos) if (out.size() < k) out.push_back({i, shards[i]->snippet_at(p, q.size(), ctx)});
             } else {
-                for (u64 r = H[i].lo; r < H[i].hi && out.size() < k; r++) out.push_back({i, shards[i]->snippet(r, q.size(), ctx)});
+                if (g_snip_scan) {
+                    std::vector<u64> ps;
+                    shards[i]->positions(H[i].lo, H[i].hi, k - out.size(), ps);
+                    for (u64 p : ps) out.push_back({i, shards[i]->snippet_at(p, q.size(), ctx)});
+                } else {
+                    for (u64 r = H[i].lo; r < H[i].hi && out.size() < k; r++) out.push_back({i, shards[i]->snippet(r, q.size(), ctx)});
+                }
             }
         }
         return {total, out};
@@ -98,7 +104,7 @@ struct Index {
 #pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
         for (size_t t = 0; t < qs.size() * S; t++) {
             size_t i = t / S, s = t % S;
-            __atomic_fetch_add(&out[i], shards[s]->search((const u8*)qs[i].data(), qs[i].size()).count(), __ATOMIC_RELAXED);
+            __atomic_fetch_add(&out[i], search2(*shards[s], (const u8*)qs[i].data(), qs[i].size()).count(), __ATOMIC_RELAXED);
         }
         return out;
     }
@@ -162,6 +168,8 @@ struct Index {
             for (auto* s : shards) t += q.empty() ? s->h.n : s->h.C[(u8)q[0] + 1] - s->h.C[(u8)q[0]];
             return t;
         }
+        if (chunk_w() && q.size() >= 2 * chunk_w()) return count_fast(q);  // long pattern: chunked search per shard
+        if (g_kg && shards[0]->KH && q.size() >= 2 * shards[0]->KH->K - 1) return count_fast(q);  // k-gram table first
         static const int TMAX = getenv("FSX_IL_THREADS") ? atoi(getenv("FSX_IL_THREADS")) : 32;  // threads per query
         const int T = (int)std::min<size_t>(TMAX, S);
         const int G = (int)((S + T - 1) / std::max(1, T));
@@ -186,6 +194,8 @@ struct Index {
             for (const char* b : {"/hdr.bin", "/wt.bin", "/samp.bin", "/doff.bin", "/moff.bin"}) f.push_back(s->dir + b);
             if (s->h.samp_mode == 1) f.push_back(s->dir + "/marks.bin");
             if (s->Q3) f.push_back(s->dir + "/q3.bin");
+            if (s->KH) f.push_back(s->dir + "/kg.bin");
+            if (s->Q8H) f.push_back(s->dir + "/q8.bin");
             for (auto& p : s->text.paths) f.push_back(p);
             for (auto& p : s->meta.paths) f.push_back(p);
         }
@@ -197,6 +207,19 @@ struct Index {
 };
 
 PYBIND11_MODULE(fsx, m) {
+    m.def("set_param", [](const std::string& k, uint64_t v) {
+        if (k == "early_delay") g_early_delay = (uint32_t)v;
+        else if (k == "chunk") g_chunk_w = (uint32_t)v;
+        else if (k == "chunk_rmax") g_chunk_rmax = v;
+        else if (k == "chunk_max") g_chunk_max = (uint32_t)v;
+        else if (k == "chunk_threads") g_chunk_threads = (uint32_t)v;
+        else if (k == "snip_scan") g_snip_scan = v;
+        else if (k == "willneed") g_willneed = (uint32_t)v;
+        else if (k == "kg") g_kg = (uint32_t)v;
+        else if (k == "q8") g_q8 = (uint32_t)v;
+        else if (k == "kg_cap") g_kg_cap = v;
+        else throw std::invalid_argument("unknown parameter " + k);
+    }, "name"_a, "value"_a);
     py::class_<Index>(m, "Index")
         .def(py::init<const std::string&, bool>(), py::call_guard<py::gil_scoped_release>())
         .def("find", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.find(s); })

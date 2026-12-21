@@ -65,7 +65,7 @@ def main():
     ap.add_argument("--prep_procs", type=int, default=0, help="prepare: processes (default --threads)")
     ap.add_argument("--split_key", default="", help="prepare one part stream per value of this metadata field (e.g. "
                     "int_score); shards never mix values and record theirs in label.txt (filtered search)")
-    ap.add_argument("--arity", type=int, default=2, choices=[2, 4], help="v2: wavelet tree arity (4 = 2-bit digits, half the levels)")
+    ap.add_argument("--arity", type=int, default=2, choices=[2, 4, 16], help="v2: wavelet tree arity (4 = 2-bit digits, half the levels)")
     ap.add_argument("--qtab", action="store_true", help="write q3.bin (fsx_qtab: ranges of all 2/3-byte suffixes) into each shard")
     ap.add_argument("--textref", action="store_true", help="v2: shards reference the prepare parts instead of copying text")
     ap.add_argument("--fsx_build_dir", default=os.environ.get("FSX_BUILD", "build"))
