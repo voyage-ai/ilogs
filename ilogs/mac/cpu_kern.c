@@ -1823,6 +1823,13 @@ int embed_rows(const int64_t *tok, int64_t n, const int8_t *W8, const int64_t *M
 #ifndef HEAD_PF
 #define HEAD_PF 1                                           // blocks ahead to prefetch (0: none)
 #endif
+#ifndef HEAD_RBS
+#if defined(KERN_VNNI)
+#define HEAD_RBS 6                                          // head_prep rows per tile (VNNI: 6 rows -17% head vs 7, 8: +17%)
+#else
+#define HEAD_RBS RBS
+#endif
+#endif
 static inline void head_tile(const uint8_t *xu, int nr, const int8_t *Wp, const int32_t *Wcs, int64_t VP, int64_t j0,
                              int32_t t[8][32], int pf, int pi, int pn) {   // rows of 1024, columns j0 .. j0 + 31 of the packed
     const int64_t jn = j0 + 32 * HEAD_PF;                                    // head; pi, pn as tile_p_
@@ -1933,7 +1940,7 @@ KPROF(0)
         KFOR(b, nb) {
             const int64_t j0 = b * 32;
             int32_t t[8][32];
-            const int64_t nhb = (n + RBS - 1) / RBS;             // row blocks of at most RBS rows, balanced
+            const int64_t nhb = (n + HEAD_RBS - 1) / HEAD_RBS;   // row blocks of at most HEAD_RBS rows, balanced
             for (int64_t hb = 0; hb < nhb; hb++) {
                 const int64_t r0 = hb * n / nhb;
                 const int nr = (int)((hb + 1) * n / nhb - r0);
