@@ -537,7 +537,7 @@ class _CDrafter:
 
 
 _GPU = {"g": None, "d": None, "gslot": None}
-# gpu-head (v6 experiment, research/compress_v1/ilogs_research/gpu_head.py): the learned draft head of the trunk, batched per request slot. "m": the model
+# gpu-head (v6 experiment, research/compress/ilogs_research/gpu_head.py): the learned draft head of the trunk, batched per request slot. "m": the model
 # whose compute_logits ran last (the target: the spec stub never runs), "hid": that call's final-norm hidden states (one per
 # logits row), "h": the GpuHead (made on first use, kept across batches; slot max_num_seqs is a scratch slot for masked writes)
 _HEAD = {"m": None, "hid": None, "h": None}

@@ -1,7 +1,7 @@
 from setuptools import Extension, setup
 
 # The package holds only what ilogs needs at run time (the API, the GPU engine and the CPU arithmetic coder); the research
-# code lives in research/compress_v1. The C extensions below are the range coder, CDF and drafts (_native), the zip copy
+# code lives in research/compress. The C extensions below are the range coder, CDF and drafts (_native), the zip copy
 # parse (_dedupf) and the zip tokenizer (_tok); ilogs/cpu/invariant/kernels.c is compiled at first use instead.
 C11 = ["-O3", "-std=c11", "-Wall", "-Wextra", "-Werror=implicit-function-declaration"]
 setup(

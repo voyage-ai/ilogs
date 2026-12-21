@@ -535,7 +535,7 @@ def _silu_mul(GU, Y, I, sg, sy, BLOCK: tl.constexpr):
 def layer_windows(cfg, windows=None, nsink=4):
     """(per-layer window list, sinks): 0 = global layer, W = sliding window of W keys incl. the query plus nsink sinks.
     From windows if given, else the checkpoint's config.json: "ilogs_window" {window, sinks, windowed_layers} (written by
-    research/compress_v1/ilogs_research/finetune/train.py --window-global) or "ilogs_windows" (a list per layer); else all global."""
+    research/compress/ilogs_research/finetune/train.py --window-global) or "ilogs_windows" (a list per layer); else all global."""
     w, ns = _layer_windows(cfg, windows, nsink)
     from ilogs.engine.intv3_ref import win_list, win_map
     if win_list():  # ILOGS_WIN_LIST speed probe (the same list as IntV3.win)
@@ -589,7 +589,7 @@ class Qwen3Engine:
         g = lambda k: f.get_tensor(k).to(torch.bfloat16).contiguous()  # noqa: E731
         self.embed = g("model.embed_tokens.weight")
         self.lm_head = self.embed if cfg.get("tie_word_embeddings", True) else g("lm_head.weight")
-        if vocab:  # research/compress_v1/ilogs_research/vocab.py: logits over the first `vocab` tokens only (the input embedding keeps every row)
+        if vocab:  # research/compress/ilogs_research/vocab.py: logits over the first `vocab` tokens only (the input embedding keeps every row)
             self.lm_head, self.V = self.lm_head[:int(vocab)], int(vocab)
         self.norm = g("model.norm.weight")
         self.layers = []

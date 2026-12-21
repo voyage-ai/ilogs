@@ -1,4 +1,4 @@
-"""Load-time self-check of the Mac decode path (ported from research/compress_v1/xplat/iv2_selfcheck.py).
+"""Load-time self-check of the Mac decode path (ported from research/compress/xplat/iv2_selfcheck.py).
 
 Decoding cannot detect a wrong model output by itself: the symbol search picks the interval that holds the code value, so a
 GPU that computes different logits decodes different (valid-looking) tokens, and zip would write an archive no other machine

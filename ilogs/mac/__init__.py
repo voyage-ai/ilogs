@@ -1,7 +1,7 @@
 """Apple-silicon (Metal) backend: the portable int-v3 coders (ilogs-gpu-v21.1, v21-long-window) zip and unzip on a Mac
 GPU with archives byte-identical to the H100's. coder.MacCoder is EngineCoder's drop-in for ilogs.archive.gb; the Metal
 engine (metal.py, mps_kernels.py) runs the integer model (iv2.py, iv3.py, intops.py) and selfcheck.py refuses a machine
-whose GPU does not reproduce the reference steps. Ported from research/compress_v1/xplat (report 03)."""
+whose GPU does not reproduce the reference steps. Ported from research/compress/xplat (report 03)."""
 import platform
 
 

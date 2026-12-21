@@ -6,7 +6,7 @@ Inputs, all in research/hutter_prize/results/: scratch.jsonl (train_scratch.py; 
 score.jsonl (score_model.py: whole-stream / data-5 scores of upstream checkpoints and of the qat_train.py runs), qat.jsonl
 (qat_train.py), eval.jsonl (eval_model.py), cpp_check.json, bench.jsonl, qat_bench.jsonl, profile_*.txt, prize_rules.json,
 replay.jsonl (cmix replays); plus the data-5 fine-tunes in /data20/chandan.singh/hutter/runs/data-5/*/ and the build in
-/data20/chandan.singh/hutter/build/fx2-cmix-T/run.  Reruns research/compress_v1/reports/make_index.py.
+/data20/chandan.singh/hutter/build/fx2-cmix-T/run.  Reruns research/compress/reports/make_index.py.
 Run:  python3 research/hutter_prize/report_01.py
 """
 import glob, hashlib, json, math, os, re, statistics, subprocess, sys
@@ -456,14 +456,14 @@ def render():
                f"(about {sc['w_6mq4']['seconds']/60:.0f} min per int4 model on one H100). Generated {now()} ET.</li></ul>")
 
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Hutter Prize 01: fx2-cmix-T, what we tried and what to do next</title><link rel=stylesheet href="../../compress_v1/reports/theme.css">
+<title>Hutter Prize 01: fx2-cmix-T, what we tried and what to do next</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}}
 td,th{{text-align:left}} td.r{{text-align:right;font-variant-numeric:tabular-nums}} .posb{{color:var(--accent)}} .negb{{color:var(--bad)}}
 tr.v1 td{{font-weight:700}} tr.inv1 td{{background:rgba(90,140,255,.13)}} ul{{margin:.3em 0 .6em}} li{{margin:.1em 0}} h2{{margin-top:1.1em}} h3{{margin-top:.9em}}</style>
 <script>addEventListener('DOMContentLoaded',()=>{{const o=()=>{{const t=document.getElementById(location.hash.slice(1));
 if(t){{let d=t.closest('details');while(d){{d.open=true;d=d.parentElement.closest('details');}}}}}};o();addEventListener('hashchange',o);}});</script>
 </head><body>
-<nav class=topnav><a href="../../compress_v1/reports/index.html">&larr; All reports</a></nav>
+<nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
 <h1>01. Hutter Prize: fx2-cmix-T reproduced, every idea we tried, and what to do next</h1>
 <div class=box><b>Summary.</b> {summary}</div>
 {n_html}
@@ -759,7 +759,7 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, "w").write(render())
     print("wrote", OUT)
-    subprocess.run(["python3", os.path.join(ROOT, "research/compress_v1/reports/make_index.py")], check=True)
+    subprocess.run(["python3", os.path.join(ROOT, "research/compress/reports/make_index.py")], check=True)
 
 
 if __name__ == "__main__":

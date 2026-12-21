@@ -21,14 +21,14 @@ with the cubic 12-bit P, V8, the residual in Q.16 saturated to int32, gate / up 
    logit of a row >= V is 0. meta["vocab"] stays the number of coded ids (151,669), so vocab < vocab_rows whenever
    input_rows is not empty. Without --input-rows the file is byte for byte what the builder wrote before the option.
 
-1b. Token pairs (meta["pairs"] = {base, n, dict_path, dict_sha256, ...}; research/compress_v1/ilogs_research/finetune/pairs.py, train.py --pairs): ids
+1b. Token pairs (meta["pairs"] = {base, n, dict_path, dict_sha256, ...}; research/compress/ilogs_research/finetune/pairs.py, train.py --pairs): ids
    base .. base + n - 1 (base = 151,936) are packed pairs. Their rows are separate tensors: pair.in.w int8 [n, 1024] / pair.in.m
    int32 [n] (the input row: x0 as below with these) and pair.out.w / pair.out.m (the head row). The coded distribution is
    the V tokens followed by the n pairs: logits [rows, V + n], column V + r = id base + r; the CDF, its row max, sums and
    floor run over these V + n columns (bounds of id base + r = those of column V + r). Without meta["pairs"] nothing changes.
    Rule "c1" (meta["pair_rule"] = {rule "c1", s1, t1, S2, T2}; a compositional model, train.py --pair-compose): no pair.in /
    pair.out tensors; the int file holds pair.c1.F1 / G1 int8 [r, 2 * 1024] and F2 / G2 int8 [1024, r], and the rows of any
-   dictionary (meta["pairs"] names one, e.g. an archive's top pairs) are computed at load by research/compress_v1/ilogs_research/finetune/pairs.c1_rows from the
+   dictionary (meta["pairs"] names one, e.g. an archive's top pairs) are computed at load by research/compress/ilogs_research/finetune/pairs.c1_rows from the
    constituents' head rows u = head.w * head.m: input rows x (x0 units, clamped to +-(2^31 - 1) as every engine embedding
    row) and head rows w int8 / m.
 
@@ -77,7 +77,7 @@ with the cubic 12-bit P, V8, the residual in Q.16 saturated to int32, gate / up 
 6. RoPE tables have MAXPOS = 131,072 rows (v2: 32,768): same values in the first 32,768 rows.
 
 7. K4 keys (v17.5, 2026-12-11; optional): the stored layers k4_layer_list (meta["k4_layers"], or the engine's k4 option) keep
-   their keys as K4 of research/compress_v1/ilogs_research/finetune/intv4_k4_draft.py items 1-4 (X = clamp(requant(R mk, shk - 8), +-(127 << 8)), m per 32
+   their keys as K4 of research/compress/ilogs_research/finetune/intv4_k4_draft.py items 1-4 (X = clamp(requant(R mk, shk - 8), +-(127 << 8)), m per 32
    channels, E per key; s = (sum_g m_g Q8_g . K4_g) << E, dd = (m - s) >> (SH + 8 - e)), windowed or not: a windowed K4
    layer has the same visibility rule as its K8 form. Every other step is unchanged. Files without "k4_layers" have none.
 
@@ -143,7 +143,7 @@ SITES = ("x1", "x2", "a", "d")
 D_BLOCK, E_CAP = 128, 20  # d=b128 (meta d_block): block of the MLP width per int8 step of D8; h saturated to +-127 << E_CAP first
 
 
-K4F, K4GROUP = 8, 32  # K4 keys (research/compress_v1/ilogs_research/finetune/intv4_k4_draft.py items 1-4): X has F = 8 fraction bits below the K8 step; m per 32 channels
+K4F, K4GROUP = 8, 32  # K4 keys (research/compress/ilogs_research/finetune/intv4_k4_draft.py items 1-4): X has F = 8 fraction bits below the K8 step; m per 32 channels
 
 
 def k4_layer_list(meta, win, k4=None):

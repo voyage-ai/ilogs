@@ -13,7 +13,7 @@ tokens of every stream, inserts each new window occurrence (orders ORDERS) into 
 window whose newest occurrence now has DEPTH tokens of continuation (or reached its stream's end) it first scores the
 old entry against that continuation (online calibration, buckets of order x depth x count / parent count x count) and
 then rebuilds the entry from the window's NOCC most recent occurrences (a trie of their continuations, best child per
-level). The GPU reads entries by the hash of its fresh context (research/compress_v1/ilogs_research/specx/engine.py), so the table may lag.
+level). The GPU reads entries by the hash of its fresh context (research/compress/ilogs_research/specx/engine.py), so the table may lag.
 Torn entries (main copying while a worker writes) only give drafts that fail verification; they never change bits.
 Workers are forked once and reused across decodes (reset); they inherit the segments' mappings, so nothing attaches by name.
 """

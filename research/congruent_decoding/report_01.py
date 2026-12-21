@@ -133,10 +133,10 @@ def render(gen, lam, cc):
     mfu = 2 * (1.558e9 + 0.124e9) * tps / 989.4e12
     ratio_base = cc["base"]["lm_gpt2_ratio"]
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Congruent decoding, GPT-2 scale</title><link rel=stylesheet href="../../compress_v1/reports/theme.css">
+<title>Congruent decoding, GPT-2 scale</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.wide{{overflow-x:auto}} .dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}}
 td.note{{color:var(--text-3)}} pre.ex{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.78rem;max-height:14em;overflow:auto}}</style></head><body>
-<nav class=topnav><a href="../../compress_v1/reports/index.html">&larr; All reports</a> &middot; <a href="https://github.com/voyage-ai/ilogs/blob/main/research/congruent_decoding/README.md">congruent decoding plan</a></nav>
+<nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a> &middot; <a href="https://github.com/voyage-ai/ilogs/blob/main/research/congruent_decoding/README.md">congruent decoding plan</a></nav>
 <h1>01. Congruent decoding at GPT-2 scale: GPT-2-XL regularized by GPT-2</h1>
 <p class=box><b>Summary.</b> Congruent decoding lets GPT-2 choose among GPT-2-XL's nucleus tokens. It cuts the cost of coding the generated text
 with GPT-2 from {b['bits_per_token_gpt2']:.2f} to {gen[best]['bits_per_token_gpt2']:.2f}-{gen['poe1']['bits_per_token_gpt2']:.2f} bits per token
@@ -239,7 +239,7 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, "w").write(render(gen, lam, cc))
     print("wrote", OUT)
-    subprocess.run([sys.executable, os.path.join(ROOT, "research", "compress_v1", "reports", "make_index.py")], check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "research", "compress", "reports", "make_index.py")], check=True)
 
 
 if __name__ == "__main__":

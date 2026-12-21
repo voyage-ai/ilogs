@@ -77,7 +77,7 @@ def sha8(pairs):
 
 
 def load_shared(path, n=None):
-    """a pairs.npy, or a dictionary dir holding one (research/compress_v1/ilogs_research/finetune/pairs.PairDict's meta "path")"""
+    """a pairs.npy, or a dictionary dir holding one (research/compress/ilogs_research/finetune/pairs.PairDict's meta "path")"""
     if os.path.isdir(path):
         path = os.path.join(path, "pairs.npy")
     p = np.load(path).astype(np.int32)
@@ -382,7 +382,7 @@ ROW_RULES["file"] = _rows_file
 
 def _rows_c1(eng, pairs, emb, hw, hm):
     """rule "c1" (pairs B: per-archive dictionaries): exact integer composition of each pair's rows from its constituents'
-    int8 head rows (research/compress_v1/ilogs_research/finetune/pairs.py c1_rows; int file tensors pair.c1.{F1, F2, G1, G2}, meta pair_rule {s1, t1}).
+    int8 head rows (research/compress/ilogs_research/finetune/pairs.py c1_rows; int file tensors pair.c1.{F1, F2, G1, G2}, meta pair_rule {s1, t1}).
     Input rows are in x0 units (the emb32 rule, saturated at SATV as every embedding row); head rows are int8 w with m."""
     import torch
     from safetensors import safe_open

@@ -1,4 +1,4 @@
-"""The one door from the runtime to the research code (research/compress_v1, package ilogs_research).
+"""The one door from the runtime to the research code (research/compress, package ilogs_research).
 
 The released coders never pass through it. Research options (per-archive gains and channel scales, vocabulary cuts, draft
 heads, corpus n-gram drafts, tiled CDFs, ...) load their module here, so a pip install without the research package fails
@@ -14,5 +14,5 @@ def load(module):
     except ModuleNotFoundError as e:
         if e.name and e.name.split(".")[0] == "ilogs_research":
             raise RuntimeError(f"this option needs the ilogs research code (ilogs_research.{module}): install it from the repo with "
-                               "`pip install -e research/compress_v1`") from None
+                               "`pip install -e research/compress`") from None
         raise
