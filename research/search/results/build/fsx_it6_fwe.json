@@ -1,0 +1,53 @@
+{
+ "engine": "fsx_it6",
+ "textref": true,
+ "set": "fwe",
+ "host": "voyage-gpu-5.eu-iceland1-a.compute.internal",
+ "cpus": 128,
+ "shards": 1,
+ "shard_chunks": 0,
+ "concurrent": 1,
+ "sample": 32,
+ "text_bytes": 45984029987,
+ "builder": "v2",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 1,
+ "shard_bytes": 60000000000.0,
+ "shard_text_bytes": [
+  45984029986
+ ],
+ "split_key": "",
+ "shard_labels": [
+  ""
+ ],
+ "arity": 4,
+ "qtab": false,
+ "wall_s": 1399.0845464706422,
+ "prepare_s": 0.3232557773590088,
+ "build_s": 1398.7612906932832,
+ "steps_sum_over_shards": {
+  "read chunks": 17.7,
+  "suffix array + BWT + samples (cpu)": 1279.758,
+  "wavelet tree": 10.986,
+  "write": 28.186,
+  "total": 1342.596
+ },
+ "peak_rss_gb": 467.034616,
+ "files": {
+  "samp.bin": 7185004690,
+  "marks.bin": 6569147200,
+  "moff.bin": 77376816,
+  "wt.bin": 36022928128,
+  "doff.bin": 77376808,
+  "hdr.bin": 15432,
+  "text (prepare parts)": 45984029986,
+  "meta (prepare parts)": 4503258481,
+  "kg.bin": 17475493688
+ },
+ "log0": "shard /scratch/chandan.singh/fast-search/final/fsx/index_it4 text_bytes 45984029987 docs 9672101\n[step] read chunks: 17.700 s\n[step] suffix array + BWT + samples (cpu): 1279.758 s\n[step] wavelet tree: 10.986 s\n[step] write: 28.186 s\n[step] total: 1342.596 s\n",
+ "qtab_s": 0.5067880153656006,
+ "kgram_s": 55.65,
+ "kgram_k": 24,
+ "kgram_bytes": 17475493688
+}

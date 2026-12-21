@@ -105,6 +105,44 @@ static inline u64 digit_rank4(const Line4* L, u64 i, u64& c) {  // digit at i an
     return rank4(L, i, c);
 }
 
+// 16-ary wavelet tree (Header.arity == 16): one 4-bit digit per symbol and node, about 1.2 levels per byte of English text
+// instead of 2.4 (4-ary). A 256-byte block (4 lines, one page) holds the counts of digits 0..14 in all earlier blocks of
+// the node (15 x 40 bits, byte-aligned; digit 15 = 352 * block - the rest) and 352 digits (22 words of 16).
+struct Line16 {
+    u8 c[80];
+    u64 w[22];
+};
+static_assert(sizeof(Line16) == 256, "line16");
+constexpr u64 LB16 = 352;
+constexpr u64 NIB = 0x1111111111111111ULL;
+static inline u64 l16_cnt(const Line16& l, u64 line, u64 c) {
+    if (c < 15) { u64 v; memcpy(&v, l.c + 5 * c, 8); return v & M40; }
+    u64 s = 0;
+    for (int j = 0; j < 15; j++) { u64 v; memcpy(&v, l.c + 5 * j, 8); s += v & M40; }
+    return line * LB16 - s;
+}
+static inline void l16_set(Line16& l, const u64* r) {
+    memset(l.c, 0, sizeof(l.c));
+    for (int j = 0; j < 15; j++) { const u64 v = r[j] & M40; memcpy(l.c + 5 * j, &v, 5); }
+}
+static inline u64 match16(u64 x, u64 c) {  // bit 4j set iff digit j of x == c
+    const u64 y = x ^ (NIB * c);
+    return ~(y | (y >> 1) | (y >> 2) | (y >> 3)) & NIB;
+}
+static inline u64 rank16(const Line16* L, u64 i, u64 c) {  // digits c in [0, i)
+    const u64 li = i / LB16, o = i % LB16, w = o >> 4, b = o & 15;
+    const Line16& l = L[li];
+    u64 r = l16_cnt(l, li, c);
+    for (u64 k = 0; k < w; k++) r += __builtin_popcountll(match16(l.w[k], c));
+    if (b) r += __builtin_popcountll(match16(l.w[w], c) & ((1ULL << (4 * b)) - 1));
+    return r;
+}
+static inline u64 digit_rank16(const Line16* L, u64 i, u64& c) {
+    const u64 o = i % LB16;
+    c = (L[i / LB16].w[o >> 4] >> (4 * (o & 15))) & 15;
+    return rank16(L, i, c);
+}
+
 struct Node {
     u64 off;        // first line of this node in wt.bin
     u64 len;        // bits
@@ -129,14 +167,69 @@ struct Header {
     // code_len = digits, child4 >= 0 internal node, < 0 leaf (symbol -x - 1), INT32_MIN unused
     uint32_t arity = 2;
     int32_t child4[256][4] = {};
+    int32_t child16[256][16] = {};  // appended in v5: 16-ary tree (arity 16), code = 4 bits per digit
 };
 
 // ---------------------------------------------------------------- file helpers
 // bytes a small range must survive before early verification (FSX_EARLY_DELAY, default 4; 0 = check at once)
-static inline uint32_t early_delay() {
-    static const uint32_t v = getenv("FSX_EARLY_DELAY") ? (uint32_t)atoi(getenv("FSX_EARLY_DELAY")) : 4;
-    return v;
+// (all query parameters start from the environment and can be changed at run time with fsx.set_param)
+inline uint32_t g_early_delay = getenv("FSX_EARLY_DELAY") ? (uint32_t)atoi(getenv("FSX_EARLY_DELAY")) : 4;
+static inline uint32_t early_delay() { return g_early_delay; }
+// chunked search of long patterns (see chunk_search): chunk length in bytes (FSX_CHUNK, 0 = off) and the most rows of
+// the rarest chunk that are located and checked (FSX_CHUNK_RMAX)
+inline uint32_t g_chunk_w = getenv("FSX_CHUNK") ? (uint32_t)atoi(getenv("FSX_CHUNK")) : 0;
+inline uint64_t g_chunk_rmax = getenv("FSX_CHUNK_RMAX") ? (uint64_t)atoll(getenv("FSX_CHUNK_RMAX")) : 32;
+static inline uint32_t chunk_w() { return g_chunk_w; }
+static inline uint64_t chunk_rmax() { return g_chunk_rmax; }
+// chunk_threads > 0: chunks searched and rows located on that many threads (page faults of a cold index block the
+// thread that takes them, so only threads overlap them); 0: one thread, interleaved
+inline uint32_t g_chunk_threads = getenv("FSX_CHUNK_THREADS") ? (uint32_t)atoi(getenv("FSX_CHUNK_THREADS")) : 0;
+// snippets: take rows that carry a position sample first (their position is read directly, no LF steps), scanning at
+// most this many rows of the match range (0 = off: the first rows of the range, located)
+inline uint64_t g_snip_scan = getenv("FSX_SNIP_SCAN") ? (uint64_t)atoll(getenv("FSX_SNIP_SCAN")) : 0;
+inline uint32_t g_chunk_max = getenv("FSX_CHUNK_MAX") ? (uint32_t)atoi(getenv("FSX_CHUNK_MAX")) : 8;  // most chunks per pattern
+// cold path: ask the kernel to read the page of p now (madvise WILLNEED); a CPU prefetch does nothing for a page that is
+// not in memory, so without this the page faults of interleaved searches run one after another. Off by default (in RAM it
+// is a wasted system call).
+inline uint32_t g_willneed = getenv("FSX_WILLNEED") ? (uint32_t)atoi(getenv("FSX_WILLNEED")) : 0;
+static inline void hint(const void* p) {
+    __builtin_prefetch(p);
+    if (g_willneed) madvise((void*)((uintptr_t)p & ~(uintptr_t)4095), 64, MADV_WILLNEED);
 }
+// hint the pages of two lines only when they differ (one page: one fault, nothing to overlap)
+static inline void hint2(const void* a, const void* b) {
+    if (!g_willneed) { __builtin_prefetch(a); __builtin_prefetch(b); return; }
+    if (((uintptr_t)a >> 12) != ((uintptr_t)b >> 12)) { hint(a); hint(b); }
+    else { __builtin_prefetch(a); __builtin_prefetch(b); }
+}
+// sampled k-gram table (kg.bin): on when the shard has one (FSX_KG=0 or set_param("kg", 0) turns it off); a pattern
+// whose candidates exceed kg_cap falls back to the FM-index
+inline uint32_t g_kg = getenv("FSX_KG") ? (uint32_t)atoi(getenv("FSX_KG")) : 1;
+inline uint64_t g_kg_cap = getenv("FSX_KG_CAP") ? (uint64_t)atoll(getenv("FSX_KG_CAP")) : 1024;
+static inline u64 kg_hash(const u8* p, uint32_t K) {  // same function at build and query time
+    u64 h = 0;
+    for (uint32_t j = 0; j < K; j += 8) {
+        u64 w;
+        memcpy(&w, p + j, 8);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ULL;
+        h ^= h >> 29;
+    }
+    return h;
+}
+// q8.bin (fsx_qtab, FSX_Q8_T rows threshold): [lo, hi) of every 4- to 8-byte string with at least T rows, open
+// addressing by hash of (bytes, length); a query starts from its longest suffix found here instead of q3
+constexpr u64 Q8_MAGIC = 0x3138717874737866ULL;
+struct Q8Slot { u64 kb; uint32_t len, pad; u64 lo, hi; };  // len 0 = empty slot
+struct Q8Header { u64 magic = Q8_MAGIC, nslots = 0, nent = 0, thresh = 0; };
+static inline u64 q8_key(const u8* p, uint32_t len) { u64 k = 0; memcpy(&k, p, len); return k; }
+static inline u64 q8_hash(u64 kb, uint32_t len) {
+    u64 h = (kb ^ ((u64)len << 59)) * 0x9E3779B97F4A7C15ULL;
+    return h ^ (h >> 31);
+}
+inline uint32_t g_q8 = getenv("FSX_Q8") ? (uint32_t)atoi(getenv("FSX_Q8")) : 1;
+constexpr u64 KG_MAGIC = 0x326d6172676b7366ULL;  // "fskgram2": entries hold the 32 hash bits below the bucket bits, sorted
+constexpr u64 KG_MAGIC1 = 0x316d6172676b7366ULL;  // "fskgram1" (older layout: ignored, rebuild with fsx_kgram)
+struct KgHeader { u64 magic = KG_MAGIC, K = 32, b = 0, nent = 0, nblocks = 0; };
 static inline double now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -298,6 +391,11 @@ struct TextStore {
             pos += take;
         }
     }
+    // address of byte pos (not for zstd text)
+    const u8* addr(u64 pos) const {
+        size_t j = std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
+        return parts[j]->p + (pos - base[j]);
+    }
     bool eq(u64 pos, const u8* q, u64 k) const {
         if (pos + k > end()) return false;
         if (z) { std::string t; z->copy(pos, k, t); return memcmp(t.data(), q, k) == 0; }
@@ -418,6 +516,62 @@ static inline void huffman_shape4(const u64 freq[256], Header& h) {
     h.nlines = off;
 }
 
+static inline void huffman_shape16(const u64 freq[256], Header& h) {
+    struct Item { u64 f; int id; bool operator>(const Item& o) const { return f != o.f ? f > o.f : id > o.id; } };
+    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> pq;
+    std::vector<std::array<int, 16>> kids;  // temp internal nodes, id = 256 + index; -1 = empty
+    int ns = 0;
+    for (int c = 0; c < 256; c++) if (freq[c]) { pq.push({freq[c], c}); ns++; }
+    if (ns < 2) throw std::runtime_error("need >= 2 distinct symbols");
+    int pad = 0;
+    while ((ns + pad - 1) % 15) pad++;
+    for (int j = 0; j < pad; j++) pq.push({0, 100000 + j});  // empty leaves
+    while (pq.size() > 1) {
+        std::array<int, 16> k;
+        u64 f = 0;
+        for (int j = 0; j < 16; j++) { k[j] = pq.top().id; f += pq.top().f; pq.pop(); }
+        kids.push_back(k);
+        pq.push({f, 256 + (int)kids.size() - 1});
+    }
+    struct Q { int id; u64 code; uint32_t len; };
+    std::vector<Q> q{{pq.top().id, 0, 0}};
+    std::vector<int> num(kids.size(), -1);
+    num[pq.top().id - 256] = 0;
+    h.nnodes = 1;
+    h.arity = 16;
+    for (size_t k = 0; k < q.size(); k++) {
+        Q cur = q[k];
+        int me = num[cur.id - 256];
+        for (int b = 0; b < 16; b++) {
+            int ch = kids[cur.id - 256][b];
+            if (ch >= 100000) { h.child16[me][b] = INT32_MIN; continue; }
+            u64 code = cur.code | ((u64)b << (4 * cur.len));
+            uint32_t len = cur.len + 1;
+            if (len > 16) throw std::runtime_error("huffman16 code > 16 digits");
+            if (ch < 256) {
+                h.child16[me][b] = -ch - 1;
+                h.code[ch] = code;
+                h.code_len[ch] = len;
+            } else {
+                num[ch - 256] = h.nnodes++;
+                h.child16[me][b] = num[ch - 256];
+                q.push_back({ch, code, len});
+            }
+        }
+    }
+    for (uint32_t i = 0; i < h.nnodes; i++) h.nodes[i].len = 0;
+    for (int c = 0; c < 256; c++) {
+        int nd = 0;
+        for (uint32_t d = 0; d < h.code_len[c]; d++) {
+            h.nodes[nd].len += freq[c];
+            nd = h.child16[nd][(h.code[c] >> (4 * d)) & 15];
+        }
+    }
+    u64 off = 0;
+    for (uint32_t i = 0; i < h.nnodes; i++) { h.nodes[i].off = off; off += h.nodes[i].len / LB16 + 1; }
+    h.nlines = off;
+}
+
 // ---------------------------------------------------------------- build
 struct Timer {
     double t = now();
@@ -501,6 +655,87 @@ static inline Line* build_wt(const u8* B, u64 n, Header& h, int threads) {
 
 // 4-ary wavelet tree lines from the BWT, in parallel (as build_wt: per-part histograms give every part its start digit
 // in every node; words shared by two parts are OR-ed atomically), then digit counts per line, one node per task
+static inline Line16* build_wt16(const u8* B, u64 n, Header& h, int threads) {
+    Line16* L = (Line16*)big_alloc(h.nlines * sizeof(Line16));
+    const int P = threads * 8;
+    std::vector<u64> hist((size_t)P * 256, 0);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+    for (int p = 0; p < P; p++) {
+        u64 a = n * p / P, b = n * (p + 1) / P;
+        u64 hh[256] = {};
+        for (u64 i = a; i < b; i++) hh[B[i]]++;
+        for (int c = 0; c < 256; c++) hist[(size_t)p * 256 + c] = hh[c];
+    }
+    const uint32_t NN = h.nnodes;
+    std::vector<std::array<uint8_t, 32>> path(256);
+    for (int c = 0; c < 256; c++) {
+        int nd = 0;
+        for (uint32_t d = 0; d < h.code_len[c]; d++) { path[c][d] = (uint8_t)nd; nd = h.child16[nd][(h.code[c] >> (4 * d)) & 15]; }
+    }
+    std::vector<u64> start((size_t)P * NN, 0), run(NN, 0);
+    for (int p = 0; p < P; p++) {
+        for (uint32_t k = 0; k < NN; k++) start[(size_t)p * NN + k] = run[k];
+        for (int c = 0; c < 256; c++) {
+            u64 f = hist[(size_t)p * 256 + c];
+            if (f) for (uint32_t d = 0; d < h.code_len[c]; d++) run[path[c][d]] += f;
+        }
+    }
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+    for (int p = 0; p < P; p++) {
+        u64 pos[256], word[256], acc[256];
+        bool first[256];
+        for (uint32_t k = 0; k < NN; k++) { pos[k] = start[(size_t)p * NN + k]; word[k] = pos[k] >> 4; acc[k] = 0; first[k] = true; }
+        auto flush = [&](uint32_t k, bool atomic) {
+            if (!acc[k]) return;
+            u64* tgt = &L[h.nodes[k].off + word[k] / 22].w[word[k] % 22];
+            if (atomic) __atomic_fetch_or(tgt, acc[k], __ATOMIC_RELAXED);
+            else *tgt = acc[k];
+        };
+        u64 a = n * p / P, b = n * (p + 1) / P;
+        for (u64 i = a; i < b; i++) {
+            const u8 c = B[i];
+            const u64 code = h.code[c];
+            const uint32_t len = h.code_len[c];
+            for (uint32_t d = 0; d < len; d++) {
+                const uint32_t k = path[c][d];
+                const u64 q = pos[k]++;
+                if ((q >> 4) != word[k]) {
+                    flush(k, first[k]);
+                    first[k] = false; word[k] = q >> 4; acc[k] = 0;
+                }
+                acc[k] |= ((code >> (4 * d)) & 15) << (4 * (q & 15));
+            }
+        }
+        for (uint32_t k = 0; k < NN; k++) flush(k, true);
+    }
+    // padding digits past a node's end are 0: they never enter a rank below len, so counts stay exact
+    for (uint32_t k = 0; k < NN; k++) {
+        const u64 nl = h.nodes[k].len / LB16 + 1;
+        Line16* l = L + h.nodes[k].off;
+        const int PP = nl > 4096 ? threads * 4 : 1;
+        std::vector<std::array<u64, 15>> part(PP + 1, std::array<u64, 15>{});
+#pragma omp parallel for schedule(static) num_threads(threads) if (PP > 1)
+        for (int pp = 0; pp < PP; pp++) {
+            u64 a = nl * pp / PP, b = nl * (pp + 1) / PP;
+            std::array<u64, 15> r{};
+            for (u64 j = a; j < b; j++)
+                for (int w = 0; w < 22; w++) for (int c = 0; c < 15; c++) r[c] += __builtin_popcountll(match16(l[j].w[w], c));
+            part[pp + 1] = r;
+        }
+        for (int pp = 0; pp < PP; pp++) for (int c = 0; c < 15; c++) part[pp + 1][c] += part[pp][c];
+#pragma omp parallel for schedule(static) num_threads(threads) if (PP > 1)
+        for (int pp = 0; pp < PP; pp++) {
+            u64 a = nl * pp / PP, b = nl * (pp + 1) / PP;
+            std::array<u64, 15> r = part[pp];
+            for (u64 j = a; j < b; j++) {
+                l16_set(l[j], r.data());
+                for (int w = 0; w < 22; w++) for (int c = 0; c < 15; c++) r[c] += __builtin_popcountll(match16(l[j].w[w], c));
+            }
+        }
+    }
+    return L;
+}
+
 static inline Line4* build_wt4(const u8* B, u64 n, Header& h, int threads) {
     Line4* L = (Line4*)big_alloc(h.nlines * sizeof(Line4));
     const int P = threads * 8;
@@ -602,14 +837,21 @@ static inline void line_counts(Line* l, u64 nl, int threads) {
 // ---------------------------------------------------------------- query
 struct Shard {
     Header h;
-    Region wt, samp, doff, moff, marks, qt;
+    Region wt, samp, doff, moff, marks, qt, kgr, q8r;
+    const Q8Header* Q8H = nullptr;
+    const Q8Slot* Q8S = nullptr;
+    const KgHeader* KH = nullptr;  // kg.bin (fsx_kgram): K-byte blocks at every K-th text position, by hash
+    const uint32_t* KD = nullptr;  // bucket directory: entries of bucket x are [KD[x], KD[x + 1])
+    const u64* KE = nullptr;       // entries: (32-bit fingerprint << 32) | block index
     const u64* Q2 = nullptr;  // q3.bin (fsx_qtab): [lo, hi) of every 2-byte prefix (65536 pairs), then
     const u64* Q3 = nullptr;  // of every 3-byte prefix (2^24 pairs), index = bytes in text order
     TextStore text, meta;
     const Line* L = nullptr;
     const Line4* L4 = nullptr;  // the same lines when h.arity == 4
+    const Line16* L16 = nullptr;  // 256-byte blocks when h.arity == 16
     const Line* MK = nullptr;  // marks (samp_mode 1)
     const u64* D = nullptr;   // doc starts
+    std::vector<uint32_t> DB;  // DB[b] = first document starting after byte b << 20 (built at load, 4 bytes per MB of text)
     const u64* M = nullptr;   // meta starts, ndocs + 1 entries
     std::string dir;
 
@@ -641,21 +883,45 @@ struct Shard {
         doff.open_file(d + "/doff.bin", ram);
         moff.open_file(d + "/moff.bin", ram);
         if (h.samp_mode == 1) { marks.open_file(d + "/marks.bin", ram); MK = (const Line*)marks.p; }
+        if (access((d + "/kg.bin").c_str(), F_OK) == 0) {
+            kgr.open_file(d + "/kg.bin", ram);
+            KH = (const KgHeader*)kgr.p;
+            if (KH->magic == KG_MAGIC1) { fprintf(stderr, "%s: kg.bin has the old layout, ignored\n", d.c_str()); KH = nullptr; }
+            else if (KH->magic != KG_MAGIC) throw std::runtime_error("bad kg.bin " + d);
+            if (KH) {
+                KD = (const uint32_t*)(kgr.p + sizeof(KgHeader));
+                KE = (const u64*)(kgr.p + sizeof(KgHeader) + (((1ULL << KH->b) + 1) * 4 + 7) / 8 * 8);
+            }
+        }
+        if (access((d + "/q8.bin").c_str(), F_OK) == 0) {
+            q8r.open_file(d + "/q8.bin", ram);
+            Q8H = (const Q8Header*)q8r.p;
+            if (Q8H->magic != Q8_MAGIC) throw std::runtime_error("bad q8.bin " + d);
+            Q8S = (const Q8Slot*)(q8r.p + sizeof(Q8Header));
+        }
         if (access((d + "/q3.bin").c_str(), F_OK) == 0) {
             qt.open_file(d + "/q3.bin", ram);
             Q2 = (const u64*)qt.p; Q3 = Q2 + 2 * 65536;
         }
         L = (const Line*)wt.p;
         L4 = (const Line4*)wt.p;
-        if (h.arity != 4) h.arity = 2;
+        L16 = (const Line16*)wt.p;
+        if (h.arity != 4 && h.arity != 16) h.arity = 2;
         D = (const u64*)doff.p;
+        DB.resize((h.n >> 20) + 2);
+        for (u64 b = 0; b < DB.size(); b++) DB[b] = (uint32_t)(std::upper_bound(D, D + h.ndocs, b << 20) - D);
         M = (const u64*)moff.p;
     }
 
     // one wavelet-tree level of a backward-search step for code digit/bit d: lo and hi walk together so their misses overlap
     inline void level(int& nd, u64 code, uint32_t d, u64& lo, u64& hi) const {
         const Node& N = h.nodes[nd];
-        if (h.arity == 4) {
+        if (h.arity == 16) {
+            const Line16* B = L16 + N.off;
+            const u64 g = (code >> (4 * d)) & 15;
+            lo = rank16(B, lo, g); hi = rank16(B, hi, g);
+            nd = h.child16[nd][g];
+        } else if (h.arity == 4) {
             const Line4* B = L4 + N.off;
             const u64 g = (code >> (2 * d)) & 3;
             lo = rank4(B, lo, g); hi = rank4(B, hi, g);
@@ -668,7 +934,17 @@ struct Shard {
         }
     }
     inline const void* line_of(int nd, u64 i) const {
+        if (h.arity == 16) return (const void*)(L16 + h.nodes[nd].off + i / LB16);
         return h.arity == 4 ? (const void*)(L4 + h.nodes[nd].off + i / LB4) : (const void*)(L + h.nodes[nd].off + i / LB);
+    }
+    // prefetch what a rank at row i of node nd reads (a 16-ary block is 4 lines; the counts line and the digits up to i)
+    inline void pf(int nd, u64 i) const {
+        const char* p = (const char*)line_of(nd, i);
+        hint(p);
+        if (h.arity == 16) {
+            const u64 last = (80 + 8 * ((i % LB16) >> 4) + 7) / 64;  // the rank reads lines 0..last of the block
+            for (u64 k = 1; k <= std::min<u64>(last, 3); k++) __builtin_prefetch(p + 64 * k);
+        }
     }
 
     // one backward-search step with character c (empty range: lo = hi = 0)
@@ -682,6 +958,19 @@ struct Shard {
     }
     // range of the last 3 (or 2, or 1) pattern bytes from q3.bin or C; returns the pattern bytes still to consume
     inline size_t start(const u8* q, size_t m, u64& lo, u64& hi) const {
+        if (Q8H && g_q8 && m >= 4) {  // longest suffix of 8..4 bytes in q8.bin (all slots fetched at once)
+            const uint32_t Lm = (uint32_t)std::min<size_t>(m, 8);
+            u64 kb[9], sl[9];
+            const u64 mask = Q8H->nslots - 1;
+            for (uint32_t L = Lm; L >= 4; L--) { kb[L] = q8_key(q + m - L, L); sl[L] = q8_hash(kb[L], L) & mask; hint(Q8S + sl[L]); }
+            for (uint32_t L = Lm; L >= 4; L--) {
+                for (u64 x = sl[L];; x = (x + 1) & mask) {
+                    const Q8Slot& z = Q8S[x];
+                    if (!z.len) break;
+                    if (z.len == L && z.kb == kb[L]) { lo = z.lo; hi = z.hi; return m - L; }
+                }
+            }
+        }
         if (Q3 && m >= 3) {
             const u64 g = ((u64)q[m - 3] << 16) | ((u64)q[m - 2] << 8) | q[m - 1];
             lo = Q3[2 * g]; hi = Q3[2 * g + 1];
@@ -717,6 +1006,15 @@ struct Shard {
 
     inline u64 lf(u64 i) const {
         int nd = 0;
+        if (h.arity == 16) {
+            for (;;) {
+                u64 g;
+                i = digit_rank16(L16 + h.nodes[nd].off, i, g);
+                const int ch = h.child16[nd][g];
+                if (ch < 0) return h.C[-ch - 1] + i;
+                nd = ch;
+            }
+        }
         if (h.arity == 4) {
             for (;;) {
                 u64 g;
@@ -776,7 +1074,10 @@ struct Shard {
             if (!len) return H;
             const u64 code = h.code[c];
             int nd = 0;
-            for (uint32_t d = 0; d < len; d++) level(nd, code, d, lo, hi);
+            for (uint32_t d = 0; d < len; d++) {
+                if (g_willneed) hint2(line_of(nd, lo), line_of(nd, hi));  // two pages: their faults overlap
+                level(nd, code, d, lo, hi);
+            }
             lo += h.C[c]; hi += h.C[c];
             if (lo >= hi) return H;
             run = hi - lo <= 4 ? run + 1 : 0;
@@ -807,11 +1108,156 @@ struct Shard {
     // (not with a zstd text store: a check would decompress a block, slower than the remaining LF steps). run = pattern
     // bytes consumed since the range got small: a pattern absent from the shard usually empties within a few more bytes
     // (median 2-4 on FineWeb-Edu), far cheaper than the locates, so the check waits early_delay() bytes.
+    // row i sampled? slot = its sample index
+    inline bool sampled(u64 i, u64& slot) const {
+        if (h.samp_mode == 1) { u64 b; slot = bit_rank1(MK, i, b); return b; }
+        slot = i / h.s;
+        return i % h.s == 0;
+    }
+    // text positions of rows [lo, hi), the LF walks of all rows advanced together one tree level at a time with the next
+    // line prefetched, so their cache misses overlap (locate() walks one row: one dependent miss after another)
+    void locate_many(u64 lo, u64 hi, std::vector<u64>& out) const {
+        std::vector<u64> rows;
+        for (u64 r = lo; r < hi; r++) rows.push_back(r);
+        locate_rows(rows, out);
+    }
+    void locate_rows(const std::vector<u64>& rows, std::vector<u64>& out) const {
+        struct St { u64 i, k, slot; int nd; };
+        std::vector<St> act;
+        out.assign(rows.size(), 0);
+        for (size_t x = 0; x < rows.size(); x++) {
+            act.push_back({rows[x], 0, x, -1});
+            if (h.samp_mode == 1) hint(MK + rows[x] / LB);
+        }
+        while (!act.empty()) {
+            for (size_t j = 0; j < act.size();) {
+                St& a = act[j];
+                if (a.nd < 0) {  // at a row: sampled, or start its LF step
+                    u64 sl;
+                    if (sampled(a.i, sl)) {
+                        out[a.slot] = (get_sample(samp.p + sl * h.sb, h.sb) + a.k) % h.n;
+                        a = act.back(); act.pop_back();
+                        continue;
+                    }
+                    a.nd = 0;
+                    pf(0, a.i);
+                    j++;
+                    continue;
+                }
+                int ch;
+                if (h.arity == 16) {
+                    u64 g;
+                    a.i = digit_rank16(L16 + h.nodes[a.nd].off, a.i, g);
+                    ch = h.child16[a.nd][g];
+                } else if (h.arity == 4) {
+                    u64 g;
+                    a.i = digit_rank4(L4 + h.nodes[a.nd].off, a.i, g);
+                    ch = h.child4[a.nd][g];
+                } else {
+                    const Node& N = h.nodes[a.nd];
+                    u64 b;
+                    const u64 r1 = bit_rank1(L + N.off, a.i, b);
+                    a.i = b ? r1 : a.i - r1;
+                    ch = N.child[b];
+                }
+                if (ch < 0) {
+                    a.i = h.C[-ch - 1] + a.i; a.k++; a.nd = -1;
+                    if (h.samp_mode == 1) hint(MK + a.i / LB);
+                } else {
+                    a.nd = ch;
+                    pf(ch, a.i);
+                }
+                j++;
+            }
+        }
+    }
+    // positions of up to k occurrences among rows [lo, hi): sampled rows first (within the first g_snip_scan rows), then
+    // the first other rows, located together
+    void positions(u64 lo, u64 hi, size_t k, std::vector<u64>& pos) const {
+        pos.clear();
+        const u64 e = std::min(hi, lo + g_snip_scan);
+        if (h.samp_mode == 1) {
+            for (u64 i = lo; i < e && pos.size() < k;) {  // marks words, set bits in [i, e)
+                const Line& l = MK[i / LB];
+                const u64 o = i % LB, wi = o >> 6;
+                u64 w = l.w[wi] >> (o & 63);
+                const u64 span = std::min<u64>(64 - (o & 63), e - i);
+                if (span < 64) w &= (1ULL << span) - 1;
+                while (w && pos.size() < k) {
+                    const u64 r = i + __builtin_ctzll(w);
+                    w &= w - 1;
+                    u64 b, sl = bit_rank1(MK, r, b);
+                    pos.push_back(get_sample(samp.p + sl * h.sb, h.sb) % h.n);
+                }
+                i += span;
+            }
+        } else if (h.s) {
+            for (u64 r = (lo + h.s - 1) / h.s * h.s; r < e && pos.size() < k; r += h.s)
+                pos.push_back(get_sample(samp.p + (r / h.s) * h.sb, h.sb) % h.n);
+        }
+        if (pos.size() >= k || pos.size() >= hi - lo) return;
+        // not enough sampled rows: locate the first rows that are not sampled
+        std::vector<u64> rows, p;
+        for (u64 r = lo; r < hi && pos.size() + rows.size() < k; r++) {
+            u64 sl;
+            if (r < e && sampled(r, sl)) continue;
+            rows.push_back(r);
+        }
+        locate_rows(rows, p);
+        pos.insert(pos.end(), p.begin(), p.end());
+    }
+    // Exact count (and positions) of a pattern of m >= 2K-1 bytes from the k-gram table: an occurrence at t contains the
+    // block at the next multiple a of K (phase o = a - t in [0, K)), so probe the K blocks q[o..o+K), keep entries whose
+    // fingerprint matches, and compare the whole pattern with the text at a - o. Each occurrence is found once (by its phase).
+    // Three rounds of independent reads (directory, entries, text) instead of a chain of dependent ones.
+    // false: no table, pattern too short, or more than g_kg_cap candidates (the caller uses the FM-index).
+    bool kg_search(const u8* q, size_t m, std::vector<u64>& pos) const {
+        if (!KH || !g_kg || text.z) return false;
+        const uint32_t K = (uint32_t)KH->K, sh = 64 - (uint32_t)KH->b;
+        if (m < 2 * (size_t)K - 1 || K > 64) return false;
+        // bucket = top b bits of the hash (directory of 2^b u32 starts, small enough to stay mostly in cache); entries of a
+        // bucket sorted by the next 32 bits (fp), so the position of fp is interpolated: one line of entries per probe
+        u64 hs[64];
+        for (uint32_t o = 0; o < K; o++) { hs[o] = kg_hash(q + o, K); hint(KD + (hs[o] >> sh)); }
+        uint32_t a[64], e[64], g[64], fq[64];
+        for (uint32_t o = 0; o < K; o++) {
+            const u64 x = hs[o] >> sh;
+            a[o] = KD[x]; e[o] = KD[x + 1];
+            fq[o] = (uint32_t)(hs[o] >> (32 - KH->b));
+            g[o] = a[o] + (uint32_t)(((u64)(e[o] - a[o]) * fq[o]) >> 32);
+            if (e[o] > a[o]) hint(KE + g[o]);
+        }
+        std::vector<u64> cand;
+        for (uint32_t o = 0; o < K; o++) {
+            const uint32_t fp = fq[o];
+            uint32_t y = g[o];
+            while (y > a[o] && (uint32_t)(KE[y - 1] >> 32) >= fp) y--;
+            while (y < e[o] && (uint32_t)(KE[y] >> 32) < fp) y++;
+            for (; y < e[o] && (uint32_t)(KE[y] >> 32) == fp; y++) {
+                const u64 blk = (KE[y] & 0xFFFFFFFFULL) * K;
+                if (blk < o) continue;
+                const u64 t = blk - o;
+                if (t + m > text.end()) continue;
+                cand.push_back(t);
+                if (cand.size() > g_kg_cap) return false;
+                hint(text.addr(t));
+            }
+        }
+        pos.clear();
+        for (u64 t : cand) if (text.eq(t, q, m)) pos.push_back(t);
+        std::sort(pos.begin(), pos.end());
+        return true;
+    }
     inline bool early(u64 lo, u64 hi, size_t k, uint32_t run) const {
         return !text.z && hi - lo <= 4 && run >= early_delay() && k >= (hi - lo) * 2 * h.s;
     }
 
-    inline u64 doc_of(u64 pos) const { return (u64)(std::upper_bound(D, D + h.ndocs, pos) - D) - 1; }
+    // the document of pos lies among those starting in pos's MB of text: a binary search in one or two pages of doff.bin
+    inline u64 doc_of(u64 pos) const {
+        const u64 b = pos >> 20;
+        if (b + 1 >= DB.size()) return (u64)(std::upper_bound(D, D + h.ndocs, pos) - D) - 1;
+        return (u64)(std::upper_bound(D + DB[b], D + DB[b + 1], pos) - D) - 1;
+    }
 
     struct Snip { u64 doc, pos, needle_off; std::string text, meta; };
     Snip snippet(u64 row, u64 qlen, u64 ctx) const { return snippet_at(locate(row), qlen, ctx); }
@@ -835,8 +1281,8 @@ struct Shard {
 struct Task { const Shard* sh; const u8* q; uint32_t k; uint32_t d; int nd; u64 lo, hi; size_t out; uint32_t run = 0; };
 
 static inline void task_prefetch(const Task& t) {
-    __builtin_prefetch(t.sh->line_of(t.nd, t.lo));
-    __builtin_prefetch(t.sh->line_of(t.nd, t.hi));
+    if (t.sh->h.arity == 16) { t.sh->pf(t.nd, t.lo); t.sh->pf(t.nd, t.hi); }
+    else hint2(t.sh->line_of(t.nd, t.lo), t.sh->line_of(t.nd, t.hi));
 }
 
 // returns false when the task is finished (count in t.hi - t.lo, or empty). With early = true a task whose range got
@@ -888,6 +1334,72 @@ static inline void run_tasks(int G, bool early, Next next, Done done) {
             else { done(act[j]); act[j] = act.back(); act.pop_back(); }
         }
     }
+}
+
+// Chunked search for a long pattern: a single backward search is a chain of m dependent steps. Cut the pattern into
+// chunks of W bytes and run their backward searches interleaved (their misses overlap); an empty chunk means no match;
+// otherwise locate the rows of the rarest chunk together (locate_many) and compare the whole pattern with the text.
+// Exact. false: chunking off, pattern short, or no chunk with at most chunk_rmax() rows (the caller runs Shard::search).
+static inline bool chunk_search(const Shard& s, const u8* q, size_t m, std::vector<u64>& pos) {
+    const size_t W = chunk_w();
+    if (!W || m < 2 * W || s.text.z) return false;
+    // J chunks spread evenly over the pattern, the first at its start and the last at its end (they may overlap)
+    const size_t J = std::min<size_t>(std::max<uint32_t>(2, std::min<uint32_t>(g_chunk_max, 64)), (m + W - 1) / W);
+    size_t off[64];
+    Task t[64];
+    u64 lo[64], hi[64];
+    size_t act[64], na = 0;
+    pos.clear();
+    for (size_t j = 0; j < J; j++) {
+        off[j] = (m - W) * j / (J - 1);
+        t[j] = Task{&s, q + off[j], (uint32_t)W, 0, 0, 0, 0, j};
+        if (task_init(t[j], W)) { task_prefetch(t[j]); act[na++] = j; }
+        else if (t[j].lo >= t[j].hi) return true;  // a chunk does not occur
+        lo[j] = t[j].lo; hi[j] = t[j].hi;
+    }
+    if (g_chunk_threads && na) {  // one chunk per thread (a thread stops early once some chunk came out empty)
+        volatile bool empty = false;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(na, g_chunk_threads))
+        for (size_t x = 0; x < na; x++) {
+            Task& u = t[act[x]];
+            while (!empty && task_step(u, false)) {}
+            if (u.lo >= u.hi) empty = true;
+            lo[u.out] = u.lo; hi[u.out] = u.hi;
+        }
+        if (empty) return true;
+        na = 0;
+    }
+    while (na) {  // advance all chunks one tree level at a time; stop as soon as one is empty
+        for (size_t x = 0; x < na;) {
+            Task& u = t[act[x]];
+            if (task_step(u, false)) { task_prefetch(u); x++; continue; }
+            if (u.lo >= u.hi) return true;
+            lo[u.out] = u.lo; hi[u.out] = u.hi;
+            act[x] = act[--na];
+        }
+    }
+    size_t b = 0;
+    for (size_t j = 1; j < J; j++) if (hi[j] - lo[j] < hi[b] - lo[b]) b = j;
+    if (hi[b] - lo[b] > chunk_rmax()) return false;
+    const u64 o = off[b];
+    std::vector<u64> p;
+    if (g_chunk_threads && hi[b] - lo[b] > 1) {
+        p.assign(hi[b] - lo[b], 0);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<u64>(hi[b] - lo[b], g_chunk_threads))
+        for (u64 r = lo[b]; r < hi[b]; r++) p[r - lo[b]] = s.locate(r);
+    } else {
+        s.locate_many(lo[b], hi[b], p);
+    }
+    for (u64 x : p) if (x >= o && s.text.eq(x - o, q, m)) pos.push_back(x - o);
+    std::sort(pos.begin(), pos.end());
+    return true;
+}
+// Shard::search with chunked search first when it applies
+static inline Shard::Hits search2(const Shard& s, const u8* q, size_t m) {
+    Shard::Hits H;
+    if (s.kg_search(q, m, H.pos)) { H.direct = true; return H; }
+    if (chunk_search(s, q, m, H.pos)) { H.direct = true; return H; }
+    return s.search(q, m);
 }
 
 }  // namespace fsx

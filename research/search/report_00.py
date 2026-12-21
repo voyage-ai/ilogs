@@ -191,6 +191,47 @@ SEM_ROWS = [
      "and IVF, whose cold cost is 1-2 rounds of reads whatever the query", "include"),
 ]
 
+# brainstorm with a Fable 5.2 agent (Sec. 4.3): idea, mechanism, metric and estimated gain, engineering days, verdict
+IDEAS = [
+    ("1. NUMA binding", "The 100 GB index fits one of the two sockets' memory; bind query threads and memory to it (numactl); a "
+     "replica per socket for throughput", "RAM latency 1.2-1.4x if half the lines are now remote", "&lt; 1", "done: count 28.9 to 22.9 &micro;s (report 01, it6)"),
+    ("2. Page-cache hints on the cold path", "madvise(WILLNEED) on the pages of lo, hi and of every interleaved chunk before reading "
+     "them: a CPU prefetch does nothing on a page that is not in memory, so cold reads now run one after another",
+     "cold 1.3-1.8x at 5-20 bytes; cold parallelism for chunked search without threads", "0.5", "done: cold 5/10/20 bytes 1.7/1.7/1.3x faster (it6)"),
+    ("3. Sampled k-gram hash table", "hash of the 16 (or 32) bytes at every 16th (32nd) text position, to that position; a pattern "
+     "of at least K+s-1 bytes probes its s offsets at once, takes the smallest bucket and checks the text; large buckets fall back "
+     "to the FM-index", "50-1000 bytes: RAM 42 to 1-2 &micro;s, cold 9-13 to 0.2-0.4 ms; +0.19-0.37x size. Same structure as "
+     "the block n-gram index of the cold tier", "3-4", "done at 24 bytes (16 bytes: too many candidates on web text): 50-1000 bytes RAM 30-37 to 9-14 &micro;s, cold 9-13 to 0.5-1.0 ms; +0.38x size (it6). Exact counts check the candidates of all K probes, not only the smallest bucket"),
+    ("4. Marks in the root line; 4-byte samples", "LF reads the root line of a row anyway: store its sampled bit and rank there; "
+     "samples as position/32", "locate about 25% faster; -1.4 GB", "1.5", "after 3"),
+    ("5. Skip table of frequent k-grams", "[lo, hi) of every 4- to 8-gram with at least 65,536 rows (about 90 MB, pinned): skips the "
+     "widest backward steps, where lo and hi are on different pages", "5-20 bytes: 20-30% in RAM, 30-40% cold", "2", "yes"),
+    ("6. 16-ary wavelet tree", "4-bit digits in 128- or 256-byte blocks, SIMD rank; about 1.35 levels per byte instead of 2.6",
+     "per-byte cost about 1.9x lower, RAM and cold, at equal or smaller size", "3-4", "built and tested; 46 GB measurement running (it7)"),
+    ("7. Segment pruning summaries", "per segment a bitmap of present 3-grams or a Bloom filter of 5-grams, tested before the "
+     "segment is searched", "an identifier lives in few segments: fan-out about 30x lower; makes small segments cheap",
+     "1-2", "with segments (P1)"),
+    ("8. Dedupe with binary weight tiers", "content with reference count w is indexed in tier j for every set bit j of w; count = "
+     "sum of 2^j count_j, exact without locates; plus storing only the new suffix of each turn when logs repeat the history",
+     "size and build by the repetition factor of agent logs", "3-4", "needs the agent-log corpus (P0)"),
+    ("9. Case-insensitive and character-class search", "backward search that branches over the class; most branches die in a "
+     "few bytes", "feature (logs need it); feeds the regex planner", "1-2", "P1"),
+    ("10. Thread-per-core server, batch endpoint", "searches of many queries interleaved per core (4.5x per thread measured); "
+     "binary batch API so HTTP and JSON (5-20 &micro;s) do not dominate", "served throughput", "2-3", "P1"),
+    ("11. Fix the throughput benchmark", "10,000 queries at 128 threads last about 45 ms, so start-up dominates; use 1M+ queries and "
+     "a warm pool", "a correct number (linear scaling would be about 1.4M counts/s)", "&lt; 1", "next"),
+    ("12. Page-sized BWT blocks for NVMe", "one 4 KB page holds about 12K symbols and their counts; superblock counts pinned",
+     "cold 2-2.5x", "4-5", "only if the NVMe tier matters after 2 and 3"),
+    ("r-index (run-length BWT)", "size proportional to runs, good for repetitive text", "predecessor searches cost 1-2 &micro;s per "
+     "step, slower than now; dedupe gives the size win without that", "", "no"),
+    ("Suffix array + LCP", "binary search on the suffix array", "5x the text, two misses per step", "", "no (except seconds-fresh "
+     "small segments)"),
+    ("Token-level FM-index", "words and punctuation as symbols: 5 steps for 20 bytes, about 3x smaller", "unaligned patterns need "
+     "dictionary expansion; hashes and numbers blow up the vocabulary", "", "research bet; measure on agent logs"),
+    ("Readahead, larger disk pages", "", "successive ranks are not adjacent: wasted device time", "", "no"),
+    ("Rust port of the core", "", "latency is memory misses, not instructions", "", "no (Rust for the server only)"),
+]
+
 ROADMAP = [
     ("P0", "Agent-log benchmark", "A 20-50 GB corpus of agent sessions from the ilogs agent_logs data (several agents and sources), "
      "a query set from real use (error strings, paths, tool names, regexes, filters by agent, repo and time, group-bys), and baselines on "
@@ -263,6 +304,9 @@ def render():
                'component and phase (<a href="#sec-5">Sec. 5</a>).', ["turbopuffer feature", "this design", "component", "phase"], FEATURES)
     sem = table("tab-5", "<b>Table 5.</b> Semantic search from n-grams: each part, the first draft's view, the view after review by a "
                 "Fable agent, and the decision.", ["part", "first draft", "after review", "decision"], SEM_ROWS)
+    ideas = table("tab-7", "<b>Table 7.</b> Ideas from the brainstorm, ranked by expected gain per engineering day (numbered), then "
+                  "those advised against. Gains are estimates from report 01's numbers.", ["idea", "mechanism", "metric and expected "
+                  "gain", "days", "verdict"], IDEAS)
     summary = (f"A plan for a search engine for agent logs that offers what turbopuffer offers (namespaces, writes, attribute filters, "
                f"BM25, vectors, aggregations, object storage as the source of truth) plus exact substring and regex search, and answers "
                f"text queries in microseconds from RAM. It builds on report 01, where an FM-index on CPU counts any string in "
@@ -287,7 +331,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 <ul class=lead>
 <li><b>Goal:</b> an engine with turbopuffer's features (<a href="https://turbopuffer.com/docs">docs</a>) whose code is open, tailored to agent logs, and much faster for the queries logs need.</li>
 <li><b>Basis:</b> <a href="01_infinigram_mini_fsx.html">report 01</a> (FM-index on CPU, 46 GB of FineWeb-Edu) and the ilogs compression and classifier projects.</li>
-<li><b>Layout:</b> features (<a href="#tab-1">Table 1</a>), trade-offs of agent logs (<a href="#tab-2">Table 2</a>), design (<a href="#fig-1">Fig. 1</a>, <a href="#tab-3">Table 3</a>), speed levers (<a href="#tab-4">Table 4</a>), semantic search from n-grams (<a href="#sec-4-2">Sec. 4.2</a>, <a href="#tab-5">Table 5</a>), roadmap (<a href="#tab-6">Table 6</a>).</li>
+<li><b>Layout:</b> features (<a href="#tab-1">Table 1</a>), trade-offs of agent logs (<a href="#tab-2">Table 2</a>), design (<a href="#fig-1">Fig. 1</a>, <a href="#tab-3">Table 3</a>), speed levers (<a href="#tab-4">Table 4</a>), semantic search from n-grams (<a href="#sec-4-2">Sec. 4.2</a>, <a href="#tab-5">Table 5</a>), brainstorm and revised order (<a href="#sec-4-3">Sec. 4.3</a>, <a href="#tab-7">Table 7</a>), roadmap (<a href="#tab-6">Table 6</a>).</li>
 </ul>
 
 <h2 id=sec-1>1. Background</h2>
@@ -329,6 +373,19 @@ event" is best answered from stored neighbor lists. Main risks: queries that sha
 place, and 1-2 hops rarely recover), and whether embeddings trained for a classifier retrieve well at all. That last risk is independent
 of any index, so the experiment (P2b in <a href="#tab-6">Table 6</a>) measures it first. Expected outcome: Layer A is kept, Layer B
 probably not. Citations were given from memory and are linked to a search.</p>
+
+<h3 id=sec-4-3>4.3 Brainstorm and revised order</h3>
+<p>A Fable 5.2 agent read the engine code, this plan and the measurements of report 01, and listed 39 ideas with estimates; 
+<a href="#tab-7">Table 7</a> keeps the ranked ones and those it advises against. Two facts it checked change the picture: every
+random access costs about two dependent misses (the 36 GB tree spans 9M pages of 4 KB, far more than the TLB covers, and huge pages
+are off on these nodes), and the index is not bound to one of the two sockets. Estimates are back-of-envelope until measured.</p>
+{ideas}
+<p>Measured so far (report 01, row it6): with one socket, the 24-byte table, sampled-row snippets and page-cache hints, counts
+average 9 &micro;s in RAM and 1.1 ms cold (from 29 &micro;s and 7.4 ms), at 2.57x the text. The chunked search was dropped (slower
+than the serial search). Revised order of work: finish the chunked search, sampled-row snippets and document table now being measured; then NUMA binding
+and the throughput benchmark (hours), page-cache hints for cold queries (half a day), a prototype of the sampled k-gram table on
+4 GB (go if the median query checks 4 or fewer positions and under 5% fall back), then the skip table and the 16-ary tree. The
+agent-log corpus (P0) is still needed before dedupe and field-specific indexes can be judged.</p>
 
 <h2 id=sec-5>5. Roadmap</h2>
 {table("tab-6", "<b>Table 6.</b> Phases: deliverable, what is measured, and the compute it needs (node-hours, CPU only).", ["phase", "deliverable", "contents", "measured", "node-hours"], ROADMAP)}

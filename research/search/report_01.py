@@ -162,6 +162,13 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 document.addEventListener("click",e=>{{const a=e.target.closest('a[href^="#"]');if(a)setTimeout(()=>openTo(a.getAttribute("href")),0);}});</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
 <h1>01. Fast corpus search on CPU: infini-gram mini and fsx</h1>
+<table id=tab-1><caption><b>Table 1.</b> Key results, one row per version (each new iteration adds a row): size (index, text and metadata on
+disk, x the 46.0 GB of text), fit time (jsonl to usable index, 128 cores) and inference time (ms, one query at a time; mean over query
+lengths 5-1000 bytes for counts and 5-100 bytes for snippets; RAM = index in memory, cold = page cache dropped before every query) of
+infini-gram mini (shaded baseline) and fsx, all on the same CPU node type, no GPU. In parentheses: how many times better than
+infini-gram mini (blue better, red worse). Changes per row in <a href="#tab-2">Table 2</a>; metric details in <a href="#sec-2">Sec. 2</a>.</caption>
+<tr><th class=l>index</th><th>size</th><th>fit time</th><th>count, RAM</th><th>count, cold</th><th>snippet, RAM</th><th>snippet, cold</th></tr>
+{''.join(t1)}</table>
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
 <li><b>Goal:</b> count any byte string in a large corpus and return the text around its matches, as fast as possible, on CPU.</li>
@@ -187,11 +194,7 @@ with 500 bytes of context on each side, plus the document's metadata). One query
 </ul>
 
 <h2 id=sec-3>3. Results</h2>
-<table id=tab-1><caption><b>Table 1.</b> Size (x the text), fit time and inference time (ms, mean over query lengths 5-1000 bytes for
-counts and 5-100 bytes for snippets) of infini-gram mini (shaded reference) and fsx, all on the same CPU node type. In parentheses: how
-many times better than infini-gram mini (blue better, red worse).</caption>
-<tr><th class=l>index</th><th>size</th><th>fit time</th><th>count, RAM</th><th>count, cold</th><th>snippet, RAM</th><th>snippet, cold</th></tr>
-{''.join(t1)}</table>
+<p><a href="#tab-1">Table 1</a> (top of the page) has the key numbers; <a href="#fig-1">Fig. 1</a> breaks count latency down by query length.</p>
 <figure id=fig-1>{''.join(['<div class=two>'] + panels + ['</div>'])}
 <figcaption><b>Fig. 1.</b> Count latency against query length for infini-gram mini, the fsx start and the best fsx, in RAM (left) and from a
 cold disk (right). <span class=sub>Mean of 100 queries per length (20 cold), one query at a time; log-log axes; hover for values.</span></figcaption></figure>
@@ -256,7 +259,8 @@ def main():
     for r in cfg["rows"]:
         m = metrics(r["eng"])
         m.update(r)
-        rows.append(m)
+        if m.get("count_ram") is not None and m.get("count_cold") is not None:  # rows still being measured are left out
+            rows.append(m)
     jobs = [j for j in (jl(f"{RES}/jobs.json") or []) if j["name"] in cfg.get("jobs", []) or str(j["id"]) in map(str, cfg.get("job_ids", []))]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, "w").write(green(number_links(render(rows, jobs))))

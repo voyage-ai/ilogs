@@ -163,9 +163,10 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
         for (int c = 0; c < 256; c++) freq[c] += f[c];
     }
     for (int c = 0; c < 256; c++) h.C[c + 1] = h.C[c] + freq[c];
-    const bool ar4 = getenv("FSX_ARITY") && atoi(getenv("FSX_ARITY")) == 4;  // 4-ary wavelet tree
-    if (ar4) huffman_shape4(freq.data(), h); else huffman_shape(freq.data(), h);
-    Line* L = ar4 ? (Line*)build_wt4(st.B, n, h, threads) : build_wt(st.B, n, h, threads);
+    const int ar = getenv("FSX_ARITY") ? atoi(getenv("FSX_ARITY")) : 2;  // 4- or 16-ary wavelet tree
+    if (ar == 16) huffman_shape16(freq.data(), h); else if (ar == 4) huffman_shape4(freq.data(), h); else huffman_shape(freq.data(), h);
+    Line* L = ar == 16 ? (Line*)build_wt16(st.B, n, h, threads) : ar == 4 ? (Line*)build_wt4(st.B, n, h, threads) : build_wt(st.B, n, h, threads);
+    const u64 wt_bytes = h.nlines * (ar == 16 ? sizeof(Line16) : sizeof(Line));
     big_free(st.B, n);
     tm.step("wavelet tree");
     if (st.MK) h.samp_mode = 1;
@@ -174,7 +175,7 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
     FILE* f = fopen((o + "/hdr.bin").c_str(), "wb");
     fwrite(&h, sizeof(h), 1, f);
     fclose(f);
-    pwrite_all(o + "/wt.bin", L, h.nlines * sizeof(Line), threads);
+    pwrite_all(o + "/wt.bin", L, wt_bytes, threads);
     if (st.MK) pwrite_all(o + "/marks.bin", st.MK, st.nl * sizeof(Line), threads);
     pwrite_all(o + "/samp.bin", st.SP, st.nsamp * h.sb, threads);
     if (g_textref) {  // text and metadata stay in the prepare parts (absolute paths)
@@ -192,7 +193,7 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
     pwrite_all(o + "/doff.bin", st.D, st.ndocs * 8, threads);
     pwrite_all(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8, threads);
     tm.step("write");
-    big_free(L, h.nlines * sizeof(Line)); big_free(st.MK, st.nl * sizeof(Line)); big_free(st.SP, st.nsamp * h.sb);
+    big_free(L, wt_bytes); big_free(st.MK, st.nl * sizeof(Line)); big_free(st.SP, st.nsamp * h.sb);
     big_free(st.T, n); big_free(st.D, st.ndocs * 8); big_free(st.Mt, st.msz); big_free(st.Mo, (st.ndocs + 1) * 8);
     delete hp;
 }

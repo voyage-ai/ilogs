@@ -21,7 +21,8 @@ int main(int argc, char** argv) {
         std::sort(dirs.begin(), dirs.end());
     }
     for (auto& dir : dirs) {
-        unlink((dir + "/q3.bin").c_str());  // the shard must open without it
+        unlink((dir + "/q3.bin").c_str());  // the shard must open without them
+        unlink((dir + "/q8.bin").c_str());
         double t0 = now();
         Shard s;
         s.open(dir, false);
@@ -49,7 +50,56 @@ int main(int argc, char** argv) {
         fwrite(T.data(), 8, T.size(), f);
         fclose(f);
         rename(tmp.c_str(), (dir + "/q3.bin").c_str());
-        printf("{\"shard\": \"%s\", \"seconds\": %.2f, \"nonempty3\": %llu}\n", dir.c_str(), now() - t0, (unsigned long long)nz);
+        // q8.bin: strings of 4..8 bytes with at least T rows, found by extending every such 3-byte string to the left
+        const u64 T8 = getenv("FSX_Q8_T") ? strtoull(getenv("FSX_Q8_T"), nullptr, 10) : 65536;
+        u64 n8 = 0;
+        double t8 = now();
+        if (T8) {
+            struct Ent { u64 kb; uint32_t len; u64 lo, hi; };
+            std::vector<std::vector<Ent>> per(threads);
+#pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
+            for (u64 g3 = 0; g3 < N3; g3++) {
+                if (Q3[2 * g3 + 1] - Q3[2 * g3] < T8) continue;
+                auto& out = per[omp_get_thread_num()];
+                struct St { u8 b[8]; uint32_t len; u64 lo, hi; };
+                std::vector<St> stk;
+                St s0{}; s0.b[5] = (u8)(g3 >> 16); s0.b[6] = (u8)(g3 >> 8); s0.b[7] = (u8)g3; s0.len = 3;  // right-aligned
+                s0.lo = Q3[2 * g3]; s0.hi = Q3[2 * g3 + 1];
+                stk.push_back(s0);
+                while (!stk.empty()) {
+                    St c = stk.back(); stk.pop_back();
+                    if (c.len == 8) continue;
+                    for (int x = 0; x < 256; x++) {
+                        u64 a = c.lo, b = c.hi;
+                        s.bstep((u8)x, a, b);
+                        if (b - a < T8) continue;
+                        St d = c; d.len++; d.b[8 - d.len] = (u8)x; d.lo = a; d.hi = b;
+                        out.push_back({q8_key(d.b + 8 - d.len, d.len), d.len, a, b});
+                        stk.push_back(d);
+                    }
+                }
+            }
+            for (auto& v : per) n8 += v.size();
+            u64 ns = 1024;
+            while (ns < 2 * n8) ns <<= 1;
+            std::vector<u8> buf(sizeof(Q8Header) + ns * sizeof(Q8Slot), 0);
+            Q8Header* H = (Q8Header*)buf.data();
+            *H = Q8Header{}; H->nslots = ns; H->nent = n8; H->thresh = T8;
+            Q8Slot* S = (Q8Slot*)(buf.data() + sizeof(Q8Header));
+            for (auto& v : per)
+                for (auto& e : v) {
+                    u64 x = q8_hash(e.kb, e.len) & (ns - 1);
+                    while (S[x].len) x = (x + 1) & (ns - 1);
+                    S[x] = Q8Slot{e.kb, e.len, 0, e.lo, e.hi};
+                }
+            std::string t2 = dir + "/q8.bin.tmp";
+            FILE* g = fopen(t2.c_str(), "wb");
+            fwrite(buf.data(), 1, buf.size(), g);
+            fclose(g);
+            rename(t2.c_str(), (dir + "/q8.bin").c_str());
+        }
+        printf("{\"shard\": \"%s\", \"seconds\": %.2f, \"nonempty3\": %llu, \"q8_entries\": %llu, \"q8_s\": %.2f}\n", dir.c_str(),
+               now() - t0, (unsigned long long)nz, (unsigned long long)n8, now() - t8);
         fflush(stdout);
     }
     return 0;
