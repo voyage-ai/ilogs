@@ -779,6 +779,9 @@ static inline int64_t q_(const qctx *c, int64_t Pm1, int64_t j) {
 #define XOFF 128
 #endif
 #define SATV (((int64_t)1 << 31) - 1)
+#ifndef EPRES
+#define EPRES 1                                             // o / down residual epilogues in AVX-512 (gcc left them scalar)
+#endif
 // GEMM task order: thread i owns column blocks [i NCB / T, (i + 1) NCB / T) (its weights stay in its L2) and walks the
 // row blocks in chunks of RCB (the chunk's activations stay in L2 across its column blocks); then KBAR.
 #ifndef RCB
@@ -953,6 +956,24 @@ static inline void ep_q32_(const int32_t *t, const int64_t *m, const int64_t *s,
         const __m512i v = _mm512_mullo_epi64(_mm512_cvtepi32_epi64(_mm256_loadu_si256((const __m256i *)(t + k))),
                                              _mm512_loadu_si512((const void *)(m + k)));
         _mm256_storeu_si256((__m256i *)(y + k), _mm512_cvtepi64_epi32(rqv_(v, _mm512_loadu_si512((const void *)(s + k)))));
+    }
+}
+// y = clamp(x + rqp_(t m, s), +-SATV) over 32 lanes, t int32 (o GEMM) or int64 (down, blocks): the residual epilogues
+static inline void ep_res32_(const int32_t *t, const int64_t *m, const int64_t *s, const int64_t *x, int64_t *y) {
+    const __m512i lo = _mm512_set1_epi64(-SATV), hi = _mm512_set1_epi64(SATV);
+    for (int k = 0; k < 32; k += 8) {
+        const __m512i v = _mm512_mullo_epi64(_mm512_cvtepi32_epi64(_mm256_loadu_si256((const __m256i *)(t + k))),
+                                             _mm512_loadu_si512((const void *)(m + k)));
+        const __m512i r = _mm512_add_epi64(_mm512_loadu_si512((const void *)(x + k)), rqv_(v, _mm512_loadu_si512((const void *)(s + k))));
+        _mm512_storeu_si512((void *)(y + k), _mm512_min_epi64(_mm512_max_epi64(r, lo), hi));
+    }
+}
+static inline void ep_res64_(const int64_t *t, const int64_t *m, const int64_t *s, const int64_t *x, int64_t *y) {
+    const __m512i lo = _mm512_set1_epi64(-SATV), hi = _mm512_set1_epi64(SATV);
+    for (int k = 0; k < 32; k += 8) {
+        const __m512i v = _mm512_mullo_epi64(_mm512_loadu_si512((const void *)(t + k)), _mm512_loadu_si512((const void *)(m + k)));
+        const __m512i r = _mm512_add_epi64(_mm512_loadu_si512((const void *)(x + k)), rqv_(v, _mm512_loadu_si512((const void *)(s + k))));
+        _mm512_storeu_si512((void *)(y + k), _mm512_min_epi64(_mm512_max_epi64(r, lo), hi));
     }
 }
 static inline void q8_rq_(const int64_t *o, int64_t e, int8_t *q, int n) {     // q = clamp(rqp_(o, e), +-127), n % 8 == 0
@@ -1370,11 +1391,15 @@ KPROF(11)
             for (int r = 0; r < nr; r++) {
                 const int64_t *xr = x + (r0 + r) * dm + cb * 32;
                 int64_t *yr = x1 + (r0 + r) * dm + cb * 32;
+#if KERN_VNNI && EPRES
+                ep_res32_(tt[r], mj, sj, xr, yr);
+#else
 #pragma omp simd
                 for (int jj = 0; jj < 32; jj++) {
                     const int64_t v = xr[jj] + rqp_((int64_t)tt[r][jj] * mj[jj], sj[jj]);
                     yr[jj] = v < -SATV ? -SATV : (v > SATV ? SATV : v);
                 }
+#endif
             }
         }
 KBAR
@@ -1530,11 +1555,15 @@ KPROF(15)
             for (int r = 0; r < nr; r++) {
                 const int64_t *xr = x1 + (r0 + r) * dm + cb * 32;
                 int64_t *yr = xo + (r0 + r) * dm + cb * 32;
+#if KERN_VNNI && EPRES
+                ep_res64_(acc[r], mj, sj, xr, yr);
+#else
 #pragma omp simd
                 for (int jj = 0; jj < 32; jj++) {
                     const int64_t v = xr[jj] + rqp_(acc[r][jj] * mj[jj], sj[jj]);
                     yr[jj] = v < -SATV ? -SATV : (v > SATV ? SATV : v);
                 }
+#endif
             }
         }
 KBAR
