@@ -62,10 +62,17 @@
   <div class="h"><b>Highlight:</b> Congruent decoding lets GPT-2 choose among GPT-2-XL's nucleus tokens. It cuts the cost of coding the generated text with GPT-2 from 2.79 to 0.30-0.57 bits per token (5x to 9x smaller), but 88% to 96% of its continuations collapse into repetition loops, against 21% for plain nucleus sampling, so most of the gain comes ...</div>
 </a>
 <h2>Aug-Linear vs Luxical</h2>
-<a class="card" href="../../aug-linear/reports/01_auglinear_vs_luxical.html">
-  <div class="t">2026-12-15 &middot; 01. Aug-Linear as a baseline for Luxical 2.0</div>
-  <div class="f">../aug-linear/reports/01_auglinear_vs_luxical.html</div>
-  <div class="d">Aug-Linear (summed LM embeddings of word n-grams + linear model) as a baseline for Luxical 2.0 on its 8 classification tasks: accuracy with voyage-4-nano, Qwen3-Embedding-0.6B and ModernBERT, off the shelf and fine-tuned, and CPU/GPU throughput.</div>
-  <div class="h"><b>Highlight:</b> We rebuilt the 8 classification tasks of Luxical 2.0 with the paper's code and reproduced its main result: Luxical-Two scores 0.768 mean over the 8 tasks (paper 0.768). With a linear model, as in the Aug-Linear paper, Aug-Linear stays below it: the best is Qwen3-Emb-0.6B fine-tuned, mean pooling, linear model: 0.757 ...</div>
+<a class="card" href="../../ultra-fast-classifiers/index.html">
+  <div class="t">2026-12-19 &middot; Way faster CPU text classification by using LLM embeddings only during training</div>
+  <div class="f">../ultra-fast-classifiers/index.html</div>
+  <div class="d">Aug-Linear (a linear model on LLM embeddings of word n-grams, run as a dictionary of n-gram scores) against Luxical 2.0 on its 8 classification tasks: accuracy, CPU throughput and fit time of every method (blog post).</div>
+  
+</a>
+<h2>Fast search</h2>
+<a class="card" href="../../fast-search/reports/01_infinigram_mini_fsx.html">
+  <div class="t">2026-12-21 &middot; 01. Fast corpus search: infini-gram mini and a faster FM-index on up to 1 TB of FineWeb</div>
+  <div class="f">../fast-search/reports/01_infinigram_mini_fsx.html</div>
+  <div class="d">Search a large text corpus for any byte string (count and surrounding text): infini-gram mini against fsx, an FM-index with GPU suffix arrays, on 1 GB to 1 TB of FineWeb; build time, index size, query latency warm and cold, and throughput.</div>
+  <div class="h"><b>Highlight:</b> infini-gram mini (Xu et al., 2025) was run from its code on FineWeb text (1, 8.5 and 46 GB) and compared with fsx, a byte-level FM-index with a GPU build path written here to find large speedups. At 46 GB the infini-gram mini build takes 28.1 min on 128 CPU cores; fsx takes 3.0 min on 128 cores of the same node type ...</div>
 </a>
 </body></html>

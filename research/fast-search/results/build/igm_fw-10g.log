@@ -1,0 +1,35 @@
+Step 1 (prepare): Starting ...
+Step 1 (prepare): Done. Took 152.55 seconds
+Step 2 (build_sa_bwt): Starting ...
+	Step 2.1 (make-part): Starting ...
+	Step 2.1 (make-part): Done. Took 37.66 seconds
+	Step 2.2 (merge): Starting ...
+	Step 2.2 (merge): Done. Took 58.48 seconds
+	Step 2.3 (concat): Starting ...
+	Step 2.3 (concat): Done. Took 37.75 seconds
+Step 2 (build_sa_bwt): Done. Took 133.88 seconds
+Step 2 (build_sa_bwt): Starting ...
+	Step 2.1 (make-part): Starting ...
+	Step 2.1 (make-part): Done. Took 3.42 seconds
+	Step 2.2 (merge): Starting ...
+	Step 2.2 (merge): Done. Took 7.65 seconds
+	Step 2.3 (concat): Starting ...
+	Step 2.3 (concat): Done. Took 3.00 seconds
+Step 2 (build_sa_bwt): Done. Took 14.07 seconds
+Step 6 (sampling SA): Done. Took 10 seconds
+Step 7 (sample ISA): Done. Took 17 seconds
+Step 4 (csa-alphabet): Done. Took 16 seconds
+Step 5 (wavetree): Done. Took 96 seconds
+Step 6 (sampling SA): Done. Took 1 seconds
+Step 7 (sample ISA): Done. Took 1 seconds
+Step 4 (csa-alphabet): Done. Took 2 seconds
+Step 5 (wavetree): Done. Took 8 seconds
+
+total 3941848
+drwxrwxr-x 2 chandan.singh chandan.singh       4096 Dec 21 04:40 .
+drwxrwxr-x 3 chandan.singh chandan.singh       4096 Dec 21 04:32 ..
+-rw-rw-r-- 1 chandan.singh chandan.singh 3655948037 Dec 21 04:39 data.fm9
+-rw-rw-r-- 1 chandan.singh chandan.singh   21944000 Dec 21 04:34 data_offset
+-rw-rw-r-- 1 chandan.singh chandan.singh       9986 Dec 21 04:39 memory_traces.html
+-rw-rw-r-- 1 chandan.singh chandan.singh  336581849 Dec 21 04:40 meta.fm9
+-rw-rw-r-- 1 chandan.singh chandan.singh   21944000 Dec 21 04:34 meta_offset

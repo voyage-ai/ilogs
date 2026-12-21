@@ -1,0 +1,31 @@
+{
+ "engine": "igm",
+ "set": "fw-1g",
+ "host": "voyage-gpu-45",
+ "cpus": 128,
+ "wall_s": 47.95,
+ "peak_rss_gb": 17.617312,
+ "peak_disk_gb": 11.118929172,
+ "text_bytes": 1000345624,
+ "steps": {
+  "1 prepare": 10.11,
+  "2.1 make-part [data]": 4.31,
+  "2.2 merge [data]": 8.28,
+  "2.3 concat [data]": 2.84,
+  "2 build_sa_bwt [data]": 15.44,
+  "2.1 make-part [meta]": 0.28,
+  "2.2 merge [meta]": 3.61,
+  "2.3 concat [meta]": 0.36,
+  "2 build_sa_bwt [meta]": 4.24,
+  "4 csa-alphabet [meta]": 0.0,
+  "5 wavetree [meta]": 0.0,
+  "3 cpp_indexing (sdsl csa_wt)": 18.160000000000004
+ },
+ "files": {
+  "data.fm9": 430763089,
+  "data_offset": 2594032,
+  "memory_traces.html": 9702,
+  "meta.fm9": 39297321,
+  "meta_offset": 2594032
+ }
+}

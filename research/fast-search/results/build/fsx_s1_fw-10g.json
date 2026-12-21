@@ -1,0 +1,41 @@
+{
+ "engine": "fsx_s1",
+ "set": "fw-10g",
+ "host": "voyage-gpu-15.eu-iceland1-a.compute.internal",
+ "cpus": 128,
+ "shards": 1,
+ "shard_chunks": 10,
+ "concurrent": 1,
+ "sample": 32,
+ "text_bytes": 8450488620,
+ "builder": "v1",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 0,
+ "shard_bytes": 0,
+ "shard_text_bytes": [
+  8450488619
+ ],
+ "wall_s": 270.627014875412,
+ "prepare_s": 5.138144016265869,
+ "build_s": 265.4888708591461,
+ "steps_sum_over_shards": {
+  "read chunks": 0.741,
+  "suffix array (libsais64)": 246.62,
+  "BWT + SA samples": 6.746,
+  "wavelet tree": 1.93,
+  "write": 8.629,
+  "total": 264.666
+ },
+ "peak_rss_gb": 84.7088,
+ "files": {
+  "wt.bin": 5653217600,
+  "text.bin": 8450488620,
+  "hdr.bin": 11328,
+  "meta.bin": 879726712,
+  "moff.bin": 21944008,
+  "samp.bin": 1320388850,
+  "doff.bin": 21944000
+ },
+ "log0": "text_bytes 8450488620 docs 2743000 chunks 10\n[step] read chunks: 0.741 s\n[step] suffix array (libsais64): 246.620 s\n[step] BWT + SA samples: 6.746 s\n[step] wavelet tree: 1.930 s\n[step] write: 8.629 s\n[step] total: 264.666 s\nhuffman_bits_per_byte 4.6829 wt_bytes 5653217600 samp_bytes 1320388850\n"
+}

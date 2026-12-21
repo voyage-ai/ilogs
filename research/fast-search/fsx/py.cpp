@@ -1,0 +1,187 @@
+// Python bindings: fsx.Index(path, ram) over one shard dir (has hdr.bin) or a dir of shard dirs (shard_*), searched together.
+#include "fsx.hpp"
+#include <dirent.h>
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+namespace py = pybind11;
+using namespace pybind11::literals;
+using namespace fsx;
+
+struct Index {
+    std::vector<Shard*> shards;
+    std::vector<u64> doc_base;
+    Index(const std::string& path, bool ram) {
+        std::vector<std::string> dirs;
+        if (access((path + "/hdr.bin").c_str(), F_OK) == 0) dirs.push_back(path);
+        else {
+            DIR* d = opendir(path.c_str());
+            if (!d) throw std::runtime_error("no index at " + path);
+            while (auto* e = readdir(d)) if (strncmp(e->d_name, "shard_", 6) == 0) dirs.push_back(path + "/" + e->d_name);
+            closedir(d);
+            std::sort(dirs.begin(), dirs.end());
+        }
+        shards.resize(dirs.size());
+        for (size_t i = 0; i < dirs.size(); i++) { shards[i] = new Shard(); shards[i]->open(dirs[i], ram); }
+        u64 b = 0;
+        for (auto* s : shards) { doc_base.push_back(b); b += s->h.ndocs; }
+    }
+    ~Index() { for (auto* s : shards) delete s; }
+
+    std::vector<std::pair<u64, u64>> find(const std::string& q) const {
+        std::vector<std::pair<u64, u64>> r(shards.size());
+        // a single query is microseconds per shard in RAM: waking a thread team costs more than that for a few shards
+        if (shards.size() <= 8) {
+            for (size_t i = 0; i < shards.size(); i++) r[i] = shards[i]->find((const u8*)q.data(), q.size());
+        } else {
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32))
+            for (size_t i = 0; i < shards.size(); i++) r[i] = shards[i]->find((const u8*)q.data(), q.size());
+        }
+        return r;
+    }
+    u64 count(const std::string& q) const {
+        u64 c = 0;
+        for (auto& p : find(q)) c += p.second - p.first;
+        return c;
+    }
+    py::tuple snippet(size_t s, u64 row, u64 qlen, u64 ctx) const {
+        Shard::Snip r;
+        {
+            py::gil_scoped_release g;
+            r = shards.at(s)->snippet(row, qlen, ctx);
+        }
+        return py::make_tuple(doc_base[s] + r.doc, py::bytes(r.text), r.needle_off, py::bytes(r.meta));
+    }
+    // total count with the early-verification search
+    u64 count_fast(const std::string& q) const {
+        u64 c = 0;
+        if (shards.size() <= 8) {
+            for (auto* s : shards) c += s->search((const u8*)q.data(), q.size()).count();
+        } else {
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32)) reduction(+ : c)
+            for (size_t i = 0; i < shards.size(); i++) c += shards[i]->search((const u8*)q.data(), q.size()).count();
+        }
+        return c;
+    }
+    // up to k snippets (first occurrences of each shard in suffix order, shards in order) and the total count
+    std::pair<u64, std::vector<std::pair<size_t, Shard::Snip>>> snippets(const std::string& q, size_t k, u64 ctx) const {
+        std::vector<Shard::Hits> H(shards.size());
+        if (shards.size() <= 8) {
+            for (size_t i = 0; i < shards.size(); i++) H[i] = shards[i]->search((const u8*)q.data(), q.size());
+        } else {
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32))
+            for (size_t i = 0; i < shards.size(); i++) H[i] = shards[i]->search((const u8*)q.data(), q.size());
+        }
+        u64 total = 0;
+        std::vector<std::pair<size_t, Shard::Snip>> out;
+        for (size_t i = 0; i < shards.size(); i++) {
+            total += H[i].count();
+            if (H[i].direct) {
+                for (u64 p : H[i].pos) if (out.size() < k) out.push_back({i, shards[i]->snippet_at(p, q.size(), ctx)});
+            } else {
+                for (u64 r = H[i].lo; r < H[i].hi && out.size() < k; r++) out.push_back({i, shards[i]->snippet(r, q.size(), ctx)});
+            }
+        }
+        return {total, out};
+    }
+    u64 locate(size_t s, u64 row) const { return shards.at(s)->locate(row); }
+    std::vector<u64> count_many(const std::vector<std::string>& qs, int threads) const {
+        std::vector<u64> out(qs.size(), 0);
+        const size_t S = shards.size();
+#pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
+        for (size_t t = 0; t < qs.size() * S; t++) {
+            size_t i = t / S, s = t % S;
+            __atomic_fetch_add(&out[i], shards[s]->search((const u8*)qs[i].data(), qs[i].size()).count(), __ATOMIC_RELAXED);
+        }
+        return out;
+    }
+    // interleaved version of count_many: each thread runs G (query, shard) searches in lockstep, early verification on
+    std::vector<u64> count_many_il(const std::vector<std::string>& qs, int threads, int G) const {
+        std::vector<u64> out(qs.size(), 0);
+        const size_t S = shards.size(), NT = qs.size() * S;
+        const size_t BLK = (size_t)G * 8;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (size_t b0 = 0; b0 < NT; b0 += BLK) {
+            size_t nx = b0, end = std::min(NT, b0 + BLK);
+            run_tasks(G, true,
+                [&](Task& t) {
+                    if (nx >= end) return false;
+                    size_t i = nx / S, sh = nx % S; nx++;
+                    t = Task{shards[sh], (const u8*)qs[i].data(), (uint32_t)qs[i].size(), 0, 0, 0, 0, i};
+                    return true;
+                },
+                [&](const Task& t) { __atomic_fetch_add(&out[t.out], t.hi - t.lo, __ATOMIC_RELAXED); });
+        }
+        return out;
+    }
+    // one query over all shards: shards spread over up to 32 threads (one per shard when S <= 32, so page faults and
+    // dependent steps run in parallel), each thread interleaving the shards it gets
+    u64 count_il(const std::string& q) const {
+        const size_t S = shards.size();
+        if (q.size() <= 1) {  // answered by the C arrays in the shard headers: no threads, no index pages
+            u64 t = 0;
+            for (auto* s : shards) t += q.empty() ? s->h.n : s->h.C[(u8)q[0] + 1] - s->h.C[(u8)q[0]];
+            return t;
+        }
+        const int T = (int)std::min<size_t>(32, S);
+        const int G = (int)((S + T - 1) / std::max(1, T));
+        u64 total = 0;
+#pragma omp parallel for schedule(static) num_threads(std::max(1, T)) reduction(+ : total) if (T > 1)
+        for (int j = 0; j < std::max(1, T); j++) {
+            size_t a = S * j / std::max(1, T), e = S * (j + 1) / std::max(1, T), nx = a;
+            run_tasks(G, true,
+                [&](Task& t) {
+                    if (nx >= e) return false;
+                    t = Task{shards[nx], (const u8*)q.data(), (uint32_t)q.size(), 0, 0, 0, 0, nx}; nx++;
+                    return true;
+                },
+                [&](const Task& t) { total += t.hi - t.lo; });
+        }
+        return total;
+    }
+    // every file the index maps (for cache eviction in benchmarks)
+    std::vector<std::string> files() const {
+        std::vector<std::string> f;
+        for (auto* s : shards) {
+            for (const char* b : {"/hdr.bin", "/wt.bin", "/samp.bin", "/doff.bin", "/moff.bin"}) f.push_back(s->dir + b);
+            if (s->h.samp_mode == 1) f.push_back(s->dir + "/marks.bin");
+            for (auto& p : s->text.paths) f.push_back(p);
+            for (auto& p : s->meta.paths) f.push_back(p);
+        }
+        return f;
+    }
+    py::bytes text_slice(size_t s, u64 pos, u64 len) const { std::string o; shards.at(s)->text.copy(pos, len, o); return py::bytes(o); }
+    u64 n() const { u64 t = 0; for (auto* s : shards) t += s->h.n; return t; }
+    size_t num_shards() const { return shards.size(); }
+};
+
+PYBIND11_MODULE(fsx, m) {
+    py::class_<Index>(m, "Index")
+        .def(py::init<const std::string&, bool>(), py::call_guard<py::gil_scoped_release>())
+        .def("find", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.find(s); })
+        .def("count", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.count(s); })
+        .def("snippet", &Index::snippet)
+        .def("count_fast", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.count_fast(s); })
+        .def("snippets", [](const Index& x, py::bytes q, size_t k, u64 ctx) {
+            std::string s = q;
+            std::pair<u64, std::vector<std::pair<size_t, Shard::Snip>>> r;
+            {
+                py::gil_scoped_release g;
+                r = x.snippets(s, k, ctx);
+            }
+            py::list l;
+            for (auto& [i, sn] : r.second)
+                l.append(py::make_tuple(x.doc_base[i] + sn.doc, py::bytes(sn.text), sn.needle_off, py::bytes(sn.meta)));
+            return py::make_tuple(r.first, l);
+        }, "q"_a, "k"_a, "ctx"_a)
+        .def("locate", &Index::locate, py::call_guard<py::gil_scoped_release>())
+        .def("count_many", [](const Index& x, std::vector<std::string> qs, int threads) {
+            py::gil_scoped_release g; return x.count_many(qs, threads); })
+        .def("count_il", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.count_il(s); })
+        .def("count_many_il", [](const Index& x, std::vector<std::string> qs, int threads, int G) {
+            py::gil_scoped_release g; return x.count_many_il(qs, threads, G); })
+        .def("files", &Index::files)
+        .def("text_slice", &Index::text_slice)
+        .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })
+        .def_property_readonly("n", &Index::n)
+        .def_property_readonly("num_shards", &Index::num_shards);
+}
