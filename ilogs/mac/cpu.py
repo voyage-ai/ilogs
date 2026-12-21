@@ -732,6 +732,8 @@ class IV2CPU:
             lg = getattr(self, "_hlg", None)                            # kept: a fresh 40 MB buffer page-faults each step
             if lg is None or lg.shape[1] != VP or lg.shape[0] < min(n, B):
                 lg = self._hlg = torch.empty(B, VP, dtype=torch.int32)
+            if "sme" not in str(getattr(kern, "isa", "")):           # equal passes of at most HEAD_ROWS (66 rows: 33 + 33, not
+                B = -(-n // -(-n // B))                               # 64 + 2; 1 MB unzip, 16 cores: head -20%); SME: 32-row groups
             for i in range(0, n, B):
                 rc = kern.head_prep(X[i:].data_ptr(), min(B, n - i), Wp.data_ptr(), Wcs.data_ptr(), Vc, VP, mv.data_ptr(),
                                     h[i:].data_ptr(), s_[i:].data_ptr(), ec.data_ptr(), lg.data_ptr(), M[i:].data_ptr(),
