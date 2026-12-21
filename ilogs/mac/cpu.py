@@ -114,7 +114,7 @@ class CCache:
     """Per layer Kt fp32 [slots, hk, 128, n], V fp32 [slots, hk, n, 128] (int8 values; the forms the matmuls read) and kpos
     int64 [slots, n] (key position of each cache slot, -1 empty). Windowed layers: a ring of sinks + W + E - 1 slots
     (metal.RCache); global layers: n = S (slot = position).
-    The "i8" form (cpu_kern.attend's layouts, a quarter of the bytes): K4 int8 [slots, hk, 32, NS, 4], KS int32
+    The "i8" form (cpu_kern.attend's layouts, a quarter of the bytes): K4 int8 [slots, hk, NS / 16, 32, 16, 4], KS int32
     [slots, hk, NS] (sum_d K), V4 int8 [slots, hk, NS / 4, 128, 4], kp8 int64 [slots, NS] (-1 past n), NS = n rounded up
     to 16. to_i8 / to_f32 convert in place (the same integers either way); one form is held at a time."""
 
@@ -156,7 +156,7 @@ class CCache:
                 t = torch.frombuffer(mm, dtype=dtype, count=math.prod(shape)).view(*shape)   # the node place() bound it to
                 place(t)
                 return t
-            self.K4 = [z(S_, h, 32, NS, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
+            self.K4 = [z(S_, h, NS // 16, 32, 16, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
             self.KS = [z(S_, h, NS, dtype=torch.int32) for NS, h in zip(self.NS, self.hk)]
             self.V4 = [z(S_, h, NS // 4, HD, 4, dtype=torch.int8) for NS, h in zip(self.NS, self.hk)]
             self.numa = place is not None
@@ -168,7 +168,7 @@ class CCache:
             S_, hk = self.Kt[l].shape[:2]
             K = torch.zeros(S_, hk, NS, HD, dtype=torch.int8)
             K[:, :, :n] = self.Kt[l].permute(0, 1, 3, 2).to(torch.int8)
-            self.K4.append(K.view(S_, hk, NS, 32, 4).permute(0, 1, 3, 2, 4).contiguous())
+            self.K4.append(K.view(S_, hk, NS // 16, 16, 32, 4).permute(0, 1, 2, 4, 3, 5).contiguous())
             self.KS.append(K.sum(-1, dtype=torch.int32))
             del K
             V = torch.zeros(S_, hk, NS, HD, dtype=torch.int8)
@@ -195,7 +195,7 @@ class CCache:
         self.Kt, self.V, self.kpos = [], [], []
         for l, (n, NS) in enumerate(zip(self.n, self.NS)):
             S_, hk = self.K4[l].shape[:2]
-            K = self.K4[l].permute(0, 1, 3, 2, 4).reshape(S_, hk, NS, HD)[:, :, :n]
+            K = self.K4[l].permute(0, 1, 2, 4, 3, 5).reshape(S_, hk, NS, HD)[:, :, :n]
             self.Kt.append(K.permute(0, 1, 3, 2).to(F32).contiguous())
             self.V.append(self.V4[l].permute(0, 1, 2, 4, 3).reshape(S_, hk, NS, HD)[:, :, :n].to(F32).contiguous())
             self.kpos.append(self.kp8[l][:, :n].contiguous())
@@ -211,7 +211,7 @@ class CCache:
             self.kpos[l][rslot, cs] = rpos
             return
         R, hk = k.shape[:2]
-        self.K4[l][rslot, :, :, cs, :] = k.to(torch.int8).view(R, hk, 32, 4)
+        self.K4[l][rslot, :, cs // 16, :, cs % 16, :] = k.to(torch.int8).view(R, hk, 32, 4)
         self.KS[l][rslot, :, cs] = k.sum(-1).to(torch.int32)
         self.V4[l][rslot, :, cs // 4, :, cs % 4] = v.to(torch.int8)
         self.kp8[l][rslot, cs] = rpos

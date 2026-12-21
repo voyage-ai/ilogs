@@ -3,11 +3,13 @@
 // attend: exact integer attention of a step's rows (cpu.IV2CPU._attend_batch's integers: q8 . K, the int-v3 softmax
 // polynomial, P . V, the rounded division by l). One task per (cache slot, kv head) reads the slot's int8 keys and values
 // once for all its rows and the kv head's G query heads (in blocks of QB). Layouts (int8 cache, cpu.CCache "i8" form):
-//   K4 [slots, HK, 32, NS, 4]  4 consecutive d of key k (dot-product groups)       KS [slots, HK, NS] int32 sum_d K[k][d]
+//   K4 [slots, HK, NS / 16, 32, 16, 4]  4 consecutive d of key k (dot-product groups; a 16-key group's 2 KB contiguous)       KS [slots, HK, NS] int32 sum_d K[k][d]
 //   V4 [slots, HK, NS / 4, 128, 4]  4 consecutive keys at each d                   kpos [slots, NS] int64 (-1: empty)
 // NS (the stride) is a multiple of 16; the first NK keys (a multiple of 16) are read.
 // x86 AVX-512 VNNI: vpdpbusd (u8 x s8): q . K = sum (q + 128) K - 128 sum K; P (< 4096) = 64 ph + pl (6-bit halves).
 // ARM dot product: sdot (s8 x s8) on the same layouts. Else plain C. Every path gives the same integers.
+// byte offset of key k's 4-byte group dg in a (slot, kv head)'s K4 (k from a 16-aligned base)
+#define KIX(dg, k) (((((int64_t)(k)) >> 4) * 32 + (dg)) * 64 + (((int64_t)(k)) & 15) * 4)
 #define _GNU_SOURCE                                         // sched_setaffinity, CPU_SET (Linux)
 #include <stdint.h>
 #include <stdlib.h>
@@ -461,7 +463,7 @@ static inline __attribute__((always_inline)) void sc_blk_(const int NQ, const in
     for (int dg = 0; dg < 32; dg++) {
         __m512i kv[4];
 #pragma GCC unroll 4
-        for (int g = 0; g < KG; g++) kv[g] = _mm512_loadu_si512((const void *)(Kb + (dg * NS + k0 + 16 * g) * 4));
+        for (int g = 0; g < KG; g++) kv[g] = _mm512_loadu_si512((const void *)(Kb + KIX(dg, k0 + 16 * g)));
 #pragma GCC unroll 8
         for (int a = 0; a < NQ; a++) {
             const __m512i xb = _mm512_set1_epi32((int)qu[a][dg]);
@@ -670,8 +672,7 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
         if (first)
             for (int ri = 0; ri < nr; ri++) {
                 const int64_t r0 = rg[ri][0], rn = rg[ri][1] - rg[ri][0];
-                for (int dg = 0; dg < 32; dg++)
-                    for (int64_t b = 0; b < rn * 4; b += 64) __builtin_prefetch(Kb + (dg * NS + r0) * 4 + b, 0, 3);
+                for (int64_t b = 0; b < rn * 128; b += 64) __builtin_prefetch(Kb + KIX(0, r0) + b, 0, 3);
                 for (int64_t b = 0; b < rn * 4; b += 64) __builtin_prefetch((const char *)(ks + r0) + b, 0, 3);
                 for (int64_t b = 0; b < rn * 8; b += 64) __builtin_prefetch((const char *)(kp + r0) + b, 0, 3);
 #if !PV_SKIP
@@ -683,7 +684,7 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
         // scores s[a][k] for the keys of the ranges (visibility in the softmax pass)
 #if defined(KERN_VNNI)
         for (int ri = 0; ri < nr; ri++)
-            sc_vnni_(nq, qu, Kb + rg[ri][0] * 4, ks + rg[ri][0], NS, rg[ri][1] - rg[ri][0], s + rg[ri][0]);
+            sc_vnni_(nq, qu, Kb + KIX(0, rg[ri][0]), ks + rg[ri][0], NS, rg[ri][1] - rg[ri][0], s + rg[ri][0]);
 #else
         for (int ri = 0; ri < nr; ri++)
         for (int64_t k0 = rg[ri][0]; k0 < rg[ri][1]; k0 += 16) {
@@ -691,7 +692,7 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
             for (int a = 0; a < nq; a++) {
                 int32x4_t a0_ = vdupq_n_s32(0), a1_ = a0_, a2_ = a0_, a3_ = a0_;
                 for (int dg = 0; dg < 32; dg++) {
-                    const int8_t *kb = Kb + (dg * NS + k0) * 4;
+                    const int8_t *kb = Kb + KIX(dg, k0);
                     const int8x16_t qv = vreinterpretq_s8_u32(vdupq_n_u32(qu[a][dg]));
                     a0_ = vdotq_s32(a0_, qv, vld1q_s8(kb)); a1_ = vdotq_s32(a1_, qv, vld1q_s8(kb + 16));
                     a2_ = vdotq_s32(a2_, qv, vld1q_s8(kb + 32)); a3_ = vdotq_s32(a3_, qv, vld1q_s8(kb + 48));
@@ -706,7 +707,7 @@ static void attend_task(const int8_t *q8, const int64_t *SH, const int8_t *K4, c
                     int32_t acc = 0;
                     for (int dg = 0; dg < 32; dg++)
                         for (int b = 0; b < 4; b++)
-                            acc += (int32_t)(uint8_t)(qu[a][dg] >> (8 * b)) * (int32_t)Kb[(dg * NS + k0 + kk) * 4 + b];
+                            acc += (int32_t)(uint8_t)(qu[a][dg] >> (8 * b)) * (int32_t)Kb[KIX(dg, k0 + kk) + b];
                     s[a * NS + k0 + kk] = acc - 128 * ks[k0 + kk];
                 }
 #endif
@@ -1436,7 +1437,7 @@ static inline void hc_item_(const struct hc_s *hc, int64_t r, int64_t h) {
         qk_row(raw, L->Gk, L->mk, L->shk, 127, c, s, o);
         const int64_t g = h - H, base = (sl * hk + g) * 32 * NS;
         int32_t ks = 0;
-        for (int i = 0; i < HD; i++) { hc->K4[(base + (i >> 2) * NS + cs) * 4 + (i & 3)] = (int8_t)o[i]; ks += (int32_t)o[i]; }
+        for (int i = 0; i < HD; i++) { hc->K4[base * 4 + KIX(i >> 2, cs) + (i & 3)] = (int8_t)o[i]; ks += (int32_t)o[i]; }
         hc->KS[(sl * hk + g) * NS + cs] = ks;
         __atomic_store_n(hc->kp8 + sl * NS + cs, p, __ATOMIC_RELAXED);   // every kv head writes the same p (HCF: concurrently)
     } else {
@@ -1509,7 +1510,7 @@ KPROF(2)
                 const int64_t cs2 = !ring || p2 < sinks + Wr ? p2 : sinks + (p2 - sinks) % Wr, sl2 = rslot[r2];
                 if (h2 >= H && h2 < H + hk) {
                     const int64_t b2 = (sl2 * hk + h2 - H) * 32 * NS;
-                    for (int i = 0; i < 32; i++) __builtin_prefetch(K4 + (b2 + i * NS + cs2) * 4, 1, 3);
+                    for (int i = 0; i < 32; i++) __builtin_prefetch(K4 + b2 * 4 + KIX(i, cs2), 1, 3);
                 } else if (h2 >= H + hk) {
                     const int64_t b2 = ((sl2 * hk + h2 - H - hk) * (NS / 4) + cs2 / 4) * HD * 4;
                     for (int i = 0; i < 8; i++) __builtin_prefetch(V4 + b2 + i * 64, 1, 3);
