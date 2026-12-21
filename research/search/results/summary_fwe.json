@@ -1,5 +1,19 @@
 [
  {
+  "engine": "fsx_it10",
+  "build_s": 981.3843313026427,
+  "shards": 1,
+  "split_key": "",
+  "zstd": null,
+  "index_bytes": 123204044125,
+  "text_bytes": 45984029987,
+  "size_x": 2.6792789618445934,
+  "count_ram_ms": 0.005540550337173045,
+  "snip_ram_ms": 0.006486836122348905,
+  "count_cold_ms": 0.6479475319792982,
+  "snip_cold_ms": 1.5701292525045574
+ },
+ {
   "engine": "fsx_it1",
   "build_s": 218.79355025291443,
   "shards": 24,
@@ -96,6 +110,34 @@
   "snip_ram_ms": 0.00889595621265471,
   "count_cold_ms": 0.8752597746934043,
   "snip_cold_ms": 1.9516951905097815
+ },
+ {
+  "engine": "fsx_it8",
+  "build_s": 952.6043313026428,
+  "shards": 1,
+  "split_key": "",
+  "zstd": null,
+  "index_bytes": 121090114909,
+  "text_bytes": 45984029987,
+  "size_x": 2.633308018962953,
+  "count_ram_ms": 0.008340877320733853,
+  "snip_ram_ms": 0.008482749806717038,
+  "count_cold_ms": 0.7442492671543732,
+  "snip_cold_ms": 1.765394898247905
+ },
+ {
+  "engine": "fsx_it9",
+  "build_s": 952.4143313026428,
+  "shards": 1,
+  "split_key": "",
+  "zstd": null,
+  "index_bytes": 121090114909,
+  "text_bytes": 45984029987,
+  "size_x": 2.633308018962953,
+  "count_ram_ms": 0.0068066273524891585,
+  "snip_ram_ms": 0.008137717028148472,
+  "count_cold_ms": 0.7117416578694248,
+  "snip_cold_ms": 1.8038124940358102
  },
  {
   "engine": "fsx_lab1g6",
