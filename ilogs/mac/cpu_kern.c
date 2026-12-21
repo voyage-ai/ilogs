@@ -115,6 +115,8 @@ const char *kern_isa(void) {
     return "avx512-vnni";
 #elif defined(KERN_I8MM)
     return "arm-i8mm";
+#elif defined(KERN_SDOT) && defined(__ARM_FEATURE_SME) && defined(__APPLE__) && !defined(KERN_SME_OFF)
+    return "arm-dotprod+sme";
 #elif defined(KERN_SDOT)
     return "arm-dotprod";
 #else
@@ -208,15 +210,15 @@ static inline void kmax_(int64_t *a, int64_t v) {           // *a = max(*a, v), 
     memset(&ksh_, 0, sizeof ksh_);                                                                                      \
     const int knt0_ __attribute__((unused)) = (int)(NT);                                                                \
     _Pragma("omp parallel num_threads(knt0_)") for (kt_t kts_ = {kth_(), knt_(), 0, &ksh_}, *kt = &kts_; kt; kt = NULL)
-#if defined(__ARM_FEATURE_SME) && defined(__APPLE__) && defined(KERN_SME_ON)   // opt-in: zip -12% but unzip 3x slower on an M5 Max so far
+#if defined(__ARM_FEATURE_SME) && defined(__APPLE__) && !defined(KERN_SME_OFF)
 #include <arm_sme.h>
-#define KERN_SME 1                                          // Apple SME: the large GEMMs as int8 outer products into ZA
-#endif
-#ifndef SME_MIN_R
-#define SME_MIN_R 512                                       // rows from which a step's qkv / o / gu GEMMs run on SME
+#define KERN_SME 1                                          // Apple SME: GEMM and head tasks as int8 outer products into ZA,
+#endif                                                      // on SME_THREADS threads; the rest take the same tasks on sdot
+#ifndef SME_MIN_R                                           // (M5 Max 256 KB: zip -18%, unzip -9%)
+#define SME_MIN_R 32                                        // rows from which a step's qkv / o / gu GEMMs run on SME
 #endif
 #ifndef SME_THREADS
-#define SME_THREADS 12                                      // team threads issuing SME work (units shared per core cluster)
+#define SME_THREADS 6                                       // team threads issuing SME work (M5 Max: ~3 TMAC/s from 4-8)
 #endif
 #if KERN_SME
 // 32 rows (packed row groups Xp0, Xp1: [K / 4, 16, 4]) x 32 columns (weights [K / 4, 32, 4]) -> Y (int32, row stride ldy)
@@ -239,9 +241,16 @@ __arm_new("za") __arm_locally_streaming static void sme_task_(const int8_t *Xp0,
         svst1_hor_za32(3, i, p32, Y + (16 + i) * ldy + 16);
     }
 }
+static inline void tile_p_(const uint8_t *X, int64_t ldx, int nr, const int8_t *Wb, int64_t g0, int64_t g1,
+                           const int32_t *cs, int32_t t[8][32], const int8_t *pf, int pi, int pn);
+#ifndef SME_HYB
+#define SME_HYB 1                                           // the other team threads take tasks too (sdot tiles, same ints)
+#endif
 // Y [R32, N] int32 = X [R, K] (int8 rows, stride ldx) . W (packed [N / 32, K / 4, 32, 4]); every team thread packs,
-// SME_THREADS threads take 32 x 32 tasks; ends with a barrier. Rows past R are zero (their Y rows unused).
-static void sme_gemm_(kt_t *kt, const uint8_t *X, int64_t ldx, int64_t R, int64_t K, const int8_t *W, int64_t N, int32_t *Y) {
+// SME_THREADS threads take 32 x 32 tasks on SME, the rest (SME_HYB) the same tasks with sdot tiles (rows < R); ends
+// with a barrier. Rows past R are zero (their Y rows unused).
+static void sme_gemm_(kt_t *kt, const uint8_t *X, int64_t ldx, int64_t R, int64_t K, const int8_t *W, int64_t N, int32_t *Y,
+                      const int32_t *CS) {
     const int64_t R32 = (R + 31) / 32, K4 = K / 4;
     int8_t *Xp = kt->Xp;
     KFOR(g, 2 * R32) {
@@ -261,6 +270,18 @@ static void sme_gemm_(kt_t *kt, const uint8_t *X, int64_t ldx, int64_t R, int64_
             if (t >= ntask) break;
             const int64_t cb = t / R32, rg = t % R32;        // a column block's tasks together (its weights cached)
             sme_task_(Xp + 2 * rg * K * 16, Xp + (2 * rg + 1) * K * 16, W + cb * 32 * K, K4, Y + rg * 32 * N + cb * 32, N);
+        }
+    else if (SME_HYB)
+        for (;;) {
+            const int64_t t = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
+            if (t >= ntask) break;
+            const int64_t cb = t / R32, rg = t % R32;
+            for (int64_t r0 = rg * 32; r0 < rg * 32 + 32 && r0 < R; r0 += 8) {
+                const int nr = (int)(R - r0 < 8 ? R - r0 : 8);
+                int32_t tt[8][32];
+                tile_p_(X + r0 * ldx, ldx, nr, W + cb * 32 * K, 0, K4, CS + cb * 32, tt, NULL, 0, 1);
+                for (int r = 0; r < nr; r++) memcpy(Y + (r0 + r) * N + cb * 32, tt[r], sizeof(int32_t) * 32);
+            }
         }
     kbar_(kt);
 }
@@ -921,8 +942,8 @@ static inline void kmap2_(int64_t ki, int64_t c0, int64_t ncl, int64_t r0, int64
 #endif
 #endif
 
-#ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds)
-#include <omp.h>
+#ifdef KERN_PROF                                            // phase timers of layer_pre / layer_post (research builds;
+double omp_get_wtime(void);                                 // no omp.h: Apple clang + torch's libomp)
 double kprof[32], kpw[32], katt[64];                       // kpw: mean seconds a thread waited in barriers, per phase;
 static double kp_t, kp_w, kprof_last_;                      // katt: attention seconds per layer
 #define KPROF(i) kbar_(kt); if (kt->it == 0) { const double t_ = omp_get_wtime(); double w_ = 0;                         \
@@ -1342,7 +1363,7 @@ KPROF(0)
 KPROF(1)
 #if KERN_SME
         const int sme = kt->Y && R >= SME_MIN_R;
-        if (sme) sme_gemm_(kt, Xs, dm, R, dm, L->Wqkv, N, kt->Y);
+        if (sme) sme_gemm_(kt, Xs, dm, R, dm, L->Wqkv, N, kt->Y, L->CSqkv);
 #endif
         KLOOP(ncb, nrb, cb, rb) {
             const int64_t r0 = RB0_(rb, nrb, R);
@@ -1426,7 +1447,7 @@ KPROF(0)
 KPROF(11)
 #if KERN_SME
         const int sme = kt->Y && R >= SME_MIN_R;
-        if (sme) sme_gemm_(kt, A, KO, R, KO, L->Wo, dm, kt->Y);
+        if (sme) sme_gemm_(kt, A, KO, R, KO, L->Wo, dm, kt->Y, L->CSo);
 #endif
         KLOOP(dm / 32, nrb, cb, rb) {
             const int64_t r0 = RB0_(rb, nrb, R);
@@ -1458,7 +1479,7 @@ KPROF(12)
         kbar_(kt);
 KPROF(13)
 #if KERN_SME
-        if (sme) sme_gemm_(kt, X2, dm, R, dm, L->Wgu, 2 * dff, kt->Y);
+        if (sme) sme_gemm_(kt, X2, dm, R, dm, L->Wgu, 2 * dff, kt->Y, L->CSgu);
 #endif
         KLOOP(dff / 32, nrb, p, rb) {                       // gate block p and up block p together -> h
             const int64_t r0 = RB0_(rb, nrb, R);
@@ -1703,6 +1724,40 @@ static void blk_logits(const uint8_t *xu, const int8_t *Wp, const int32_t *Wcs, 
     }
 }
 
+// head_prep's epilogue of row r, columns j0 .. j0 + 31: raw dot products t -> logits lg (int32), the row's max in Mt
+static inline void head_epi_(const int32_t *t, int64_t r, int64_t j0, const int64_t *hr, const int64_t *sh, const int64_t *mv,
+                             int64_t Vc, int64_t VP, int32_t *lg, int64_t *Mt) {
+    const int64_t h = hr[r], s = sh[r], *mvj = mv + j0;
+    int32_t *o = lg + r * VP + j0;
+    int64_t mx = Mt[r];
+    if (j0 + 32 <= Vc && s >= 0) {                          // the common case, vectorised
+        const int64_t half = (((int64_t)1) << s) >> 1, lim = (int64_t)1 << 30;
+#pragma omp simd reduction(max : mx)
+        for (int jj = 0; jj < 32; jj++) {
+            int64_t v = ((int64_t)t[jj] * mvj[jj] * h + half) >> s;
+            v = v < -lim ? -lim : (v > lim ? lim : v);
+            o[jj] = (int32_t)v;
+            mx = v > mx ? v : mx;
+        }
+    } else {
+        for (int jj = 0; jj < 32; jj++) {
+            const int64_t j = j0 + jj;
+            if (j >= Vc) { o[jj] = INT32_MIN; continue; }
+            const int64_t v = clamp_(requant_((int64_t)t[jj] * mv[j] * h, s), -((int64_t)1 << 30), (int64_t)1 << 30);
+            o[jj] = (int32_t)v;
+            if (v > mx) mx = v;
+        }
+    }
+    Mt[r] = mx;
+}
+#if KERN_SME
+#ifndef SME_HEAD
+#define SME_HEAD 1
+#endif
+#ifndef SME_HEAD_MIN
+#define SME_HEAD_MIN 17                                     // rows from which head_prep uses SME
+#endif
+#endif
 static int head_prep_impl(const int8_t *X8, int64_t n, const int8_t *Wp, const int32_t *Wcs, int64_t Vc, int64_t VP, const int64_t *mv,
               const int64_t *hr, const int64_t *sh, const int64_t *exp_cdf, int32_t *lg, int64_t *M, int64_t *PB,
               int64_t nthreads) {
@@ -1712,10 +1767,38 @@ static int head_prep_impl(const int8_t *X8, int64_t n, const int8_t *Wp, const i
     if (!xu) return -1;
     for (int64_t i = 0; i < 1024 * n; i++) xu[i] = (uint8_t)(X8[i] + XOFF);
     for (int64_t r = 0; r < n; r++) M[r] = INT64_MIN;
+#if KERN_SME
+    const int64_t R32 = (n + 31) / 32;
+    int8_t *Xp = NULL;                                      // SME: rows packed in 16-row groups [256, 16, 4] (zero past n)
+    if (SME_HEAD && n >= SME_HEAD_MIN && (Xp = calloc(2 * R32 * 1024 * 16, 1)) != NULL)
+        for (int64_t r = 0; r < n; r++)
+            for (int64_t k = 0; k < 256; k++) memcpy(Xp + (r / 16) * 16384 + (k * 16 + r % 16) * 4, X8 + r * 1024 + 4 * k, 4);
+#endif
     KTEAM(nthreads) {
         int64_t Mt[64];
         for (int64_t r = 0; r < n && r < 64; r++) Mt[r] = INT64_MIN;
 KPROF(0)
+#if KERN_SME
+        if (Xp) {                                           // tasks (column block, 32-row group): SME on SME_THREADS
+            const int64_t j = kdyn_(kt), ntask = nb * R32;  // threads, sdot tiles on the rest (the same raw ints)
+            int32_t Yl[32 * 32];
+            for (;;) {
+                const int64_t tk = __atomic_fetch_add(&kt->sh->q[j], 1, __ATOMIC_RELAXED);
+                if (tk >= ntask) break;
+                const int64_t b = tk / R32, rg = tk % R32, j0 = b * 32, ra = rg * 32, rb_ = ra + 32 < n ? ra + 32 : n;
+                if (kt->it < SME_THREADS) {
+                    sme_task_(Xp + 2 * rg * 16384, Xp + (2 * rg + 1) * 16384, Wp + j0 * 1024, 256, Yl, 32);
+                    for (int64_t r = ra; r < rb_; r++) head_epi_(Yl + (r - ra) * 32, r, j0, hr, sh, mv, Vc, VP, lg, Mt);
+                } else
+                    for (int64_t r0 = ra; r0 < rb_; r0 += 8) {
+                        const int nr = (int)(rb_ - r0 < 8 ? rb_ - r0 : 8);
+                        int32_t t[8][32];
+                        head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, 0, 0, 1);
+                        for (int r = 0; r < nr; r++) head_epi_(t[r], r0 + r, j0, hr, sh, mv, Vc, VP, lg, Mt);
+                    }
+            }
+        } else
+#endif
         KFOR(b, nb) {
             const int64_t j0 = b * 32;
             int32_t t[8][32];
@@ -1724,30 +1807,7 @@ KPROF(0)
                 const int64_t r0 = hb * n / nhb;
                 const int nr = (int)((hb + 1) * n / nhb - r0);
                 head_tile(xu + r0 * 1024, nr, Wp, Wcs, VP, j0, t, PF_SPREAD || hb == 0, PF_SPREAD ? (int)hb : 0, PF_SPREAD ? (int)nhb : 1);
-                for (int r = 0; r < nr; r++) {
-                    const int64_t h = hr[r0 + r], s = sh[r0 + r], *mvj = mv + j0;
-                    int32_t *o = lg + (r0 + r) * VP + j0;
-                    int64_t mx = Mt[r0 + r];
-                    if (j0 + 32 <= Vc && s >= 0) {          // the common case, vectorised
-                        const int64_t half = (((int64_t)1) << s) >> 1, lim = (int64_t)1 << 30;
-#pragma omp simd reduction(max : mx)
-                        for (int jj = 0; jj < 32; jj++) {
-                            int64_t v = ((int64_t)t[r][jj] * mvj[jj] * h + half) >> s;
-                            v = v < -lim ? -lim : (v > lim ? lim : v);
-                            o[jj] = (int32_t)v;
-                            mx = v > mx ? v : mx;
-                        }
-                    } else {
-                        for (int jj = 0; jj < 32; jj++) {
-                            const int64_t j = j0 + jj;
-                            if (j >= Vc) { o[jj] = INT32_MIN; continue; }
-                            const int64_t v = clamp_(requant_((int64_t)t[r][jj] * mv[j] * h, s), -((int64_t)1 << 30), (int64_t)1 << 30);
-                            o[jj] = (int32_t)v;
-                            if (v > mx) mx = v;
-                        }
-                    }
-                    Mt[r0 + r] = mx;
-                }
+                for (int r = 0; r < nr; r++) head_epi_(t[r], r0 + r, j0, hr, sh, mv, Vc, VP, lg, Mt);
             }
         }
         kbar_(kt);
@@ -1767,6 +1827,9 @@ KPROF(20)
         kbar_(kt);
 KPROF(21)
     }
+#if KERN_SME
+    free(Xp);
+#endif
     for (int64_t r = 0; r < n; r++) {
         int64_t *p = PB + r * (nbk + 1);
         p[0] = 0;
