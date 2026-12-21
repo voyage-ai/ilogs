@@ -47,7 +47,8 @@ def _flag_sets():
         lib = Path(torch.__file__).resolve().parent / "lib"
         omp = ["-Xclang", "-fopenmp", f"-L{lib}", "-lomp", f"-Wl,-rpath,{lib}"] if (lib / "libomp.dylib").exists() else []
         arch = ["-mcpu=native"]
-        return [(base + arch + omp, bool(omp)), (base + arch, False), (base, False)]
+        return [(base + arch + omp, bool(omp)), (base + arch + omp + ["-DKERN_SME_OFF"], bool(omp)),   # (no arm_sme.h: no SME)
+                (base + arch, False), (base, False)]
     arch = ["-march=native"]
     if platform.machine().lower() in ("x86_64", "amd64"):
         arch.append("-mprefer-vector-width=512")        # gcc's default for AVX-512 cores is 256-bit loops (5% slower here)
