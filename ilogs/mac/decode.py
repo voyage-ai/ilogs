@@ -111,14 +111,29 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
         else:
             inv_, ok_ = np.arange(e.m.V, dtype=np.int64), np.ones(e.m.V, np.int8)
         trk = nmix.Tracker(slots, T, nm["segment"], nm["lam"], inv_, ok_)
-        nmpush = {}
     dr = N.drafter_new(max(D, 1), np.array(ORDERS, dtype=np.int32)) if D else None
     order = sorted(range(len(segs)), key=lambda i: -segs[i][0])
     out = [None] * len(segs)
-    act = {}                                     # stream -> dict(slot, dec, toks)
+    act = {}                                     # stream -> its range decoder (activation order)
     h = (slots + 1) // 2                         # slots alternating between the halves (the CPU engine's halves are on two
     free = [s for i in range(h) for s in (i, h + i) if s < slots][::-1]   # NUMA nodes: cpu_kern.numa_place; same bytes)
-    pushed = {}
+    # per-stream state in arrays (stream i = segs[i]); each active stream's tokens in its slot's row of TB. The rows,
+    # draft keys and token appends of a step are built with numpy over the active streams (ids, in activation order: the
+    # same rows, drafts and step count as a per-stream loop; ~2 ms a step of host Python at 121 streams before)
+    S_ = len(segs)
+    segn = np.array([s[0] for s in segs], dtype=np.int64)
+    Lt = np.zeros(S_, np.int64)                   # tokens decoded
+    PU = np.zeros(S_, np.int64)                   # tokens pushed to the drafter
+    NMP = np.zeros(S_, np.int64)                  # tokens pushed to the n-gram mixture tracker
+    ema = np.zeros(S_, np.float64)
+    ncnt = np.zeros(S_, np.int64)                 # steps taken (draft probe)
+    nmk = np.zeros(S_, np.int64)                  # markers fed
+    slot_of = np.zeros(S_, np.int64)
+    BIG = 1 << 40
+    mk0 = np.full(S_, BIG, np.int64)              # the stream's next marker index and the one after it
+    mk1 = np.full(S_, BIG, np.int64)
+    mkl = {}
+    TB = np.zeros((slots, int(segn.max()) + 1 if S_ else 1), dtype=np.int64)
     win = np.zeros((slots, 2), dtype=np.float64)
     t0 = time.time(); steps = 0; rows_total = 0; tok_total = 0
     q = 0
@@ -127,6 +142,14 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
     trace = []                                    # every 512 steps: [step, s, streams alive, tokens so far, segments queued, mean position]
     qe = None                                     # (s, tokens, steps) when the queue first empties: steady phase before, drain after
     first_step_s = None
+
+    def gather(cnt_):
+        """cnt_ int64 [n] -> (j, o) over the flat pieces o = 0 .. cnt_[j] - 1 of every j in order"""
+        tot = int(cnt_.sum())
+        kk = np.repeat(np.arange(len(cnt_)), cnt_)
+        off = np.arange(tot) - np.repeat(np.cumsum(cnt_) - cnt_, cnt_)
+        return kk, off
+
     while q < len(order) or act:
         new = []
         while free and q < len(order):
@@ -137,8 +160,11 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
                     on_done(i, out[i])
                 continue
             sl = free.pop()
-            act[i] = dict(slot=sl, dec=N.decoder_new(segs[i][1], segs[i][2]), toks=[], ema=float(D), n=0, nm=0,
-                          mk=(mks[i].tolist() if mks is not None else []) + [1 << 40])
+            act[i] = N.decoder_new(segs[i][1], segs[i][2])
+            slot_of[i] = sl; Lt[i] = 0; PU[i] = 0; NMP[i] = 0; ema[i] = float(D); ncnt[i] = 0; nmk[i] = 0
+            if mks is not None:
+                mkl[i] = mks[i].tolist() + [BIG, BIG]
+                mk0[i], mk1[i] = mkl[i][0], mkl[i][1]
             new.append(sl)
         if new:
             c.reset(new)
@@ -147,86 +173,98 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
         if not act:
             break
         ids = list(act)
+        n_ = len(ids)
+        I = np.array(ids, dtype=np.int64)
+        sl_ = slot_of[I]
+        p = Lt[I]
         if dr is not None:
-            sids = np.array(ids, dtype=np.int32)
-            news = [act[i]["toks"][pushed.get(i, 0):] for i in ids]
-            for i in ids:
-                pushed[i] = len(act[i]["toks"])
-            offs = np.concatenate([[0], np.cumsum([len(x) for x in news])]).astype(np.int64)
-            flat = np.fromiter((x for t in news for x in t), dtype=np.int32, count=int(offs[-1]))
-            drafts = np.empty((len(ids), max(D, 1)), dtype=np.int64); nreal = np.empty(len(ids), dtype=np.int32)
+            sids = I.astype(np.int32)
+            cn = p - PU[I]
+            kk, off = gather(cn)
+            flat = TB[sl_[kk], PU[I][kk] + off].astype(np.int32)
+            offs = np.concatenate([[0], np.cumsum(cn)]).astype(np.int64)
+            PU[I] = p
+            drafts = np.empty((n_, max(D, 1)), dtype=np.int64); nreal = np.empty(n_, dtype=np.int32)
             N.drafter_step(dr, sids, flat, offs, drafts, nreal)
             drafts[np.arange(max(D, 1))[None, :] >= nreal[:, None]] = start
-        rt, rsl, rp, base, nrow = [], [], [], [], []
-        mkr = []
-        dcap = D if 2 * len(ids) < slots else D0                                                           # per stream: 1 on a marker step
-        hz = -1.0                                 # crit: the steps the slowest stream still needs at its accept rate; a stream
-        if crit and q >= len(order):              # with fewer tokens left than that ends in time without drafts
-            hz = max((segs[i][0] - len(act[i]["toks"])) / (1.0 + max(act[i]["ema"], 0.0)) for i in ids)
-        for k, i in enumerate(ids):
-            a = act[i]; p = len(a["toks"]); rem = segs[i][0] - p
-            dk = int(nreal[k]) if dr is not None else 0                   # verify real drafts only,
-            if adapt and dk:                                               # and per stream about as many as it accepts
-                dk = min(dk, int(a["ema"]) + 1) if a["ema"] >= 0.25 else (1 if a["n"] % probe == 0 else 0)
-            dk = min(dk, dcap)
-            if rem < hz:
-                dk = 0
-            a["n"] += 1
-            mk = int(a["mk"][a["nm"]] == p)
-            dk = min(dk, a["mk"][a["nm"] + mk] - 1 - p)                    # no draft at or past the next marker
-            ne = min(E - mk, rem, 1 + dk)                                  # predicting rows
-            pos = p + a["nm"]
-            base.append(len(rt) + mk); nrow.append(ne); mkr.append(mk)
-            rt.append(start if p == 0 else a["toks"][-1]); rsl.append(a["slot"]); rp.append(pos)
-            if mk:
-                rt.append(marker); rsl.append(a["slot"]); rp.append(pos + 1)
-            for j in range(1, ne):
-                rt.append(int(drafts[k, j - 1])); rsl.append(a["slot"]); rp.append(pos + mk + j)
-        rows_total += len(rt)
+            dk = nreal.astype(np.int64)
+        else:
+            dk = np.zeros(n_, np.int64)
+        rem = segn[I] - p
+        dcap = D if 2 * n_ < slots else D0                                                                 # per stream: 1 on a marker step
+        e_ = ema[I]
+        if adapt:                                                     # verify real drafts only, and per stream about as many as it accepts
+            dk = np.where(dk > 0, np.where(e_ >= 0.25, np.minimum(dk, e_.astype(np.int64) + 1), (ncnt[I] % probe == 0).astype(np.int64)), dk)
+        dk = np.minimum(dk, dcap)
+        if crit and q >= len(order):              # crit: the steps the slowest stream still needs at its accept rate; a stream
+            hz = float((rem / (1.0 + np.maximum(e_, 0.0))).max())     # with fewer tokens left than that ends in time without drafts
+            dk[rem < hz] = 0
+        ncnt[I] += 1
+        m0, m1 = mk0[I], mk1[I]
+        mk = (m0 == p).astype(np.int64)
+        dk = np.minimum(dk, np.where(mk == 1, m1, m0) - 1 - p)       # no draft at or past the next marker
+        ne = np.minimum(np.minimum(E - mk, rem), 1 + dk)              # predicting rows
+        pos = p + nmk[I]
+        cr = mk + ne                                                  # rows of the stream: [tok, marker?, drafts..]
+        rs0 = np.cumsum(cr) - cr
+        base = rs0 + mk
+        nrow = ne
+        R_ = int(cr.sum())
+        kr = np.repeat(np.arange(n_), cr)
+        within = np.arange(R_) - rs0[kr]
+        rt = np.empty(R_, np.int64)
+        rt[rs0] = np.where(p == 0, start, TB[sl_, np.maximum(p - 1, 0)])
+        if mk.any():
+            rt[rs0[mk == 1] + 1] = marker
+        dsel = within >= 1 + mk[kr]
+        if dsel.any():
+            rt[dsel] = drafts[kr[dsel], within[dsel] - mk[kr[dsel]] - 1]
+        rsl = sl_[kr]
+        rp = pos[kr] + within
+        rows_total += R_
         if trk is not None:                           # per predicting row: (packed draft, L) of the event it predicts
             newset = set(new)
-            cm_, sp_ = [], []
-            for k, i in enumerate(ids):
-                a = act[i]; p = len(a["toks"])
-                cm_.append(a["toks"][nmpush.get(i, 0):p]); nmpush[i] = p
-                sp_.append(rt[base[k] + 1:base[k] + nrow[k]])
-            NDR, NLM, nroff = trk.step([act[i]["slot"] for i in ids], [int(act[i]["slot"] in newset and nmpush.get(i, 0) == 0) for i in ids],
-                                       [len(act[i]["toks"]) for i in ids], cm_, sp_, nrow)
+            cm_ = [TB[sl_[k], NMP[i]:p[k]].tolist() for k, i in enumerate(ids)]
+            sp_ = [rt[base[k] + 1:base[k] + nrow[k]].tolist() for k in range(n_)]
+            NDR, NLM, nroff = trk.step(sl_.tolist(), [int(slot_of[i] in newset and NMP[i] == 0) for i in ids],
+                                       p.tolist(), cm_, sp_, nrow.tolist())
+            NMP[I] = p
         g0 = time.perf_counter()
-        Xh = e.step_rows(torch.tensor(rt), torch.tensor(rsl), torch.tensor(rp), c)
+        Xh = e.step_rows(torch.from_numpy(rt), torch.from_numpy(rsl), torch.from_numpy(rp), c)
         tg += time.perf_counter() - g0; tsplit["rows_enq"] += time.perf_counter() - g0
-        ld = [act[i]["dec"] for i in ids]
-        cnt = np.array([n - 1 for n in nrow], dtype=np.int32)
+        ld = [act[i] for i in ids]
+        cnt = (nrow - 1).astype(np.int32)
         hx = Xh                                       # the head matmul runs once, in the first head_cdf call
         if cnt.any():
-            key = torch.tensor([rt[b + j + 1] for b, n in zip(base, nrow) for j in range(n - 1)])
-            rsel = torch.tensor([b + j for b, n in zip(base, nrow) for j in range(n - 1)])
+            kc, oc = gather(cnt.astype(np.int64))
+            rsel_np = base[kc] + oc
+            key_np = rt[rsel_np + 1]
             g0 = time.perf_counter()
             dl1 = None
             if trk is not None:
-                ix = np.array([nroff[k] + j for k, n in enumerate(nrow) for j in range(n - 1)], np.int64)
+                ix = np.asarray(nroff, np.int64)[kc] + oc
                 dl1 = torch.from_numpy(np.stack([NDR[ix], NLM[ix]], 1))
             if HPL:
-                r1 = e.head_cdf_np(hx, key.numpy(), 1, rsel.numpy(), None if dl1 is None else dl1.numpy())
+                r1 = e.head_cdf_np(hx, key_np, 1, rsel_np, None if dl1 is None else dl1.numpy())
             else:
-                r1 = e.head_cdf(hx, key, 1, rows=rsel, dl=dl1).cpu().numpy()
+                r1 = e.head_cdf(hx, torch.from_numpy(key_np), 1, rows=torch.from_numpy(rsel_np), dl=dl1).cpu().numpy()
             hx = None
             tg += time.perf_counter() - g0; tsplit["head1"] += time.perf_counter() - g0
             N.decoders_accept(ld, cnt, np.ascontiguousarray(r1[:, 1]), np.ascontiguousarray(r1[:, 2]))
-        N.decoders_window(ld, win[:len(ids)])
-        bs = torch.from_numpy(bstar(win[:len(ids)]))
-        rsel2 = torch.tensor([b + int(a_) for b, a_ in zip(base, cnt)])
+        N.decoders_window(ld, win[:n_])
+        bs = bstar(win[:n_])
+        rsel2 = base + cnt
         g1 = time.perf_counter()
         dl2 = None
         if trk is not None:
-            ix2 = np.array([nroff[k] + int(cnt[k]) for k in range(len(ids))], np.int64)
+            ix2 = np.asarray(nroff, np.int64)[:n_] + cnt
             dl2 = torch.from_numpy(np.stack([NDR[ix2], NLM[ix2]], 1))
         if HPL:
-            r2 = e.head_cdf_np(hx, bs.numpy(), 0, rsel2.numpy(), None if dl2 is None else dl2.numpy())
+            r2 = e.head_cdf_np(hx, bs, 0, rsel2, None if dl2 is None else dl2.numpy())
         else:
-            r2 = e.head_cdf(hx, bs, 0, rows=rsel2, dl=dl2).cpu().numpy()
+            r2 = e.head_cdf(hx, torch.from_numpy(bs), 0, rows=torch.from_numpy(rsel2), dl=dl2).cpu().numpy()
         tg += time.perf_counter() - g1; tsplit["head2"] += time.perf_counter() - g1
-        one = np.ones(len(ids), dtype=np.int32)
+        one = np.ones(n_, dtype=np.int32)
         N.decoders_accept(ld, one, np.ascontiguousarray(r2[:, 1]), np.ascontiguousarray(r2[:, 2]))   # StopIteration: a stream's code ran out (CDFs differ from the encoder's)
         if (one != 1).any():
             raise ValueError("range decoder rejected a searched interval: GPU search and CPU arithmetic disagree")
@@ -234,19 +272,24 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
         if steps == 1:
             _sync(e); first_step_s = time.time() - t0
         if steps % 512 == 0:
-            trace.append([steps, round(time.time() - t0, 2), len(ids), tok_total, len(order) - q,
-                          round(sum(len(act[i]["toks"]) + act[i]["nm"] for i in ids) / max(len(ids), 1))])   # mean cache position
-        for k, i in enumerate(ids):
-            a = act[i]; b = base[k]
-            got = [rt[b + j + 1] for j in range(int(cnt[k]))] + [int(r2[k, 0])]
-            if nrow[k] > 1:
-                a["ema"] = 0.8 * a["ema"] + 0.2 * int(cnt[k])
-            a["toks"] += got; tok_total += len(got); a["nm"] += mkr[k]
-            if len(a["toks"]) >= segs[i][0]:
-                out[i] = a["toks"][:segs[i][0]]
-                free.append(a["slot"]); del act[i]
-                if on_done is not None:                  # streaming unzip: the input's CPU tail starts once its segments are in
-                    on_done(i, out[i])
+            trace.append([steps, round(time.time() - t0, 2), n_, tok_total, len(order) - q,
+                          round(float((Lt[I] + nmk[I]).sum()) / max(n_, 1))])   # mean cache position
+        c64 = cnt.astype(np.int64)                    # accepted drafts, then the searched token
+        ka, oa = gather(c64)
+        TB[sl_[ka], p[ka] + oa] = rt[base[ka] + 1 + oa]
+        TB[sl_, p + c64] = r2[:, 0]
+        ema[I] = np.where(nrow > 1, 0.8 * e_ + 0.2 * c64, e_)
+        Lt[I] = p + c64 + 1; tok_total += int(c64.sum()) + n_
+        if mk.any():
+            for k in np.flatnonzero(mk):
+                i = ids[k]; nmk[i] += 1
+                mk0[i], mk1[i] = mkl[i][nmk[i]], mkl[i][nmk[i] + 1]
+        for k in np.flatnonzero(Lt[I] >= segn[I]):
+            i = ids[k]
+            out[i] = TB[sl_[k], :segn[i]].tolist()
+            free.append(int(sl_[k])); del act[i]
+            if on_done is not None:                  # streaming unzip: the input's CPU tail starts once its segments are in
+                on_done(i, out[i])
     _sync(e)
     if log is not None:
         log.append(dict(slots=slots, spec=D, steps=steps, rows=rows_total, tokens=tok_total,
