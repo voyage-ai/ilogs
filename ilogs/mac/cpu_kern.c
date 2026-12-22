@@ -184,7 +184,8 @@ typedef struct {
     _Alignas(128) int64_t qn1[2];
     _Alignas(128) int64_t err;
 } kshared_t;
-typedef struct { int64_t it, nt, seq; kshared_t *sh; int32_t *Y; int8_t *Xp; } kt_t;   // Y, Xp: SME scratch or NULL
+typedef struct { int64_t it, nt, seq; kshared_t *sh; int32_t *Y; int8_t *Xp;        // Y, Xp: SME scratch or NULL
+                 const void *Ln; } kt_t;                    // Ln: the layer after this one (step_native) or NULL
 static inline void kpause_(void) {
 #if defined(__aarch64__)
     __asm__ volatile("yield");
@@ -238,7 +239,7 @@ static inline void kmax_(int64_t *a, int64_t v) {           // *a = max(*a, v), 
     kshared_t ksh_;                                                                                                     \
     memset(&ksh_, 0, sizeof ksh_);                                                                                      \
     const int knt0_ __attribute__((unused)) = (int)(NT);                                                                \
-    _Pragma("omp parallel num_threads(knt0_)") for (kt_t kts_ = {kth_(), knt_(), 0, &ksh_}, *kt = &kts_; kt; kt = NULL)
+    _Pragma("omp parallel num_threads(knt0_)") for (kt_t kts_ = {.it = kth_(), .nt = knt_(), .seq = 0, .sh = &ksh_}, *kt = &kts_; kt; kt = NULL)
 #if defined(__ARM_FEATURE_SME) && defined(__APPLE__) && !defined(KERN_SME_OFF)
 #include <arm_sme.h>
 #define KERN_SME 1                                          // Apple SME: GEMM and head tasks as int8 outer products into ZA,
@@ -2242,6 +2243,45 @@ static void hc_task_(const struct hc_s *c, int64_t t, int64_t HK, int64_t H, int
     }
 }
 
+// PFOWN: what a layer GEMM's tile (cb, rb) prefetches. Not the thread's last column block: the next block, spread over the
+// thread's row blocks of this one. Its last block: the thread's own first block of the next GEMM (nw), instead of the block
+// after its range, which another thread is loading (o and down have 32 blocks: from 32 threads on every prefetch was such a
+// second load, and every phase's first block came cold). Few rows only: with many the weights are reused from L2.
+#if !KERN_DYN && KGRID && PF_SPREAD
+#ifndef PFOWN
+#define PFOWN 1
+#endif
+#endif
+#if PFOWN
+static inline int64_t pfcol_(const kt_t *kt, int64_t N, int64_t nrb) {     // first column block of this thread (kgrid_)
+    return N >= KSPLIT2D_MUL * kt->nt ? kt->it * N / kt->nt : kt->it * N * nrb / kt->nt / nrb;
+}
+static inline const int8_t *pfown_(const kt_t *kt, const int8_t *W, int64_t step, int64_t N, int64_t nrb, int64_t cb, int64_t rb,
+                                   const int8_t *nw, int *pi, int *pn) {
+    const int64_t t = kt->it, nt = kt->nt;
+    if (nrb > RCB) {
+        *pi = PFI_(rb); *pn = PFN_(rb, nrb);
+        return cb + PFD < N ? W + (cb + PFD) * step : NULL;
+    }
+    int64_t last, r0 = 0, r1 = nrb;
+    if (N >= KSPLIT2D_MUL * nt) last = (t + 1) * N / nt - 1;
+    else {
+        const int64_t a = t * N * nrb / nt, b = (t + 1) * N * nrb / nt;
+        last = (b - 1) / nrb;
+        if (cb == a / nrb) r0 = a % nrb;
+        if (cb == last) r1 = (b - 1) % nrb + 1;
+    }
+    *pi = (int)(rb - r0); *pn = (int)(r1 - r0);
+    return cb < last ? W + (cb + 1) * step : nw;
+}
+#define PFNEXT(W, STEP, N) ((W) ? (const int8_t *)(W) + pfcol_(kt, N, nrb) * (STEP) : NULL)
+#define PFW_(W, STEP, N, CB, NW) int pi_, pn_; const int8_t *pw_ = pfown_(kt, W, STEP, N, nrb, CB, rb, NW, &pi_, &pn_)
+#else
+#define PFNEXT(W, STEP, N) NULL
+#define PFW_(W, STEP, N, CB, NW)                                                                                        \
+    const int pi_ = PFI_(rb), pn_ = PFN_(rb, nrb);                                                                      \
+    const int8_t *pw_ = PFT_(rb, nrb) && (CB) + PFD < (N) ? (W) + ((CB) + PFD) * (STEP) : NULL; (void)(NW)
+#endif
 static void layer_pre_b(kt_t *kt, const layer_t *L, int64_t R, const int64_t *x, const int64_t *rpos, const int64_t *cosT,
               const int64_t *sinT, int8_t *q8, int64_t *SH, int8_t *K4, int32_t *KS, int8_t *V4, int64_t *kp8,
               const int64_t *rslot, int64_t NS, int64_t ring, int64_t sinks, int64_t Wr, uint8_t *Xs, int32_t *qkv,
@@ -2259,12 +2299,14 @@ KPROF(1)
         const int sme = kt->Y && R >= SME_MIN_R;
         if (sme) sme_gemm_(kt, Xs, dm, R, dm, L->Wqkv, N, kt->Y, L->CSqkv);
 #endif
+        const int8_t *nw = PFNEXT(L->Wo, 32 * H * HD, dm / 32);
         KLOOP(ncb, nrb, cb, rb) {
             const int64_t r0 = RB0_(rb, nrb, R);
             const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int32_t tt[8][32];
+            PFW_(L->Wqkv, 32 * dm, ncb, cb, nw);
             KTILE(sme, N, cb * 32, tt, tile_p_(Xs + r0 * dm, dm, nr, L->Wqkv + cb * 32 * dm, 0, dm / 4, L->CSqkv + cb * 32, tt,
-                  PFT_(rb, nrb) && cb + PFD < ncb ? L->Wqkv + (cb + PFD) * 32 * dm : NULL, PFI_(rb), PFN_(rb, nrb)));
+                  pw_, pi_, pn_));
             const int64_t *mj = L->mqkv + cb * 32, *sj = L->shqkv + cb * 32;
             for (int r = 0; r < nr; r++) {
                 int32_t *q = qkv + (r0 + r) * N + cb * 32;
@@ -2343,12 +2385,17 @@ KPROF(11)
         const int sme = kt->Y && R >= SME_MIN_R;
         if (sme) sme_gemm_(kt, A, KO, R, KO, L->Wo, dm, kt->Y, L->CSo);
 #endif
+        const int8_t *nwg = PFNEXT(L->Wgu, 32 * dm, dff / 32), *nwd = PFNEXT(L->Wd, 32 * dff, dm / 32);   // (nwd: 96 KB a
+        const layer_t *Ln = kt->Ln;                         // block: its first 64 KB, half with each of g and u)
+        const int8_t *nwq = Ln ? PFNEXT(Ln->Wqkv, 32 * dm, (L->H + 2 * L->hk) * HD / 32) : NULL;
+        (void)nwq;
         KLOOP(dm / 32, nrb, cb, rb) {
             const int64_t r0 = RB0_(rb, nrb, R);
             const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int32_t tt[8][32];
+            PFW_(L->Wo, 32 * KO, dm / 32, cb, nwg);
             KTILE(sme, dm, cb * 32, tt, tile_p_(A + r0 * KO, KO, nr, L->Wo + cb * 32 * KO, 0, KO / 4, L->CSo + cb * 32, tt,
-                  PFT_(rb, nrb) && cb + PFD < dm / 32 ? L->Wo + (cb + PFD) * 32 * KO : NULL, PFI_(rb), PFN_(rb, nrb)));
+                  pw_, pi_, pn_));
             const int64_t *mj = L->mo + cb * 32, *sj = L->sho + cb * 32;
             for (int r = 0; r < nr; r++) {
                 const int64_t *xr = x + (r0 + r) * dm + cb * 32;
@@ -2379,11 +2426,12 @@ KPROF(13)
             const int64_t r0 = RB0_(rb, nrb, R);
             const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int32_t tg[8][32], tu[8][32];
-            const int lastr = PFT_(rb, nrb) && p + PFD < dff / 32;
+            PFW_(L->Wgu, 32 * dm, dff / 32, p, nwd);
+            const int8_t *pu_ = !pw_ ? NULL : (pw_ == nwd ? nwd + 32 * dm : pw_ + dff * dm);
             KTILE(sme, 2 * dff, p * 32, tg, tile_p_(X2 + r0 * dm, dm, nr, L->Wgu + p * 32 * dm, 0, dm / 4, L->CSgu + p * 32, tg,
-                  lastr ? L->Wgu + (p + PFD) * 32 * dm : NULL, PFI_(rb), PFN_(rb, nrb)));
+                  pw_, pi_, pn_));
             KTILE(sme, 2 * dff, dff + p * 32, tu, tile_p_(X2 + r0 * dm, dm, nr, L->Wgu + (dff / 32 + p) * 32 * dm, 0, dm / 4, L->CSgu + dff + p * 32, tu,
-                  lastr ? L->Wgu + (dff / 32 + p + PFD) * 32 * dm : NULL, PFI_(rb), PFN_(rb, nrb)));
+                  pu_, pi_, pn_));
             const int64_t *mg = L->mgu + p * 32, *sg_ = L->shgu + p * 32, *mu = L->mgu + dff + p * 32, *su = L->shgu + dff + p * 32;
 #ifdef KEXP_NOEPI
             if (tg[0][0] == 12345 && tu[0][0] == 1) h[0] = 1;
@@ -2492,13 +2540,14 @@ KPROF(15)
             const int nr = (int)(RB0_(rb + 1, nrb, R) - r0);
             int64_t acc[8][32];
             memset(acc, 0, sizeof(acc));
+            PFW_(L->Wd, 32 * dff, dm / 32, cb, nwq);
 #if KERN_SME
             if (smd) for (int r = 0; r < nr; r++) memcpy(acc[r], (const int64_t *)kt->Y + (r0 + r) * dm + cb * 32, sizeof acc[r]);
 #endif
             if (!L->dblock) {                               // one GEMM over dff, y = requant(t rs md, shd - rs0)
                 int32_t tt[8][32];
                 tile_p_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, 0, dff / 4, L->CSd + cb * 32, tt,
-                      PFT_(rb, nrb) && cb + PFD < dm / 32 ? L->Wd + (cb + PFD) * 32 * dff : NULL, PFI_(rb), PFN_(rb, nrb));
+                      pw_, pi_, pn_);
                 const int64_t *mj = L->md + cb * 32, *sj = L->shd + cb * 32;
                 for (int r = 0; r < nr; r++) {
                     const int64_t rs = rw[2 * R + r0 + r], rs0 = rw[3 * R + r0 + r];
@@ -2515,7 +2564,7 @@ KPROF(15)
             for (int64_t b = 0; b < nb && !smd; b++) {
                 int32_t tt[8][32];
                 tile_p_(d8 + r0 * dff, dff, nr, L->Wd + cb * 32 * dff, b * 32, (b + 1) * 32, L->CSd + b * dm + cb * 32, tt,
-                      PFT_(rb, nrb) && cb + PFD < dm / 32 ? L->Wd + (cb + PFD) * 32 * dff : NULL, PFI_(rb), PFN_(rb, nrb));
+                      pw_, pi_, pn_);
                 for (int r = 0; r < nr; r++) {
                     const int64_t ee = e[(r0 + r) * nb + b];
 #pragma omp simd
@@ -2880,6 +2929,7 @@ static int step_native_impl(const layer_t *Ls, const lcache_t *Cs, int64_t nL, i
             for (int64_t l = 0; l < nL; l++) {
                 const layer_t *L = Ls + l;
                 const lcache_t *C = Cs + l;
+                kt->Ln = l + 1 < nL ? L + 1 : NULL;
                 const int hcf = HCF && T <= HCF_TMAX && att_nsub_(T, L->H, C->hk, nu, kt->nt) == 1;
                 const struct hc_s hc = {L, qkv, rpos, rslot, cosT, sinT, q8, SH, C->K4, C->KS, C->V4, C->kp8, C->NS, C->ring,
                                         C->sinks, C->Wr};
