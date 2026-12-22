@@ -213,7 +213,49 @@ def tune_gains(coder, texts, sample_bytes=16_000_000, epochs=1, lr=1e-3, seed=0,
     return {n: v for n, v in d.items() if np.any(np.asarray(v))}, info
 
 
-def _residual_events(coder, G, offs, counts, keep, copies, marker, pairs, vmask, vpack, vmask_min_tokens, vmask_max_frac, st, t, vfull_max_tokens=0):
+HEAD_SHARE = 0.44  # the head's share of a token's multiply-adds at the full vocabulary (159 M of 363 M, v21.1)
+
+
+def _record_bytes_est(m):
+    """estimate of len(_vocab_enc(m)[0]): log2 of every gap and run length plus 2 bits, per run of kept ids (the encoder itself
+    takes ~80 ms)"""
+    d = np.diff(np.concatenate([[0], m.astype(np.int8), [0]]))
+    a, b = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+    gaps = a - np.concatenate([[0], b[:-1]])
+    return float((np.log2(gaps + 1) + np.log2(b - a) + 2).sum()) / 8
+
+
+def vocab_superset(present, tokens, weight):
+    """head columns for a fast setting: a superset of the ids that occur that trades the vocabulary record against the head's
+    work. Candidates: every id below K (BPE ids are roughly in order of frequency) and / or every gap of at most g ids filled,
+    so runs of ids cost nothing and only isolated ids are listed. Score: record bytes + weight x (the archive's bytes, taken
+    as 0.35 a token) x (work a token relative to the full vocabulary): 0.3 pays 1% of size for 3.3% of time."""
+    n, unit = len(present), weight * 0.35 * tokens
+    ids = np.flatnonzero(present)
+    best = None
+    for K in (0, 10_000, 20_000, 40_000, 80_000, VSUPER_CAP):
+        q = present.copy()
+        q[:min(K, VSUPER_CAP, n)] = True
+        q[VSUPER_CAP + 1000:] |= K > 0  # the token pairs (the ids past the special tokens)
+        for g in (0, 8, 16, 32, 64):
+            m = q
+            if g:
+                if K == VSUPER_CAP:
+                    continue
+                k = np.flatnonzero(q)
+                gp = np.diff(k)
+                d = np.zeros(n + 1, np.int32)
+                sel = (gp > 1) & (gp <= g)
+                np.add.at(d, k[:-1][sel], 1); np.add.at(d, k[1:][sel], -1)
+                m = q | (np.cumsum(d[:n]) > 0)
+            c = _record_bytes_est(m) + unit * (1 - HEAD_SHARE + HEAD_SHARE * m.sum() / n)
+            if best is None or c < best[0]:
+                best = (c, m)
+    assert best[1][ids].all()
+    return best[1]
+
+
+def _residual_events(coder, G, offs, counts, keep, copies, marker, pairs, vmask, vpack, vmask_min_tokens, vmask_max_frac, st, t, vfull_max_tokens=0, vtime=0.0):
     """The CPU part of zip between the copy parse and coding (no CUDA, so it may run in a forked worker): splice markers, pair
     packing, residual events per input, copy list and vocabulary record. The vocabulary size is the one P.set_engine will set."""
     mk = markers(keep, offs) if marker is not None else None
@@ -242,6 +284,10 @@ def _residual_events(coder, G, offs, counts, keep, copies, marker, pairs, vmask,
         present[:min(VSUPER, VSUPER_CAP)] = True
         if VSUPER_PAIRS and pr is not None:  # and every pair of the dictionary
             present[P.BASE:] = True
+    elif present is not None and vtime:
+        n_ev = len(Ev) if pr is not None else int(keep.sum())
+        present = vocab_superset(present, n_ev, vtime)
+        st["vocab_cols"] = int(present.sum())
     elif present is not None and vfull_max_tokens and len(G) < vfull_max_tokens:  # small archives: the full vocabulary as head
         # columns (every regular token and every pair) instead of the ids that occur: the record shrinks to the few special ids
         # (3-10 KB less at 1 MB), which pays more than the bits the model then spends on absent ids (small-archive probe 2026-12-12)
@@ -361,7 +407,7 @@ def _compress_archive_t(coder, texts, *args, size_tiers=None, **kw):
 
 def _compress_archive(coder, texts, m_far=64, m_near=192, select_thr=None, vmask=True, keep_len=None, marker=None,
                      vmask_min_tokens=None, vmask_max_frac=None, gains=None, vpack=False, pairs=None, fields=None, copy_dp_on=None,
-                     scales=None, prep_only=False, prepped=None, fmt=0, vfull_max_tokens=0, compact_max_bytes=0):
+                     scales=None, prep_only=False, prepped=None, fmt=0, vfull_max_tokens=0, compact_max_bytes=0, vtime=0.0):
     """prep_only / prepped (research/compress/ilogs_research/gb_multi.py pipelining; plain archives only: no gains, scales, select_thr or copy hints):
     prep_only returns the CPU state up to the GPU (a dict, picklable); prepped=that dict codes it, giving the same bytes.
     scales (research/compress/ilogs_research/archive_scales.py; archive version byte VERSION + 2): per-archive channel scales, dict(lr=4e-3,
@@ -378,7 +424,9 @@ def _compress_archive(coder, texts, m_far=64, m_near=192, select_thr=None, vmask
     byte-identical to fmt=0: there re-coding the side streams costs more zip time than the bytes it saves (+0.16% ratio for
     +0.4-0.6 s at 64 MB; small-archive probe, gate 32 MiB checked on pl64 / e864, job 2678856).
     vfull_max_tokens (zip side only; decoders unchanged): chunks of fewer tokens code over the full vocabulary (every regular id
-    and every pair) instead of the packed set of ids that occur."""
+    and every pair) instead of the packed set of ids that occur.
+    vtime (zip side only; decoders unchanged): > 0 = the set of head columns by vocab_superset with this weight, in place of
+    vfull_max_tokens' choice (the fast setting, ilogs/versions.py fast_options)."""
     fside = [b""]
     st = {}
     t = time.time()
@@ -500,7 +548,7 @@ def _compress_archive(coder, texts, m_far=64, m_near=192, select_thr=None, vmask
         for i, j, L in copies.tolist():
             keep[i:i + L] = False
     if prepped is None:
-        R = _residual_events(coder, G, offs, counts, keep, copies, marker, pairs, vmask, vpack, vmask_min_tokens, vmask_max_frac, st, t, vfull_max_tokens)
+        R = _residual_events(coder, G, offs, counts, keep, copies, marker, pairs, vmask, vpack, vmask_min_tokens, vmask_max_frac, st, t, vfull_max_tokens, vtime)
         if prep_only:  # gb_multi's pipelined zip: everything up to the GPU, from a forked worker (no CUDA; G and keep stay here)
             return dict(n_texts=len(texts), in_bytes=[len(x.encode("utf-8", "surrogateescape")) if isinstance(x, str) else len(x) for x in texts],
                         flags=flags, counts=counts, offs=offs, copies=copies, residual=int(keep.sum()), fside=fside[0], st=st, **R)

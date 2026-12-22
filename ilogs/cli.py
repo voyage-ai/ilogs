@@ -82,12 +82,12 @@ def _one(a, f, bar):
     if f == "-" or a.stdout:
         src = sys.stdin.buffer.read() if f == "-" else Path(f).read_bytes()
         out = (api.decompress(src, progress=bar) if a.decompress
-               else api.compress(src, coder=a.coder, verify=a.verify, progress=bar))
+               else api.compress(src, coder=a.coder, fast=a.fast, verify=a.verify, progress=bar))
         sys.stdout.buffer.write(out)
         n_in, n_out = len(src), len(out)
     else:
         fn = api.decompress_file if a.decompress else api.compress_file
-        kw = {} if a.decompress else {"coder": a.coder, "verify": a.verify or a.rm}
+        kw = {} if a.decompress else {"coder": a.coder, "fast": a.fast, "verify": a.verify or a.rm}
         dst = fn(f, a.output, force=a.force, progress=bar, **kw)
         n_in, n_out = os.path.getsize(f), os.path.getsize(dst)
         if a.rm:
@@ -213,6 +213,8 @@ def main(argv=None):
                    f"{api.coder_label(api.LONG_CODER)}; default: default")
     p.add_argument("--long", action="store_true",
                    help=f"compress with the long-window model ({api.HUB[api.LONG_CODER][0]}): higher ratio, about 7x slower")
+    p.add_argument("--fast", action="store_true",
+                   help="compress with less model work: faster both ways on a CPU; ratio 2-6%% lower, up to 13%% under 1 MB")
     p.add_argument("-V", "--version", action="version", version=f"ilogs {__version__}")
     a = p.parse_args(argv)
     if a.long:

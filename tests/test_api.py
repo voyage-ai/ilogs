@@ -473,3 +473,35 @@ def test_hub_pins():
     for name, (repo, rev, sha) in api.HUB.items():
         assert name in api.CODER_IDS.values() and repo.startswith("imodels/") and len(sha) == 64
         assert rev is None or len(rev) == 40
+
+
+def test_fast_vocabulary_superset():
+    """compress(fast=True): the head columns contain every id that occurs, are far fewer than the vocabulary when the archive is
+    large enough to pay for listing ids, and the size estimate that picks them tracks the real record"""
+    import numpy as np
+    from ilogs.archive import gb
+    rng = np.random.default_rng(0)
+    n = 155_739
+    ids = np.unique(np.minimum((rng.pareto(0.6, 200_000) * 300).astype(np.int64), n - 1))
+    present = np.zeros(n, dtype=bool); present[ids] = True
+    before = present.copy()
+    cols = []
+    for tokens in (2_000, 250_000, 100_000_000):
+        m = gb.vocab_superset(present, tokens, 0.3)
+        assert m[present].all() and (present == before).all()
+        rec, est = len(gb._vocab_enc(m)[0]), gb._record_bytes_est(m)
+        assert rec < 2 * est + 100 and est < 3 * rec + 100
+        blob, fl = gb._vocab_enc(m)
+        assert (gb._vocab_dec(blob, fl, n) == m).all()
+        cols.append(int(m.sum()))
+    assert cols[0] >= cols[1] >= cols[2] and cols[1] < 0.8 * n
+    assert gb.vocab_superset(np.zeros(n, dtype=bool), 10, 0.3).shape == (n,)
+
+
+def test_fast_options_only_zip_side():
+    from ilogs.versions import VERSIONS, fast_options
+    for name in (api.DEFAULT_CODER, api.LONG_CODER):
+        a = VERSIONS[name]["archive"]
+        o = fast_options(a)
+        assert {k for k in o if o[k] != a.get(k)} <= {"m_far", "m_near", "vtime", "vfull_max_tokens", "vmask_min_tokens", "size_tiers"}
+        assert all(t["segment"] <= VERSIONS[name]["coder"]["segment"] for _, t in o["size_tiers"])
