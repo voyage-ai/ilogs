@@ -7,6 +7,7 @@
     ilogs -l large_text.txt.ilog  # coder, sizes and ratio, without loading a model
     ilogs -t large_text.txt.ilog  # decompress and check, write nothing
     ilogs --doctor              # can this machine run ilogs?
+    ilogs classify app.log      # flag lines by safety category (CPU; ilogs/classifier.py)
 """
 import argparse
 import os
@@ -97,9 +98,104 @@ def _one(a, f, bar):
         print(f"{f}: ratio {raw / max(1, packed):.2f}, {time.time() - t:.1f} s", file=sys.stderr)
 
 
+def classify_parser():
+    from ilogs.classifier import CATEGORIES
+    p = argparse.ArgumentParser(prog="ilogs classify", description="Score each line of text files with fast CPU classifiers and print the "
+                                "flagged lines, as file:line, category, score, text.")
+    p.add_argument("files", nargs="*", help='text files, one text per line ("-" or none: stdin)')
+    p.add_argument("-c", "--category", action="append", metavar="NAME", help="category, or the path of a classifier you trained; "
+                   "repeat or separate with commas. Default: all of " + ", ".join(CATEGORIES))
+    p.add_argument("--cutoff", type=float, default=0.5, help="flag lines that score at least this (0 to 1); default: %(default)s")
+    p.add_argument("--top", type=int, metavar="N", help="print the N highest-scoring lines per category instead of using a cutoff")
+    p.add_argument("--json", action="store_true", help="print every line's scores as JSON, one object per line")
+    p.add_argument("-q", "--quiet", action="store_true", help="no summary on stderr")
+    return p
+
+
+def _lines(f):
+    """blocks of (first line number, lines) of about 64 MB"""
+    fh = sys.stdin.buffer if f == "-" else open(f, "rb")
+    try:
+        n = 1
+        while block := fh.readlines(64 << 20):
+            yield n, [b.decode("utf-8", "replace").rstrip("\r\n") for b in block]
+            n += len(block)
+    finally:
+        if f != "-":
+            fh.close()
+
+
+def classify_main(argv):
+    import heapq
+    import json
+
+    from ilogs import classifier as C
+    p = classify_parser()
+    a = p.parse_args(argv)
+    files = a.files or ["-"]
+    if files == ["-"] and sys.stdin.isatty():
+        p.error("no input (give files, or pipe text to stdin)")
+    if a.top is not None and (a.top < 1 or a.json):
+        p.error("--top takes a positive number and does not combine with --json")
+    cats = [c for x in a.category for c in x.split(",") if c] if a.category else None
+    try:
+        names, models = C._resolve(cats)
+    except (OSError, ValueError) as e:
+        print(f"ilogs: {e}", file=sys.stderr)
+        return 1
+
+    def show(f, n, name, score, text, span):
+        t = " ".join(text[int(span[0]): int(span[1])].split())
+        print(f"{'stdin' if f == '-' else f}:{n}\t{name}\t{score:.2f}\t{t[:160] + ('...' if len(t) > 160 else '')}")
+
+    rc, lines, size, flagged, sec, best = 0, 0, 0, 0, 0.0, {n: [] for n in names}
+    try:
+        for f in files:
+            try:
+                for first, texts in _lines(f):
+                    t0 = time.time()
+                    res = C._classify(texts, names, models)
+                    sec += time.time() - t0
+                    lines, size = lines + len(texts), size + sum(map(len, texts))
+                    if a.json:
+                        for i, t in enumerate(texts):
+                            print(json.dumps({"file": f, "line": first + i, **{n: round(float(res[n][0][i]), 4) for n in names}}))
+                        continue
+                    if a.top:
+                        for n in names:
+                            s, span = res[n]
+                            for i in s.argsort(kind="stable")[::-1][: a.top]:
+                                heapq.heappush(best[n], (float(s[i]), -lines, int(i), f, first + int(i), texts[i], tuple(span[i])))
+                            best[n] = heapq.nlargest(a.top, best[n])
+                            heapq.heapify(best[n])
+                        continue
+                    hits = sorted((int(i), n) for n in names for i in ((res[n][0] >= a.cutoff) & (res[n][1][:, 1] > 0)).nonzero()[0])  # not blank lines
+                    flagged += len({i for i, _ in hits})
+                    for i, n in hits:
+                        show(f, first + i, n, res[n][0][i], texts[i], res[n][1][i])
+            except OSError as e:
+                print(f"ilogs: {f}: {e.strerror or e}", file=sys.stderr)
+                rc = 1
+        for n in names if a.top else ():
+            for s, _, _, f, line, text, span in sorted(best[n], reverse=True):
+                show(f, line, n, s, text, span)
+        sys.stdout.flush()
+    except BrokenPipeError:  # ilogs classify ... | head
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return rc
+    if not a.quiet:
+        what = "" if a.json or a.top else f"{flagged:,} of "
+        print(f"ilogs: {what}{lines:,} lines{'' if a.json or a.top else ' flagged'}, {_mb(size)} in {sec:.1f} s", file=sys.stderr)
+    return rc
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["classify"]:  # a file of that name: ilogs ./classify
+        return classify_main(argv[1:])
     p = argparse.ArgumentParser(prog="ilogs", description="Lossless text and log compression with a language model "
-                                "(needs an NVIDIA GPU). Writes FILE.ilog next to each FILE and keeps FILE.")
+                                "(NVIDIA GPU, Apple-silicon GPU or CPU). Writes FILE.ilog next to each FILE and keeps FILE.",
+                                epilog="To classify text instead: ilogs classify --help")
     p.add_argument("files", nargs="*", help='input files ("-" or none: stdin)')
     p.add_argument("-d", "--decompress", action="store_true", help="decompress")
     p.add_argument("-c", "--stdout", action="store_true", help="write to stdout")

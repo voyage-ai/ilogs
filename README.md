@@ -5,9 +5,8 @@
 </picture>
 </p>
 <p align="center">
-  <a href="https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/">📝 blog post</a> •
+  <a href="https://voyage-ai.github.io/ilogs/research/">📝 blog posts</a> •
   <a href="https://voyage-ai.github.io/ilogs/docs/">📖 docs</a> •
-  <a href="#quickstart">🚀 quickstart</a>
 </p>
 <p align="center">
   <a href="https://pypi.org/project/ilogs/"><img src="https://img.shields.io/pypi/v/ilogs?color=blue"></a>
@@ -18,7 +17,7 @@
 </p>
 <p align="center">
   <img src="https://raw.githubusercontent.com/voyage-ai/ilogs/main/.github/fig_overview.svg" width="100%"
-    alt="Left: compression ratio against time per GB; ilogs-compress reaches 12.7x at about 20 minutes per GB (zip + unzip), faster than language-model compressors. Right: classification score against time per GB; ilogs-classifier scores 77.0 at under a second per GB, faster than TF-IDF, fastText and Luxical-Two.">
+    alt="Left: compression ratio against time per GB; ilogs-compress reaches 12.7x at about 20 minutes per GB (zip + unzip), faster than language-model compressors. Right: classification score against time per GB; ilogs-classify scores 77.0 at about 5 seconds per GB on one CPU core, faster than Model2Vec, fastText, TF-IDF, XGBoost and Luxical-Two; only the much slower transformers MiniLM-L6 and Qwen3-Embedding-0.6B score higher.">
 </p>
 
 <!-- user-written:start (the user's own text: agents must not edit, reword, move or delete anything up to user-written:end) -->
@@ -61,27 +60,42 @@ troubleshooting.
 
 # Step 2: Classification
 
-Flagging logs (ex. for jailbreaks or prompt injection) needs a classifier cheap enough to run over every byte. ilogs-classifier
-uses an LLM only during training, so at test time it's just a dictionary lookup on the CPU
-([blog post](https://voyage-ai.github.io/ilogs/research/classify/)):
+Flagging text (ex. phishing or prompt injection) needs a classifier cheap enough to run over every byte. ilogs makes that **way faster**
+([blog post](https://voyage-ai.github.io/ilogs/research/classify/)) by using an LLM only during training: at run time, every word is just a
+dictionary lookup.
 
-1. Fine-tune an LLM embedding model ([Qwen3-Embedding](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)) on the task's labeled texts.
-2. Embed every word 1- and 2-gram seen in training and fit a linear model on top, which reduces to one score per n-gram.
-3. Classify new text by adding up the scores of its n-grams, with no LLM.
+## Quickstart
 
-Results on 12 CPU cores:
+Runs on any CPU, on Linux or macOS. No GPU needed.
 
-- **Luxical 2.0 benchmark** ([DatologyAI, 2026](https://arxiv.org/abs/2612.17639), 8 tasks): score 77.0 vs 76.8 for
-  [Luxical-Two](https://huggingface.co/DatologyAI/luxical-two), while classifying **41x faster** (1,120 MiB/s, under a
-  second per GB). TF-IDF (76.6) and fastText (76.2) run 17x and 8x slower than ilogs-classifier.
-- **9 safety categories** (offensive cyber, phishing, jailbreaks, toxicity, prompt injection, personal data, ...):
-  AUC 91.9 vs 90.0 for Luxical-Two and 88.9 for TF-IDF, and 86.4 on datasets never seen in training (Luxical-Two 78.2, TF-IDF 79.6),
-  scoring text **114x faster** than Luxical-Two and 37x faster than TF-IDF.
-- **Tradeoff:** no pretraining, but each task fine-tunes an LLM (13 H100-minutes with the 0.6B encoder, 1.8 H100-hours
-  with 4B), and the model only knows n-grams seen in training.
+```bash
+pip install ilogs
+ilogs classify messages.txt                   # prints the flagged lines, for 9 safety categories
+ilogs classify messages.txt -c phishing,pii   # only these categories
+ilogs classify messages.txt --top 20          # the 20 highest-scoring lines per category
+```
 
-The code is in [imodelsX](https://github.com/csinva/imodelsX), with the experiments in
-[`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/).
+```python
+import ilogs
+ilogs.classify("Verify your card details at the link below.", "phishing")   # {"phishing": 0.94}
+
+clf = ilogs.train_classifier(texts, labels)   # your own categories, from a list of texts and labels
+clf.predict("a new text")
+clf.save("mine.safetensors")                  # ilogs.load_classifier("mine.safetensors") loads it anywhere
+```
+
+- **Pretrained categories:** prompt injection, jailbreaks, phishing, offensive cyber, toxicity, self-harm, high-stakes advice, personal data &
+  sexual content involving minors ([imodels/ilogs-classifiers](https://huggingface.co/imodels/ilogs-classifiers), about 30 MB each, downloaded on
+  first use).
+- **Fast:** one CPU core scores about 100 MB of text per second per category, & more cores scale it up. On the Luxical 2.0 benchmark (8 tasks),
+  ilogs scores 77.0 at 51x the speed of [Luxical-Two](https://huggingface.co/DatologyAI/luxical-two) (76.8) & 3x that of
+  [Model2Vec](https://github.com/MinishLab/model2vec) (75.4).
+- **A first pass, not a verdict:** scores rank text well, but the default cutoff catches only the clearest cases, & prompt injection & jailbreaks are
+  for messages rather than raw agent logs, where they flag too much. The
+  [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) list how much each category catches.
+
+The [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) cover every option, the Python API, training tips and offline installs.
+The experiments are in [`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/).
 
 <a id="step-3-search"></a>
 
@@ -103,7 +117,9 @@ The code is in [imodelsX](https://github.com/csinva/imodelsX), with the experime
 
 # Acknowledgements
 
-ilogs compression builds on [gptzip](https://github.com/jxmorris12/gptzip) (Apache-2.0).
+- compression builds on [gptzip](https://github.com/jxmorris12/gptzip) (Apache-2.0)
+- classification builds on [aug-imodels](https://github.com/microsoft/augmented-interpretable-models) (MIT)
+- search builds on [infini-gram-mini](https://github.com/xuhaoxh/infini-gram-mini) (Apache-2.0)
 
 Please cite ilogs if you use it in an academic work :)
 

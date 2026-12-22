@@ -1,8 +1,9 @@
-"""ilogs: lossless text and log compression with a language model (one NVIDIA GPU).
+"""ilogs: compress and classify text and logs.
 
     import ilogs
     blob = ilogs.compress(b"...")
     assert ilogs.decompress(blob) == b"..."
+    ilogs.classify("some text")   # {"prompt_injection": 0.02, ...}
 """
 __version__ = "0.1.2"
 
@@ -20,7 +21,11 @@ _os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
 
 from ilogs.api import DEFAULT_CODER, CoderMismatch, FormatError, compress, compress_file, decompress, decompress_file, doctor, info  # noqa: E402
 
-__all__ = ["compress", "decompress", "compress_file", "decompress_file", "info", "doctor", "FormatError", "CoderMismatch", "DEFAULT_CODER"]
+from ilogs.classifier import CATEGORIES, Classifier, classify, load_classifier  # noqa: E402
+from ilogs.classifier_train import train_classifier  # noqa: E402
+
+__all__ = ["compress", "decompress", "compress_file", "decompress_file", "info", "doctor", "FormatError", "CoderMismatch", "DEFAULT_CODER",
+           "classify", "load_classifier", "train_classifier", "Classifier", "CATEGORIES"]
 
 
 def __getattr__(name):  # the research CPU coder (ilogs/cpu/codec.py; not in the wheel), loaded on use so `import ilogs` stays light

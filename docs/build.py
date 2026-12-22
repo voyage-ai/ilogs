@@ -2,15 +2,17 @@
 and the code itself (the CLI's argparse parser, the public API's signatures and docstrings via pdoc3, ilogs.api's model and
 environment tables).
 
-    python docs/build.py           # rebuild docs/index.html, cli.html, python.html
+    python docs/build.py           # rebuild docs/{index,compress,classify,cli,python}.html
     python docs/build.py --check   # also exit 1 if the notes and the code disagree (run it in CI / before committing)
 
-Placeholders in content/*.md: {{cli_usage}}, {{cli_options}}, {{api:NAME}} (NAME in ilogs.__all__), {{models}}, {{env}}.
+Placeholders in content/*.md: {{cli_usage}}, {{cli_options}} and {{classify_usage}}, {{classify_options}} (ilogs classify), {{api:NAME}} (NAME in
+ilogs.__all__), {{models}}, {{env}}, {{categories}} (ilogs.CATEGORIES with research/classify/results/ilogs_export.json), {{hub}}.
 Needs pdoc3 and markdown (pip install pdoc3); pygments for code colours if installed.
 """
 import argparse
 import html
 import inspect
+import json
 import re
 import shutil
 import sys
@@ -24,9 +26,9 @@ DOCS = Path(__file__).resolve().parent
 REPO = DOCS.parent
 sys.path.insert(0, str(REPO))
 import ilogs  # noqa: E402
-from ilogs import api, cli  # noqa: E402
+from ilogs import api, classifier, cli  # noqa: E402
 
-PAGES = [("index", "Guide"), ("cli", "Command line"), ("python", "Python")]
+PAGES = [("index", "Home"), ("compress", "Compress"), ("classify", "Classify"), ("cli", "Command line"), ("python", "Python")]
 NOTES = tomllib.loads((DOCS / "content" / "args.toml").read_text())
 PROBLEMS = []  # (where, what): notes that no longer match the code; --check fails on any
 
@@ -99,8 +101,8 @@ def cli_usage(parser):
     return code_block(friendly(parser.format_usage()).strip(), "text")
 
 
-def cli_options(parser):
-    notes, order = NOTES.get("cli", {}), NOTES["cli_groups"]["order"]
+def cli_options(parser, table="cli"):
+    notes, order = NOTES.get(table, {}), NOTES[f"{table}_groups"]["order"]
     groups = {g: [] for g in order}
     seen = set()
     for act in parser._actions:
@@ -108,12 +110,12 @@ def cli_options(parser):
         seen.add(k)
         n = notes.get(k)
         if n is None:
-            problem("args.toml [cli]", f"option {k} has no entry")
+            problem(f"args.toml [{table}]", f"option {k} has no entry")
             n = {"group": order[-1]}
         if n.get("group") not in groups:
-            problem("args.toml [cli]", f"{k}: unknown group {n.get('group')!r}")
+            problem(f"args.toml [{table}]", f"{k}: unknown group {n.get('group')!r}")
             continue
-        aid = "opt-" + k.lstrip("-")
+        aid = ("opt-" if table == "cli" else f"{table}-") + k.lstrip("-")
         body = f"<p>{html.escape(_help(act, parser))}</p>"
         if n.get("note"):
             body += f'<p class="note">{md(n["note"], inline=True)}</p>'
@@ -127,11 +129,11 @@ def cli_options(parser):
                                   f"<td>{body}</td></tr>")
     for k in notes:
         if k not in seen:
-            problem("args.toml [cli]", f"entry {k} matches no option of the parser")
+            problem(f"args.toml [{table}]", f"entry {k} matches no option of the parser")
     out = []
     for g in order:
         if groups[g]:
-            gid = "g-" + re.sub(r"\W+", "-", g.lower()).strip("-")
+            gid = ("g-" if table == "cli" else f"g-{table}-") + re.sub(r"\W+", "-", g.lower()).strip("-")
             out.append(f'<h3 id="{gid}">{html.escape(g)}</h3><table class="opts"><tbody>{"".join(groups[g])}</tbody></table>')
     return "\n".join(out)
 
@@ -163,7 +165,7 @@ def api_block(name):
     doc = inspect.getdoc(obj) or ""
     aid = f"api-{name}"
     kind = "exception" if inspect.isclass(obj) and issubclass(obj, BaseException) else (
-        "function" if callable(obj) else "constant")
+        "class" if inspect.isclass(obj) else "function" if callable(obj) else "constant")
     out = [f'<section class="api {kind}" id="{aid}"><h3><a href="#{aid}"><code>ilogs.{name}</code></a>'
            f'<span class="kind">{kind}</span></h3>']
     if kind == "function":
@@ -176,6 +178,23 @@ def api_block(name):
     lead = n.get("summary") or _lead(friendly(doc))
     if lead:
         out.append(f'<p class="lead">{md(lead, inline=True)}</p>')
+    if kind == "class":  # its public methods and attributes; users never call the constructor
+        notes = n.get("members", {})
+        methods = {m: f for m, f in vars(obj).items() if inspect.isfunction(f) and (m == "__call__" or not m.startswith("_"))}
+        rows = []
+        for m, f in methods.items():
+            if m not in notes:
+                problem("args.toml [python]", f"{name}.{m} has no note")
+            params = [str(p) for p in list(inspect.signature(f).parameters.values())[1:]]
+            sig = f"clf({', '.join(params)})" if m == "__call__" else f"clf.{m}({', '.join(params)})"
+            rows.append(f"<tr><td><code>{html.escape(sig)}</code></td><td>{md(notes.get(m, ''), inline=True)}</td></tr>")
+        for m in notes:
+            if m not in methods:
+                if m in inspect.getsource(obj):  # an attribute
+                    rows.append(f"<tr><td><code>clf.{m}</code></td><td>{md(notes[m], inline=True)}</td></tr>")
+                else:
+                    problem("args.toml [python]", f"{name}: note for {m}, which the class no longer has")
+        out.append(f'<table class="members"><tbody>{"".join(rows)}</tbody></table>')
     if kind == "function":
         notes = n.get("params", {})
         rows = []
@@ -237,6 +256,24 @@ def env():
     return f"<table><thead><tr><th>variable</th><th>effect</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
 
 
+def categories():
+    """the released classifiers, with their measured numbers (research/classify/sc/export_ilogs.py)"""
+    f = REPO / "research" / "classify" / "results" / "ilogs_export.json"
+    R = {r["name"]: r for r in json.loads(f.read_text()).values()}
+    pct = lambda v: f"{100 * v:.0f}%" if v >= 0.0995 or v == 0 else f"{100 * v:.1f}%" if v >= 0.0005 else "&lt;0.1%"
+    rows = ""
+    for name, what in classifier.CATEGORIES.items():
+        r = R.get(name)
+        if r is None:
+            problem(f.name, f"no results for category {name}")
+            continue
+        rows += (f"<tr><td><code>{name}</code></td><td>{html.escape(what[:1].upper() + what[1:])}</td><td>{100 * r['auc_unseen']:.0f}</td>"
+                 f"<td>{pct(r['recall_unseen'])}</td><td>{pct(r['false_flags_unseen'])}</td><td>{pct(r['flagged_web'])}</td>"
+                 f"<td>{pct(r['flagged_agent'])}</td><td class='nw'>{r['mb']:.0f} MB</td></tr>")
+    return ('<div class="scroll"><table class="cats"><thead><tr><th>category</th><th>what it flags</th><th>AUC (x100)</th><th>caught</th><th>false flags</th>'
+            f"<th>web pages</th><th>coding-agent sessions</th><th>download</th></tr></thead><tbody>{rows}</tbody></table></div>")
+
+
 # ------------------------------------------------------------------------------------------------- pages
 def render(page, parser):
     src = (DOCS / "content" / f"{page}.md").read_text()
@@ -251,6 +288,12 @@ def render(page, parser):
             h = cli_usage(parser)
         elif key == "cli_options":
             h = cli_options(parser)
+        elif key == "classify_usage":
+            h = cli_usage(cli.classify_parser())
+        elif key == "classify_options":
+            h = cli_options(cli.classify_parser(), "classify")
+        elif key == "categories":
+            h = categories()
         elif key == "models":
             h = models()
         elif key == "env":
@@ -263,6 +306,7 @@ def render(page, parser):
         blocks.append(h)
         return f"\n\nDOCSBLOCK{len(blocks) - 1}\n\n"
 
+    src = src.replace("{{hub}}", f"https://huggingface.co/{classifier.HUB_REPO}")
     src = re.sub(r"\{\{\s*([\w:]+)\s*\}\}", sub, src)
     m = markdown.Markdown(extensions=["fenced_code", "tables", "md_in_html", "toc", "codehilite", "attr_list"],
                           extension_configs={"codehilite": {"guess_lang": False, "css_class": "hl"},

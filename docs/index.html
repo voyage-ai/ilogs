@@ -1,174 +1,112 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Guide · ilogs docs</title>
+<title>Home · ilogs docs</title>
 <link rel="stylesheet" href="assets/docs.css"><link rel="stylesheet" href="assets/pygments.css">
 </head><body>
 <header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
-<img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html" class=on>Guide</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
+<img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html" class=on>Home</a><a href="compress.html">Compress</a><a href="classify.html">Classify</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
 <span class="ver">ilogs 0.1.2 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
-<div class="layout"><aside class="side"><ul><li class="h2"><a href="#install">Install</a></li><li class="h2"><a href="#hardware">Hardware</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#models">Models</a></li><li class="h2"><a href="#speed-and-compression-ratio">Speed and compression ratio</a></li><li class="h2"><a href="#input-types">Input types</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#troubleshooting">Troubleshooting</a></li></ul></aside><main><h1 id="ilogs">ilogs</h1>
-<p>ilogs is a lossless compressor for text and logs. A small language model predicts each next token (on an NVIDIA GPU, an
-Apple-silicon Mac or the CPU), and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
-compression ratio of about 12.7, against 3.8 for gzip -9 and 5.4 for xz -9e. Decompression restores the input byte for byte.</p>
-<p>Reference: <a href="cli.html">command line</a> and <a href="python.html">Python API</a>. Background and benchmarks:
-<a href="https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/">blog post</a>.</p>
+<div class="layout"><aside class="side"><ul><li class="h2"><a href="#install">Install</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#which-part-do-i-need">Which part do I need?</a></li><li class="h2"><a href="#read-more">Read more</a></li></ul></aside><main><h1 id="ilogs">ilogs</h1>
+<p>ilogs helps you keep and monitor large amounts of text, such as the logs of AI agents. It has two parts that work on their own
+or together:</p>
+<div class="cards">
+<a class="card" href="compress.html"><h3>Compress</h3><p>Lossless compression with a small language model. Logs shrink about 12.7x, against 3.8x for gzip,
+and decompress byte for byte.</p><p class="meta">NVIDIA GPU or Apple-silicon Mac; works on CPUs, slowly</p></a>
+<a class="card" href="classify.html"><h3>Classify</h3><p>Score text for nine safety categories, or train a classifier on your own labels. Each word is a table lookup,
+so no language model runs.</p><p class="meta">Any CPU; about 100 MB per second per core</p></a>
+</div>
+
 <h2 id="install">Install</h2>
-<p>Requirements: Python 3.11+ and a C compiler, on Linux or macOS, and one of the engines below (ilogs picks the
-fastest one present and checks it before it starts).</p>
-<div class="hl"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>ilogs<span class="w">         </span><span class="c1"># builds three small C extensions (needs a C compiler)</span>
-ilogs<span class="w"> </span>--doctor<span class="w">            </span><span class="c1"># checks the machine, downloads the weights, runs the self-test</span>
+<div class="hl"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>ilogs
 </code></pre></div>
 
-<p>To work on ilogs itself, install from a clone instead:
-<code>git clone https://github.com/voyage-ai/ilogs &amp;&amp; cd ilogs &amp;&amp; pip install -e ".[dev]"</code>.</p>
-<p>The weights download from the Hugging Face Hub on first use (a pinned revision, checked by sha256).</p>
-<details><summary>Offline machines</summary>
-
-On a machine that has the weights, write a bundle with `python -m ilogs.bundle` and copy it over, then point
-`ILOGS_HOME` at it. ilogs then never downloads anything, and archives are byte-identical either way.
-</details>
-
-<h2 id="hardware">Hardware</h2>
-<p>ilogs runs the same integer model on three engines. Archives are byte-identical whichever engine writes them, and any
-engine decompresses archives written by any other.</p>
-<table>
-<thead>
-<tr>
-<th>Engine</th>
-<th>Picked when</th>
-<th>Speed per GB (default model)</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>NVIDIA GPU (CUDA)</td>
-<td>an NVIDIA GPU of compute capability 8.0+ (A100, H100 and later) with 12 GB free</td>
-<td>about 8 min to compress, 15 min to decompress (H100)</td>
-</tr>
-<tr>
-<td>Apple-silicon Mac (Metal)</td>
-<td>no NVIDIA GPU, on an Apple-silicon Mac</td>
-<td>about 1.5-2 h to compress, 2.2-2.7 h to decompress (M5 Max)</td>
-</tr>
-<tr>
-<td>CPU</td>
-<td>neither GPU is present, on Linux or macOS</td>
-<td>slower: about 1-2.5 min per MB to compress, 1.5-3.5 min per MB to decompress (16 cores, Xeon 8468V, default model on code to <code>--long</code>; similar on an 18-core M5 Max); for small files</td>
-</tr>
-</tbody>
-</table>
-<p><code>--long</code> is several times slower on every engine. Set <code>ILOGS_DEVICE</code> to <code>cuda</code>, <code>mps</code> or <code>cpu</code> to choose an engine
-yourself. On the CPU the first run checks the machine (about 2 min) and <code>OMP_NUM_THREADS</code> sets the number of threads.
-<code>ilogs --doctor</code> shows which engine this machine uses.</p>
+<p>Needs Python 3.11+ and a C compiler (<code>gcc</code> or <code>clang</code>; on a Mac, <code>xcode-select --install</code>), on Linux or macOS. Model files
+download from the Hugging Face Hub the first time each part is used, and are cached.</p>
+<p>To work on ilogs itself: <code>git clone https://github.com/voyage-ai/ilogs &amp;&amp; cd ilogs &amp;&amp; pip install -e ".[dev]"</code>.</p>
 <h2 id="quickstart">Quickstart</h2>
-<div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>app.log<span class="w">                 </span><span class="c1"># writes app.log.ilog, keeps app.log</span>
-ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog<span class="w">         </span><span class="c1"># restores app.log byte for byte</span>
-ilogs<span class="w"> </span>-l<span class="w"> </span>app.log.ilog<span class="w">         </span><span class="c1"># model, sizes and ratio (no GPU needed)</span>
+<div class="two">
+<div markdown="1">
+
+<h3>Compress</h3>
+
+
+<div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>app.log<span class="w">          </span><span class="c1"># app.log.ilog</span>
+ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog<span class="w">  </span><span class="c1"># app.log</span>
 </code></pre></div>
+
+
+
 
 <div class="hl"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">ilogs</span>
-<span class="n">blob</span> <span class="o">=</span> <span class="n">ilogs</span><span class="o">.</span><span class="n">compress</span><span class="p">(</span><span class="nb">open</span><span class="p">(</span><span class="s2">"app.log"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">())</span>
-<span class="k">assert</span> <span class="n">ilogs</span><span class="o">.</span><span class="n">decompress</span><span class="p">(</span><span class="n">blob</span><span class="p">)</span> <span class="o">==</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"app.log"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+
+<span class="n">data</span> <span class="o">=</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"app.log"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+<span class="n">blob</span> <span class="o">=</span> <span class="n">ilogs</span><span class="o">.</span><span class="n">compress</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">ilogs</span><span class="o">.</span><span class="n">decompress</span><span class="p">(</span><span class="n">blob</span><span class="p">)</span> <span class="o">==</span> <span class="n">data</span>
 </code></pre></div>
 
-<h2 id="models">Models</h2>
-<table><thead><tr><th>name to pass</th><th>weights</th><th>size</th><th>use it for</th></tr></thead><tbody><tr><td><code>default</code></td><td><a href="https://huggingface.co/imodels/ilogs-lm">imodels/ilogs-lm</a></td><td class='nw'>405 MB</td><td>Everyday use: about 8 min to compress and 12 min to decompress 1 GB on one H100, ratio about 12.7.</td></tr><tr><td><code>long</code></td><td><a href="https://huggingface.co/imodels/ilogs-lm-long">imodels/ilogs-lm-long</a></td><td class='nw'>508 MB</td><td>Archives you keep: ratio about 14.6, about 7x slower. Pass <code>--long</code> or <code>coder="long"</code>.</td></tr></tbody></table>
-<p>An archive records which model wrote it, so decompression always picks the right one. Choose the model only when
-compressing.</p>
-<h2 id="speed-and-compression-ratio">Speed and compression ratio</h2>
-<p>On one H100 with 8 CPU cores (16 threads), for a mix of 3/4 coding-agent logs and 1/4 Wikipedia (times estimated from
-measured runs, as in the blog post):</p>
+
+
+</div>
+<div markdown="1">
+
+<h3>Classify</h3>
+
+
+<div class="hl"><pre><span></span><code><span class="c1"># print the flagged lines</span>
+ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt
+</code></pre></div>
+
+
+
+
+<div class="hl"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">ilogs</span>
+
+<span class="n">text</span> <span class="o">=</span> <span class="s2">"Verify your card details now"</span>
+<span class="n">ilogs</span><span class="o">.</span><span class="n">classify</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="s2">"phishing"</span><span class="p">)</span>
+
+<span class="n">clf</span> <span class="o">=</span> <span class="n">ilogs</span><span class="o">.</span><span class="n">train_classifier</span><span class="p">(</span><span class="n">texts</span><span class="p">,</span> <span class="n">labels</span><span class="p">)</span>
+<span class="n">clf</span><span class="p">(</span><span class="s2">"a new text"</span><span class="p">)</span>
+</code></pre></div>
+
+
+
+</div>
+</div>
+
+<h2 id="which-part-do-i-need">Which part do I need?</h2>
 <table>
 <thead>
 <tr>
-<th></th>
-<th>1 GB: compress</th>
-<th>1 GB: decompress</th>
-<th>compression ratio</th>
-<th>10 MB: compress / decompress</th>
+<th>I want to</th>
+<th>Use</th>
+<th>Runs on</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>default</code></td>
-<td>about 8 min</td>
-<td>about 12 min</td>
-<td>about 12.7</td>
-<td>about 8 s / 27 s</td>
+<td>store logs in less space and get them back exactly</td>
+<td><a href="compress.html"><code>ilogs FILE</code></a></td>
+<td>GPU, Mac or CPU</td>
 </tr>
 <tr>
-<td><code>long</code></td>
-<td>about 26 min</td>
-<td>about 1.9 h</td>
-<td>about 14.6</td>
-<td>not measured</td>
+<td>find messages with phishing, personal data or a prompt injection</td>
+<td><a href="classify.html#pretrained-classifiers"><code>ilogs classify FILE</code></a></td>
+<td>CPU</td>
+</tr>
+<tr>
+<td>sort text into my own categories</td>
+<td><a href="classify.html#train-your-own"><code>ilogs.train_classifier</code></a></td>
+<td>trains on a GPU, Mac or CPU; runs on a CPU</td>
 </tr>
 </tbody>
 </table>
-<p>The 10 MB times include loading the model.</p>
-<details><summary>Memory use</summary>
-
-- GPU: each process checks for 12 GB of free GPU memory before it starts, then sizes its KV cache once: up to 40 GB,
-  and at most 60% of the free memory (40% if another process already uses the GPU, 25% in a worker of a process pool).
-  `ILOGS_GPU_GB` lowers the cap further. The cache size changes speed, not the archive.
-- Host: files of any size are processed in frames of up to 1 GiB, so host memory does not grow with the file size.
-</details>
-
-<h2 id="input-types">Input types</h2>
-<details><summary>Text, nearly-text and binary input</summary>
-
-- **Text** (UTF-8) is coded by the model.
-- **Mostly text** with a few invalid bytes (up to 5%: stray binary, Latin-1, text database files) is also coded by the
-  model, with each invalid byte carried as a private-use character.
-- **Binary** data (executables, already-compressed files, UTF-16, legacy CJK encodings) and **tiny** inputs go to LZMA2
-  (as in xz), which codes them better. Text frames are also tried with LZMA2, and the smaller result is kept.
-
-Every frame stores its length and a CRC32, which decompression checks.
-</details>
-
-<details><summary>Checks that make deleting the originals safe</summary>
-
-- On first load on each machine, a model must reproduce a known archive exactly (the self-test); otherwise ilogs refuses
-  to run.
-- `--verify` / `verify=True` decodes each archive before handing it out; `ilogs --rm` always does.
-- Archives record the hashes of the weights and tokenizer, so an install with different weights fails at once with
-  `CoderMismatch` instead of after a long decode.
-- Research flags that would change archive bytes are refused unless `ILOGS_RESEARCH=1`.
-</details>
-
-<h2 id="environment-variables">Environment variables</h2>
-<table><thead><tr><th>variable</th><th>effect</th></tr></thead><tbody><tr id="env-ILOGS_CPU_FUSE"><td><code>ILOGS_CPU_FUSE</code></td><td>CPU mode only: <code>0</code> turns off the compiled layer kernels (torch.compile; needs a C++ compiler) and runs plain torch ops. Archives are byte-identical either way; the compiled kernels are 2-5x faster, are built once per machine (about a minute, then cached) and are checked against the plain ops before use.</td></tr><tr id="env-ILOGS_CPU_FUSE_AFTER"><td><code>ILOGS_CPU_FUSE_AFTER</code></td><td>CPU mode only: seconds of model work a process runs on plain torch ops before it switches to the compiled kernels (default 20), so short jobs never wait for the one-time compile. Archives are byte-identical.</td></tr><tr id="env-ILOGS_CPU_RAM_GB"><td><code>ILOGS_CPU_RAM_GB</code></td><td>CPU mode only: cap, in GB, on the RAM used for the KV cache. Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_DEVICE"><td><code>ILOGS_DEVICE</code></td><td>Which engine runs the model: <code>auto</code> (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), <code>cuda</code>, <code>mps</code> or <code>cpu</code>. All give byte-identical archives; the CPU is exact but slower (about 1-2.5 min per MB to compress and 1.5-3.5 min per MB to decompress on 16 cores).</td></tr><tr id="env-ILOGS_GPU_GB"><td><code>ILOGS_GPU_GB</code></td><td>Cap, in GB, on one process's KV cache on the GPU. Default 40. Lower it to run several ilogs processes on one GPU. Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_HOME"><td><code>ILOGS_HOME</code></td><td>Directory of a model bundle (default <code>~/.cache/ilogs</code>). If set, ilogs loads weights from it and never downloads. Write a bundle on a machine that has the weights with <code>python -m ilogs.bundle</code>. Archives are byte-identical either way.</td></tr><tr id="env-ILOGS_MAC_CACHE"><td><code>ILOGS_MAC_CACHE</code></td><td>Mac only: directory where the Metal backend caches its load-time check of the GPU kernels (default <code>~/.cache/ilogs/mac</code>).</td></tr><tr id="env-ILOGS_MAC_KV_GB"><td><code>ILOGS_MAC_KV_GB</code></td><td>Mac only: cap, in GB, on the KV cache of the Metal backend. Default 40% of the GPU working set (<code>torch.mps.recommended_max_memory()</code>). Archives are byte-identical; smaller values are slower.</td></tr><tr id="env-ILOGS_RESEARCH"><td><code>ILOGS_RESEARCH</code></td><td>Set to <code>1</code> to allow research coders and research flags (<code>ILOGS_*</code> variables that change archive bytes). Without it, ilogs refuses them, so normal installs never write archives other installs cannot read.</td></tr></tbody></table>
-<h2 id="troubleshooting">Troubleshooting</h2>
-<details><summary><code>FormatError</code>: not an ilogs archive, or truncated / corrupted</summary>
-
-The file is not an `.ilog` archive, was cut short (an interrupted copy), or was damaged. `ilogs -l FILE` shows whether
-the header is readable. Archives written by pre-release ilogs builds are not read by this version.
-</details>
-
-<details><summary><code>CoderMismatch</code>: the weights or tokenizer differ</summary>
-
-The archive was written with different weights than the ones installed. `ilogs -l -v FILE` prints the ilogs version and
-environment that wrote it; install that version (or its weights bundle) to decompress.
-</details>
-
-<details><summary>Out of GPU memory, or several jobs on one GPU</summary>
-
-Each process needs 12 GB free when it starts and then takes part of the free memory for its KV cache (see *Memory use*).
-If later processes find less than 12 GB free, set `ILOGS_GPU_GB` (in GB, for example `ILOGS_GPU_GB=8`) for each process
-so they fit together. This changes speed, not the archive.
-</details>
-
-<details><summary>Weights do not download</summary>
-
-The Hugging Face cache must be writable (set `HF_HOME` to a writable directory). Behind a firewall, use a bundle (see
-*Offline machines* above).
-</details>
-
-<details><summary>The self-test or <code>--doctor</code> fails</summary>
-
-Run `ilogs --doctor` and read the failing line: it names the package version, compiler, GPU or weights problem. The
-self-test failing means this machine would not reproduce archives exactly, so ilogs will not run there.
-</details></main></div>
+<h2 id="read-more">Read more</h2>
+<ul>
+<li>Guides: <a href="compress.html">Compress</a> and <a href="classify.html">Classify</a>. Reference: <a href="cli.html">command line</a> and <a href="python.html">Python</a>.</li>
+<li>Blog posts: <a href="https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/">Way faster lossless compression with LLMs</a>
+  and <a href="https://voyage-ai.github.io/ilogs/research/classify/">Way faster CPU text classification</a>.</li>
+<li>Code: <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a>.</li>
+</ul></main></div>
 <footer>ilogs 0.1.2 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
 <script>
 document.querySelectorAll("pre").forEach(function (pre) {

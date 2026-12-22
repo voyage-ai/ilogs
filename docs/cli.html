@@ -4,15 +4,17 @@
 <link rel="stylesheet" href="assets/docs.css"><link rel="stylesheet" href="assets/pygments.css">
 </head><body>
 <header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
-<img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html">Guide</a><a href="cli.html" class=on>Command line</a><a href="python.html">Python</a></nav>
+<img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html">Home</a><a href="compress.html">Compress</a><a href="classify.html">Classify</a><a href="cli.html" class=on>Command line</a><a href="python.html">Python</a></nav>
 <span class="ver">ilogs 0.1.2 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
-<div class="layout"><aside class="side"><ul><li class="h2"><a href="#common-tasks">Common tasks</a></li><li class="h2"><a href="#options">Options</a></li><li class="h3"><a href="#g-input-and-output">Input and output</a></li><li class="h3"><a href="#g-safety">Safety</a></li><li class="h3"><a href="#g-inspect-and-check">Inspect and check</a></li><li class="h3"><a href="#g-model">Model</a></li><li class="h3"><a href="#g-display">Display</a></li><li class="h3"><a href="#g-information">Information</a></li><li class="h2"><a href="#details">Details</a></li></ul></aside><main><h1 id="command-line">Command line</h1>
+<div class="layout"><aside class="side"><ul><li class="h2"><a href="#compress">Compress</a></li><li class="h3"><a href="#common-tasks">Common tasks</a></li><li class="h3"><a href="#options">Options</a></li><li class="h3"><a href="#g-input-and-output">Input and output</a></li><li class="h3"><a href="#g-safety">Safety</a></li><li class="h3"><a href="#g-inspect-and-check">Inspect and check</a></li><li class="h3"><a href="#g-model">Model</a></li><li class="h3"><a href="#g-display">Display</a></li><li class="h3"><a href="#g-information">Information</a></li><li class="h3"><a href="#details">Details</a></li><li class="h2"><a href="#classify">Classify</a></li><li class="h3"><a href="#classify-tasks">Common tasks</a></li><li class="h3"><a href="#classify-options">Options</a></li><li class="h3"><a href="#g-classify-what-to-score">What to score</a></li><li class="h3"><a href="#g-classify-output">Output</a></li><li class="h3"><a href="#g-classify-information">Information</a></li></ul></aside><main><h1 id="command-line">Command line</h1>
+<p><a href="#compress"><code>ilogs FILE</code></a> compresses and <a href="#classify"><code>ilogs classify FILE</code></a> classifies.</p>
+<h2 id="compress">Compress</h2>
 <p><code>ilogs</code> works like gzip or zstd: it writes <code>FILE.ilog</code> next to each <code>FILE</code> and keeps the input unless you pass <code>--rm</code>.</p>
 <div class="hl"><pre><span></span><code>usage: ilogs [-h] [-d] [-c] [-o OUTPUT] [-f] [--rm] [--verify] [--doctor] [-l]
              [-t] [-v] [-q] [--coder CODER] [--long] [-V]
              [files ...]
 </code></pre></div>
-<h2 id="common-tasks">Common tasks</h2>
+<h3 id="common-tasks">Common tasks</h3>
 <div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>app.log<span class="w">                     </span><span class="c1"># compress: app.log -&gt; app.log.ilog</span>
 ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog<span class="w">             </span><span class="c1"># decompress: app.log.ilog -&gt; app.log</span>
 ilogs<span class="w"> </span>*.log<span class="w">                       </span><span class="c1"># many files, one archive each</span>
@@ -26,7 +28,7 @@ ilogs<span class="w"> </span>-t<span class="w"> </span>app.log.ilog<span class="
 ilogs<span class="w"> </span>--doctor<span class="w">                    </span><span class="c1"># can this machine run ilogs?</span>
 </code></pre></div>
 
-<h2 id="options">Options</h2>
+<h3 id="options">Options</h3>
 <h3 id="g-input-and-output">Input and output</h3><table class="opts"><tbody><tr id="opt-files"><td class="flag"><a href="#opt-files"><code>FILES ...</code></a></td><td><p>Input files (&quot;-&quot; or none: stdin).</p><p class="note">Any number of files. With none, or with <code>-</code>, ilogs reads stdin and writes stdout.</p><div class="ex"><div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>a.log<span class="w"> </span>b.log<span class="w"> </span>c.log
 </code></pre></div></div></td></tr><tr id="opt-decompress"><td class="flag"><a href="#opt-decompress"><code>-d, --decompress</code></a></td><td><p>Decompress.</p><p class="note">Restores <code>FILE</code> from <code>FILE.ilog</code>. The archive names the model that wrote it, so no other option is needed.</p><div class="ex"><div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog
 </code></pre></div></div></td></tr><tr id="opt-stdout"><td class="flag"><a href="#opt-stdout"><code>-c, --stdout</code></a></td><td><p>Write to stdout.</p><p class="note">Write the result to stdout instead of a file. ilogs refuses to write an archive to a terminal.</p><div class="ex"><div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>-c<span class="w"> </span>app.log<span class="w"> </span>&gt;<span class="w"> </span>app.log.ilog
@@ -42,7 +44,7 @@ ilogs<span class="w"> </span>--doctor<span class="w">                    </span>
 </code></pre></div></div></td></tr></tbody></table>
 <h3 id="g-display">Display</h3><table class="opts"><tbody><tr id="opt-verbose"><td class="flag"><a href="#opt-verbose"><code>-v, --verbose</code></a></td><td><p>Print ratio and time per file.</p><p class="note">One line per file on stderr: ratio and wall time.</p></td></tr><tr id="opt-quiet"><td class="flag"><a href="#opt-quiet"><code>-q, --quiet</code></a></td><td><p>No progress bar (it is drawn only on a terminal).</p><p class="note">The progress bar appears only on a terminal and only for jobs longer than a second; <code>-q</code> turns it off.</p></td></tr></tbody></table>
 <h3 id="g-information">Information</h3><table class="opts"><tbody><tr id="opt-help"><td class="flag"><a href="#opt-help"><code>-h, --help</code></a></td><td><p>Show this help message and exit.</p></td></tr><tr id="opt-version"><td class="flag"><a href="#opt-version"><code>-V, --version</code></a></td><td><p>Show program&#x27;s version number and exit.</p></td></tr></tbody></table>
-<h2 id="details">Details</h2>
+<h3 id="details">Details</h3>
 <details><summary>Output names and overwriting</summary>
 
 - Compressing `FILE` writes `FILE.ilog`; decompressing `FILE.ilog` writes `FILE`. `-o` sets the name for a single input.
@@ -71,7 +73,33 @@ ilogs<span class="w"> </span>--doctor<span class="w">                    </span>
 
 Drawn on stderr only when it is a terminal and a job runs for more than a second. It shows the share done, the bytes
 and the estimated time left, measured from the first coded byte (model loading excluded). `-q` turns it off.
-</details></main></div>
+</details>
+
+<h2 id="classify">Classify</h2>
+<p><code>ilogs classify</code> scores each line of text files on the CPU and prints the flagged lines as <code>file:line</code>, category, score and the text that
+scored highest. See the <a href="classify.html">guide</a> for what each category means and how far to trust it.</p>
+<div class="hl"><pre><span></span><code>usage: ilogs classify [-h] [-c NAME] [--cutoff CUTOFF] [--top N] [--json] [-q]
+                      [files ...]
+</code></pre></div>
+<h3 id="classify-tasks">Common tasks</h3>
+<div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w">                        </span><span class="c1"># flagged lines, all nine categories</span>
+ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w"> </span>-c<span class="w"> </span>phishing,pii<span class="w">        </span><span class="c1"># only these categories</span>
+ilogs<span class="w"> </span>classify<span class="w"> </span>*.txt<span class="w"> </span>-c<span class="w"> </span>phishing<span class="w"> </span>--cutoff<span class="w"> </span><span class="m">0</span>.9<span class="w">      </span><span class="c1"># stricter</span>
+ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w"> </span>-c<span class="w"> </span>phishing<span class="w"> </span>--top<span class="w"> </span><span class="m">20</span><span class="w">   </span><span class="c1"># the 20 highest-scoring lines</span>
+ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w"> </span>--json<span class="w"> </span>&gt;<span class="w"> </span>scores.jsonl<span class="w">  </span><span class="c1"># every line's scores</span>
+ilogs<span class="w"> </span>classify<span class="w"> </span>mail.txt<span class="w"> </span>-c<span class="w"> </span>spam.safetensors<span class="w">        </span><span class="c1"># a classifier you trained</span>
+cat<span class="w"> </span>messages.txt<span class="w"> </span><span class="p">|</span><span class="w"> </span>ilogs<span class="w"> </span>classify<span class="w"> </span>-c<span class="w"> </span>pii<span class="w">           </span><span class="c1"># from stdin</span>
+</code></pre></div>
+
+<h3 id="classify-options">Options</h3>
+<h3 id="g-classify-what-to-score">What to score</h3><table class="opts"><tbody><tr id="classify-files"><td class="flag"><a href="#classify-files"><code>FILES ...</code></a></td><td><p>Text files, one text per line (&quot;-&quot; or none: stdin).</p><p class="note">Each line is one text. Files are read in blocks, so any size works.</p><div class="ex"><div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>classify<span class="w"> </span>a.txt<span class="w"> </span>b.txt
+</code></pre></div></div></td></tr><tr id="classify-category"><td class="flag"><a href="#classify-category"><code>-c NAME, --category NAME</code></a></td><td><p>Category, or the path of a classifier you trained; repeat or separate with commas. Default: all of prompt_injection, jailbreak, phishing, cyber, toxicity, psych_safety, high_stakes_advice, pii, sexual_minors.</p><div class="ex"><div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w"> </span>-c<span class="w"> </span>phishing,pii<span class="w"> </span>-c<span class="w"> </span>spam.safetensors
+</code></pre></div></div></td></tr></tbody></table>
+<h3 id="g-classify-output">Output</h3><table class="opts"><tbody><tr id="classify-cutoff"><td class="flag"><a href="#classify-cutoff"><code>--cutoff CUTOFF</code></a></td><td><p>Flag lines that score at least this (0 to 1); default: 0.5.</p><p class="note">Lower it to catch more, raise it for fewer false flags. The guide lists what 0.5 catches in each category.</p></td></tr><tr id="classify-top"><td class="flag"><a href="#classify-top"><code>--top N</code></a></td><td><p>Print the N highest-scoring lines per category instead of using a cutoff.</p><p class="note">The best way to review a large file: read from the top until the lines stop being relevant.</p><div class="ex"><div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w"> </span>-c<span class="w"> </span>phishing<span class="w"> </span>--top<span class="w"> </span><span class="m">20</span>
+</code></pre></div></div></td></tr><tr id="classify-json"><td class="flag"><a href="#classify-json"><code>--json</code></a></td><td><p>Print every line&#x27;s scores as JSON, one object per line.</p><p class="note">Each object has <code>file</code>, <code>line</code> and one score per category.</p></td></tr><tr id="classify-quiet"><td class="flag"><a href="#classify-quiet"><code>-q, --quiet</code></a></td><td><p>No summary on stderr.</p></td></tr></tbody></table>
+<h3 id="g-classify-information">Information</h3><table class="opts"><tbody><tr id="classify-help"><td class="flag"><a href="#classify-help"><code>-h, --help</code></a></td><td><p>Show this help message and exit.</p></td></tr></tbody></table>
+<p>The exit code is 0 if every file was read, 1 if one could not be read or a classifier could not be loaded, and 2 for invalid arguments.
+Flagged lines do not change it. To compress a file named <code>classify</code>, write <code>ilogs ./classify</code>.</p></main></div>
 <footer>ilogs 0.1.2 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
 <script>
 document.querySelectorAll("pre").forEach(function (pre) {
