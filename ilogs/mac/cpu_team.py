@@ -8,7 +8,7 @@ Fork, not threads: each worker has its own kernel placement state, OpenMP team a
 loop runs in parallel too), and the weights come copy-on-write, then copied to the worker's own socket. libgomp's threads do
 not survive a fork, but its pool belongs to the thread that made it: the worker computes on a new thread, so on a new pool.
 A worker that fails, dies or never starts only costs time: the parent runs that share itself.
-ILOGS_CPU_TEAMS=0: one team, as on one socket; ILOGS_CPU_TEAMS_MIN: tokens per core from which to split."""
+ILOGS_CPU_TEAMS=0: one team, as on one socket; ILOGS_CPU_TEAMS_MIN: tokens from which to split."""
 import os
 import pickle
 import select
@@ -22,10 +22,10 @@ import warnings
 import torch
 
 MIN_THREADS = 4                 # per socket
-# tokens in a pass, per core, from which two teams win: each team streams all the weights every step, which few rows a core
-# do not repay (1 MB of code = 250 K tokens; 20 + 20 cores, Xeon 8468V: zip even at 256 KB, unzip, with fewer rows a step,
-# at 400 KB)
-MIN_TOKENS = dict(zip=2000, unzip=3000)
+# tokens in a pass from which two teams win (fixed, per core): each team streams all the weights every step, which few rows do
+# not repay. 1 MB of code = 250 K tokens; Xeon 8468V: zip even at 256 KB on 20 + 20 cores and at 1 MB on 44 + 44; unzip
+# (fewer rows a step) even at 400 KB on 20 + 20, -8% at 512 KB on 44 + 44
+MIN_TOKENS = dict(zip=(0, 2800), unzip=(115_000, 0))
 START_S = 60.0                  # a worker that has not finished its first parallel region this long after the fork is given up
 
 
@@ -150,7 +150,10 @@ def run(e, lens, fn, kind):
         return None
     e._threads()
     gs = groups(torch.get_num_threads())
-    if gs is None or sum(lens) < float(os.environ.get("ILOGS_CPU_TEAMS_MIN") or MIN_TOKENS[kind]) * sum(map(len, gs)) or not e.warm():
+    if gs is None:
+        return None
+    fix, core = MIN_TOKENS[kind]
+    if sum(lens) < float(os.environ.get("ILOGS_CPU_TEAMS_MIN") or fix + core * sum(map(len, gs))) or not e.warm():
         return None
     parts = split(lens, [len(g) for g in gs])
     kern = e._fz.kern
