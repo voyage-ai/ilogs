@@ -197,11 +197,8 @@ With each synthetic text weighted 20 times as much as a real one, the pairs rais
 averaged over four `ilogs` models trained with and without them. The final classifiers were chosen per category; the one for prompt
 injection does not use the pairs.
 
-Mean AUC (x100) of the final models over 9 categories, on the test datasets below. All CPU methods could use the synthetic data:
-
-| ilogs | TF-IDF | Luxical-Two | fastText |
-|---:|---:|---:|---:|
-| **{auc("ilogs"):.1f}** | {auc("tfidf"):.1f} | {auc("luxical-two"):.1f} | {auc("fasttext"):.1f} |
+These numbers are preliminary: development scores on part of the same unseen datasets guided which models and generation rounds were kept. We
+are redoing that choice without the unseen datasets.
 
 ## Datasets used with this data
 

@@ -66,7 +66,7 @@ def fit_fasttext(tr, cal):
         with open(f, "w") as fh:
             for t, y in zip(tr.text, tr.label):
                 fh.write(f"__label__{int(y)} {_clean(t)}\n")
-        m = fasttext.train_supervised(f, epoch=5, lr=0.5, wordNgrams=2, bucket=500_000, minCount=5, seed=0, verbose=0, thread=12)
+        m = fasttext.train_supervised(f, epoch=5, lr=0.5, wordNgrams=2, bucket=500_000, minCount=5, seed=0, verbose=0, thread=int(os.environ.get("FT_THREADS", 12)))
 
     def score(texts):
         labs, probs = m.predict([_clean(t) for t in texts], k=-1, threshold=0.0)
@@ -195,7 +195,7 @@ def fit_fasttext_tuned(tr, cal):
     def one(c):
         ep, wn, (mn, mx), lr = c
         m = fasttext.train_supervised(f, epoch=ep, lr=lr, wordNgrams=wn, minn=mn, maxn=mx, bucket=2_000_000, minCount=2, seed=0,
-                                      verbose=0, thread=12)
+                                      verbose=0, thread=int(os.environ.get("FT_THREADS", 12)))
 
         def score(texts):
             labs, probs = m.predict([_clean(t) for t in texts], k=-1, threshold=0.0)

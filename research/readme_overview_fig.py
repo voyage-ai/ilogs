@@ -66,8 +66,7 @@ CLASSIFY = [
     ("Qwen3-Embedding-0.6B", "dark", 77.8, 19 * 86400, (0, -11, "middle")), ("MiniLM-L6", "dark", 77.2, 22954, (9, 4, "start")),
     ("Luxical-Two", "dark", 76.8, 270, (9, 4, "start")), ("Model2Vec", "dark", 75.4, 16.4, (9, 4, "start")),
     ("TF-IDF", "light", 76.6, 137, (-9, 4, "end")), ("fastText", "light", 76.2, 63, (0, 19, "middle")),
-    ("XGBoost", "light", 76.2, 132, (9, 4, "start")), ("Vowpal Wabbit", "light", 75.0, 72, (9, 4, "start")),
-    ("Naive Bayes (68.5 \u2193)", "light", 74.65, 136, (9, 4, "start"))]  # below the axis: drawn at its foot
+    ("XGBoost", "light", 76.2, 132, (9, 4, "start")), ("Vowpal Wabbit", "light", 75.0, 72, (9, 4, "start"))]  # the post also has Naive Bayes (68.5), left out here (user, 2026-12-22)
 CLASSIFY_OURS = ("ilogs-classify", 77.0, 5.3)
 
 UNIT = {"ms": 1e-3, "s": 1, "min": 60, "h": 3600, "d": 86400, "y": 365.25 * 86400}

@@ -13,11 +13,11 @@ Syntax, on top of ordinary markdown (raw HTML is allowed too), as compress's rep
   ::: table tab-0 main           a table: same, the paragraph becomes its caption
   ::: details Summary            a collapsed section, closed by ":::"
   ::: insert name                generated HTML, one line (no closing ":::")
-  Links to figures, tables and sections, e.g. Table [1](#tab-0), Fig. [2](#fig-2), Sec. [2.1](#sec-2-1), [Table 1 notes](#tab-0-notes):
+  Links to figures, tables and sections, e.g. Table [1](#tab-0), Fig. [2](#fig-2), Sec. [2.1](#sec-2-1):
   the number you write is ignored and filled in on every build.
 Graphics: speed (Fig. 1, the score-speed chart with its scroll animation), anim (Fig. 2, the n-gram dictionary animation),
   safety (Fig. 3, AUC against speed per safety category), ngrams (Fig. 4, n-gram bars with a tab per category; sc/ngram_bars.py).
-Tables: main (Table 1), safety (Table 2, safety results). Inserts: tab_notes (Table 1 notes), cite (citation).
+Tables: main (Table 1), safety (Table 2, safety results). Inserts: cite (citation).
 Numbers: main_m, m5, lux_mean (classification scores, 0-1), m_tf, m_ft, m_q; d_sp, dict_speedup1 (speedup over Luxical-Two
   on 12 cores / 1 core); sp_tf, sp_ft (speedup over TF-IDF / fastText, 12 cores); f5, f6 (fit H100-hours over the 8 tasks, 0.6B / 4B);
   n_equal, max_d, paper_mean (check against the paper).
@@ -30,12 +30,11 @@ The development rounds of the safety classifiers are in internal_safety.html (bu
 
 # Way faster CPU text classification by using LLM embeddings only during training
 
-LLMs are excellent at classifying text, but running one over every document is prohibitively slow/costly.
-To remedy this, we built `ilogs`, which uses an LLM only during training. The trained model is just a dictionary with one
-score per n-gram, so classifying new text needs no LLM at all.
+Effective classification is critical to auditing agent logs, but running it over every document is prohibitively slow/costly.
+To remedy this, we built `ilogs` using [Aug-imodels](https://www.nature.com/articles/s41467-023-43713-1), a method that converts LLM embeddings into a dictionary of ngram coefficients that can be used for fast text classification.
 
-- {{dict_speedup1:.0f}}x faster than Luxical-Two, a recent CPU model, with a similar score on its own benchmark
-- Also screens text for 9 categories of harmful content (e.g. phishing & prompt injection), {{saf_x_lx:.0f}}x faster than Luxical-Two & {{saf_x_tf:.0f}}x faster than TF-IDF
+- {{dict_speedup1:.0f}}x faster inference than the newly released [Luxical-Two](https://arxiv.org/abs/2612.17639) with no performance drop (although it has higher training cost, e.g. ~1.5 H100-hours for a task)
+- To ameliorate this training cost, we release 9 pre-trained ilogs classifiers for common categories, like *toxicity* or *offensive cyber*
 
 ::: figure fig-1 speed
 Classification score on the Luxical benchmarks against inference time per GB of text on 1 CPU core (log scale).
@@ -45,31 +44,22 @@ Hover over a point for details.
 
 ## 1. Introduction {#sec-1}
 
-We’re about to be swamped with agent logs. The agent logs OpenAI
-[reported in the HuggingFace incident](https://x.com/sama/status/2103567198690349362) were ~10,000x the size of
-[all Wikipedia text](https://huggingface.co/datasets/wikimedia/wikipedia).
-Better [compression](../compress/index.html) makes it practical to keep these logs, but auditing them also requires finding the few
-that matter, such as those with a jailbreak or a prompt injection. For this, we need classifiers cheap enough to run over every byte.
-
-People have long classified text quickly with n-grams, for example with TF-IDF or fastText
-([Joulin et al., 2016](https://arxiv.org/abs/1607.01759)). These models are fast, but they only learn from the labeled data they are
-given. LLM embeddings bring in much more knowledge, but even a small one (Qwen3-Embedding-0.6B) needs {{qwen_days1:.0f}} *days* to
-read 1 GB on a CPU core. Luxical 2.0 ([DatologyAI, 2026](https://arxiv.org/abs/2612.17639)) sits in between: it distills LLM
+We’re about to be [swamped](https://x.com/sama/status/2103567198690349362) with agent logs.
+Auditing these logs requires finding the parts that matter, such as those with a jailbreak or a prompt injection. For this, we need classifiers cheap enough to run at scale.
+People have long classified text quickly with n-grams, for example with [TF-IDF](https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html) or
+[fastText](https://arxiv.org/abs/1607.01759). These models are fast, but generally underperform predictors built on LLM embeddings that model prior knowledge and relationships between text features.
+Recent models like [Luxical 2.0](https://arxiv.org/abs/2612.17639) bridge these methods, e.g. by distilling LLM
 embeddings into a table of n-gram embeddings, followed by a small neural network.
-
-The challenge is to use what an LLM knows without paying for it at test time. We do this by moving all of the LLM's work into training.
-`ilogs` is an instance of Aug-imodels ([Singh et al., Nat. Commun. 2023](https://www.nature.com/articles/s41467-023-43713-1)),
-specifically its Aug-Linear model: an LLM embeds each n-gram seen in training, & a linear model is fit on the average embedding of
-each text's n-grams. Because everything after the embedding is linear, each n-gram reduces to a single score, & a text is classified by
-averaging the scores of its n-grams.
+We take this line of work farther using [Aug-imodels](https://www.nature.com/articles/s41467-023-43713-1).
+Specifically, an LLM embeds each n-gram seen in training, & a linear model is fit on the average embedding of
+each text's n-grams. Because everything after the embedding is linear, each n-gram reduces to a single score which we store in a dictionary.
+At inference time, a text is classified by just looking up and then averaging the scores of its n-grams.
 
 ## 2. Results {#sec-2}
 
-Before getting into the methods, let's go deeper into the results.
-
 ### 2.1. Comparison with Luxical {#sec-2-1}
 
-**`ilogs` matches Luxical-Two & is way faster.** We recreate the Luxical 2.0 evaluation, which averages the test scores of 8
+**`ilogs` matches Luxical-Two & is way faster at inference time.** We recreate the [Luxical 2.0 evaluation](https://arxiv.org/abs/2612.17639), which averages the test scores of 8
 tasks such as topic, language & emotion classification. With Qwen3-Embedding-4B as its encoder, `ilogs` scores
 {{100 * main_m:.1f}} against {{100 * lux_mean:.1f}} for Luxical-Two (Table [1](#tab-0)). It reads 1 GB in {{sec_gb1:.0f}} seconds on a
 single CPU core, {{dict_speedup1:.0f}}x faster than Luxical-Two. MiniLM-L6, a small transformer that we
@@ -79,17 +69,16 @@ higher still ({{100 * m_q:.1f}}) but takes weeks per GB. The closest method in s
 but our versions of them are {{sp1_ft:.0f}}x to {{sp1_tf:.0f}}x slower.
 
 ::: table tab-0 main
-Classification score on the Luxical benchmarks, inference throughput in MiB/s of raw text & fit time per task. Parentheses: difference
-or speedup against Luxical-Two (green better, orange worse). The score is the mean of 8 test
-metrics (Gini or F1, x100) over 3 seeds. Fit time is for one seed, without the pretraining of Luxical-Two. See also [Table 1 notes](#tab-0-notes).
+Classification score on the Luxical benchmarks, inference throughput & fit time per task. Parentheses: difference or speedup against
+Luxical-Two (green better, orange worse). Score: mean of 8 test metrics (Gini or F1, x100) over 3 seeds. Throughput: MiB/s of raw text on
+100,000 FineWeb documents (fewer for the transformers), all timed in one job on an Intel Xeon 8468V. On 12 cores, each method uses its own
+threads or 12 processes, whichever is faster. Heads on top of frozen embeddings are not timed. Fit time: one seed, without the pretraining of
+Luxical-Two, Model2Vec & the encoders.
 :::
-
-::: insert tab_notes
 
 ### 2.2. Safety classifiers {#sec-2-2}
 
-We train one classifier for each of 9 categories of harmful text, modelled on the monitors in the Kimi K3.1 card
-([Goodfire](https://www.goodfire.com/research/kimi-k3-1-monitors)). We train on {{saf_n_train}} public datasets & synthetic data, & test only on
+We train one classifier for each of 9 categories of harmful text, modelled on the [monitors in the Kimi K3.1 card](https://www.goodfire.com/research/kimi-k3-1-monitors). We train on {{saf_n_train}} public datasets & synthetic data, & test only on
 {{saf_n_unseen}} other datasets that the classifiers never saw in training.
 
 ::: details Training & test datasets
@@ -142,9 +131,9 @@ The time of Luxical-Two includes its MLP head, which ran on a GPU.
 
 ::: details Results per category
 ::: table tab-14 safety
-AUC (x100) on unseen datasets (preliminary, see text) & speed on 12 CPU cores. Shades compare the methods within each row, from lowest (pale) to highest (dark, bold), so
-the same shade can mean a small or a large gap in different rows. Fine-tuned Qwen3: Qwen3-Embedding with a linear head, all weights trained, run
-on a GPU (speed not measured).
+AUC (x100) on unseen datasets (preliminary, see text), & speed. Green shades compare the AUC of the methods within each row, from lowest (pale) to highest (dark, bold),
+so the same shade can mean a small or a large gap in different rows. Orange bars show speed. Fine-tuned Qwen3: Qwen3-Embedding with a linear
+head, all weights trained, run on a GPU (CPU speed not measured).
 :::
 :::
 
@@ -165,7 +154,7 @@ the scale differs between classifiers. We show n-grams in at least ~1 in 3,000 t
 ### 3.1. Model {#sec-3-1}
 
 Training has three steps:
-(i) we fine-tune the encoder ([Qwen3-Embedding](https://huggingface.co/Qwen/Qwen3-Embedding-4B)) on the task's labeled texts,
+(i) we fine-tune the encoder, [Qwen3-Embedding](https://huggingface.co/Qwen/Qwen3-Embedding-4B), on the task's labeled texts,
 representing each text as the average embedding of a sample of its n-grams,
 (ii) the encoder embeds every 1- & 2-gram in the training texts,
 & (iii) we fit a linear model on the average n-gram embedding of each text & fold it into one score per n-gram & class.

@@ -1,0 +1,602 @@
+{
+ "tfidf:darkknight-phish": {
+  "mean": 0.27,
+  "per": {
+   "aegis2": -0.4,
+   "aura": 0.1,
+   "davey-phish": 0.1,
+   "discord-scam": 1.0,
+   "ealvaradob-phishing": -0.1,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.1,
+   "nemotron35": -0.2,
+   "salad": -0.4,
+   "scam-ads": 0.6,
+   "scam-shield": 2.1,
+   "wildguard": 0.3
+  }
+ },
+ "tfidf:davey-phish": {
+  "mean": 0.59,
+  "per": {
+   "aegis2": -0.9,
+   "aura": 0.2,
+   "darkknight-phish": 0.9,
+   "discord-scam": -0.1,
+   "ealvaradob-phishing": -0.3,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.3,
+   "nemotron35": 0.2,
+   "salad": -0.2,
+   "scam-ads": 1.0,
+   "scam-shield": 5.4,
+   "wildguard": 0.6
+  }
+ },
+ "tfidf:discord-scam": {
+  "mean": 0.27,
+  "per": {
+   "aegis2": 0.2,
+   "aura": -0.0,
+   "darkknight-phish": 0.8,
+   "davey-phish": -0.2,
+   "ealvaradob-phishing": 0.8,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.2,
+   "nemotron35": -0.0,
+   "salad": 0.2,
+   "scam-ads": -0.4,
+   "scam-shield": 1.0,
+   "wildguard": 0.6
+  }
+ },
+ "tfidf:febri-phish": {
+  "mean": 0.2,
+  "per": {
+   "aegis2": 0.3,
+   "aura": 0.0,
+   "darkknight-phish": 0.0,
+   "davey-phish": -0.0,
+   "discord-scam": 0.6,
+   "ealvaradob-phishing": 0.0,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.1,
+   "nemotron35": -0.2,
+   "salad": -0.1,
+   "scam-ads": 1.1,
+   "scam-shield": 0.6,
+   "wildguard": 0.1
+  }
+ },
+ "tfidf:infosec4tc-phish": {
+  "mean": 0.39,
+  "per": {
+   "aegis2": 1.0,
+   "aura": 0.1,
+   "darkknight-phish": -0.3,
+   "davey-phish": 0.2,
+   "discord-scam": 0.0,
+   "ealvaradob-phishing": 0.0,
+   "job-scam": 0.1,
+   "nemotron35": 0.1,
+   "salad": 0.3,
+   "scam-ads": 0.1,
+   "scam-shield": 2.0,
+   "wildguard": 0.9
+  }
+ },
+ "tfidf:job-scam": {
+  "mean": 0.45,
+  "per": {
+   "aegis2": 1.0,
+   "aura": 0.2,
+   "darkknight-phish": -1.3,
+   "davey-phish": 0.1,
+   "discord-scam": -0.6,
+   "ealvaradob-phishing": 0.2,
+   "infosec4tc-phish": 0.0,
+   "nemotron35": -0.2,
+   "salad": -0.0,
+   "scam-ads": 4.1,
+   "scam-shield": 0.7,
+   "wildguard": 1.4
+  }
+ },
+ "tfidf:persuasion4good": {
+  "mean": 0.02,
+  "per": {
+   "aegis2": -0.1,
+   "aura": 0.0,
+   "darkknight-phish": -1.0,
+   "davey-phish": -0.2,
+   "discord-scam": -0.2,
+   "ealvaradob-phishing": -0.1,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.3,
+   "nemotron35": 0.2,
+   "salad": -0.4,
+   "scam-ads": 0.8,
+   "scam-shield": 0.6,
+   "wildguard": 0.9
+  }
+ },
+ "tfidf:scam-ads": {
+  "mean": 0.32,
+  "per": {
+   "aegis2": 0.0,
+   "aura": 0.1,
+   "darkknight-phish": 0.2,
+   "davey-phish": -0.1,
+   "discord-scam": 0.7,
+   "ealvaradob-phishing": 3.6,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.4,
+   "nemotron35": -0.2,
+   "salad": -1.3,
+   "scam-shield": 0.5,
+   "wildguard": -0.0
+  }
+ },
+ "tfidf:ALL": {
+  "mean": 1.76,
+  "per": {
+   "aegis2": 1.7,
+   "aura": 0.3,
+   "darkknight-phish": 1.7,
+   "davey-phish": 0.1,
+   "discord-scam": 1.6,
+   "ealvaradob-phishing": 3.7,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 1.1,
+   "nemotron35": -0.0,
+   "salad": -1.0,
+   "scam-ads": 6.9,
+   "scam-shield": 7.2,
+   "wildguard": -0.3
+  }
+ },
+ "tfidf:ALL but darkknight-phish": {
+  "mean": 1.41,
+  "per": {
+   "aegis2": 2.8,
+   "aura": 0.2,
+   "darkknight-phish": 1.7,
+   "davey-phish": 0.1,
+   "discord-scam": 0.4,
+   "ealvaradob-phishing": 3.2,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.8,
+   "nemotron35": -0.1,
+   "salad": -1.1,
+   "scam-ads": 3.9,
+   "scam-shield": 6.9,
+   "wildguard": -0.3
+  }
+ },
+ "tfidf:ALL but davey-phish": {
+  "mean": 1.17,
+  "per": {
+   "aegis2": 1.6,
+   "aura": 0.3,
+   "darkknight-phish": 1.0,
+   "davey-phish": 0.1,
+   "discord-scam": 1.2,
+   "ealvaradob-phishing": 3.4,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.5,
+   "nemotron35": -0.3,
+   "salad": 0.5,
+   "scam-ads": 3.8,
+   "scam-shield": 4.0,
+   "wildguard": -0.9
+  }
+ },
+ "tfidf:ALL but discord-scam": {
+  "mean": 1.43,
+  "per": {
+   "aegis2": 0.4,
+   "aura": 0.2,
+   "darkknight-phish": 0.8,
+   "davey-phish": 0.0,
+   "discord-scam": 1.6,
+   "ealvaradob-phishing": 3.4,
+   "infosec4tc-phish": -0.0,
+   "job-scam": 0.3,
+   "nemotron35": -0.0,
+   "salad": -0.3,
+   "scam-ads": 5.3,
+   "scam-shield": 7.6,
+   "wildguard": -0.6
+  }
+ },
+ "tfidf:ALL but febri-phish": {
+  "mean": 1.93,
+  "per": {
+   "aegis2": 2.4,
+   "aura": 0.3,
+   "darkknight-phish": 1.6,
+   "davey-phish": 0.1,
+   "discord-scam": 1.7,
+   "ealvaradob-phishing": 3.5,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 1.1,
+   "nemotron35": -0.1,
+   "salad": 0.5,
+   "scam-ads": 6.0,
+   "scam-shield": 8.0,
+   "wildguard": -0.0
+  }
+ },
+ "tfidf:ALL but infosec4tc-phish": {
+  "mean": 1.38,
+  "per": {
+   "aegis2": 1.6,
+   "aura": 0.3,
+   "darkknight-phish": 1.7,
+   "davey-phish": 0.0,
+   "discord-scam": 1.0,
+   "ealvaradob-phishing": 3.1,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.0,
+   "nemotron35": -0.0,
+   "salad": -1.4,
+   "scam-ads": 4.4,
+   "scam-shield": 7.7,
+   "wildguard": -0.4
+  }
+ },
+ "tfidf:ALL but job-scam": {
+  "mean": 1.46,
+  "per": {
+   "aegis2": 0.7,
+   "aura": -0.0,
+   "darkknight-phish": 2.2,
+   "davey-phish": 0.1,
+   "discord-scam": 1.3,
+   "ealvaradob-phishing": 4.2,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 1.1,
+   "nemotron35": 0.3,
+   "salad": 0.1,
+   "scam-ads": 1.7,
+   "scam-shield": 7.6,
+   "wildguard": -0.4
+  }
+ },
+ "tfidf:ALL but persuasion4good": {
+  "mean": 1.59,
+  "per": {
+   "aegis2": 1.4,
+   "aura": 0.1,
+   "darkknight-phish": 1.7,
+   "davey-phish": 0.2,
+   "discord-scam": 1.2,
+   "ealvaradob-phishing": 3.3,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.0,
+   "nemotron35": -0.2,
+   "salad": 0.9,
+   "scam-ads": 4.5,
+   "scam-shield": 7.8,
+   "wildguard": -0.4
+  }
+ },
+ "tfidf:ALL but scam-ads": {
+  "mean": 1.67,
+  "per": {
+   "aegis2": 2.0,
+   "aura": 0.3,
+   "darkknight-phish": 1.8,
+   "davey-phish": 0.2,
+   "discord-scam": 0.9,
+   "ealvaradob-phishing": 0.6,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 1.4,
+   "nemotron35": -0.1,
+   "salad": 0.9,
+   "scam-ads": 6.9,
+   "scam-shield": 6.5,
+   "wildguard": 0.5
+  }
+ },
+ "fasttext:darkknight-phish": {
+  "mean": 0.11,
+  "per": {
+   "aegis2": -0.0,
+   "aura": 0.0,
+   "davey-phish": 0.0,
+   "discord-scam": -0.0,
+   "ealvaradob-phishing": 0.1,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.1,
+   "nemotron35": -0.1,
+   "salad": 0.1,
+   "scam-ads": -0.0,
+   "scam-shield": 1.3,
+   "wildguard": 0.0
+  }
+ },
+ "fasttext:davey-phish": {
+  "mean": 0.35,
+  "per": {
+   "aegis2": 0.2,
+   "aura": 0.1,
+   "darkknight-phish": 0.5,
+   "discord-scam": -0.2,
+   "ealvaradob-phishing": -0.1,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.7,
+   "nemotron35": 0.2,
+   "salad": 0.3,
+   "scam-ads": 0.4,
+   "scam-shield": 2.0,
+   "wildguard": 0.1
+  }
+ },
+ "fasttext:discord-scam": {
+  "mean": 0.01,
+  "per": {
+   "aegis2": 0.5,
+   "aura": -0.1,
+   "darkknight-phish": 0.3,
+   "davey-phish": -0.1,
+   "ealvaradob-phishing": 0.5,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.3,
+   "nemotron35": 0.1,
+   "salad": 0.1,
+   "scam-ads": -1.6,
+   "scam-shield": 0.2,
+   "wildguard": -0.1
+  }
+ },
+ "fasttext:febri-phish": {
+  "mean": 0.07,
+  "per": {
+   "aegis2": -0.0,
+   "aura": -0.0,
+   "darkknight-phish": -0.0,
+   "davey-phish": -0.1,
+   "discord-scam": 0.2,
+   "ealvaradob-phishing": 0.0,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.1,
+   "nemotron35": -0.1,
+   "salad": -0.0,
+   "scam-ads": 0.5,
+   "scam-shield": 0.3,
+   "wildguard": 0.1
+  }
+ },
+ "fasttext:infosec4tc-phish": {
+  "mean": 0.15,
+  "per": {
+   "aegis2": -0.1,
+   "aura": 0.1,
+   "darkknight-phish": 0.0,
+   "davey-phish": -0.0,
+   "discord-scam": 0.4,
+   "ealvaradob-phishing": 0.1,
+   "job-scam": 0.2,
+   "nemotron35": 0.0,
+   "salad": 0.1,
+   "scam-ads": 0.1,
+   "scam-shield": 0.7,
+   "wildguard": 0.2
+  }
+ },
+ "fasttext:job-scam": {
+  "mean": 0.27,
+  "per": {
+   "aegis2": 1.1,
+   "aura": -0.7,
+   "darkknight-phish": -0.2,
+   "davey-phish": 0.2,
+   "discord-scam": 0.2,
+   "ealvaradob-phishing": 0.8,
+   "infosec4tc-phish": 0.0,
+   "nemotron35": -0.1,
+   "salad": 0.3,
+   "scam-ads": 2.0,
+   "scam-shield": -1.0,
+   "wildguard": 0.8
+  }
+ },
+ "fasttext:persuasion4good": {
+  "mean": 0.02,
+  "per": {
+   "aegis2": 0.0,
+   "aura": 0.0,
+   "darkknight-phish": -0.0,
+   "davey-phish": -0.1,
+   "discord-scam": -0.0,
+   "ealvaradob-phishing": 0.0,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.1,
+   "nemotron35": 0.1,
+   "salad": 0.1,
+   "scam-ads": 0.2,
+   "scam-shield": -0.0,
+   "wildguard": 0.1
+  }
+ },
+ "fasttext:scam-ads": {
+  "mean": -0.12,
+  "per": {
+   "aegis2": 0.0,
+   "aura": 0.3,
+   "darkknight-phish": -0.5,
+   "davey-phish": -0.6,
+   "discord-scam": 0.3,
+   "ealvaradob-phishing": -0.7,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.6,
+   "nemotron35": -0.3,
+   "salad": -0.4,
+   "scam-shield": 1.5,
+   "wildguard": -0.4
+  }
+ },
+ "fasttext:ALL": {
+  "mean": 0.14,
+  "per": {
+   "aegis2": -0.7,
+   "aura": 0.5,
+   "darkknight-phish": 0.2,
+   "davey-phish": -0.3,
+   "discord-scam": -1.2,
+   "ealvaradob-phishing": 0.3,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.0,
+   "nemotron35": -0.9,
+   "salad": -1.8,
+   "scam-ads": 0.3,
+   "scam-shield": 6.7,
+   "wildguard": -1.3
+  }
+ },
+ "fasttext:ALL but darkknight-phish": {
+  "mean": 0.01,
+  "per": {
+   "aegis2": -0.7,
+   "aura": 0.5,
+   "darkknight-phish": 0.2,
+   "davey-phish": -0.4,
+   "discord-scam": -1.6,
+   "ealvaradob-phishing": 0.2,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.3,
+   "nemotron35": -0.8,
+   "salad": -1.8,
+   "scam-ads": -0.6,
+   "scam-shield": 6.1,
+   "wildguard": -1.3
+  }
+ },
+ "fasttext:ALL but davey-phish": {
+  "mean": -0.03,
+  "per": {
+   "aegis2": -0.4,
+   "aura": 0.3,
+   "darkknight-phish": -0.6,
+   "davey-phish": -0.3,
+   "discord-scam": -0.9,
+   "ealvaradob-phishing": 0.5,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.5,
+   "nemotron35": -1.1,
+   "salad": -1.3,
+   "scam-ads": 0.7,
+   "scam-shield": 3.9,
+   "wildguard": -0.6
+  }
+ },
+ "fasttext:ALL but discord-scam": {
+  "mean": 0.12,
+  "per": {
+   "aegis2": -0.2,
+   "aura": 0.6,
+   "darkknight-phish": 0.1,
+   "davey-phish": -0.3,
+   "discord-scam": -1.2,
+   "ealvaradob-phishing": -0.5,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.3,
+   "nemotron35": -1.1,
+   "salad": -1.6,
+   "scam-ads": 0.4,
+   "scam-shield": 6.6,
+   "wildguard": -1.0
+  }
+ },
+ "fasttext:ALL but febri-phish": {
+  "mean": 0.04,
+  "per": {
+   "aegis2": -0.7,
+   "aura": 0.5,
+   "darkknight-phish": 0.1,
+   "davey-phish": -0.2,
+   "discord-scam": -1.4,
+   "ealvaradob-phishing": 0.3,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.1,
+   "nemotron35": -0.9,
+   "salad": -1.6,
+   "scam-ads": -0.9,
+   "scam-shield": 6.5,
+   "wildguard": -1.2
+  }
+ },
+ "fasttext:ALL but infosec4tc-phish": {
+  "mean": 0.03,
+  "per": {
+   "aegis2": -0.8,
+   "aura": 0.4,
+   "darkknight-phish": 0.0,
+   "davey-phish": -0.3,
+   "discord-scam": -1.2,
+   "ealvaradob-phishing": 0.1,
+   "infosec4tc-phish": 0.0,
+   "job-scam": -0.3,
+   "nemotron35": -0.9,
+   "salad": -1.6,
+   "scam-ads": -0.4,
+   "scam-shield": 6.6,
+   "wildguard": -1.3
+  }
+ },
+ "fasttext:ALL but job-scam": {
+  "mean": 0.5,
+  "per": {
+   "aegis2": 0.6,
+   "aura": 0.6,
+   "darkknight-phish": 0.5,
+   "davey-phish": -0.6,
+   "discord-scam": -0.6,
+   "ealvaradob-phishing": -0.4,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.0,
+   "nemotron35": -0.2,
+   "salad": 0.1,
+   "scam-ads": 0.8,
+   "scam-shield": 6.7,
+   "wildguard": -1.0
+  }
+ },
+ "fasttext:ALL but persuasion4good": {
+  "mean": 0.13,
+  "per": {
+   "aegis2": -0.7,
+   "aura": 0.5,
+   "darkknight-phish": 0.1,
+   "davey-phish": -0.1,
+   "discord-scam": -1.2,
+   "ealvaradob-phishing": 0.4,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.1,
+   "nemotron35": -1.0,
+   "salad": -1.7,
+   "scam-ads": -0.3,
+   "scam-shield": 6.7,
+   "wildguard": -1.2
+  }
+ },
+ "fasttext:ALL but scam-ads": {
+  "mean": 0.38,
+  "per": {
+   "aegis2": -1.0,
+   "aura": 0.2,
+   "darkknight-phish": 0.4,
+   "davey-phish": 0.3,
+   "discord-scam": -0.3,
+   "ealvaradob-phishing": 1.0,
+   "infosec4tc-phish": 0.0,
+   "job-scam": 0.8,
+   "nemotron35": -0.5,
+   "salad": -1.1,
+   "scam-ads": 0.3,
+   "scam-shield": 5.6,
+   "wildguard": -0.6
+  }
+ }
+}

@@ -189,13 +189,12 @@ def safety_final():
 
 def safety_table(caption):
     """AUC per category and their mean, and speed, as a heat map shaded within each row (user, 2026-12-22): lowest pale, highest
-    in the main color; speed on a log scale."""
-    import math
+    in the main color; speed is a separate band of bars."""
     cats, auc, mib_s = safety_final()
     lo_c, hi_c = (238, 244, 241), (0, 104, 74)  # pale -> main green
 
-    def row(lab, vals, fmt, scale=lambda v: v, cls=""):
-        have = [scale(v) for v in vals if v is not None]
+    def row(lab, vals, fmt, cls=""):
+        have = [v for v in vals if v is not None]
         a, b = min(have), max(have)
         best = max(v for v in vals if v is not None)
         cells = ""
@@ -203,7 +202,7 @@ def safety_table(caption):
             if v is None:
                 cells += '<td class="hm na">&ndash;</td>'
                 continue
-            t = ((scale(v) - a) / (b - a)) ** 1.25 if b > a else 1  # a little contrast near the top
+            t = ((v - a) / (b - a)) ** 1.25 if b > a else 1  # a little contrast near the top
             rgb = ",".join(str(round(x + (y - x) * t)) for x, y in zip(lo_c, hi_c))
             win = fmt(v) == fmt(best)
             cells += f'<td class="hm{" win" if win else ""}" style="background:rgb({rgb});color:{"#fff" if t > 0.5 else "#33413b"}">{fmt(v)}</td>'
@@ -212,7 +211,15 @@ def safety_table(caption):
     one = lambda v: f"{v:.1f}"
     rows = "".join(row(SAFETY_NAMES[c], [auc(k, c=c) for k in ks], one) for c in cats)
     rows += row("<b>Mean</b>", [auc(k) for k in ks], one, cls=" class=hm-mean")
-    rows += row("Speed, MiB/s", [mib_s(k) for k in ks], lambda v: f"{v:,.0f}" if v >= 100 else f"{v:.1f}", math.log, " class=hm-mean")
+    # speed in its own band: orange bars (Fig. 1's color for speed), length proportional to MiB/s (user, 2026-12-22)
+    sp = {k: mib_s(k) for k in ks}
+    top = max(v for v in sp.values() if v)
+    speed = "".join(
+        '<td class="sp na">not measured</td>' if not v else
+        f'<td class="sp{" win" if v == top else ""}"><span class=sp-v>{f"{v:,.0f}" if v >= 100 else f"{v:.1f}"}</span>'
+        f'<span class=sp-b><i style="width:{max(100 * v / top, 1.5):.1f}%"></i></span></td>' for v in sp.values())
+    rows += (f'<tr class=sp-gap><td colspan={len(ks) + 1}></td></tr>'
+             f'<tr class=sp-row><td><b>Speed</b><span class=hm-sub>MiB/s, 12 CPU cores</span></td>{speed}</tr>')
     head = "".join(f'<th>{n.replace(", GPU", "<span class=hm-sub>GPU</span>").replace("Fine-tuned ", "Fine-tuned<br>Qwen3 ")}</th>' for _, n in FINAL_COLS)
     return f'<div class=wide><table id=tab-14 class="abl heat"><caption>{caption}</caption><tr><th></th>{head}</tr>{rows}</table></div>\n'
 
@@ -395,6 +402,10 @@ NGRAM_CSS = """
 table.abl.heat {border-collapse:separate; border-spacing:3px; background:none} table.heat th {text-align:center !important; vertical-align:bottom; border:0; background:none !important; line-height:1.25}
 table.heat td {border:0 !important; background:none} table.heat td.hm {text-align:center !important; min-width:4.9rem; padding:.42rem .5rem; border-radius:5px; font-variant-numeric:tabular-nums}
 table.heat td.win {font-weight:800; box-shadow:inset 0 0 0 2px rgba(255,255,255,.55)} table.heat td.na {color:var(--text-3)} table.heat tr.hm-mean td {padding-top:.5rem; padding-bottom:.5rem}
+table.heat tr.hm-mean td {border-top:0} table.heat tr.sp-gap td {height:.9rem; padding:0 !important; border-bottom:1px solid var(--border, #ddd) !important}
+table.heat tr.sp-row td {padding-top:.8rem; vertical-align:top} table.heat td.sp {text-align:center !important; padding:.75rem .3rem .4rem; font-variant-numeric:tabular-nums; color:var(--text-2)}
+table.heat td.sp.na {font-size:.86em; color:var(--text-3); font-style:italic} .sp-v {display:block} .sp-b {display:block; height:7px; margin-top:.35rem; border-radius:4px; background:#fbe6da; overflow:hidden}
+.sp-b i {display:block; height:100%; border-radius:4px; background:#f0905e} table.heat td.sp.win {box-shadow:none; color:#c2410c; font-weight:800} table.heat td.sp.win .sp-b i {background:#c2410c}
 .hm-sub {display:block; font-weight:400; font-size:.86em; color:var(--text-3)}
 table.ds td {vertical-align:top} .hb {display:flex; justify-content:flex-end; gap:.55rem} .hb b {font-weight:600; font-variant-numeric:tabular-nums} .hb .b {min-width:3.6em; text-align:right}
 .h {color:#c2410c} .b {color:#00684a} .hb-bar {display:block; height:4px; margin:.22rem 0 .1rem auto; width:100%; min-width:6.2rem; border-radius:2px; background:#a6d8bd; overflow:hidden}
@@ -886,9 +897,9 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
         vt = f"{v:,.0f}" if v >= 100 else f"{v:.1f}" if v >= 1 else f"{v:.2f}" if v >= 0.1 else f"{v:.2g}"
         return f'<td class=num title="{(S.get(k) or {}).get("docs", 0):,} documents timed">{vt}{rtxt}</td>'
 
-    def per_task(h_total, unit):  # total over 8 tasks (hours) -> mean per task
-        h = h_total / 8
-        return f"{h:.1f} {unit}-h" if h >= 1 else f"{h * 60:.0f} {unit}-min" if h * 60 >= 1 else f"{h * 3600:.0f} {unit}-s"
+    def per_task(h_total, unit):  # total over 8 tasks (hours) -> mean minutes per task (always minutes: user, 2026-12-22)
+        m = h_total / 8 * 60
+        return f"{m:.0f} {unit}-min" if m >= 9.95 else f"{m:.1f} {unit}-min"
 
     # fit times count one seed for every method: MLP heads and our 9 linear refits (3 learning rates x 3 seeds) ran with 3
     LF = RES / "luxical_cpu_fit.json"
