@@ -1,0 +1,6 @@
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_000", "seconds": 5.63, "nonempty3": 751180, "q8_entries": 7965008, "q8_s": 5.26}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_001", "seconds": 5.63, "nonempty3": 898447, "q8_entries": 10101642, "q8_s": 5.25}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_002", "seconds": 5.08, "nonempty3": 872820, "q8_entries": 8817563, "q8_s": 4.58}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_003", "seconds": 3.41, "nonempty3": 891207, "q8_entries": 6931301, "q8_s": 3.03}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_004", "seconds": 4.58, "nonempty3": 799957, "q8_entries": 8862905, "q8_s": 4.21}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_005", "seconds": 3.46, "nonempty3": 690621, "q8_entries": 7703242, "q8_s": 3.09}

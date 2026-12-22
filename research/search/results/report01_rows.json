@@ -79,19 +79,22 @@
   "Skip-table threshold (4-8-byte strings with at least T rows): T = 65,536 / 8,192 / 1,024 / 256 gave 32 MB / 134 MB / 1.1 GB / 2.1 GB and 5/10/20-byte counts of 1.9/3.8/7.5, 1.9/3.3/7.1, 1.8/3.1/6.9, 1.3/2.3/6.2 us in RAM; kept 256."
  ],
  "next": [
-  "Fit time of the single shard: the 46 GB suffix array takes about 21 min in one libsais64 process (poor thread scaling); a parallel suffix-array builder or merging the suffix arrays of 8 GB parts would bring it near the 5 min of 8 GB shards.",
-  "Size: zstd text blocks bring the index from about 2x to about 1.3x the text at no latency cost (tested on 1 GB shards).",
-  "20-50-byte queries are now the slowest (7-10 us in RAM, 0.7-1.4 ms cold): 20 bytes is a chain of about 12 FM steps after the skip table; 50-byte queries whose only aligned 24-byte block is a common phrase fall back to the FM-index (median 5 us, mean 10 us).",
-  "Fit time: the single 46 GB suffix array is 15 of the 16 minutes; the 24-byte table and skip tables are global over the text, so building the FM-index as several shards (4.9 min) and searching them in parallel may keep latency while cutting fit time 3x.",
-  "Run on a machine with transparent huge pages enabled: fewer TLB misses on a 120 GB index."
+  "Throughput: a server that groups concurrent queries per thread and keeps one index copy per socket; the batch call exists, the server does not.",
+  "Merging: small segments make new logs cheap to add but each query searches all of them; merging old segments in the background is not built yet.",
+  "Size: the index is about 3x the text. Compressed text blocks (zstd) and storing whole repeated events once are the two candidates; the first was tested on 1 GB shards of web text only.",
+  "Strings of 47 bytes or more with 11 to 1,000 matches are now the slowest group (about 36 us on average on agent logs)."
  ],
  "jobs": [
   "ilal02-agent",
+  "ilal02-dev-bat",
   "ilal02-dev-cost",
   "ilal02-dev-ht",
+  "ilal02-dev-qps",
   "ilal02-dev-run",
+  "ilal02-dev-seg",
   "ilal02-heavy",
   "ilal02-igm",
+  "ilal02-run-seg",
   "ilfs01-dev",
   "ilfs01-dev-cheap",
   "ilfs01-dev-chunk",
