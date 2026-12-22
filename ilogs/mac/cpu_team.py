@@ -22,10 +22,11 @@ import warnings
 import torch
 
 MIN_THREADS = 4                 # per socket
-# tokens in a pass from which two teams win (fixed, per core): each team streams all the weights every step, which few rows do
-# not repay. 1 MB of code = 250 K tokens; Xeon 8468V: zip even at 256 KB on 20 + 20 cores and at 1 MB on 44 + 44; unzip
-# (fewer rows a step) even at 400 KB on 20 + 20, -8% at 512 KB on 44 + 44
-MIN_TOKENS = dict(zip=(0, 2800), unzip=(115_000, 0))
+# tokens in a pass from which two teams win, (a, b, least): max(least, a + b cores). Each team streams all the weights every
+# step, which few rows do not repay. 1 MB of code = 250 K tokens; Xeon 8468V: zip even at 256 KB on 20 + 20 cores and at
+# 1 MB on 44 + 44; unzip (fewer rows a step) even at 380 KB on 20 + 20, but at 64 KB on 44 + 44, where one team's steps
+# spend more on traffic between the sockets than on compute (512 KB: -23% with two)
+MIN_TOKENS = dict(zip=(0, 2800, 0), unzip=(150_000, -1500, 25_000))
 START_S = 60.0                  # a worker that has not finished its first parallel region this long after the fork is given up
 
 
@@ -152,8 +153,8 @@ def run(e, lens, fn, kind):
     gs = groups(torch.get_num_threads())
     if gs is None:
         return None
-    fix, core = MIN_TOKENS[kind]
-    if sum(lens) < float(os.environ.get("ILOGS_CPU_TEAMS_MIN") or fix + core * sum(map(len, gs))) or not e.warm():
+    a, b, least = MIN_TOKENS[kind]
+    if sum(lens) < float(os.environ.get("ILOGS_CPU_TEAMS_MIN") or max(least, a + b * sum(map(len, gs)))) or not e.warm():
         return None
     parts = split(lens, [len(g) for g in gs])
     kern = e._fz.kern
