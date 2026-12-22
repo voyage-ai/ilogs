@@ -39,7 +39,7 @@ engine decompresses archives written by any other.
 
 `--long` is several times slower on every engine. Set `ILOGS_DEVICE` to `cuda`, `mps` or `cpu` to choose an engine
 yourself. On the CPU the first run checks the machine (about 2 min) and `OMP_NUM_THREADS` sets the number of threads.
-`ilogs --doctor` shows which engine this machine uses.
+`ilogs --doctor` shows which engine this machine uses. On a CPU, [`--fast`](#fast-mode-for-cpus) trades some ratio for speed.
 
 
 ## Quickstart
@@ -82,6 +82,31 @@ The 10 MB times include loading the model.
   `ILOGS_GPU_GB` lowers the cap further. The cache size changes speed, not the archive.
 - Host: files of any size are processed in frames of up to 1 GiB, so host memory does not grow with the file size.
 </details>
+
+## Fast mode for CPUs
+
+`ilogs --fast` (`fast=True` in Python) trades compression ratio for speed on machines without a GPU:
+
+```bash
+ilogs --fast app.log          # less time both ways on a CPU, somewhat larger archive
+ilogs -d app.log.ilog         # as usual, no flag
+```
+
+The model does less work per token: it scores fewer vocabulary entries, codes the input in shorter segments and copies
+shorter repeats. Default and `--fast` on 16 CPU cores (Xeon 8468V, default model):
+
+| Input | Compress | Decompress | Compression ratio |
+|---|---|---|---|
+| Code, 64 KB | 1.9 → 1.7 s | 6.3 → 3.3 s | 12.2 → 11.0 |
+| Code, 1 MB | 26 → 19 s | 33 → 25 s | 13.9 → 13.3 |
+| Agent logs, 1 MB | 20 → 13 s | 27 → 19 s | 13.7 → 13.4 |
+| Agent logs, 4 MB | 71 → 42 s | 98 → 58 s | 17.4 → 16.5 |
+| Wikipedia, 4 MB | 102 → 77 s | 134 → 101 s | 8.3 → 8.1 |
+
+- **What it costs:** the ratio is 2-6% lower for inputs of 1 MB and more, and 2-13% lower for smaller ones.
+- **When to use it:** on a CPU, for inputs up to a few MB, when time matters more than the last few percent of size. Keep
+  the default for archives you write once and store.
+- **Compatibility:** ilogs 0.1.2 and later decompress these archives, on any engine. Writing them needs a version after 0.1.2.
 
 ## Input types
 
