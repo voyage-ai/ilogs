@@ -30,12 +30,12 @@ The development rounds of the safety classifiers are in internal_safety.html (bu
 
 # Way faster CPU text classification by using LLM embeddings only during training
 
-Effective classification is critical to auditing agent logs, but running it over every document is prohibitively slow/costly.
-To remedy this, we built `ilogs`, which uses [Aug-imodels](https://www.nature.com/articles/s41467-023-43713-1) an LLM only during training. The trained model is just a dictionary with one
+LLMs are excellent at classifying text, but running one over every document is prohibitively slow/costly.
+To remedy this, we built `ilogs`, which uses an LLM only during training. The trained model is just a dictionary with one
 score per n-gram, so classifying new text needs no LLM at all.
 
 - {{dict_speedup1:.0f}}x faster than Luxical-Two, a recent CPU model, with a similar score on its own benchmark
-- Highest mean AUC of the CPU methods we tested for detecting 9 categories of harmful text (e.g. phishing & prompt injection)
+- Also screens text for 9 categories of harmful content (e.g. phishing & prompt injection), {{saf_x_lx:.0f}}x faster than Luxical-Two & {{saf_x_tf:.0f}}x faster than TF-IDF
 
 ::: figure fig-1 speed
 Classification score on the Luxical benchmarks against inference time per GB of text on 1 CPU core (log scale).
@@ -123,15 +123,17 @@ them.
 the makers of a training dataset.
 :::
 
-**`ilogs` has the best mean AUC & speed among CPU methods.** It reaches a mean AUC of
-{{saf_il:.1f}}, against {{saf_tf:.1f}} for TF-IDF, {{saf_lx:.1f}} for Luxical-Two & {{saf_ft:.1f}} for fastText (Fig. [3](#fig-3)). It is {{saf_x_lx:.0f}}x
-faster than Luxical-Two & {{saf_x_tf:.0f}}x faster than TF-IDF. Its mean is also above that of Qwen3-Embedding models with all weights fine-tuned
-({{saf_t06:.1f}} with 0.6B & {{saf_t4:.1f}} with 4B), but this depends on the category (Table [3](#tab-14)): the fine-tuned models do much better on
-toxicity ({{saf_t4_toxicity:.1f}} against {{saf_il_toxicity:.1f}}) & much worse on phishing ({{saf_t4_phishing_scams:.1f}} against
-{{saf_il_phishing_scams:.1f}}).
+**`ilogs` screens text much faster than the other methods.** On 12 CPU cores, it is {{saf_x_lx:.0f}}x faster than Luxical-Two,
+{{saf_x_tf:.0f}}x faster than TF-IDF & {{saf_x_ft:.0f}}x faster than fastText (Fig. [3](#fig-3)).
+
+**The AUCs below are preliminary & favor `ilogs`.** For each category, we chose among many versions of `ilogs`, partly by their scores on the
+other half of the unseen datasets. The baselines had fewer versions to choose from, & the fine-tuned Qwen3-Embedding models only one or two.
+In a check that chose `ilogs` models without the unseen datasets, their mean AUC fell from about 87 to 80, below both fine-tuned models
+({{saf_t06:.1f}} with 0.6B & {{saf_t4:.1f}} with 4B), & phishing fell the most. We are redoing the choice for every method without the unseen
+datasets, & will update Fig. [3](#fig-3) & Table [3](#tab-14).
 
 ::: figure fig-3 safety
-AUC on unseen datasets against inference time per GB of text on 12 CPU cores (log scale) for 9 safety categories.
+AUC on unseen datasets (preliminary) against inference time per GB of text on 12 CPU cores (log scale) for 9 safety categories.
 
 The buttons switch between the mean & single categories, each with its own y-axis range.
 Dotted lines: Qwen3-Embedding with all weights fine-tuned, which needs a GPU (speed not measured).
@@ -140,7 +142,7 @@ The time of Luxical-Two includes its MLP head, which ran on a GPU.
 
 ::: details Results per category
 ::: table tab-14 safety
-AUC (x100) on unseen datasets & speed on 12 CPU cores. Shades compare the methods within each row, from lowest (pale) to highest (dark, bold), so
+AUC (x100) on unseen datasets (preliminary, see text) & speed on 12 CPU cores. Shades compare the methods within each row, from lowest (pale) to highest (dark, bold), so
 the same shade can mean a small or a large gap in different rows. Fine-tuned Qwen3: Qwen3-Embedding with a linear head, all weights trained, run
 on a GPU (speed not measured).
 :::
