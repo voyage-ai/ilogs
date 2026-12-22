@@ -114,6 +114,9 @@ def load():
             lib.kern_wprep.restype = None
             lib.kern_wprep.argtypes = [P, I, I, I, I, P, P, P]
             lib.kg = int(lib.kern_kg())
+            lib.engine_step.restype = lib.engine_head.restype = ctypes.c_int
+            lib.engine_step.argtypes = [P, I, P, P, P, P, I]
+            lib.engine_head.argtypes = [P, P, I, I, P, I, P, P, P, I]
             _LIB = lib
             return lib
     _LIB = False
@@ -122,6 +125,12 @@ def load():
 
 
 _PTRS = "G1 Wqkv CSqkv mqkv shqkv Gq Gk ev Wo CSo mo sho G2 Wgu CSgu mgu shgu Wd CSd md shd mgu32 sigp".split()
+
+
+_ENG = ("Ls Cs nL dm slots cap Ew Em Esh cosT sinT sig C1 C2 C3 OSH q8 SH o Xs qkv A x1 X2 h d8 e rw h64 x2 U idx mark tmax stamp "
+        "Gf mh shh X8 hr sh Wp Wcs mv exp_cdf Vc VP hrows balance lg M PB inv ok cols Vid V pbase kp dd Lm").split()
+_ENG_I = set("nL dm slots cap Esh C1 C2 C3 OSH tmax stamp mh shh Vc VP hrows balance Vid V pbase".split())
+TMAX = 256                                              # rows a slot engine_step takes (more: the general path)
 
 
 def pin_cpus(n):
@@ -189,6 +198,11 @@ def numa_slots(lib, t):
     bs, sb = t.stride(0) * t.element_size(), t.shape[0] // 2
     lib.kern_numa_bind(t.data_ptr(), sb * bs, a)
     lib.kern_numa_bind(t.data_ptr() + sb * bs, (t.shape[0] - sb) * bs, b)
+
+
+class _Engine(ctypes.Structure):
+    """cpu_kern.c engine_t (same field order)"""
+    _fields_ = [(n, ctypes.c_int64 if n in _ENG_I else ctypes.c_void_p) for n in _ENG]
 
 
 class _Layer(ctypes.Structure):
@@ -367,6 +381,16 @@ class Native:
             raise RuntimeError("cpu_kern.layer_post failed")
         return xo
 
+    def _cache_ptrs(self, c, wins):
+        """the i8 cache c's lcache_t array (self._ccache[1])"""
+        key = (c.gen, id(wins))                         # CCache.gen: new i8 tensors get a new number (a later cache can
+        if self._ccache[0] != key:                      # reuse a freed one's addresses: pointers are no key)
+            numa_place(self.lib, c)
+            self._ccache = (key, (_LCache * len(self.L))(*[
+                _LCache(K4=c.K4[l].data_ptr(), KS=c.KS[l].data_ptr(), V4=c.V4[l].data_ptr(), kp8=c.kp8[l].data_ptr(),
+                        NS=c.NS[l], ring=int(c.ring[l]), sinks=c.sinks[l], Wr=c.Wr[l], hk=c.hk[l],
+                        wh=wins[l][0].data_ptr(), vsinks=int(wins[l][1])) for l in range(len(self.L))]))
+
     def step(self, x, rpos, rslot, U, idxp, c, wins):
         """every layer of a step (cpu_kern.step_native): x int64 [R, dm] (overwritten: pass a tensor you own) -> the
         final residual; the rows' keys and values written into the i8 cache c. wins: cpu.IV2CPU._wins."""
@@ -375,13 +399,7 @@ class Native:
         pin(self.lib, torch.get_num_threads())
         R = x.shape[0]
         b = self._scratch(R)
-        key = (c.gen, id(wins))                         # CCache.gen: new i8 tensors get a new number (a later cache can
-        if self._ccache[0] != key:                      # reuse a freed one's addresses: pointers are no key)
-            numa_place(self.lib, c)
-            self._ccache = (key, (_LCache * len(self.L))(*[
-                _LCache(K4=c.K4[l].data_ptr(), KS=c.KS[l].data_ptr(), V4=c.V4[l].data_ptr(), kp8=c.kp8[l].data_ptr(),
-                        NS=c.NS[l], ring=int(c.ring[l]), sinks=c.sinks[l], Wr=c.Wr[l], hk=c.hk[l],
-                        wh=wins[l][0].data_ptr(), vsinks=int(wins[l][1])) for l in range(len(self.L))]))
+        self._cache_ptrs(c, wins)
         xo = x.contiguous()                             # written in place (step_rows passes a fresh tensor)
         rc = self.lib.step_native(self._Ls, self._ccache[1], len(self.L), R, xo.data_ptr(), b["x2"].data_ptr(),
                                   rpos.data_ptr(), rslot.data_ptr(), U.data_ptr(), idxp.data_ptr(), idxp.shape[1],

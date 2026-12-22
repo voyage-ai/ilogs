@@ -97,6 +97,7 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
     HPL = bool(metal.HPLUMB) and getattr(e, "_pk", None) is not None
     probe = int(getattr(e, "draft_probe", 8))     # a stream that accepts few drafts still drafts one every `probe` steps
     crit = bool(getattr(e, "draft_crit", False))  # queue empty: only streams that could set the step count draft (rows saved)
+    step_np = getattr(e, "step_rows_np", None)
     D0 = D                                        # drafts per stream while most slots are busy
     D = max(D, D2 or 0)                           # D2: the cap once fewer than half the slots are alive (the drain)
     E = D + 1
@@ -230,7 +231,7 @@ def decode_spec(e, N, segs, start, slots, D, log=None, adapt=True, mks=None, mar
                                        p.tolist(), cm_, sp_, nrow.tolist())
             NMP[I] = p
         g0 = time.perf_counter()
-        Xh = e.step_rows(torch.from_numpy(rt), torch.from_numpy(rsl), torch.from_numpy(rp), c)
+        Xh = step_np(rt, rsl, rp, c) if step_np is not None else e.step_rows(torch.from_numpy(rt), torch.from_numpy(rsl), torch.from_numpy(rp), c)
         tg += time.perf_counter() - g0; tsplit["rows_enq"] += time.perf_counter() - g0
         ld = [act[i] for i in ids]
         cnt = (nrow - 1).astype(np.int32)

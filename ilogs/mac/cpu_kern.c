@@ -2952,3 +2952,102 @@ int head_in(const int64_t *x, int64_t n, int64_t dm, const int64_t *G, int64_t m
     }
     return 0;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A step's calls with their bookkeeping (cpu.IV2CPU.step_rows_np / head_cdf_np): the row grouping, the embedding and every
+// layer in engine_step; the head's inputs, its passes and the key <-> column mapping in engine_head. The same integers as
+// the separate entry points; the Python around those was 0.5 ms a step (small numpy / torch calls on caches the kernels
+// just flushed), a fifth of a small unzip. engine_t: pointers that change only with the cache, vocabulary or capacity.
+typedef struct {
+    const layer_t *Ls; const lcache_t *Cs;
+    int64_t nL, dm, slots, cap;                             // cap: rows the scratch holds
+    const int8_t *Ew; const int64_t *Em; int64_t Esh;       // embed_rows
+    const int64_t *cosT, *sinT, *sig;
+    int64_t C1, C2, C3, OSH;
+    int8_t *q8; int64_t *SH, *o; uint8_t *Xs; int32_t *qkv; uint8_t *A; int64_t *x1; uint8_t *X2; int32_t *h; uint8_t *d8;
+    int64_t *e, *rw, *h64, *x2;
+    int64_t *U, *idx, *mark;                                // [cap], [cap * TMAX], [slots] (step number of the slot's last run)
+    int64_t tmax, stamp;
+    const int64_t *Gf; int64_t mh, shh;                     // head_in
+    int8_t *X8; int64_t *hr, *sh;                           // [cap, dm], [cap], [cap]
+    const int8_t *Wp; const int32_t *Wcs; const int64_t *mv, *exp_cdf;
+    int64_t Vc, VP, hrows, balance;                         // rows a head pass; balance: equal passes (else full ones first)
+    int32_t *lg; int64_t *M, *PB;                           // [hrows, VP], [cap], [cap, nbk + 1]
+    const int64_t *inv; const uint8_t *ok; const int64_t *cols; int64_t Vid;   // packed vocabulary (inv NULL: none)
+    int64_t V, pbase;                                       // pairs without packing: ids >= pbase are columns V + id - pbase
+    int64_t *kp, *dd, *Lm;                                  // [cap] (queries: at most one a row)
+} engine_t;
+
+// x [R, dm] out: the final residual. 1: not these rows (a slot in two runs, too many rows a slot, over cap): the caller's
+// general path
+int engine_step(engine_t *E, int64_t R, const int64_t *tok, const int64_t *slot, const int64_t *pos, int64_t *x, int64_t nthreads) {
+    if (R < 1 || R > E->cap) return 1;
+    int64_t nu = 0, T = 1, run = 0, maxpos = 0;
+    const int64_t st = ++E->stamp;
+    for (int64_t r = 0; r < R; r++) {
+        if (slot[r] < 0 || slot[r] >= E->slots) return 1;
+        if (r == 0 || slot[r] != slot[r - 1]) {
+            if (E->mark[slot[r]] == st) return 1;
+            E->mark[slot[r]] = st;
+            E->U[nu++] = slot[r]; run = 0;
+        }
+        if (++run > T) T = run;
+        if (pos[r] > maxpos) maxpos = pos[r];
+    }
+    if (T > E->tmax) return 1;
+    for (int64_t i = 0; i < nu * T; i++) E->idx[i] = -1;
+    for (int64_t r = 0, u = -1, j = 0; r < R; r++) {
+        if (r == 0 || slot[r] != slot[r - 1]) { u++; j = 0; }
+        E->idx[u * T + j++] = r;
+    }
+    PIN_ENTER
+    int rc = embed_rows(tok, R, E->Ew, E->Em, E->dm, E->Esh, x, nthreads);
+    if (!rc)
+        rc = step_native_impl(E->Ls, E->Cs, E->nL, R, x, E->x2, pos, slot, E->U, E->idx, T, nu, maxpos, E->cosT, E->sinT, E->sig,
+                              E->C1, E->C2, E->C3, E->OSH, E->q8, E->SH, E->o, E->Xs, E->qkv, E->A, E->x1, E->X2, E->h, E->d8,
+                              E->e, E->rw, E->h64, nthreads);
+    PIN_LEAVE
+    return rc ? -1 : 0;
+}
+
+// x: engine_step's output (its R rows), or NULL: the rows of the last call. n queries: rows, key, mode as head_query with
+// token ids for columns; dl [n, 2] (packed draft column, weight) or NULL -> out [n, 3] (id, cdf(s), cdf(s + 1))
+int engine_head(engine_t *E, const int64_t *x, int64_t R, int64_t n, const int64_t *key, int64_t mode, const int64_t *rows,
+                const int64_t *dl, int64_t *out, int64_t nthreads) {
+    if (n > E->cap || R > E->cap) return -1;
+    int rc = 0;
+    const int64_t nbk = (E->Vc + HB - 1) / HB;
+    PIN_ENTER
+    if (x) {
+        head_in(x, R, E->dm, E->Gf, E->mh, E->shh, E->X8, E->hr, E->sh, nthreads);
+        int64_t B = E->hrows;
+        if (E->balance) { const int64_t np = (R + B - 1) / B; B = (R + np - 1) / np; }
+        for (int64_t i = 0; i < R && !rc; i += B)
+            rc = head_prep_impl(E->X8 + i * E->dm, R - i < B ? R - i : B, E->Wp, E->Wcs, E->Vc, E->VP, E->mv, E->hr + i, E->sh + i,
+                                E->exp_cdf, E->lg, E->M + i, E->PB + i * (nbk + 1), nthreads);
+    }
+    if (!rc) {
+        for (int64_t i = 0; i < n; i++) {
+            const int64_t k = key[i];
+            if (mode != 1) E->kp[i] = k;
+            else if (E->inv) E->kp[i] = E->inv[k < 0 ? 0 : (k > E->Vid ? E->Vid : k)];
+            else E->kp[i] = E->pbase >= 0 && k >= E->pbase ? E->V + k - E->pbase : k;
+            E->dd[i] = dl ? dl[2 * i] : -1;
+            E->Lm[i] = dl && dl[2 * i] >= 0 ? dl[2 * i + 1] : 0;
+        }
+        rc = head_query_impl(E->X8, n, rows, E->Wp, E->Wcs, E->Vc, E->VP, E->mv, E->hr, E->sh, E->exp_cdf, E->M, E->PB, mode, E->kp,
+                             E->dd, E->Lm, out, nthreads);
+    }
+    PIN_LEAVE
+    if (rc) return -1;
+    for (int64_t i = 0; i < n; i++) {
+        int64_t *o = out + 3 * i;
+        if (mode == 1) {
+            const int64_t k = key[i];
+            o[0] = k;
+            if (E->inv && !E->ok[k < 0 ? 0 : (k > E->Vid ? E->Vid : k)]) o[2] = o[1];
+        } else if (E->inv) o[0] = E->cols[o[0]];
+        else if (E->pbase >= 0 && o[0] >= E->V) o[0] = o[0] - E->V + E->pbase;
+    }
+    return 0;
+}
