@@ -6,7 +6,7 @@
 <header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
 <img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html">Home</a><a href="compress.html" class=on>Compress</a><a href="classify.html">Classify</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
 <span class="ver">ilogs 0.1.2 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
-<div class="layout"><aside class="side"><ul><li class="h2"><a href="#set-up">Set up</a></li><li class="h2"><a href="#hardware">Hardware</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#models">Models</a></li><li class="h2"><a href="#speed-and-compression-ratio">Speed and compression ratio</a></li><li class="h2"><a href="#input-types">Input types</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#troubleshooting">Troubleshooting</a></li></ul></aside><main><h1 id="compress">Compress</h1>
+<div class="layout"><aside class="side"><ul><li class="h2"><a href="#set-up">Set up</a></li><li class="h2"><a href="#hardware">Hardware</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#models">Models</a></li><li class="h2"><a href="#speed-and-compression-ratio">Speed and compression ratio</a></li><li class="h2"><a href="#fast-mode-for-cpus">Fast mode for CPUs</a></li><li class="h2"><a href="#input-types">Input types</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#troubleshooting">Troubleshooting</a></li></ul></aside><main><h1 id="compress">Compress</h1>
 <p><code>ilogs.compress</code> is a lossless compressor for text and logs. A small language model predicts each next token (on an NVIDIA GPU, an
 Apple-silicon Mac or the CPU), and an arithmetic coder spends fewer bits on tokens the model expects. On coding-agent logs and Wikipedia it reaches a
 compression ratio of about 12.7, against 3.8 for gzip -9 and 5.4 for xz -9e. Decompression restores the input byte for byte.</p>
@@ -55,7 +55,7 @@ engine decompresses archives written by any other.</p>
 </table>
 <p><code>--long</code> is several times slower on every engine. Set <code>ILOGS_DEVICE</code> to <code>cuda</code>, <code>mps</code> or <code>cpu</code> to choose an engine
 yourself. On the CPU the first run checks the machine (about 2 min) and <code>OMP_NUM_THREADS</code> sets the number of threads.
-<code>ilogs --doctor</code> shows which engine this machine uses.</p>
+<code>ilogs --doctor</code> shows which engine this machine uses. On a CPU, <a href="#fast-mode-for-cpus"><code>--fast</code></a> trades some ratio for speed.</p>
 <h2 id="quickstart">Quickstart</h2>
 <div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>app.log<span class="w">                 </span><span class="c1"># writes app.log.ilog, keeps app.log</span>
 ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog<span class="w">         </span><span class="c1"># restores app.log byte for byte</span>
@@ -110,6 +110,62 @@ measured runs, as in the blog post):</p>
 - Host: files of any size are processed in frames of up to 1 GiB, so host memory does not grow with the file size.
 </details>
 
+<h2 id="fast-mode-for-cpus">Fast mode for CPUs</h2>
+<p><code>ilogs --fast</code> (<code>fast=True</code> in Python) trades compression ratio for speed on machines without a GPU:</p>
+<div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>--fast<span class="w"> </span>app.log<span class="w">          </span><span class="c1"># less time both ways on a CPU, somewhat larger archive</span>
+ilogs<span class="w"> </span>-d<span class="w"> </span>app.log.ilog<span class="w">         </span><span class="c1"># as usual, no flag</span>
+</code></pre></div>
+
+<p>The model does less work per token: it scores fewer vocabulary entries, codes the input in shorter segments and copies
+shorter repeats. Default and <code>--fast</code> on 16 CPU cores (Xeon 8468V, default model):</p>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Compress</th>
+<th>Decompress</th>
+<th>Compression ratio</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Code, 64 KB</td>
+<td>1.9 → 1.7 s</td>
+<td>6.3 → 3.3 s</td>
+<td>12.2 → 11.0</td>
+</tr>
+<tr>
+<td>Code, 1 MB</td>
+<td>26 → 19 s</td>
+<td>33 → 25 s</td>
+<td>13.9 → 13.3</td>
+</tr>
+<tr>
+<td>Agent logs, 1 MB</td>
+<td>20 → 13 s</td>
+<td>27 → 19 s</td>
+<td>13.7 → 13.4</td>
+</tr>
+<tr>
+<td>Agent logs, 4 MB</td>
+<td>71 → 42 s</td>
+<td>98 → 58 s</td>
+<td>17.4 → 16.5</td>
+</tr>
+<tr>
+<td>Wikipedia, 4 MB</td>
+<td>102 → 77 s</td>
+<td>134 → 101 s</td>
+<td>8.3 → 8.1</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>What it costs:</strong> the ratio is 2-6% lower for inputs of 1 MB and more, and 2-13% lower for smaller ones.</li>
+<li><strong>When to use it:</strong> on a CPU, for inputs up to a few MB, when time matters more than the last few percent of size. Keep
+  the default for archives you write once and store.</li>
+<li><strong>Compatibility:</strong> ilogs 0.1.2 and later decompress these archives, on any engine. Writing them needs a version after 0.1.2.</li>
+</ul>
 <h2 id="input-types">Input types</h2>
 <details><summary>Text, nearly-text and binary input</summary>
 

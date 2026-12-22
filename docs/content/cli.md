@@ -19,6 +19,7 @@ ilogs app.log                     # compress: app.log -> app.log.ilog
 ilogs -d app.log.ilog             # decompress: app.log.ilog -> app.log
 ilogs *.log                       # many files, one archive each
 ilogs --long app.log              # higher ratio, about 7x slower
+ilogs --fast app.log              # for CPUs: less time both ways, ratio 2-13% lower
 ilogs --rm *.log                  # compress, check each archive, then delete the inputs
 ilogs -c app.log > out.ilog       # to stdout
 cat app.log | ilogs > out.ilog    # from stdin

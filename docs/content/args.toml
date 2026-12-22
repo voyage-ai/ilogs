@@ -70,7 +70,7 @@ example = "ilogs --long app.log"
 
 [cli."--fast"]
 group = "Model"
-note = "For machines without a GPU. Scores fewer vocabulary entries per token, uses shorter segments and copies more repeats. On 16 cores it decompresses 17-48% faster and compresses up to 42% faster (inputs of 64 KB to 4 MB). The ratio is 2-6% lower from 1 MB on and up to 13% lower below. Any ilogs install reads the archive, with no flag."
+note = "For machines without a GPU. Scores fewer vocabulary entries per token, uses shorter segments and copies more repeats. The tradeoff, for inputs of 64 KB to 4 MB on 16 cores: decompression takes 17-48% less time and compression up to 42% less, and the ratio is 2-6% lower from 1 MB on, 2-13% lower below. ilogs 0.1.2 and later read the archive, with no flag."
 example = "ilogs --fast app.log"
 
 [cli."--coder"]
