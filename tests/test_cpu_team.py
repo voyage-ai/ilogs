@@ -18,7 +18,7 @@ def _halves(monkeypatch):
         pytest.skip("needs two CPUs")
     h = min(len(cpus) // 2, 4)
     monkeypatch.setattr(cpu_team, "groups", lambda n: [cpus[:h], cpus[h:2 * h]])
-    monkeypatch.setattr(cpu_team, "MIN_TOKENS", dict(zip=0, unzip=0))
+    monkeypatch.setattr(cpu_team, "MIN_TOKENS", dict(zip=(0, 0), unzip=(0, 0)))
     return cpu_team
 
 
