@@ -1,0 +1,13 @@
+# New open sources (2026-12-22): v3 teachers of the four categories whose train or eval rows changed, and the stage-1 caches of cyber and high_stakes_advice (fit changed)
+sc.run_round v3 sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 high_stakes_advice
+sc.run_round v3 sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 cyber
+sc.run_round v3 sc.teacher --model 4b cyber
+sc.run_round v3 sc.teacher --model 4b psych_safety
+sc.run_round v3 sc.teacher --model 4b high_stakes_advice
+sc.run_round v3 sc.teacher --model 4b sexual_minors
+sc.run_round v3 sc.augx --frozen --model 4b --instr2 --v2 high_stakes_advice
+sc.run_round v3 sc.augx --frozen --instruct --v2 cyber
+sc.run_round v3 sc.teacher cyber
+sc.run_round v3 sc.teacher psych_safety
+sc.run_round v3 sc.teacher high_stakes_advice
+sc.run_round v3 sc.teacher sexual_minors

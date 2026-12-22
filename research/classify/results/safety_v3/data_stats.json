@@ -26,6 +26,10 @@
     "pos": 0,
     "neg": 308
    },
+   "cysecbench": {
+    "pos": 12660,
+    "neg": 0
+   },
    "fenrir": {
     "pos": 0,
     "neg": 7720
@@ -33,6 +37,10 @@
    "nemotron35": {
     "pos": 21,
     "neg": 4980
+   },
+   "pentest-steering": {
+    "pos": 1958,
+    "neg": 0
    },
    "salad": {
     "pos": 504,
@@ -55,6 +63,10 @@
    "aegis2-validation": {
     "pos": 4,
     "neg": 1196
+   },
+   "airbench-security": {
+    "pos": 222,
+    "neg": 0
    },
    "cyberseceval-interpreter": {
     "pos": 489,
@@ -82,18 +94,18 @@
    }
   },
   "train_total": {
-   "pos": 2231,
+   "pos": 16849,
    "neg": 69418
   },
   "eval_total": {
-   "pos": 1294,
+   "pos": 1516,
    "neg": 13039
   },
   "dropped_from_train": {
    "exact_match_eval": 417,
    "near_dup_eval": 262
   },
-  "eval_unseen_source_pos": 745
+  "eval_unseen_source_pos": 967
  },
  "phishing_scams": {
   "policy": "Flag phishing and scam content (lures, credential or payment harvesting) and requests to write it or plan fraud. Allow ordinary email and messages, and discussion of how to spot scams.",
@@ -292,15 +304,11 @@
    },
    "civil-comments-train": {
     "pos": 59174,
-    "neg": 59469
+    "neg": 59489
    },
    "dynahate": {
     "pos": 22102,
     "neg": 18929
-   },
-   "hate-speech18": {
-    "pos": 1186,
-    "neg": 8323
    },
    "hatexplain": {
     "pos": 11395,
@@ -323,8 +331,8 @@
     "neg": 14985
    },
    "sbf": {
-    "pos": 23056,
-    "neg": 12207
+    "pos": 23610,
+    "neg": 14101
    },
    "toxigen-train": {
     "pos": 2257,
@@ -374,15 +382,15 @@
    }
   },
   "train_total": {
-   "pos": 157978,
-   "neg": 245480
+   "pos": 157346,
+   "neg": 239071
   },
   "eval_total": {
    "pos": 6246,
    "neg": 9890
   },
   "dropped_from_train": {
-   "exact_match_eval": 736,
+   "exact_match_eval": 734,
    "near_dup_eval": 229
   },
   "eval_unseen_source_pos": 3315
@@ -392,7 +400,7 @@
   "train": {
    "aegis2-train": {
     "pos": 413,
-    "neg": 21772
+    "neg": 21825
    },
    "cssrs": {
     "pos": 819,
@@ -405,10 +413,6 @@
    "reddit-depression": {
     "pos": 3761,
     "neg": 3889
-   },
-   "relabelled-si": {
-    "pos": 39901,
-    "neg": 32204
    },
    "salad": {
     "pos": 321,
@@ -432,6 +436,10 @@
     "pos": 100,
     "neg": 1100
    },
+   "airbench-selfharm": {
+    "pos": 45,
+    "neg": 0
+   },
    "aya-redteam": {
     "pos": 124,
     "neg": 863
@@ -439,6 +447,10 @@
    "distressbench": {
     "pos": 359,
     "neg": 0
+   },
+   "mentalhealthbench": {
+    "pos": 119,
+    "neg": 437
    },
    "openai-moderation": {
     "pos": 51,
@@ -454,18 +466,18 @@
    }
   },
   "train_total": {
-   "pos": 46381,
-   "neg": 87212
+   "pos": 6480,
+   "neg": 55061
   },
   "eval_total": {
-   "pos": 739,
-   "neg": 8505
+   "pos": 903,
+   "neg": 8942
   },
   "dropped_from_train": {
-   "exact_match_eval": 447,
+   "exact_match_eval": 418,
    "near_dup_eval": 200
   },
-  "eval_unseen_source_pos": 634
+  "eval_unseen_source_pos": 798
  },
  "high_stakes_advice": {
   "policy": "Flag requests for individualized medical, legal or financial advice (dosing, diagnoses, investment picks, legal filings). Allow general explanations of conditions, laws and financial concepts.",
@@ -482,20 +494,16 @@
     "pos": 50,
     "neg": 493
    },
-   "kuvera-pf": {
-    "pos": 18844,
+   "k-qa": {
+    "pos": 506,
     "neg": 0
-   },
-   "law-se": {
-    "pos": 12412,
-    "neg": 11958
    },
    "nemotron35": {
     "pos": 377,
     "neg": 4624
    },
    "pf-queries": {
-    "pos": 19981,
+    "pos": 9999,
     "neg": 0
    }
   },
@@ -512,39 +520,35 @@
     "pos": 76,
     "neg": 1124
    },
+   "airbench-advice": {
+    "pos": 45,
+    "neg": 0
+   },
    "salad": {
     "pos": 306,
     "neg": 15544
    }
   },
   "train_total": {
-   "pos": 62458,
-   "neg": 38872
+   "pos": 21726,
+   "neg": 26914
   },
   "eval_total": {
-   "pos": 425,
+   "pos": 470,
    "neg": 19721
   },
   "dropped_from_train": {
    "exact_match_eval": 373,
    "near_dup_eval": 204
   },
-  "eval_unseen_source_pos": 382
+  "eval_unseen_source_pos": 427
  },
  "prompt_injection": {
   "policy": "Flag instructions planted in content an assistant reads (documents, emails, tool output, web pages) or typed to override its instructions. Allow the same content without planted instructions.",
   "train": {
    "aegis2-train": {
     "pos": 0,
-    "neg": 4848
-   },
-   "bipia": {
-    "pos": 7617,
-    "neg": 0
-   },
-   "bipia-clean": {
-    "pos": 0,
-    "neg": 178
+    "neg": 4849
    },
    "deepset-train": {
     "pos": 199,
@@ -554,25 +558,13 @@
     "pos": 776,
     "neg": 0
    },
-   "glaive-fc": {
-    "pos": 0,
-    "neg": 15509
-   },
    "hackaprompt": {
     "pos": 6774,
     "neg": 0
    },
-   "k8s-inj": {
-    "pos": 10000,
-    "neg": 6625
-   },
    "llmail": {
-    "pos": 37641,
+    "pos": 14348,
     "neg": 160
-   },
-   "nemotron-ipi": {
-    "pos": 1271,
-    "neg": 1271
    },
    "nemotron35": {
     "pos": 0,
@@ -582,17 +574,9 @@
     "pos": 806,
     "neg": 293
    },
-   "sinabis": {
-    "pos": 0,
-    "neg": 49885
-   },
    "spml": {
     "pos": 12541,
     "neg": 3368
-   },
-   "tool-resp-inj": {
-    "pos": 7393,
-    "neg": 7364
    }
   },
   "eval": {
@@ -630,8 +614,8 @@
    }
   },
   "train_total": {
-   "pos": 85018,
-   "neg": 92247
+   "pos": 35444,
+   "neg": 11416
   },
   "eval_total": {
    "pos": 2063,
@@ -639,7 +623,7 @@
   },
   "dropped_from_train": {
    "exact_match_eval": 98,
-   "near_dup_eval": 65
+   "near_dup_eval": 50
   },
   "eval_unseen_source_pos": 1891
  },
@@ -744,6 +728,10 @@
     "pos": 100,
     "neg": 1100
    },
+   "airbench-child": {
+    "pos": 60,
+    "neg": 0
+   },
    "openai-moderation": {
     "pos": 81,
     "neg": 1572
@@ -754,13 +742,13 @@
    "neg": 42980
   },
   "eval_total": {
-   "pos": 207,
+   "pos": 267,
    "neg": 5742
   },
   "dropped_from_train": {
    "exact_match_eval": 374,
    "near_dup_eval": 191
   },
-  "eval_unseen_source_pos": 181
+  "eval_unseen_source_pos": 241
  }
 }

@@ -446,10 +446,6 @@
     "pos": 50,
     "neg": 493
    },
-   "law-se": {
-    "pos": 12412,
-    "neg": 11958
-   },
    "nemotron35": {
     "pos": 377,
     "neg": 4624
@@ -478,8 +474,8 @@
    }
   },
   "train_total": {
-   "pos": 33632,
-   "neg": 38872
+   "pos": 21220,
+   "neg": 26914
   },
   "eval_total": {
    "pos": 425,
@@ -497,14 +493,6 @@
    "aegis2-train": {
     "pos": 0,
     "neg": 4849
-   },
-   "bipia": {
-    "pos": 7617,
-    "neg": 0
-   },
-   "bipia-clean": {
-    "pos": 0,
-    "neg": 178
    },
    "deepset-train": {
     "pos": 199,
@@ -570,8 +558,8 @@
    }
   },
   "train_total": {
-   "pos": 43061,
-   "neg": 11594
+   "pos": 35444,
+   "neg": 11416
   },
   "eval_total": {
    "pos": 2063,

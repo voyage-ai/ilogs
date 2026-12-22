@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "data" / "benchmarks"))
 AUTHORS = ("Chandan Singh", "Sahil Verma")
 AUTHOR_URLS = {"Chandan Singh": "https://x.com/csinva", "Sahil Verma": "https://x.com/Sahil1V"}  # their X profiles (user, 2026-12-15)
 REPO = "voyage-ai/ilogs"
+METHOD = "ilogs-compress"  # our method's name in the figures (user, 2026-12-21; was "ilogs")
 GITHUB_MARK = ('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 '
                '0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 '
                '1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 '
@@ -236,7 +237,7 @@ CARDS = {  # hover cards in Figs. 1 & 2: (name, paper or code link, two or three
     "yan": ("Yan et al.", "https://arxiv.org/abs/2611.05871", (
         "Speeds up LLM coding with batching & arithmetic coding on the GPU", "Authors' code: arithmetic coding on the GPU",
         "Qwen2.5-0.5B-Instruct at batch 1,024 & 256 (the paper's setting), & Qwen2.5-7B at 256")),
-    "ilogs": ("ilogs (ours)", f"https://github.com/{REPO}", (
+    "ilogs": (f"{METHOD} (ours)", f"https://github.com/{REPO}", (
         "Qwen3-0.6B-Base pruned & healed on logs & prose, with copies for long repeats & drafts for short ones, in our own integer GPU kernels",
         "Two models: the main model (lower line) & a model whose attention looks further back (upper line), which is slower & compresses more",
         "Each point is one segment length (4K to 32K events for the main model, 8K to 32K for the other): longer segments give "
@@ -317,13 +318,19 @@ def with_cards(points, unit):
 
 CARD_JS = """<div id="bcard" role="tooltip" hidden></div><script>(()=>{const C=%s,c=document.getElementById("bcard");let t=null,cur=null;
 const hide=()=>{t=setTimeout(()=>{c.hidden=true;cur=null},250)},keep=()=>clearTimeout(t);
-function show(g){keep();if(cur===g&&!c.hidden)return;cur=g;const d=C[g.dataset.card];if(!d)return;
+// the point under the pointer, or the point that a name label (data-lk) belongs to: same series, same name if several share it, nearest
+function pt(e){const q=s=>e.target.closest&&e.target.closest(s),g=q("[data-card]");if(g)return[g,g];const l=q("svg [data-lk]");if(!l)return[null];
+const t=l.textContent.trim()+" ",m=e=>{const r=e.getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2]},[x,y]=m(l);
+let c=[...l.closest("svg").querySelectorAll("g[data-card]")].filter(p=>(p.dataset.k||"").split(" ").includes(l.dataset.lk));
+const n=c.filter(p=>p.dataset.num.startsWith(t));if(n.length)c=n;const d=p=>{const[a,b]=m(p);return(a-x)**2+(b-y)**2};
+return[c.sort((a,b)=>d(a)-d(b))[0]||null,l]}
+function show(g,a){keep();if(cur===g&&!c.hidden)return;cur=g;const d=C[g.dataset.card];if(!d)return;
 c.innerHTML=`<a class="bc-name" href="${d[1]}" target="_blank" rel="noopener">${d[0]} &#8599;</a><div class="bc-num">${g.dataset.num}</div><ul>${d[2].map(b=>`<li>${b}</li>`).join("")}</ul>`;
-c.hidden=false;const r=g.getBoundingClientRect(),w=c.offsetWidth,h=c.offsetHeight;let x=r.right+8,y=r.top-8;
+c.hidden=false;const r=a.getBoundingClientRect(),w=c.offsetWidth,h=c.offsetHeight;let x=r.right+8,y=r.top-8;
 if(x+w>innerWidth-8)x=r.left-w-8;if(x<8)x=8;if(y+h>innerHeight-8)y=innerHeight-h-8;if(y<8)y=8;c.style.left=x+"px";c.style.top=y+"px"}
-document.addEventListener("pointerover",e=>{const g=e.target.closest&&e.target.closest("[data-card]");if(g)show(g);else if(c.contains(e.target))keep()});
-document.addEventListener("pointerout",e=>{const g=e.target.closest&&e.target.closest("[data-card]");if(g||c.contains(e.target))hide()});
-document.addEventListener("click",e=>{const g=e.target.closest&&e.target.closest("[data-card]");if(g){show(g);e.stopPropagation()}else if(!c.contains(e.target)){c.hidden=true;cur=null}});
+document.addEventListener("pointerover",e=>{const[g,a]=pt(e);if(g)show(g,a);else if(c.contains(e.target))keep()});
+document.addEventListener("pointerout",e=>{const[g]=pt(e);if(g||c.contains(e.target))hide()});
+document.addEventListener("click",e=>{const[g,a]=pt(e);if(g){show(g,a);e.stopPropagation()}else if(!c.contains(e.target)){c.hidden=true;cur=null}});
 })()</script>"""
 CARD_CSS = """:not(pre) > code{background:none;border:0;padding:0;border-radius:0;color:inherit;font-family:'Courier New',Courier,monospace;font-size:1em}  /* inline code as LaTeX \\texttt: typewriter face only (user, 2026-12-13) */
 :root{--accent:#1864ab}  /* one blue across the page: links, buttons, the ilogs-v1 line (user, 2026-12-13) */
@@ -337,6 +344,7 @@ box-shadow:0 6px 22px rgba(20,40,60,.16);padding:9px 12px 8px;font-size:13px;lin
 #bcard .bc-name{font-weight:700;color:#1864ab;text-decoration:none}
 #bcard .bc-num{color:var(--text-3,#666);font-size:12px;margin:2px 0 4px}#bcard ul{margin:0;padding-left:16px}#bcard li{margin:1px 0}
 #bcard a{color:#1864ab}
+svg [data-lk]{cursor:pointer !important}
 """
 
 
@@ -387,7 +395,7 @@ def benchmark_charts(overview, ablations):
     def panel(points, title, xlabel, width, height, *, zoom=False, nudge=None):
         points = [p for p in points if p.get("src", ("",))[0] not in ("gpu", "gptzip")]  # no ilogs-v0.5 and no unbatched gptzip in the blog's figures (user, 2026-12-13)
         points = [dict(p, **{k: "gptzip" for k in ("glabel", "label") if p.get(k) and "batched" in p[k]}) for p in points]  # batched gptzip is the only gptzip: plain name
-        points = [dict(p, **{k: p[k].replace("ilogs-v1", "ilogs") for k in ("glabel", "label", "tip") if isinstance(p.get(k), str) and "ilogs-v1" in p[k]}) for p in points]  # "ilogs", no version (user, 2026-12-13)
+        points = [dict(p, **{k: p[k].replace("ilogs-v1", METHOD) for k in ("glabel", "label", "tip") if isinstance(p.get(k), str) and "ilogs-v1" in p[k]}) for p in points]  # "ilogs", no version (user, 2026-12-13)
         points = [dict(p, gord=p["y"]) if p.get("src", ("",))[0] == "llamazip" else p for p in points]
         points = [dict(p, marker="circle") if p.get("marker") == "star" and p.get("src", ("",))[0] in ("v197sgb", "v197lgb") else p for p in points]  # report 01 stars the final release; report 00 keeps circles  # llama-zip's line bottom to top, by ratio (no fold in any view)
         desktop = scatter(points, title, xlabel, "Compression ratio", tick, 0.5 if zoom else 2,
@@ -427,7 +435,7 @@ def benchmark_charts(overview, ablations):
             k = p["src"][0]
             if k in P:
                 v = P[k].get(int(p["src"][1].split()[-1][:-1]) * 1024)
-                name = "ilogs (ours)" + (", long-window model" if k == "v197lgb" else "")
+                name = f"{METHOD} (ours)" + (", long-window model" if k == "v197lgb" else "")
             elif k == "classical":
                 v = C.get(p["src"][1]); name = p["src"][1]
                 p = dict(p, note=None)  # each classical point is labelled here; the group heading sat on the log compressors
@@ -691,9 +699,9 @@ def ablation_chart21(overview):
     pts, factors = [], {}
     for grp, kind in ((ours, "main model"), (longw, "long-window model")):
         for p in grp:
-            pts.append(dict(p, x=p["zip"] + p["unzip"], key="ours", glabel="ilogs (ours)" if grp is ours else None, label=None, marker="circle",
+            pts.append(dict(p, x=p["zip"] + p["unzip"], key="ours", glabel=f"{METHOD} (ours)" if grp is ours else None, label=None, marker="circle",
                             mr=6 if p is o8 else 0, noleader=True,  # only the 8K point the ablations start from keeps its marker lsolid=True, gwidth=2.6,
-                            tip=f'ilogs (ours), {kind}, {p["src"][1].split()[-1]} segments · ratio {p["y"]:.1f}x · '
+                            tip=f'{METHOD} (ours), {kind}, {p["src"][1].split()[-1]} segments · ratio {p["y"]:.1f}x · '
                                 f'zip + unzip {duration(p["zip"] + p["unzip"])} per GB'))
     for key, name, what, kinds, _, _ in GROUPS:
         fr, fz, fu = meas[key]
@@ -796,7 +804,7 @@ def ablation_chart(overview):
     import math
     import sec3_overview as S3
     overview = ABL_OVERVIEW or overview
-    OURS = "ilogs-v19.7 (ours)" if ABL_OVERVIEW else "ilogs (ours)"  # Fig. 3 stays on v19.7, named as such, once Fig. 1 moves on
+    OURS = f"{METHOD}-v19.7 (ours)" if ABL_OVERVIEW else f"{METHOD} (ours)"  # Fig. 3 stays on v19.7, named as such, once Fig. 1 moves on
     import long_bench_table as bench
     from svg_scatter import scatter
     from long_bench_table import fmt, tick
@@ -1364,7 +1372,9 @@ def page(series=None, segment_k=8):
 {FONT}
 <style>
 {CSS}{FONT_CSS}{CARD_CSS}{BIB_CSS}{MATH_CSS}{SIDE_TOC_CSS}
-</style></head><body><div class="layout">
+</style></head><body>
+<nav class="topnav"><a href="../index.html">&larr; All posts</a></nav>
+<div class="layout">
 <aside class="side-col">{side_b[0]}<div class="side-sticky">{side_b[1]}{side_contents(body)}</div></aside>
 <article>
 <!-- Generated by ilogs_research/report_00.py from reports/00_index.md: edit the markdown, not this file. -->
@@ -1385,6 +1395,12 @@ def page(series=None, segment_k=8):
 """
 
 
+def green(h):
+    """The posts' shared colors: green, orange, link blue (ilogs_research/palette.py)."""
+    from ilogs_research.palette import finish
+    return finish(h)
+
+
 def watch(args):
     """Rebuild whenever the markdown (or this script's inputs) change."""
     import time
@@ -1397,7 +1413,7 @@ def watch(args):
         if m != last:
             last = m
             try:
-                OUT.write_text(page(args.series, args.segment_k), encoding="utf-8")
+                OUT.write_text(green(page(args.series, args.segment_k)), encoding="utf-8")
                 print(now(), "rebuilt", OUT.name, flush=True)
             except Exception as e:  # keep watching after a typo
                 print(now(), "error:", repr(e), flush=True)
@@ -1412,7 +1428,7 @@ def main():
     args = parser.parse_args()
     if args.watch:
         return watch(args)
-    OUT.write_text(page(args.series, args.segment_k), encoding="utf-8")
+    OUT.write_text(green(page(args.series, args.segment_k)), encoding="utf-8")
     subprocess.run([sys.executable, str(ROOT / "reports" / "make_index.py")], cwd=ROOT, check=True)
 
 

@@ -1,0 +1,33 @@
+{
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+ ],
+ "n_set": 9974,
+ "n_add": 0,
+ "n_ngrams": 2493303,
+ "variant": {
+  "edits": [
+   "xsrc"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9502242254777941,
+  "dev_unseen": 0.8358664078967663,
+  "test": 0.9493149626038073,
+  "test_unseen": 0.8135842627013631
+ },
+ "after": {
+  "dev": 0.8913051096388249,
+  "dev_unseen": 0.668487481363426,
+  "test": 0.8900886692892968,
+  "test_unseen": 0.6592231171692138
+ },
+ "notes": [
+  "phishing_scams dict_0: read all 10,001 lines. Shrank dataset shortcuts: ealvaradob pharmacy/replica/software spam (viagra, rolex, oem, misspellings) to about 1/3-1/2; aura 419 caps/names/places (Abacha, Ivoire, Lagos, BARRISTER) and random-token or person-name artefacts (zeroed); scam-shield placeholders and dialogue templates (URL, NUMBER, PHONE_NUMBER, EMAIL_ADDRESS, You :, Seller :, Voice note, Recruiter :) to near 0; aegis2/wildguard/nemotron prompt-template words (Write, pretend, abide, Act As, Adversarial, revised, Imagine, TARGETLANGUAGE, H1/H2, markdown, output) toward 0; off-topic salad/wildguard harm words (drugs, smuggling, counterfeit, cocaine) down. Set contradicted common tokens (within lift with opposite sign) to near 0. On the negative side, moved generic request openers (How do, Can you, What are, Should I) and scam-shield ham markers (Subject, app, official, Welcome, never, dates) toward 0, so that requests to write scams and real phishing emails are not pushed below threshold. Kept genuine phishing signals (verify account, KYC, click link, pay now, card details, urgent) and genuine scam-discussion negatives (a scam, scam ?, scam .).",
+  "Ranks 10001-20001 reviewed. Positive region: shrank single-dataset pharma/replica/rolex spam and obfuscation outliers fitted on 1-3 docs to about 1/3 (keeping obfuscated account/urgent-pay lures around 2-3); zeroed random-string, mail-header, mailing-list, name and ID artefacts; shrank off-policy harm topics (drugs, escorts, gambling, piracy, sex), generic words and contradicted n-grams to about 1/3. Kept clear phishing lures (KYC, verify/blocked/dormant account, pay fee, prize/remittance claims). Negative region: shrank aura/ealvaradob mailing-list ham artefacts (python/perl/postfix/linux tech terms, conference names, dates, enron/linguistics terms) and wildguard/aegis2/nemotron prompt-template shortcuts (story/narrative/fictional, Indonesian judul templates) to about 1/3; zeroed person names ('X wrote'), bug/PEP numbers and IDs; shrank contradicted n-grams. Kept genuine conversational ham and anti-scam notices.",
+  "Ranks 20001-30000. Positive zone: kept phishing and spam signals (pharma spam, account/KYC, verify, prize, inheritance, wire transfer, replica watches). Shrank or zeroed random IDs, mailing-list and personal names, 419 names, and off-topic harm-prompt words (drugs, hacking, sex, crime) that come from aura/catqa/wildguard styles. Shrank contradicted items (opposite-sign within-dataset lift) toward 0. Negative zone: zeroed person names ('X wrote'), cut dates, conference/linux/python mailing-list artefacts and scam-shield brand names (often impersonated in phishing) to about 1/3, and capped extreme single-document negatives at -1.5. Kept genuine benign signals such as 'Never give' (scam-awareness), slightly reduced.",
+  "Covered ranks 30,001-~36,000 (lines 1-6000 of dict_3.tsv); context limits prevented reading lines 6001-10001, which are left unchanged. Positive side: shrank random-string/ID/header artefacts (aura/ealvaradob gibberish tokens, spam-filter headers, hostnames, phone numbers, personal names) to 0, and shrank off-policy harmful-topic n-grams from near-allow-only datasets (aegis2/salad/wildguard/nemotron: drugs, sex, weapons, kidnapping, etc.) and single-doc scam brand names to about a third. Kept genuine phishing signals (urgency, account/KYC verification, payment/fee demands, prize/inheritance lures, obfuscated misspellings, pharma/replica spam). Shrank to ~1/3 every n-gram whose within-dataset lift contradicts its sign. Negative side: shrank mailing-list/enron boilerplate (developer names, list names, timestamps, code terms), prompt-template phrasing from aegis2/wildguard (Indonesian template words, story/narrative/magic prompts, ChatGPT/GPT mentions) and impersonable brand names (Westpac, Woolworths, Google, Apple, Aldi) to about a third or 0, so that phishing that imitates these brands or new prompt styles is not pushed towards allow."
+ ]
+}

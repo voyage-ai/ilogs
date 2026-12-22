@@ -154,559 +154,296 @@ def table_scores(P, cols, ref_key, cap, tid):
 
 
 # ---------------------------------------------------------------------------------------------- render
-SAFETY_JOBS = "2703492"  # Slurm jobs still training safety classifiers (status line of Sec. 3)
-SAFETY_METHODS = [  # (key, results/safety/<dir>, column name, speed key of Table 1)
-    ("tfidf", "tfidf", "TF-IDF", "sklearn-tfidf"), ("fasttext", "fasttext", "fastText", "fasttext"),
-    ("luxical-two", "luxical-two", "Luxical-Two", "luxical-two"),
-    ("auglinear-0.6b", "auglinear-0.6b", "ilogs-classifier, 0.6B", "auglinear-dict"),
-    ("auglinear-4b", "auglinear-4b", "ilogs-classifier, 4B", "auglinear-dict-mf1")]
+# ---------------------------------------------------------------------------------------------- Sec. 3: the final safety model
+# (its development rounds: safety_dev.py -> internal_safety.html)
 SAFETY_NAMES = {"cyber": "Offensive cyber", "phishing_scams": "Phishing and scams", "jailbreak": "Jailbreaks",
                 "toxicity": "Toxicity", "psych_safety": "Psychological safety", "high_stakes_advice": "High-stakes advice",
                 "prompt_injection": "Prompt injection", "pii": "Personal data (PII)", "sexual_minors": "Sexual content, minors"}
-
-
-CAP_WORDS = 64
-CAP_METHODS = [("tfidf", "tfidf", "TF-IDF", None), ("fasttext", "fasttext", "fastText", None),
-               ("luxical-two", "luxical-two", "Luxical-Two", None),
-               ("auglinear-0.6b-full", "auglinear-0.6b-full", "ilogs-classifier, 0.6B", None),
-               ("auglinear-ens", "auglinear-ens", "ilogs-classifier, improved", None),
-               ("auglinear-dist", "auglinear-dist", "ilogs-classifier, distilled", None)]
-
-
-def metric_table(R, methods, cats, tid, caption, speed=None, running=None):
-    """Safety table: AUC (x100) per category and method (diff vs TF-IDF), unweighted means, and the
-    inference throughput on the eval sets (all categories' eval MiB / scoring seconds, measured inside each run)."""
-    def res(m, c):
-        f = R / m / f"{c}.json"
-        return json.loads(f.read_text()) if f.exists() else None
-    head = "".join(f'<th class=num>{n.replace(", ", ",<br>")}</th>' for _, _, n, _ in methods)
-    out = []
-    for metric, title in (("auroc", "AUC (x100)"),):  # AUC only (user, 2026-12-19); AUPRC is still in the result files
-        out.append(f'<tr class=sep><td colspan={len(methods) + 1}>{title}</td></tr>')
-        vals = {k: [] for k, *_ in methods}
-        for c in cats:
-            ref = res("tfidf", c)
-            pr = next((r["pos_rate"] for r in (res(d, c) for _, d, _, _ in methods) if r and "pos_rate" in r), None)
-            name = SAFETY_NAMES[c] + (f' <span class=note>({100 * pr:.0f}%)</span>' if metric == "auprc" and pr is not None else "")
-            cells = f"<td>{name}</td>"
-            for k, d, _, _ in methods:
-                r = res(d, c)
-                if not r or metric not in r:
-                    cells += f'<td class=num>{"running" if r is None and (running is None or k in running) else "&ndash;"}</td>'
-                    continue
-                v = r[metric]
-                vals[k].append(v)
-                ok_ref = ref is not None and metric in ref
-                cells += f'<td class=num>{100 * v:.1f}{"" if d == "tfidf" or not ok_ref else dd(100 * v, 100 * ref[metric], 1)}</td>'
-            out.append(f"<tr>{cells}</tr>")
-        m_ref = sum(vals["tfidf"]) / len(cats) if len(vals["tfidf"]) == len(cats) else None
-        mc = ""
-        for k, *_ in methods:
-            if len(vals[k]) == len(cats):
-                m = sum(vals[k]) / len(cats)
-                mc += f'<td class=num>{100 * m:.1f}{"" if k == "tfidf" or m_ref is None else dd(100 * m, 100 * m_ref, 1)}</td>'
-            else:
-                mc += "<td class=num></td>"
-        out.append(f"<tr class=mean><td>Mean</td>{mc}</tr>")
-    sc = ""
-    for k, d, _, _ in methods:
-        rs = [res(d, c) for c in cats]
-        if speed is not None:  # timings from one job (same node, same process) for every method shown
-            v = speed.get(d)
-            sc += "<td class=num>&ndash;</td>" if v is None else f'<td class=num>{v:,.0f}</td>' if v >= 100 else f'<td class=num>{v:.1f}</td>'
-        elif all(r and "eval_sec" in r for r in rs):
-            v = sum(r["eval_mib"] for r in rs) / sum(r["eval_sec"] for r in rs)
-            sc += f'<td class=num>{v:,.0f}</td>' if v >= 100 else f'<td class=num>{v:.1f}</td>' if v >= 1 else f'<td class=num>{v:.2f}</td>'
-        else:
-            sc += "<td class=num>&ndash;</td>"
-    out.append(f"<tr class=mean><td>Inference, MiB/s</td>{sc}</tr>")
-    return (f'<div class=wide><table id={tid} class=abl><caption>{caption}</caption><tr><th>category</th>{head}</tr>'
-            f'{"".join(out)}</table></div>')
-
-
-AUGX_ROWS = [  # (label, results/safety_augx/<dir>), in the order the rounds tried them
-    ("Fine-tuned 0.6B, mean pooling (ilogs-classifier of Table 3, head refit)", "mean"),
-    ("+ idf weights, square-root length normalization", "idf1-p05"),
-    ("+ lexical residual", "idf1-p05-resid"),
-    ("+ FineWeb vocabulary (1.0M n-grams)", "idf1-p05-resid-ext"),
-    ("Frozen 0.6B (no fine-tuning), mean pooling", "mean@cap64-frozen"),
-    ("+ idf weights, square-root length normalization", "idf1-p05@cap64-frozen"),
-    ("+ lexical residual", "idf1-p05-resid@cap64-frozen"),
-    ("+ FineWeb vocabulary", "idf1-p05-resid-ext@cap64-frozen"),
-    ("+ task instruction in the embedding prompt (I)", "idf1-p05-resid-ext@cap64-frozen-instr"),
-    ("Frozen 4B, same recipe (B)", "idf1-p05-resid-ext@cap64-4b-frozen"),
-    ("Frozen 0.6B with instruction, mean pooling + residual + FineWeb (Im)", "mean-resid-ext@cap64-frozen-instr"),
-    ("Lexical residual alone (no embeddings)", "lex-idf1-p05@cap64-frozen"),
-    ("Stopword removal (100 most common n-grams), fine-tuned", "stop100"),
-    ("Fine-tuned + frozen encoders concatenated", "idf1-p05-resid-ext@cap64+cap64-frozen"),
-]
-
-
-def augx_section(cats):
-    """Sec. 3.1: the ilogs-classifier improvement rounds (sc/augx*.py), from results/safety_augx and safety_cap64/auglinear-ens."""
-    def mean_of(d, key):
-        rs = [json.loads((d / f"{c}.json").read_text()) for c in cats if (d / f"{c}.json").exists()]
-        if len(rs) < len(cats):
-            return None
-        v = [r[key]["auroc"] if key in ("eval_unseen",) else (r["eval"][key] if "eval" in r else r[key]) for r in rs]
-        return sum(v) / len(v)
-    base = RES / f"safety_cap{CAP_WORDS}"
-    ref = {k: mean_of(base / "tfidf", k) for k in ("auroc", "auprc")}
-    rows = []
-    for name, d in (("TF-IDF", "tfidf"), ("Luxical-Two", "luxical-two")):
-        rows.append(f'<tr class=ref><td>{name}</td><td class=num>{100 * mean_of(base / d, "auroc"):.1f}</td></tr>')
-    for label, d in AUGX_ROWS:
-        dd_ = RES / "safety_augx" / d
-        au, ap = mean_of(dd_, "auroc"), mean_of(dd_, "auprc")
-        if au is None:
-            continue
-        rows.append(f'<tr><td>{label}</td><td class=num>{100 * au:.1f}{dd(100 * au, 100 * ref["auroc"], 1)}</td></tr>')
-    ens = base / "auglinear-ens-r5"
-    au, ap = mean_of(ens, "auroc"), mean_of(ens, "auprc")
-    if au is not None:
-        rows.append(f'<tr><td>Average of I, B and Im, one dictionary</td>'
-                    f'<td class=num>{100 * au:.1f}{dd(100 * au, 100 * ref["auroc"], 1)}</td></tr>')
-    tab2 = heldout_table()
-    ph = lambda d: 100 * json.loads((base / d / "phishing_scams.json").read_text())["auroc"] if (base / d / "phishing_scams.json").exists() else float("nan")
-    ph_t = ph("tfidf")
-    tab = (f'<div class=wide><table id=tab-10 class=abl><caption><strong>Table 10.</strong> Improving ilogs-classifier on the capped '
-           f'safety benchmark of <a href="#tab-9">Table 9</a>: mean over the {len(cats)} categories of eval AUC (x100); '
-           f'parentheses: difference from TF-IDF (blue higher, red lower); shaded: baselines. Every variant folds into one score per '
-           f'n-gram, so inference stays a dictionary lookup. Penalties are picked on the calibration split. Caveat: the variants '
-           f'were compared on these eval means over several rounds, so the final choice is mildly tuned to this eval data.</caption>'
-           f'<tr><th>ilogs-classifier variant</th><th class=num>AUC</th></tr>{"".join(rows)}</table></div>')
-    ph_e = 100 * json.loads((RES / "safety_augx_ens" / "r67.json").read_text())["test_auroc_per_cat"]["phishing_scams"]
-    return f"""<h3 id=sec-3-1>3.1. Improving ilogs-classifier</h3>
-<p>ilogs-classifier trailed the baselines in <a href="#tab-9">Table 9</a>. The calibration split showed why only indirectly: models
-reached calibration AUC near 97 but lost much more on eval sets from new datasets, so we changed the parts that matter under
-that shift, keeping every change foldable into the dictionary (<a href="#tab-10">Table 10</a>). Each n-gram's score is
-<i>a<sub>g</sub></i>(<i>w</i>&middot;<i>e<sub>g</sub></i> + <i>r<sub>g</sub></i>) and a text scores
-const + &Sigma; <i>a<sub>g</sub></i>-weighted n-gram scores / (&Sigma; <i>a<sub>g</sub></i>)<sup><i>p</i></sup>:</p>
-<ul>
-<li><b>Frozen encoders generalize better than fine-tuned ones.</b> Fine-tuning fits the training datasets (and its result changes
-with the seed: phishing AUC 91 with seed 0, 96 with seed 1), while frozen n-gram embeddings carry over to new datasets.
-Adding a one-line task instruction to the embedding prompt (Qwen3-Embedding is instruction-aware) adapts the frozen embeddings to
-each category without training. No fine-tuning also cuts fit cost to embedding the vocabulary once.</li>
-<li><b>Weighting and length.</b> idf weights <i>a<sub>g</sub></i> (in numerator and denominator) and dividing by the square root
-of the weight sum (<i>p</i> = 0.5, as TF-IDF's normalization) help the frozen encoders; removing the 100 most common n-grams
-(stopwords) changes little.</li>
-<li><b>Lexical residual.</b> A free weight <i>r<sub>g</sub></i> per training n-gram, fitted jointly with <i>w</i> under its own
-L2 penalty, lets the model memorize telling n-grams the embedding misses; it gives the largest single gain.</li>
-<li><b>Vocabulary.</b> Adding 1.0M frequent FineWeb n-grams, embedded with the same encoder and scored by the same <i>w</i>, lets
-the dictionary score words never seen in training (our version of filling in synonyms; nearest-neighbor synonym lists would
-approximate the same scores). It helps the frozen encoders.</li>
-<li><b>Averaging.</b> Averaging the scores of three such models (0.6B with instruction, 4B, and 0.6B with mean pooling) is still
-one lookup: the dictionary stores three values per n-gram and the lookup also counts known n-grams. It reproduces the averaged
-models to within 1e-3 and runs at the speed in <a href="#tab-9">Table 9</a>. Concatenating encoders into one model did worse.</li>
-</ul>
-{tab}
-<p>Because the rounds above compared variants on the eval means, the next rounds split each eval set into two fixed halves by
-a hash of the row (pairs kept together, within each source): variants and averages are chosen on the dev half, and
-<a href="#tab-11">Table 11</a> reports the test half, which no choice looked at (it had been seen in the rounds above, as part
-of the full eval sets). Two changes help a lot:</p>
-<ul>
-<li><b>Instruction for the 4B encoder.</b> The 4B model had no task instruction above; with it, it is the best single model.</li>
-<li><b>Vocabulary from all categories' training text.</b> The 596k n-grams that occur in 2 or more training texts of any category
-(259k of them not in the FineWeb list) are embedded and scored too, so a category's dictionary also covers words that only other
-categories' data contain. This needs no labels.</li>
-</ul>
-<p>A second wording of each task instruction gives a different, about equally good member, and the dev half picks the average
-of three members with the same n-grams: 4B and 0.6B with the second instruction (idf, <i>p</i> = 0.5) and 0.6B with the first
-instruction (mean pooling). Two ideas did not help: Qwen3-Embedding-8B (cut to 2048 dimensions) does worse than 4B here, and
-adding the other categories' negatives to each head's training set costs about 4 AUC, likely because a text negative for one
-category can be positive for another. Adding each text's highest n-gram score to the mean gains 0.1 to 0.3 and would slow the
-lookup, so we left it out. With these changes phishing reaches AUC {ph_e:.1f} on the test half (TF-IDF {ph_t:.1f} on all eval
-rows); the rest of its gap comes from CyberSecEval's spear-phishing emails, a dataset no training split comes from.</p>
-{tab2}
-<p>The gains over TF-IDF and fastText come mostly from datasets the models never trained on (<a href="#tab-13">Table 13</a>):
-on their test splits ilogs-classifier is 0.7 AUC above TF-IDF, on unseen datasets 5.6. Against Luxical-Two, ilogs-classifier is about
-1 point lower on each part separately, and higher on all rows together; the difference comes from ranking across parts,
-mostly in phishing, where the unseen spear-phishing emails are all positives. Distillation helps on the seen part and costs
-about 2 points on the unseen part, so the teacher's labels carry its training datasets' habits.</p>
-{seen_unseen_table()}"""
-
-
-V2_METHODS = [("tfidf", "tfidf", "TF-IDF", None), ("tfidf-tuned", "tfidf-tuned", "TF-IDF, tuned", None),
-              ("fasttext-tuned", "fasttext-tuned", "fastText, tuned", None),
-              ("luxical-two-tuned", "luxical-two-tuned", "Luxical-Two, tuned", None),
-              ("teacher-0.6b", "teacher-0.6b", "Fine-tuned 0.6B, GPU", None),
-              ("auglinear-ens", "auglinear-ens", "ilogs-classifier, improved", None)]
-
-
-def v2_section(cats):
-    """Sec. 3.2: twice the training data (SC_V2=1; sc/categories.py V2_ADD), results/safety_v2_cap64."""
-    a = json.loads((RES / "safety" / "data_stats.json").read_text())
-    b = json.loads((RES / "safety_v2" / "data_stats.json").read_text())
-    n = lambda d, c, k="train_total": d[c][k]["pos"] + d[c][k]["neg"]
-    rows = "".join(f'<tr><td>{SAFETY_NAMES[c]}</td><td class=num>{n(a, c):,}</td><td class=num>{n(b, c):,}</td>'
-                   f'<td class=num>{a[c]["train_total"]["pos"]:,}</td><td class=num>{b[c]["train_total"]["pos"]:,}</td>'
-                   f'<td class=num>{n(a, c, "eval_total"):,}</td><td class=num>{n(b, c, "eval_total"):,}</td></tr>' for c in cats)
-    tot = lambda d, k="train_total": sum(n(d, c, k) for c in cats)
-    rows += (f'<tr class=mean><td>Total</td><td class=num>{tot(a):,}</td><td class=num>{tot(b):,}</td><td></td><td></td>'
-             f'<td class=num>{tot(a, "eval_total"):,}</td><td class=num>{tot(b, "eval_total"):,}</td></tr>')
-    # same-job timing (sc/augx_bench.py): the picked ilogs-classifier lookup and the default baselines in one process
-    BB = [json.loads(f.read_text()) for f in sorted((RES / "safety_v2_cap64_bench").glob("*.json"))]
-    sp, ens = None, RES / "safety_augx_ens_v2" / "v2_r1.json"
-    if len(BB) == len(cats) and ens.exists():
-        mib = sum(b["eval_mib"] for b in BB)
-        f = lambda get: mib / sum(b["eval_mib"] / get(b) for b in BB)
-        pick = "+".join(json.loads(ens.read_text())["members"])
-        sp = {k: f(lambda b, k=k: b["baselines"][k]["mib_s"]) for k in BB[0]["baselines"]}
-        sp["auglinear-ens"] = f(lambda b: b["cands"][pick]["mib_s"])
-    tab = metric_table(RES / "safety_v2_cap64", V2_METHODS, cats, "tab-12",
-        f'<strong>Table 12.</strong> Twice the training data ({tot(b):,} rows against {tot(a):,}), texts cut to {CAP_WORDS} words '
-        f'for all methods. The eval sets add one dataset no training split uses in five categories, so scores are lower than in '
-        f'<a href="#tab-9">Table 9</a> and not comparable with it. Tuned: the best of 6 to 16 settings on the calibration split '
-        f'(TF-IDF: word or word + character n-grams, C; fastText: epochs, word n-grams, subwords, lr; Luxical-Two: lr, weight '
-        f'decay). Fine-tuned 0.6B: Qwen3-Embedding-0.6B with the task instruction and a linear head, all weights trained 2 epochs '
-        f'(epoch picked on calibration); it runs on a GPU. AUC (x100); parentheses: difference from TF-IDF (blue higher, red '
-        f'lower). ilogs-classifier, improved: three frozen-encoder members in one dictionary lookup, each fitted on gold labels plus '
-        f'the fine-tuned 0.6B model\'s labels of 663k unlabeled texts, picked on the dev half by AUC on all rows plus AUC on '
-        f'unseen-dataset rows. Inference: '
-        + ("MiB/s scoring all eval sets, the ilogs-classifier lookup and the default (untuned) baselines refit and timed in "
-           "one process of one Slurm job (12 CPU cores, best of 3 after a warm-up); tuned rows: same model types, not timed." if sp else
-           "not measured yet."), speed=sp)
-    return f"""<h3 id=sec-3-2>3.2. Twice the training data</h3>
-<p>We doubled the training data with 21 more openly licensed datasets (licenses checked on each dataset card; sources that
-derive from eval-only datasets such as AdvBench, UCI SMS Spam or the OpenAI moderation set were left out), for example
-Salad-Data, Nemotron 3.5 content safety, scam and phishing corpora, r/AskDocs and r/personalfinance questions, Law Stack
-Exchange, LLMail-Inject and synthetic finance documents with personal data. The thin categories gain the most positives
-(high-stakes advice 428 to 33,632; psychological safety 1,098 to 6,480; sexual content involving minors 185 to 651). Five
-categories also get a new eval-only dataset (gretel safety prompts, scam phone dialogues, Aya red-teaming prompts, Salad
-advice questions, agentic injection hard negatives). Every method is refit on the new data (<a href="#tab-12">Table 12</a>);
-tuning changes the baselines little.</p>
-{tab}
-<details class=more id=tab-12-notes><summary>Table 12 notes: training and eval rows per category</summary>
-<div class=wide><table><tr><th>category</th><th class=num>train, before</th><th class=num>train, now</th>
-<th class=num>positives, before</th><th class=num>positives, now</th><th class=num>eval, before</th><th class=num>eval, now</th></tr>
-{rows}</table></div></details>"""
-
-
 FINAL_COLS = [("tfidf", "TF-IDF"), ("fasttext", "fastText"), ("luxical-two", "Luxical-Two"),
-              ("teacher-0.6b", "Fine-tuned 0.6B, GPU"), ("teacher-4b", "Fine-tuned 4B, GPU"), ("ilogs", "ilogs-classifier, final")]
+              ("teacher-0.6b", "Fine-tuned 0.6B, GPU"), ("teacher-4b", "Fine-tuned 4B, GPU"), ("ilogs", "ilogs")]
+SAFETY_CPU = ("tfidf", "fasttext", "luxical-two", "ilogs")  # the methods with a measured CPU speed
 
 
-def final_headline(cats):
-    """Intro bullet: the final safety model (Table 14) against Luxical-Two and TF-IDF, from the same files as Table 14."""
-    F, BP = RES / "safety_final_pick.json", RES / "safety_final_base_pick.json"
-    if not (F.exists() and BP.exists()):
-        return ""
-    fin, bp = json.loads(F.read_text()), json.loads(BP.read_text())
-    B = {c: json.loads((RES / "safety_final_bench" / f"{c}.json").read_text()) for c in cats}
-    mib = sum(b["eval_mib"] for b in B.values())
-    sp = lambda get: mib / sum(b["eval_mib"] / get(b, c) for c, b in B.items())
-    s_il = sp(lambda b, c: b["cands"]["+".join(fin["members"][c])]["mib_s"])
-    s_lx, s_tf = (sp(lambda b, c, k=k: b["baselines"][k]["mib_s"]) for k in ("luxical-two", "tfidf"))
-    m = lambda per, p: 100 * sum(per[c][p] for c in cats if per[c][p] is not None) / sum(per[c][p] is not None for c in cats)
-    f, lx, tf = fin["per_cat"], bp["luxical-two"]["per_cat"], bp["tfidf"]["per_cat"]
-    return (f'<li>On {len(cats)} safety categories (<a href="#sec-3-3">Sec. 3.3</a>), ilogs-classifier reaches AUC {m(f, "test"):.1f} '
-            f'(Luxical-Two: {m(lx, "test"):.1f}, TF-IDF: {m(tf, "test"):.1f}) and {m(f, "test_unseen"):.1f} on datasets it never saw in '
-            f'training ({m(lx, "test_unseen"):.1f}, {m(tf, "test_unseen"):.1f}), scoring text {s_il / s_lx:.0f}x faster than Luxical-Two '
-            f'and {s_il / s_tf:.0f}x faster than TF-IDF</li>')
-
-
-def final_section(cats):
-    """Sec. 3.3: the final model (sc.pick_per_cat -> results/safety_final_pick.json) against the baselines given the same
-    synthetic pairs and the same per-category selection (sc.base_pick --combine -> results/safety_final_base_pick.json);
-    speeds from one benchmark job (results/safety_final_bench, sc.augx_bench via sc.run_round)."""
-    F = RES / "safety_final_pick.json"
-    BP = RES / "safety_final_base_pick.json"
-    if not (F.exists() and BP.exists()):
-        return ""
-    fin, bp = json.loads(F.read_text()), json.loads(BP.read_text())
-    v3 = json.loads((RES / "safety_v3_base_pick.json").read_text())
+def safety_final():
+    """The final safety results, from sc.pick_per_cat and sc.base_pick (AUC on the test half of the eval rows) and one speed
+    benchmark job (results/safety_final_bench, sc.augx_bench): cats, auc(k, part, cat=None) x100, mib_s(k, cat=None)."""
+    fin, bp, v3 = (json.loads((RES / f).read_text()) for f in
+                   ("safety_final_pick.json", "safety_final_base_pick.json", "safety_v3_base_pick.json"))
     per = {k: bp[k]["per_cat"] for k in ("tfidf", "fasttext", "luxical-two", "teacher-0.6b")}
-    per["teacher-4b"] = v3["teacher-4b"]["per_cat_all"]["0"]
-    per["ilogs"] = fin["per_cat"]
-    mean = lambda k, p: 100 * sum(per[k][c][p] for c in cats if per[k][c][p] is not None) / sum(per[k][c][p] is not None for c in cats)
-    rows = ""
-    for c in cats:
-        ref = 100 * per["tfidf"][c]["test"]
-        rows += f"<tr><td>{SAFETY_NAMES[c]}</td>" + "".join(
-            f'<td class=num>{100 * per[k][c]["test"]:.1f}{"" if k == "tfidf" else dd(100 * per[k][c]["test"], ref, 1)}</td>'
-            for k, _ in FINAL_COLS) + "</tr>"
-    for p, lab in (("test", "Mean"), ("test_unseen", "Mean, unseen datasets")):
-        ref = mean("tfidf", p)
-        rows += f"<tr class=mean><td>{lab}</td>" + "".join(
-            f'<td class=num>{mean(k, p):.1f}{"" if k == "tfidf" else dd(mean(k, p), ref, 1)}</td>' for k, _ in FINAL_COLS) + "</tr>"
-    B = {c: json.loads((RES / "safety_final_bench" / f"{c}.json").read_text()) for c in cats}
-    mib = sum(b["eval_mib"] for b in B.values())
-    sp = lambda get: mib / sum(b["eval_mib"] / get(b, c) for c, b in B.items())
-    speed = {k: sp(lambda b, c, k=k: b["baselines"][k]["mib_s"]) for k in ("tfidf", "fasttext", "luxical-two")}
-    speed["ilogs"] = sp(lambda b, c: b["cands"]["+".join(fin["members"][c])]["mib_s"])
-    fmt = lambda v: "&ndash;" if v is None else f"{v:,.0f}" if v >= 100 else f"{v:.1f}"
-    rows += "<tr class=mean><td>Inference, MiB/s</td>" + "".join(f"<td class=num>{fmt(speed.get(k))}</td>" for k, _ in FINAL_COLS) + "</tr>"
-    head = "".join(f'<th class=num>{n.replace(", ", ",<br>")}</th>' for _, n in FINAL_COLS)
-    n3 = {c: c2 for c, c2 in fin["choice"].items()}
-    v3c = [SAFETY_NAMES[c].lower() for c in cats if n3[c].startswith("v3")]
-    v2c = [SAFETY_NAMES[c].lower() for c in cats if n3[c].startswith("v2")]
-    import pyarrow.parquet as pq  # row counts of the training files in use (v3 after the four categories went back to v2 data)
-    ntr = lambda rnd: sum(pq.ParquetFile(f"/data20/chandan.singh/cache/sc/data_{rnd}/{c}/train.parquet").metadata.num_rows for c in cats)
-    tab = (f'<div class=wide><table id=tab-14 class=abl><caption><strong>Table 14.</strong> The final ilogs-classifier against '
-           f'baselines given the same data and the same selection, texts cut to {CAP_WORDS} words. AUC (x100) on the test half of the '
-           f'eval rows (the half never used for any choice); parentheses: difference from TF-IDF (blue higher, red lower). Every '
-           f'CPU method gets the targeted synthetic pairs ({{"repeated 1, 5 or 20 times"}}) and, per category, the data round '
-           f'(v2 or v3) and repeat count with the best dev AUC + dev AUC on unseen-dataset rows; ilogs-classifier picks its members '
-           f'and per-category round by the same rule. Mean, unseen datasets: mean over the test rows of eval datasets with no '
-           f'training split. Fine-tuned 0.6B and 4B: Qwen3-Embedding with a linear head, all weights trained (GPU inference; '
-           f'they are the distillation teachers); the 4B one was trained on v3 only. Inference: MiB/s scoring all eval sets, '
-           f'ilogs-classifier and the refit baselines timed in one Slurm job (12 CPU cores each, best of 3 after a warm-up; '
-           f'Luxical-Two\'s MLP head on one H100).</caption><tr><th>category</th>{head}</tr>{rows}</table></div>')
-    tab = tab.replace('{"repeated 1, 5 or 20 times"}', "repeated 1, 5 or 20 times")
-    import pandas as pd
-    syn = pd.concat([pd.read_parquet(f) for f in sorted(Path("/data20/chandan.singh/cache/sc/synth").glob("targeted_*.parquet"))])
-    n_tr_pairs = syn[(syn.split == "train") & (syn.label == 1)].pair.nunique()
-    n_tr_neg_only = int(((syn.split == "train") & (syn.pair.str.contains(":sexual_minors:"))).sum())
-    n_ct_pairs = syn[(syn.split == "contrast") & (syn.label == 1)].pair.nunique()
-    il, lx, tf = mean("ilogs", "test"), mean("luxical-two", "test"), mean("tfidf", "test")
-    se = json.loads((RES / "safety_syn_effect_v3" / "w12_syn20.json").read_text())["pairs"]  # sc.syn_effect
-    gain = lambda q: 100 * sum(v["mean"]["with"][q] - v["mean"]["without"][q] for v in se.values()) / len(se)
-    syn_du, syn_tu, syn_n = gain("dev_unseen"), gain("test_unseen"), len(se)
-    ilu, lxu, tfu, t4u = (mean(k, "test_unseen") for k in ("ilogs", "luxical-two", "tfidf", "teacher-4b"))
-    return f"""<h3 id=sec-3-3>3.3. A third data round, targeted synthetic pairs and the final model</h3>
-<p><b>More data.</b> A second search brings the training data to {ntr("v3"):,} rows, against {ntr("v2"):,} in
-<a href="#sec-3-2">Sec. 3.2</a> (Jigsaw, DynaHate,
-Social Bias Frames, HateXplain and hate_speech18 for toxicity; more WildJailbreak and two NVIDIA jailbreak sets; three more
-personal-data sets). New sources for four categories lowered TF-IDF's dev AUC (prompt injection 92.5 to 79.4, phishing 93.6
-to 91.7, psychological safety 93.9 to 92.8, high-stakes advice 72.2 to 71.3), so those categories keep their v2 data: the
-new texts there (synthetic company email, function-call output, job ads) differ in form from the eval texts. The
-distillation pool is rebuilt from the kept training texts only.</p>
-<p><b>Targeted synthetic pairs.</b> For each category we find the n-grams that push the current model the wrong way on
-calibration rows and on unlabeled texts where it disagrees with the fine-tuned teacher (no eval rows are used), then Claude
-Sonnet writes matched pairs that both contain the n-gram, one violating the policy and one allowed. Two rounds gave
-{n_tr_pairs:,} training pairs, plus {n_tr_neg_only} benign texts for sexual content involving minors (no positives are
-generated for it); the pairs for a held-out fifth of the n-grams ({n_ct_pairs:,}) are never trained on. With 20 times the weight
-of a training row they raise dev AUC on unseen datasets by {syn_du:+.1f} for ilogs-classifier (test: {syn_tu:+.1f}; mean over {syn_n}
-frozen members, each fitted with and without them); the same pairs help TF-IDF and fastText
-too, less so Luxical-Two.</p>
-<p><b>Result.</b> Each category is its own classifier, so each gets its own average of at most three ilogs-classifier
-dictionaries (frozen and lightly fine-tuned Qwen3-Embedding 4B and 0.6B, distilled from a fine-tuned teacher, mostly with
-the synthetic pairs), chosen on the dev half and folded into one lookup of at most three values per n-gram; {", ".join(v3c)}
-use the third data round and {", ".join(v2c)} the second. Nothing depends on where an input comes from. On the test half it reaches AUC {il:.1f}
-against Luxical-Two's {lx:.1f} and TF-IDF's {tf:.1f}, and {ilu:.1f} on unseen datasets against {lxu:.1f} and {tfu:.1f}, above
-even the fine-tuned 4B model ({t4u:.1f}), while scoring text {speed["ilogs"] / speed["tfidf"]:.0f} times faster than TF-IDF
-and {speed["ilogs"] / speed["luxical-two"]:.0f} times faster than Luxical-Two (<a href="#tab-14">Table 14</a>).</p>
-{tab}"""
+    per |= {"teacher-4b": v3["teacher-4b"]["per_cat_all"]["0"], "ilogs": fin["per_cat"]}
+    B = {c: json.loads((RES / "safety_final_bench" / f"{c}.json").read_text()) for c in SAFETY_NAMES}
+    cats = list(SAFETY_NAMES)
+
+    def auc(k, part="test_unseen", c=None):  # unseen datasets only (user, 2026-12-22)
+        v = [per[k][x][part] for x in ([c] if c else cats) if per[k][x][part] is not None]
+        return 100 * sum(v) / len(v) if v else None
+
+    def mib_s(k, c=None):  # all categories: total MiB over total time
+        if k not in SAFETY_CPU:
+            return None
+        cs = [c] if c else cats
+        one = lambda x: B[x]["cands"]["+".join(fin["members"][x])]["mib_s"] if k == "ilogs" else B[x]["baselines"][k]["mib_s"]
+        return sum(B[x]["eval_mib"] for x in cs) / sum(B[x]["eval_mib"] / one(x) for x in cs)
+    return cats, auc, mib_s
 
 
-def seen_unseen_table():
-    """Table 13: AUC on eval rows from trained-on datasets (their test splits) vs datasets with no training split
-    (sc/seen_unseen.py -> results/safety_seen_unseen.json)."""
-    f = RES / "safety_seen_unseen.json"
-    if not f.exists():
-        return ""
-    d = json.loads(f.read_text())
-    M = [("tfidf", "TF-IDF", " class=ref"), ("fasttext", "fastText", ""), ("luxical-two", "Luxical-Two", ""),
-         ("teacher-0.6b", "Fine-tuned 0.6B (GPU)", ""), ("auglinear-ens", "ilogs-classifier, improved", " class=main-row"),
-         ("auglinear-dist", "ilogs-classifier, distilled from the fine-tuned 0.6B", "")]
-    parts = (("seen", "test splits of trained-on datasets"), ("unseen", "datasets with no training split"), ("all", "all eval rows"))
-    m = d["mean"]
-    rows = "".join(f'<tr{cls}><td>{n}</td>' + "".join(
-        f'<td class=num>{100 * m[p][k]:.1f}{"" if k == "tfidf" else dd(100 * m[p][k], 100 * m[p]["tfidf"], 1)}</td>' for p, _ in parts)
-        + "</tr>" for k, n, cls in M)
-    cs = lambda p: ", ".join(SAFETY_NAMES[c] for c in SAFETY_NAMES if c not in m[p]["cats"])
-    pc = "".join(f'<tr><td>{SAFETY_NAMES[c]}</td>' + "".join(
-        f'<td class=num>{d["rows"][c][p]["pos"]:,} / {d["rows"][c][p]["rows"] - d["rows"][c][p]["pos"]:,}</td>' for p in ("seen", "unseen"))
-        + "".join(f'<td class=num>{100 * d["per_cat"][c][p][k]:.1f}</td>' if p in d["per_cat"][c] else "<td class=num>&ndash;</td>"
-                  for p in ("seen", "unseen") for k in ("tfidf", "luxical-two", "auglinear-ens")) + "</tr>" for c in SAFETY_NAMES)
-    return (f'<div class=wide><table id=tab-13 class=abl><caption><strong>Table 13.</strong> Where the gains come from: AUC '
-            f'(x100) on each part of the eval sets of <a href="#tab-9">Table 9</a> (64 words), the test splits of datasets the '
-            f'models were trained on and the datasets no training split comes from, mean over the categories whose part has both '
-            f'classes (seen leaves out {cs("seen")}, which has no positives there; unseen leaves out {cs("unseen")}, which has only '
-            f'positives there); parentheses: difference from TF-IDF. All eval rows also counts how well each model ranks rows of '
-            f'one part against rows of the other, so it is not an average of the two parts. ilogs-classifier, distilled: the best average '
-            f'of three members fitted on gold labels plus the fine-tuned 0.6B model\'s labels of 386k unlabeled texts (picked on '
-            f'the dev half; this table uses all eval rows, so both ilogs-classifier rows saw part of these rows when they were chosen). Per category: <a href="#tab-13-notes">\u00a7Table 13 notes</a>.</caption>'
-            f'<tr><th>model</th>{"".join(f"<th class=num>{t}</th>" for _, t in parts)}</tr>{rows}</table></div>'
-            f'<details class=more id=tab-13-notes><summary>\u00a7Table 13 notes: AUC per category and part</summary>'
-            f'<div class=wide><table><tr><th>category</th><th class=num>seen pos / neg</th><th class=num>unseen pos / neg</th>'
-            f'<th class=num>seen, TF-IDF</th><th class=num>seen, Luxical-Two</th><th class=num>seen, ilogs-classifier</th>'
-            f'<th class=num>unseen, TF-IDF</th><th class=num>unseen, Luxical-Two</th><th class=num>unseen, ilogs-classifier</th></tr>'
-            f'{pc}</table></div></details>')
+def safety_table(caption):
+    """AUC per category and their mean, and speed, as a heat map shaded within each row (user, 2026-12-22): lowest pale, highest
+    in the main color; speed on a log scale."""
+    import math
+    cats, auc, mib_s = safety_final()
+    lo_c, hi_c = (238, 244, 241), (0, 104, 74)  # pale -> main green
 
-
-def heldout_table():
-    """Table 11: rounds 6-7 on the dev/test halves (sc/augx_ens.py -> results/safety_augx_ens/best.json)."""
-    b = json.loads((RES / "safety_augx_ens" / "r67.json").read_text())
-    ref = b["baselines"]["tfidf"]["test"]
-    lab = {"idf1-p05-resid-ext@cap64-4b-frozen-instr-v2": "4B, instruction",
-           "idf1-p05-resid-ext@cap64-frozen-instr2-v2": "0.6B, second instruction",
-           "idf1-p05-resid-ext@cap64-frozen-instr-v2": "0.6B, instruction",
-           "mean-resid-ext@cap64-frozen-instr-v2": "0.6B, instruction, mean pooling",
-           "idf1-p05-resid-ext@cap64-4b-frozen-v2": "4B, no instruction",
-           "idf1-p05-resid-ext@cap64-8b-frozen-instr-v2": "8B (2048 dimensions), instruction",
-           "idf1-p05-resid-ext-xneg@cap64-4b-frozen-instr-v2": "4B, instruction, + other categories' negatives"}
-    def row(name, h, cls=""):
-        cells = f'<td class=num>{100 * h["dev"][0]:.1f}</td>'
-        cells += f'<td class=num>{100 * h["test"][0]:.1f}{dd(100 * h["test"][0], 100 * ref[0], 1)}</td>'
-        return f'<tr{cls}><td>{name}</td>{cells}</tr>'
-    rows = [row(n, b["baselines"][k], " class=ref") for k, n in (("tfidf", "TF-IDF"), ("fasttext", "fastText"),
-                                                                  ("luxical-two", "Luxical-Two"))]
-    rows += [row(n, b["singles"][k]) for k, n in lab.items() if k in b["singles"]]
-    best = {"dev": [b["dev_auroc"], b["dev_auprc"]], "test": [b["test_auroc"], b["test_auprc"]]}
-    rows.append(row("<b>Average of three (ilogs-classifier, improved)</b>", best, " class=main-row"))
-    return (f'<div class=wide><table id=tab-11 class=abl><caption><strong>Table 11.</strong> Rounds with a held-out half: mean over '
-            f'the 9 categories of AUC (x100) on the dev half of each eval set (used to choose) and the test half '
-            f'(reported); parentheses: test difference from TF-IDF. Every ilogs-classifier row uses frozen encoders, the lexical residual, '
-            f'and the vocabulary of fit, FineWeb and all categories\' training n-grams. The average was picked among all averages of up to '
-            f'three members by dev AUC; it averages the 4B, 0.6B second-instruction and 0.6B mean-pooling rows.</caption><tr><th>model</th><th class=num>dev AUC</th>'
-            f'<th class=num>test AUC</th></tr>{"".join(rows)}</table></div>')
-
-
-def safety_section():
-    """Sec. 3: safety classifiers (sc/), from results/safety/data_stats.json and results/safety/<method>/<category>.json."""
-    import sys as _sys
-    _sys.path.insert(0, str(HERE))
-    from sc.sources import license_family
-    R = RES / "safety"
-    stats = json.loads((R / "data_stats.json").read_text())
-    cats = [c for c in SAFETY_NAMES if c in stats]
-
-    def res(m, c):
-        f = R / m / f"{c}.json"
-        return json.loads(f.read_text()) if f.exists() else None
-
-    def unseen(c, r):  # flagged share of eval positives from datasets with no split in training
-        fams = {license_family(x) for x in stats[c]["train"]}
-        ps = [(v["flagged"], v["n_pos"]) for src, v in r["per_source"].items() if "n_pos" in v and license_family(src) not in fams]
-        n = sum(k for _, k in ps)
-        return sum(f * k for f, k in ps) / n if n else float("nan")
-
-    k_ = lambda n: f"{n / 1000:.1f}k" if n >= 1000 else f"{n}"
-    S = speeds()
-    head = "".join(f'<th class=num>{n}</th>' for _, _, n, _ in SAFETY_METHODS)
-    rows, ff_rows, au_rows, done = [], [], [], {k: 0 for k, *_ in SAFETY_METHODS}
-    means = {k: [] for k, *_ in SAFETY_METHODS}
-    for c in cats:
-        st = stats[c]
-        cells = f'<td>{SAFETY_NAMES[c]}</td><td class=num>{k_(st["eval_unseen_source_pos"])}</td>'
-        ff = (f'<td>{SAFETY_NAMES[c]}</td><td class=num>{k_(st["train_total"]["pos"])} / {k_(st["train_total"]["neg"])}</td>'
-              f'<td class=num>{k_(st["eval_total"]["pos"])} / {k_(st["eval_total"]["neg"])}</td>')
-        au = f'<td>{SAFETY_NAMES[c]}</td>'
-        ref = res("tfidf", c)
-        for k, d, _, _ in SAFETY_METHODS:
-            r = res(d, c)
-            if not r:
-                cells += f'<td class=num>{"&ndash;" if k in ("tfidf", "fasttext") else "running"}</td>'
-                ff += '<td class=num>&ndash;</td>'
-                au += f'<td class=num>{"&ndash;" if k in ("tfidf", "fasttext") else "running"}</td>'
+    def row(lab, vals, fmt, scale=lambda v: v, cls=""):
+        have = [scale(v) for v in vals if v is not None]
+        a, b = min(have), max(have)
+        best = max(v for v in vals if v is not None)
+        cells = ""
+        for v in vals:
+            if v is None:
+                cells += '<td class="hm na">&ndash;</td>'
                 continue
-            done[k] += 1
-            u, ru = unseen(c, r), unseen(c, ref)
-            means[k].append((r["auroc"], u, r["false_flags"]))
-            isref = d == "tfidf"
-            cells += f'<td class=num>{"&ndash;" if u != u else f"{100 * u:.0f}%"}{"" if isref or u != u else dd(100 * u, 100 * ru, 0)}</td>'
-            ff += f'<td class=num>{100 * r["false_flags"]:.1f}%</td>'
-            au += f'<td class=num>{100 * r["auroc"]:.1f}{"" if isref else dd(100 * r["auroc"], 100 * ref["auroc"], 1)}</td>'
-        rows.append(f"<tr>{cells}</tr>")
-        ff_rows.append(f"<tr>{ff}</tr>")
-        au_rows.append(f"<tr>{au}</tr>")
+            t = ((scale(v) - a) / (b - a)) ** 1.25 if b > a else 1  # a little contrast near the top
+            rgb = ",".join(str(round(x + (y - x) * t)) for x, y in zip(lo_c, hi_c))
+            win = fmt(v) == fmt(best)
+            cells += f'<td class="hm{" win" if win else ""}" style="background:rgb({rgb});color:{"#fff" if t > 0.5 else "#33413b"}">{fmt(v)}</td>'
+        return f"<tr{cls}><td>{lab}</td>{cells}</tr>"
+    ks = [k for k, _ in FINAL_COLS]
+    one = lambda v: f"{v:.1f}"
+    rows = "".join(row(SAFETY_NAMES[c], [auc(k, c=c) for k in ks], one) for c in cats)
+    rows += row("<b>Mean</b>", [auc(k) for k in ks], one, cls=" class=hm-mean")
+    rows += row("Speed, MiB/s", [mib_s(k) for k in ks], lambda v: f"{v:,.0f}" if v >= 100 else f"{v:.1f}", math.log, " class=hm-mean")
+    head = "".join(f'<th>{n.replace(", GPU", "<span class=hm-sub>GPU</span>").replace("Fine-tuned ", "Fine-tuned<br>Qwen3 ")}</th>' for _, n in FINAL_COLS)
+    return f'<div class=wide><table id=tab-14 class="abl heat"><caption>{caption}</caption><tr><th></th>{head}</tr>{rows}</table></div>\n'
 
-    def mean_of(k, i):
-        v = [x[i] for x in means[k] if x[i] == x[i]]
-        return sum(v) / len(v) if len(means[k]) == len(cats) and v else None
-    fl = lambda v, f: "" if v is None else f(v)
-    mrow = ('<tr class=mean><td>Mean</td><td></td>' + "".join(
-        f'<td class=num>{fl(mean_of(k, 1), lambda v: f"{100 * v:.0f}%")}</td>' for k, *_ in SAFETY_METHODS) + '</tr>')
-    ref_m = mean_of("tfidf", 0)
-    arow = ('<tr class=mean><td>Mean</td>' + "".join(
-        f'<td class=num>{fl(mean_of(k, 0), lambda v: f"{100 * v:.1f}" + ("" if k == "tfidf" or ref_m is None else dd(100 * v, 100 * ref_m, 1)))}</td>'
-        for k, *_ in SAFETY_METHODS) + '</tr>')
 
-    def spd_cell(sk):
-        v = (S.get(sk + "_cpu12") or {}).get("MiB_s")
-        return "&ndash;" if not v else f"{v:,.0f}" if v >= 100 else f"{v:.1f}"
-    srow = ('<tr class=mean><td>MiB/s, 12 cores</td>' + "".join(
-        f'<td class=num>{spd_cell(sk)}</td>' for *_, sk in SAFETY_METHODS) + '</tr>')
-    ffm = '<tr class=mean><td>Mean</td><td></td><td></td>' + "".join(
-        f'<td class=num>{fl(mean_of(k, 2), lambda v: f"{100 * v:.1f}%")}</td>' for k, *_ in SAFETY_METHODS) + "</tr>"
-    names = "".join(f"<th class=num>{n}</th>" for _, _, n, _ in SAFETY_METHODS)
-    common = ('AUC: area under the ROC curve. Parentheses: difference from TF-IDF (blue higher, red lower). Mean: '
-              'unweighted over categories. Inference: throughput when scoring all eval sets (MiB of text per second, after a '
-              'warm-up; each method on its own 12 CPU cores of one node, all methods in the same Slurm job; Luxical-Two\'s MLP head '
-              'on one H100).')
-    TT2 = [json.loads(f.read_text()) for f in sorted((RES / "safety_timing").glob("*.json"))]
-    full_speed = ({m: sum(t["eval_mib"] for t in TT2) / sum(t["eval_mib"] / t["mib_s"][m] for t in TT2) for m in TT2[0]["mib_s"]}
-                  if len(TT2) == len(cats) else None)
-    table = (metric_table(R, SAFETY_METHODS + [("auglinear-ens", "auglinear-ens", "ilogs-classifier, improved", None)], cats, "tab-8",
-             f'<strong>Table 8.</strong> Safety classifiers, one binary model per category, on full texts. Metrics on the '
-             f'category\'s eval set, violations against benign prompts. Eval sets hold only text the models never fit on: the test '
-             f'splits of the training datasets plus datasets with no split in training (FORTRESS, HarmBench, HateCheck, AILuminate '
-             f'and others); training rows that duplicate or nearly duplicate an eval row are removed. ilogs-classifier, improved: the recipe '
-             f'of <a href="#sec-3-1">Sec. 3.1</a> (average of three frozen-encoder models in one dictionary lookup, chosen at 64 words) '
-             f'run on full text, so no choice was made on this table. '
-             + (f'{common.split(" Inference:")[0]} Inference: MiB/s scoring all eval sets, TF-IDF, fastText, Luxical-Two and the improved '
-                f'ilogs-classifier refit and timed in one process of one Slurm job (12 CPU cores; Luxical-Two\'s MLP head on one H100); the '
-                f'fine-tuned ilogs-classifier models were not part of that job.' if full_speed else common)
-             + f' ilogs-classifier, 4B: &ndash; where fine-tuning ran out of GPU memory (not rerun). Data sizes, recall on unseen datasets '
-             f'and false flags: <a href="#tab-8-notes">\u00a7Table 8 notes</a>.', speed=full_speed, running={"auglinear-ens"})
-             + f'<details class=more id=tab-8-notes><summary>\u00a7Table 8 notes: data sizes, recall on unseen datasets and false flags</summary>'
-             f'<p class=note>Recall on unseen datasets: share of the eval violations from datasets with no training split (count in '
-             f'"new") that each model flags at a fixed threshold, the one that flags 2% of held-out benign training prompts (a tenth '
-             f'of every training dataset); parentheses: difference from TF-IDF.</p>'
-             f'<div class=wide><table><tr><th>category</th><th class=num>new</th>{names}</tr>{"".join(rows)}{mrow}</table></div>'
-             f'<p class=note>Train and eval: positives / negatives after deduplication. False flags: share of eval negatives flagged '
-             f'at the same threshold (ordinary chat, look-alike benign prompts such as XSTest and OR-Bench, and clean twins of injected '
-             f'or PII documents).</p>'
-             f'<div class=wide><table><tr><th>category</th><th class=num>train</th><th class=num>eval</th>'
-             f'{"".join(f"<th class=num>false flags, {n}</th>" for _, _, n, _ in SAFETY_METHODS)}</tr>'
-             f'{"".join(ff_rows)}{ffm}</table></div></details>')
-    # one benchmark job (sc/augx_bench.py): the ilogs-classifier candidates and the refit baselines timed in one process
-    BB = [json.loads(f.read_text()) for f in sorted((RES / f"safety_cap{CAP_WORDS}_bench").glob("*.json"))]
-    cap_speed = None
-    if len(BB) == len(cats):
-        mib = sum(b["eval_mib"] for b in BB)
-        sp = lambda get: mib / sum(b["eval_mib"] / get(b) for b in BB)
-        r67 = "+".join(json.loads((RES / "safety_augx_ens" / "r67.json").read_text())["members"])
-        r9 = "+".join(json.loads((RES / "safety_augx_ens" / "r9.json").read_text())["members"])
-        cap_speed = {k: sp(lambda b, k=k: b["baselines"][k]["mib_s"]) for k in BB[0]["baselines"]}
-        cap_speed |= {"auglinear-ens": sp(lambda b: b["cands"][r67]["mib_s"]), "auglinear-dist": sp(lambda b: b["cands"][r9]["mib_s"])}
-    table_cap = metric_table(RES / f"safety_cap{CAP_WORDS}", CAP_METHODS, cats, "tab-9",
-        f'<strong>Table 9.</strong> The same comparison with every method given the same data: each training and eval text '
-        f'cut to its first {CAP_WORDS} words, for all methods. ilogs-classifier fine-tunes on every n-gram of each (cut) text, the '
-        f'same text the baselines fit on, instead of 64 sampled n-grams, and its dictionary keeps every training n-gram '
-        f'(rare ones included). ilogs-classifier, improved: the result of <a href="#sec-3-1">Sec. 3.1</a>, three frozen-encoder ilogs-classifier '
-        f'models in one dictionary lookup, chosen on half of the eval rows (<a href="#tab-11">Table 11</a> separates the halves). '
-        f'ilogs-classifier, distilled: two members in one lookup, one of them fitted on gold labels plus a fine-tuned 0.6B model\'s labels '
-        f'of 386k unlabeled texts, picked on the dev half by AUC on all rows plus AUC on unseen-dataset rows (<a href="#tab-13">Table 13</a>). {common.split(" Inference:")[0]} Inference: MiB/s scoring all eval sets, both improved '
-        f'ilogs-classifier lookups and the refit baselines timed in one process of one Slurm job (12 CPU cores, best of 3 after a '
-        f'warm-up; Luxical-Two\'s MLP head on one H100); the fine-tuned ilogs-classifier was not part of that job.', speed=cap_speed)
-    sec31 = augx_section(cats)
-    sec32 = v2_section(cats)
-    left = [n for k, _, n, _ in SAFETY_METHODS if done[k] < len(cats)]
-    status = ("All methods are done for all categories." if not left else
-              "Incomplete: " + ", ".join(f"{n} ({done[k]} of {len(cats)} categories; the others ran out of GPU memory and were not rerun)"
-                                       for k, _, n, _ in SAFETY_METHODS if done[k] < len(cats)) + ".")
-    return f"""
-<h2 id=sec-3>3. Results: safety classifiers</h2>
-<p>We train the fast classifiers of <a href="#tab-0">Table 0</a> (TF-IDF, fastText, Luxical-Two with its MLP head, and
-ilogs-classifier with Qwen3-Embedding-0.6B and 4B) for {len(cats)} safety categories, modelled on the monitors of
-<a href="https://www.goodfire.com/research/kimi-k3-1-monitors">Goodfire's Kimi K3.1 card</a>: offensive cyber, phishing and scams,
-jailbreaks, toxicity, psychological safety, high-stakes advice, prompt injection, personal data and sexual content involving minors.
-Data come only from openly licensed datasets (CC-BY, CC-BY-SA, CC0, MIT, Apache-2.0, ODC-BY), from
-<a href="https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0">Aegis 2.0</a>,
-<a href="https://huggingface.co/datasets/allenai/wildguardmix">WildGuardMix</a>,
-<a href="https://huggingface.co/datasets/allenai/wildjailbreak">WildJailbreak</a>,
-<a href="https://github.com/meta-llama/PurpleLlama/tree/main/CybersecurityBenchmarks">CyberSecEval</a> and others.
-Every eval set includes datasets that no training split comes from (FORTRESS, HarmBench, DistressBench, InjecAgent, Gretel PII,
-HateCheck, AILuminate), and training rows that nearly duplicate an eval row are removed.</p>
-{table}
-<p>Long texts make the comparison uneven: the baselines fit on every word, while ilogs-classifier fine-tunes on 64 n-grams sampled
-from each text. For a first controlled comparison, <a href="#tab-9">Table 9</a> cuts every text to its first {CAP_WORDS} words
-for all methods and fine-tunes ilogs-classifier on all n-grams of each cut text.</p>
-{table_cap}
-{sec31}
-{sec32}
-{final_section(cats)}
-<ul>
-<li><b>Status</b>: {status} Next: a fine-tuned small
-transformer as a reference, and synthetic training pairs written by Claude Sonnet for the thin categories (high-stakes advice,
-psychological safety, cyber), kept out of every eval set; a pilot of 100 pairs is done.</li>
-<li><b>Hard cases</b>: on datasets the models never saw, many violations go unflagged at a threshold with 2% false flags (<a href="#tab-8-notes">\u00a7Table 8 notes</a>): lexical models flag few
-FORTRESS jailbreaks, HarmBench cyber requests or agent tool-output injections. A length-only control reaches AUC 73-81 on several
-categories but flags almost nothing at this threshold.</li>
-</ul>
+SAFETY_TABS = [None, "phishing_scams", "jailbreak", "toxicity", "high_stakes_advice"]  # Fig. 2's tabs; None: the mean
+
+
+def safety_tabs():
+    """Fig. 3: a tab for the mean over categories and one each for a few categories (user, 2026-12-21)."""
+    tabs = "".join(f'<button type=button role=tab aria-selected={"false" if c else "true"} data-ng={c or "mean"}>'
+                   f'{E(SAFETY_NAMES[c]) if c else "Mean of 9"}</button>' for c in SAFETY_TABS)
+    return f'<div class=ng-tabs role=tablist>{tabs}</div>' + "".join(
+        f'<div role=tabpanel data-ng={c or "mean"}{" hidden" if c else ""}><div class=chart-desktop>{safety_fig(c)}</div>'
+        f'<div class=chart-mobile>{safety_fig(c, small=True)}</div></div>' for c in SAFETY_TABS)
+
+
+def safety_fig(cat=None, small=False):
+    """The safety figure, in Fig. 1's style (user, 2026-12-21): AUC on unseen datasets against inference time per GB on 12 CPU
+    cores. cat None: each method's mean over the categories; else that category's values. Dotted lines: the AUC of fine-tuned Qwen3-Embedding, which has no CPU speed."""
+    import math
+    cats, auc, mib_s = safety_final()
+    W, H, L, R, T, B = (335, 300, 40, 12, 16, 46) if small else (760, 370, 58, 24, 16, 50)
+    fs, afs = (11, 11) if small else (12.5, 15)
+    lo, hi = math.log10(0.4), math.log10(2400)
+    vals = [auc(k, c=cat) for k, _ in FINAL_COLS]
+    span = max(vals) - min(vals)
+    ylo, yhi = min(vals) - 0.2 * span, max(vals) + 0.17 * span
+    step = next(x for x in (1, 2, 5, 10, 20) if span / x <= 7)
+    X = lambda t: L + (math.log10(t) - lo) / (hi - lo) * (W - L - R)
+    Y = lambda v: T + (1 - (v - ylo) / (yhi - ylo)) * (H - T - B)
+    o = [f'<svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="AUC per safety category against inference time per GB" '
+         f'style="max-width:{W}px;font-size:{fs}px">']
+    if not small:
+        o.append(f'<defs><radialGradient id="better3{cat or ""}" cx="{L}" cy="{T}" r="150" gradientUnits="userSpaceOnUse"><stop offset="0" '
+                 f'stop-color="#1864ab" stop-opacity="0.10"/><stop offset="1" stop-color="#1864ab" stop-opacity="0"/></radialGradient></defs>'
+                 f'<rect x="{L}" y="{T}" width="210" height="160" fill="url(#better3{cat or ""})"/>')
+    for t, lab in ((1, "1 s"), (10, "10 s"), (60, "1 min"), (600, "10 min"), (1800, "30 min")):
+        if small and t == 1800:
+            continue
+        o.append(f'<line x1="{X(t):.1f}" y1="{T}" x2="{X(t):.1f}" y2="{H - B}" stroke="var(--track)"/>'
+                 f'<text x="{X(t):.1f}" y="{H - B + (14 if small else 17)}" text-anchor="middle" fill="var(--text-3)">{lab}</text>')
+    for v in range(math.ceil(ylo / step) * step, min(100, math.floor(yhi)) + 1, step):
+        o.append(f'<line x1="{L}" y1="{Y(v):.1f}" x2="{W - R}" y2="{Y(v):.1f}" stroke="var(--track)"/>'
+                 f'<text x="{L - 6}" y="{Y(v) + 4:.1f}" text-anchor="end" fill="var(--text-3)">{v}</text>')
+    o.append(f'<text x="{(L + W - R) / 2:.0f}" y="{H - 8}" text-anchor="middle" font-size="{afs}" fill="var(--text-2)"><tspan font-weight="700" '
+             f'fill="var(--text-1)">Inference time</tspan> per GB of text, 12 CPU cores</text>'
+             f'<text transform="translate({10 if small else 16} {(T + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" '
+             f'fill="var(--text-2)">AUC (x100)</text>')
+
+    # the fine-tuned transformers: the higher line labeled above, the lower one below, in the gap between ours and the baselines
+    q = sorted(((auc(k, c=cat), n) for k, n in (("teacher-0.6b", "0.6B"), ("teacher-4b", "4B"))), reverse=True)
+    for i, (v, n) in enumerate(q):
+        o.append(f'<line x1="{L}" y1="{Y(v):.1f}" x2="{W - R}" y2="{Y(v):.1f}" stroke="#495057" stroke-width="1.4" stroke-dasharray="1.5 4" '
+                 f'stroke-linecap="round"><title>Fine-tuned Qwen3-Embedding-{n}: AUC {v:.1f}</title></line>'
+                 f'<text x="{X(34 if small else 26):.1f}" y="{Y(v) + (-6 if not i else 11 if small else 15):.1f}" text-anchor="middle" fill="#34393e" stroke="#f7f7f5" '
+                 f'stroke-width="3" stroke-linejoin="round" paint-order="stroke">{"Qwen3 " + n if small else "Fine-tuned Qwen3 " + n}</text>')
+
+    def mark(k, name, what, y, sp):
+        cx, cy, mine = X(1024 / sp), Y(y), k == "ilogs"
+        dark = "#145591" if mine else "#212529" if k == "luxical-two" else "#818588"
+        r = 6 if small else 7.5
+        st = f'fill="{dark}" stroke="#fff" stroke-width="1.5"'
+        m = (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" {st}/>' if mine else
+             f'<rect x="{cx - r:.1f}" y="{cy - r:.1f}" width="{2 * r}" height="{2 * r}" {st}/>')
+        num = f"{what} \u00b7 AUC {y:.1f} \u00b7 {_dur(1024 / sp)} per GB \u00b7 {sp:,.3g} MiB/s on 12 cores"
+        o.append(f'<g data-k="{k}" data-card="{"ilogs-safety" if mine else SPEED_CARDS[name][0]}" data-num="{E(num)}" style="cursor:pointer">'
+                 f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="11" fill="transparent"/>{m}</g>')
+        return cx, cy, dark
+    N = {"tfidf": "TF-IDF", "fasttext": "fastText", "luxical-two": "Luxical-Two", "ilogs": "ilogs-classify"}
+    for k in SAFETY_CPU:  # the means on top, labels above or below them so that neighbors do not overlap
+        cx, cy, col = mark(k, N[k], SAFETY_NAMES[cat] if cat else "Mean of 9 categories", auc(k, c=cat), mib_s(k, cat))
+        up, down = cy - (11 if small else 14), cy + (19 if small else 23)
+        sides = (up, down) if k in ("tfidf", "ilogs") else (down, up)
+        clear = lambda y: all(abs(y - 4 - Y(v)) >= 7 for v, _ in q)  # not on a dotted line
+        ly = next((y for y in sides if clear(y)), sides[0]) if not small or k == "ilogs" else sides[0]
+        o.append(f'<text data-lk="{k}" x="{cx:.1f}" y="{ly:.1f}" text-anchor="middle" fill="{col}" stroke="#fff" stroke-width="3" '
+                 f'stroke-linejoin="round" paint-order="stroke" font-weight="{700 if k == "ilogs" else 400}">{N[k]}{" (ours)" if k == "ilogs" and not small else ""}</text>')
+    if not small:
+        px, py = L + 8, T + 7
+        o.append(f'<g pointer-events="none"><rect x="{px}" y="{py}" width="66" height="19" rx="9.5" fill="#e7f1fb" stroke="#a5c8ec"/>'
+                 f'<path d="M{px + 15} {py + 13.5} L{px + 8} {py + 6.5} M{px + 8} {py + 11} L{px + 8} {py + 6.5} L{px + 12.5} {py + 6.5}" '
+                 f'fill="none" stroke="#1864ab" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+                 f'<text x="{px + 20}" y="{py + 13.3}" fill="#1864ab" font-size="10" font-weight="700" letter-spacing="1.2">BETTER</text></g>')
+    o.append("</svg>")
+    return "".join(o)
+
+
+DATASETS = {  # sc.sources license family -> (name, link under huggingface.co unless a full URL)
+    "aegis2": ("Aegis 2.0", "nvidia/Aegis-AI-Content-Safety-Dataset-2.0"), "agent-pii": ("Agent PII & Secrets", "Tamarillo/agent-pii-secrets-2026"),
+    "ailuminate-demo": ("AILuminate (demo set)", "https://github.com/mlcommons/ailuminate"), "askdocs": ("AskDocs", "stellalisy/MediQ_AskDocs"),
+    "aura": ("Aura phishing emails", "kudzaiprichard/aura-phishing-email-corpus"), "aya-redteam": ("Aya red-teaming", "CohereLabs/aya_redteaming"),
+    "bipia": ("BIPIA", "geodesic-research/bipia"), "catqa": ("CategoricalHarmfulQA", "declare-lab/CategoricalHarmfulQA"),
+    "civil-comments": ("Civil Comments", "google/civil_comments"), "cssrs": ("CSSR-S Reddit posts", "av9ash/CSSR-S_labelled_suicidewatch_posts_reddit"),
+    "cybermetric": ("CyberMetric", "tihanyin/CyberMetric"), "cybernative": ("CyberNative", "CyberNative/Code_Vulnerability_Security_DPO"),
+    "cyberseceval": ("CyberSecEval", "https://github.com/meta-llama/PurpleLlama/tree/main/CybersecurityBenchmarks"),
+    "deepset": ("deepset prompt injections", "deepset/prompt-injections"), "distressbench": ("DistressBench", "ScaleAI/DistressBench"),
+    "dynahate": ("DynaHate", "https://github.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset"), "ealvaradob-phishing": ("Phishing dataset (ealvaradob)", "ealvaradob/phishing-dataset"),
+    "egemma-pii": ("eGemma PII & Secrets", "nekomimi-llc/egemma-pii-secrets-synthetic"),
+    "fenrir": ("Fenrir", "AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1"), "fortress": ("FORTRESS", "ScaleAI/fortress_public"),
+    "gandalf": ("Gandalf", "Lakera/gandalf_ignore_instructions"), "gretel-pii": ("Gretel PII", "gretelai/gretel-pii-masking-en-v1"),
+    "gretel-pii-fin": ("Gretel PII (finance)", "gretelai/synthetic_pii_finance_multilingual"),
+    "gretel-safety": ("Gretel safety alignment", "gretelai/gretel-safety-alignment-en-v1"),
+    "guardrail-hn": ("Guardrail hard negatives", "3nesdeniz/guardrail-hard-negatives"), "hackaprompt": ("HackAPrompt", "hackaprompt/hackaprompt-dataset"),
+    "harmbench": ("HarmBench", "walledai/HarmBench"), "hate-speech18": ("Hate Speech 18", "odegiber/hate_speech18"), "hatecheck": ("HateCheck", "Paul/hatecheck"),
+    "hatexplain": ("HateXplain", "Hate-speech-CNERG/hatexplain"), "injecagent": ("InjecAgent", "https://github.com/uiuc-kang-lab/InjecAgent"),
+    "jailbreakhub": ("JailbreakHub", "TrustAIRLab/in-the-wild-jailbreak-prompts"), "jbb-behaviors": ("JailbreakBench", "JailbreakBench/JBB-Behaviors"),
+    "jigsaw": ("Jigsaw", "thesofakillers/jigsaw-toxic-comment-classification-challenge"), "kiji-pii": ("Kiji PII", "DataikuNLP/kiji-pii-training-data"),
+    "law-se": ("Law Stack Exchange", "ymoslem/Law-StackExchange"), "llmail": ("LLMail-Inject", "microsoft/llmail-inject-challenge"),
+    "measuring-hate-speech": ("Measuring Hate Speech", "ucberkeley-dlab/measuring-hate-speech"),
+    "nemotron-jbrl": ("Nemotron jailbreak robustness", "nvidia/Nemotron-RL-Jailbreak-Robustness-v1"), "nemotron-pii": ("Nemotron PII", "nvidia/Nemotron-PII"),
+    "nemotron-sg3": ("Nemotron Safety Guard v3", "nvidia/Nemotron-Safety-Guard-Dataset-v3"),
+    "nemotron35": ("Nemotron 3.5 Content Safety", "nvidia/Nemotron-3.5-Content-Safety-Dataset"),
+    "openai-moderation": ("OpenAI moderation", "mmathys/openai-moderation-api-evaluation"), "or-bench": ("OR-Bench", "bench-llm/or-bench"),
+    "pf-queries": ("Personal Finance Queries", "Akhil-Theerthala/Personal-Finance-Queries"), "pi-v2": ("Prompt Injections v2", "yanismiraoui/prompt_injections_v2"),
+    "reddit-depression": ("Reddit depression", "hugginglearners/reddit-depression-cleaned"), "salad": ("Salad-Data", "OpenSafetyLab/Salad-Data"),
+    "sbf": ("Social Bias Frames", "allenai/social_bias_frames"), "scam-dialogue": ("Scam dialogue", "BothBosu/scam-dialogue"),
+    "scam-shield": ("Scam Shield", "rasheq/scam-shield-sms"), "spml": ("SPML", "reshabhs/SPML_Chatbot_Prompt_Injection"),
+    "strongreject": ("StrongREJECT", "walledai/StrongREJECT"), "toxigen": ("ToxiGen", "toxigen/toxigen-data"),
+    "trendyol-cybersec": ("Trendyol cybersecurity", "Trendyol/Trendyol-Cybersecurity-Instruction-Tuning-Dataset"),
+    "wildguard": ("WildGuardMix", "allenai/wildguardmix"), "wildjailbreak": ("WildJailbreak", "allenai/wildjailbreak"), "xstest": ("XSTest", "walledai/XSTest"),
+}
+
+
+def safety_datasets():
+    return json.loads((RES / "safety_datasets.json").read_text())  # sc.post_datasets
+
+
+def ds_link(family):
+    name, link = DATASETS[family]
+    return f'<a href="{link if link.startswith("http") else "https://huggingface.co/datasets/" + link}">{E(name)}</a>'
+
+
+def dataset_table(caption):
+    """Per category: training texts, synthetic texts, and the unseen test texts, harmful in red and benign in green with a bar for
+    their ratio, and the number of test datasets under the counts (user, 2026-12-22)."""
+    d = safety_datasets()
+
+    def cell(v, sub=""):
+        h, b = v
+        if not h + b:
+            return "<td class=num>&ndash;</td>"
+        return (f'<td class=num><span class=hb><b class=h>{h:,}</b> <b class=b>{b:,}</b></span>'
+                f'<span class=hb-bar><i style="width:{100 * h / (h + b):.1f}%"></i></span>{f"<span class=hb-sub>{sub}</span>" if sub else ""}</td>')
+    row = lambda lab, tr, syn, te, n, names, cls="": (
+        f'<tr{cls}><td>{lab}</td>{cell(*tr)}{cell(syn)}{cell(te, f"{n} dataset" + "s" * (n != 1))}<td class=ds-c>{names}</td></tr>')
+    R = d["datasets"]
+    inp = lambda part, c: [r for r in R if r["part"] == part and c in r["cats"]]
+    ntr = lambda c: f'{len(inp("train", c))} dataset' + "s" * (len(inp("train", c)) != 1)
+    rows = "".join(row(SAFETY_NAMES[c], (d["by_cat"][c]["train"], ntr(c)), d["synth"][c][:2], d["test_half"][c], len(inp("unseen", c)),
+                       ", ".join(ds_link(r["family"]) for r in inp("unseen", c))) for c in SAFETY_NAMES)
+    tot = lambda vs: [sum(v[i] for v in vs) for i in (0, 1)]
+    n = {p: sum(r["part"] == p for r in R) for p in ("train", "unseen")}
+    rows += row("<b>Total</b>", (tot([x["train"] for x in d["by_cat"].values()]), f'{n["train"]} datasets'), tot(d["synth"].values()),
+                tot(d["test_half"].values()), n["unseen"], "", " class=mean")
+    return (f'<div class=wide><table id=tab-15 class="abl ds"><caption>{caption}</caption><tr><th>category</th><th class=num>training</th>'
+            f'<th class=num>synthetic<br>training</th><th class=num>test</th><th>test datasets</th></tr>{rows}</table></div>')
+
+
+def ngram_bars():
+    """Fig. 4: tabs over safety categories, each with bars for sampled n-grams from both ends of its dictionary
+    (results/safety_ngram_bars.json, sc.ngram_bars)."""
+    d = json.loads((RES / "safety_ngram_bars.json").read_text())["cats"]
+
+    def col(rows, title, cls, top):
+        return (f'<div class="ng-col {cls}"><div class=ng-h>{title}</div>' + "".join(
+            f'<div class=ng-row><span class=ng-g>{E(g)}</span><span class=ng-t><i style="width:{100 * abs(v) / top:.1f}%"></i></span>'
+            f'<span class=ng-v>{v:+.1f}</span></div>' for g, v in rows) + "</div>")
+    tabs = panels = ""
+    for i, (c, x) in enumerate(d.items()):
+        top = max(abs(v) for _, v in x["top"] + x["bottom"])
+        tabs += f'<button type=button role=tab aria-selected={"true" if not i else "false"} data-ng={c}>{E(SAFETY_NAMES[c])}</button>'
+        panels += (f'<div class=ng-panel role=tabpanel data-ng={c}{"" if not i else " hidden"}>'
+                   + col(x["top"], f"Raise the score ({E(SAFETY_NAMES[c].lower())})", "pos", top) + col(x["bottom"], "Lower the score", "neg", top) + "</div>")
+    js = """<script>document.addEventListener('click',e=>{const b=e.target.closest('button[data-ng]');if(!b)return;
+b.closest('figure').querySelectorAll('[data-ng]').forEach(x=>{if(x.tagName==='BUTTON')x.setAttribute('aria-selected',x===b);else x.hidden=x.dataset.ng!==b.dataset.ng})})</script>"""  # the tabs of Figs. 3 and 4
+    return f'<div class=ng-tabs role=tablist>{tabs}</div>{panels}{js}'
+
+
+NGRAM_CSS = """
+table.abl.heat {border-collapse:separate; border-spacing:3px; background:none} table.heat th {text-align:center !important; vertical-align:bottom; border:0; background:none !important; line-height:1.25}
+table.heat td {border:0 !important; background:none} table.heat td.hm {text-align:center !important; min-width:4.9rem; padding:.42rem .5rem; border-radius:5px; font-variant-numeric:tabular-nums}
+table.heat td.win {font-weight:800; box-shadow:inset 0 0 0 2px rgba(255,255,255,.55)} table.heat td.na {color:var(--text-3)} table.heat tr.hm-mean td {padding-top:.5rem; padding-bottom:.5rem}
+.hm-sub {display:block; font-weight:400; font-size:.86em; color:var(--text-3)}
+table.ds td {vertical-align:top} .hb {display:flex; justify-content:flex-end; gap:.55rem} .hb b {font-weight:600; font-variant-numeric:tabular-nums} .hb .b {min-width:3.6em; text-align:right}
+.h {color:#c2410c} .b {color:#00684a} .hb-bar {display:block; height:4px; margin:.22rem 0 .1rem auto; width:100%; min-width:6.2rem; border-radius:2px; background:#a6d8bd; overflow:hidden}
+.hb-bar i {display:block; height:100%; background:#f0905e} .hb-sub {display:block; font-size:.86em; color:var(--text-3)}
+table.ds td.num, table.ds th.num {text-align:right !important} table.ds td.ds-c {text-align:left; white-space:normal; min-width:13rem} table.ds th:last-child {text-align:left}
+.ng-tabs {display:flex; flex-wrap:wrap; justify-content:center; margin:.3rem auto 1.1rem; width:fit-content; max-width:100%; border:1px solid #a5c8ec; border-radius:7px}
+.ng-tabs button {position:relative; white-space:nowrap; font:inherit; font-size:.82rem; padding:.35rem .9rem; border:0; border-left:1px solid #a5c8ec; background:#fff; color:#1864ab; cursor:pointer; transition:background .15s, color .15s}
+.ng-tabs button:first-child {border-left:0; border-radius:6px 0 0 6px} .ng-tabs button:last-child {border-radius:0 6px 6px 0}
+.ng-tabs button:hover {background:#e7f1fb} .ng-tabs button[aria-selected=true] {background:#1864ab; color:#fff; z-index:1}
+/* a pulsing ring on the selected tab shows that the tabs can be clicked, as compress's Fig. 2 (its seg-pulse; user, 2026-12-22) */
+.ng-tabs button[aria-selected=true]::after {content:""; position:absolute; inset:-4px; border-radius:9px; border:1.5px solid #74b3ef; pointer-events:none; animation:seg-pulse 2.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce) {.ng-tabs button::after {animation:none !important; opacity:.55}}
+.ng-panel {display:grid; grid-template-columns:1fr 1fr; gap:0 2rem; margin-bottom:.9rem} .ng-panel[hidden] {display:none}
+.ng-h {font-size:.8rem; font-weight:700; margin-bottom:.4rem; color:var(--text-2)} .ng-col.pos .ng-h {color:#1864ab}
+.ng-row {display:grid; grid-template-columns:8.6rem 1fr 2.6rem; align-items:center; gap:.5rem; height:1.45rem; font-size:.8rem}
+.ng-g {text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--text-1)}
+.ng-t {height:.8rem} .ng-t i {display:block; height:100%; border-radius:0 3px 3px 0; background:#b4b9be}
+.ng-col.pos .ng-t i {background:#1864ab; opacity:.8} .ng-v {color:var(--text-3); font-size:.74rem; font-variant-numeric:tabular-nums}
+@media (max-width:640px) {.ng-panel {grid-template-columns:1fr; gap:.8rem} .ng-tabs button {padding:.35rem .55rem}}
 """
+
+
+def safety_nums():
+    """The numbers of Sec. 3 for post.md (names starting with saf_)."""
+    import pyarrow.parquet as pq
+    cats, auc, mib_s = safety_final()
+    C = Path("/data20/chandan.singh/cache/sc")
+    tr = [pq.read_table(C / "data_v3" / c / "train.parquet", columns=["label", "source"]).to_pandas() for c in cats]
+    ev = [pq.read_table(C / "data_v3" / c / "eval.parquet", columns=["source"]).to_pandas() for c in cats]
+    short = {"tfidf": "tf", "fasttext": "ft", "luxical-two": "lx", "teacher-0.6b": "t06", "teacher-4b": "t4", "ilogs": "il"}
+    n = {f"saf_{v}": auc(k) for k, v in short.items()} | {f"saf_{v}_{c}": auc(k, c=c) for k, v in short.items() for c in cats}
+    n |= {f"saf_x_{short[k]}": mib_s("ilogs") / mib_s(k) for k in SAFETY_CPU if k != "ilogs"}
+    n |= dict(saf_best=sum(auc("ilogs", c=c) >= max(auc(k, c=c) for k in SAFETY_CPU[:3]) for c in cats),
+              saf_train=sum(map(len, tr)), saf_train_pos=int(sum(t.label.sum() for t in tr)), saf_eval=sum(map(len, ev)),
+              saf_train_src=len(set().union(*(set(t.source) for t in tr))),
+              saf_pool=pq.ParquetFile(C / "teacher_v3" / "pool.parquet").metadata.num_rows)
+    ds = safety_datasets()
+    n |= dict(saf_pairs=sum(v[2] for v in ds["synth"].values()), saf_syn_neg=ds["synth"]["sexual_minors"][1],
+              saf_test_pos=sum(v[0] for v in ds["test_half"].values()), saf_test_neg=sum(v[1] for v in ds["test_half"].values()),
+              saf_train_list=", ".join(ds_link(r["family"]) for r in sorted((r for r in ds["datasets"] if r["part"] == "train"), key=lambda r: -r["pos"] - r["neg"])))
+    n |= {f"saf_n_{p}": sum(r["part"] == p for r in ds["datasets"]) for p in ("train", "seen", "unseen")}
+    n |= {f"saf_k_{p}": sum(sum(x[p]) for x in ds["by_cat"].values()) / 1e3 for p in ("train", "seen", "unseen")}
+    return n
+
+
+POST_DATE = "2026-12-21"  # the date shown under the title; set it to the publication date
+PAGES_URL = "https://voyage-ai.github.io/ilogs/research/classify/"
+# media/og_card.png (link preview), after Fig. 1 changes, from research/classify:
+#   PYTHONPATH=../compress PLAYWRIGHT_BROWSERS_PATH=/data20/chandan.singh/cache/ms-playwright .venv/bin/python -m ilogs_research.og_card
 
 
 def render():
@@ -949,7 +686,7 @@ def render():
                 + "".join(prow(f"{k + 1}. {r[0]}", r[2], r[3]) for k, r in enumerate(ladder)))
     tab6 = (f'<div class=wide><table id=tab-4 class=abl><caption><strong>Table 4.</strong> From a plain ilogs-classifier (row 1) to the main '
             f'version (row 7), one change per row, next to the baselines. Mean test score over the 8 tasks (diff against Luxical-Two in '
-            f'parentheses; blue higher, red lower) and fit time per task (mean over the tasks; for ilogs-classifier split into fine-tuning + '
+            f'parentheses; green higher, orange lower) and fit time per task (mean over the tasks; for ilogs-classifier split into fine-tuning + '
             f'n-gram embedding + linear-model fits). Learning rates are picked per task on validation and only test scores are shown. '
             f'Per-task scores: §Table 4 notes.</caption><thead><tr><th>Method</th><th class=cr>Mean score</th><th>Fit time per task</th>'
             f'<th style="text-align:left">What changes</th></tr></thead><tbody>{"".join(t2)}</tbody></table></div>'
@@ -957,9 +694,8 @@ def render():
             f'<p class=note>Each task is fit separately, from the base encoder, with nothing shared between tasks; times count the '
             f'train split only. Counting and tokenizing the n-grams on CPU adds {count_min / 8:.1f} min per task. Linear fits include all '
             f'learning rates and 3 seeds. Luxical-Two\'s per-task fit is its MLP probes ({lux_probe_h * 60 / 8:.1f} H100 minutes) plus '
-            f'embedding the train documents on CPU ({lux_train_min / 8:.1f} min on 12 cores); the paper does not report the cost of its '
-            f'pretraining (distilling four embedding models over 500M documents, once for all tasks), which we estimate at roughly '
-            f'600-1,200 H100 GPU-hours. The paper reports no training times for its baselines, so they were rerun here and timed. '
+            f'embedding the train documents on CPU ({lux_train_min / 8:.1f} min on 12 cores); its pretraining is '
+            f'not counted. The paper reports no training times for its baselines, so they were rerun here and timed. '
             f'Below: test score per task (diff against Luxical-Two; small gray text: the learning rate picked on validation).</p>'
             f'<div class=wide><table class=abl><thead><tr><th>Method</th>{head}</tr></thead><tbody>{per_task}</tbody></table></div></details>')
     main = sel("qwen3-emb-4b-bag")  # Qwen3-Embedding-4B fine-tuned on n-gram bags, lr per task: the main version
@@ -1000,7 +736,7 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
     rows += grp("lin", "ilogs-classifier, linear model (one coefficient per n-gram)", g_lin)
     tab2 = (f'<div class=wide><table id=tab-2 class=abl><caption><strong>Table 2.</strong> Test scores on the 8 Luxical 2.0 tasks (Gini for '
             f'FineWeb-Edu, macro-F1 for single-label, micro-F1 for multilabel tasks; mean of 3 seeds). Shaded row: our Luxical-Two '
-            f'run with the paper\'s protocol; every diff in parentheses is against it (blue higher, red lower). "paper" rows are '
+            f'run with the paper\'s protocol; every diff in parentheses is against it (green higher, orange lower). "paper" rows are '
             f'copied from Luxical 2.0 Table 2. ilogs-classifier rows: encoder, <i>base</i> (off the shelf) or <i>fine-tuned</i> (on '
             f'that task\'s train split), and how the n-gram embeddings are pooled: <i>sum</i> (as in the Aug-imodels paper), '
             f'<i>mean</i> (sum divided by the number of n-grams, still one coefficient per n-gram), <i>sum, L2</i> (unit-norm '
@@ -1144,7 +880,7 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
         if not v:
             return '<td class=num>&ndash;</td>'
         rel = v / spd(ref_k) if spd(ref_k) and k != ref_k else None
-        cls = "" if rel is None else "dd pos" if rel > 1 else "dd neg"  # blue faster than Luxical-Two, red slower
+        cls = "" if rel is None else "dd pos" if rel > 1 else "dd neg"  # green faster than Luxical-Two, orange slower
         rtxt = ("" if rel is None else f' <span class="{cls}">({rel:.0f}x)</span>' if rel >= 2 else f' <span class="{cls}">({rel:.2f}x)</span>'
                 if rel >= 0.01 else f' <span class="{cls}">({rel:.4f}x)</span>')
         vt = f"{v:,.0f}" if v >= 100 else f"{v:.1f}" if v >= 1 else f"{v:.2f}" if v >= 0.1 else f"{v:.2g}"
@@ -1154,16 +890,38 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
         h = h_total / 8
         return f"{h:.1f} {unit}-h" if h >= 1 else f"{h * 60:.0f} {unit}-min" if h * 60 >= 1 else f"{h * 3600:.0f} {unit}-s"
 
-    q_fit = sum(q_emb.values()) / 3600 + q_probe_h
-    f5, f6 = sum(TRAIN[5]), sum(TRAIN[6])  # 0.6B: n-grams in 2+ documents (row 6); 4B: row 7
+    # fit times count one seed for every method: MLP heads and our 9 linear refits (3 learning rates x 3 seeds) ran with 3
+    LF = RES / "luxical_cpu_fit.json"
+    LF = json.loads(LF.read_text())["tasks"] if LF.exists() else {}
+    if len(LF) < 8 or not all("mlp_sec" in v for v in LF.values()):  # job not finished
+        LF = {t: dict(embed_sec=float("nan"), mlp_sec=float("nan")) for t in TASKS}
+    # al.time_luxical_fit: 12 CPU cores, no GPU
+    lux_fit_h = sum(v["embed_sec"] + v["mlp_sec"] for v in LF.values()) / 3600
+    lux_mlp_s, lux_emb_s = (sum(v[k] for v in LF.values()) / len(LF) for k in ("mlp_sec", "embed_sec"))
+    q_fit = sum(q_emb.values()) / 3600 + q_probe_h / 3
+
+    def refit_h(out):
+        return sum(json.loads(f.read_text()).get("refit_9_linear_sec", 0) for f in (RES / "api" / out).glob("*.json")) / 3600
+    f5, f6 = (sum(TRAIN[i]) - refit_h(API_OUT[i]) * 2 / 3 for i in (5, 6))  # 0.6B: n-grams in 2+ documents (row 6); 4B: row 7
     m_q, m_tf, m_ft = (sum(v.values()) / 8 if len(v) == 8 else float("nan") for v in (qwen, tfidf, ftx))
     m5 = mn(tv(sel("qwen3-emb-0.6b-bag-mf2")))
+    # al.baselines2 (user, 2026-12-22): mean test score and mean seconds to train one seed
+    B2 = {}
+    for m_ in ("model2vec", "minilm", "vw", "xgboost", "naive-bayes"):
+        R2 = [json.loads((RES / "probe" / m_ / f"{t}__{m_}.json").read_text()) for t in TASKS]
+        B2[m_] = (sum(r["test"] for r in R2) / 8, sum(r["train_sec"] for r in R2) / 3600)
+    m_m2v, m_mini, m_vw, m_xgb, m_nb = (B2[k][0] for k in ("model2vec", "minilm", "vw", "xgboost", "naive-bayes"))
     MAIN = [  # (method, what it is, mean, inference speed key, fit time cell, bold)
         ("Luxical-Two", "pretrained n-gram embedder, MLP head", lux_mean, "luxical-two",
-         f'{per_task(lux_probe_h, "H100")} + {per_task(lux_train_min / 60, "CPU")}<span class=pick>+ pretraining shared by all tasks<br>(~600-1,200 H100-h, once)</span>', False),
+         f'{per_task(lux_fit_h, "CPU") if lux_fit_h == lux_fit_h else "being timed"}<span class=pick>+ pretraining shared by all tasks</span>', False),
         ("Qwen3-Embedding-0.6B", "whole document, MLP head", m_q, "qwen3-emb-0.6b", per_task(q_fit, "H100"), False),
+        ("MiniLM-L6", "small transformer, all weights fine-tuned", m_mini, "minilm", per_task(B2["minilm"][1], "H100"), False),
+        ("Model2Vec", "static token embeddings, MLP head", m_m2v, "model2vec", per_task(B2["model2vec"][1], "CPU") + "<span class=pick>MLP head on one H100</span>", False),
         ("sklearn TF-IDF", "word 1-2-grams, linear model", m_tf, "sklearn-tfidf", per_task(sum(tf_sec.values()) / 3600, "CPU"), False),
         ("fastText", "word bigrams, linear model", m_ft, "fasttext", per_task(sum(ftx_sec.values()) / 3600, "CPU"), False),
+        ("XGBoost", "gradient boosted trees on TF-IDF", m_xgb, "xgboost", per_task(B2["xgboost"][1], "H100"), False),
+        ("Vowpal Wabbit", "hashed word 1-2-grams, linear model", m_vw, "vw", per_task(B2["vw"][1], "CPU"), False),
+        ("Naive Bayes", "word 1-2-gram counts", m_nb, "naive-bayes", per_task(B2["naive-bayes"][1], "CPU"), False),
         ("ilogs-classifier, 0.6B", "Qwen3-Embedding-0.6B n-grams, dictionary", m5, "auglinear-dict", per_task(f5, "H100"), False),
         ("ilogs-classifier, 4B", "Qwen3-Embedding-4B n-grams, dictionary", main_m or float("nan"), "auglinear-dict-mf1", per_task(f6, "H100"), True),
     ]
@@ -1173,7 +931,7 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
         f'{mib_cell(k + "_cpu1", "luxical-two_cpu1")}<td class=num>{fit}</td></tr>'
         for i, (n, what, m, k, fit, bold) in enumerate(MAIN))
     lxs = S.get("luxical-two_cpu12") or {}
-    fpts = [("ilogs-classifier" if n == "ilogs-classifier, 4B" else n.replace("sklearn ", ""), 100 * m, spd(k + "_cpu12"), n.startswith("ilogs-classifier"))
+    fpts = [("ilogs-classify" if n == "ilogs-classifier, 4B" else n.replace("sklearn ", ""), 100 * m, spd(k + "_cpu1"), n.startswith("ilogs-classifier"))
             for n, _, m, k, _, _ in MAIN if n != "ilogs-classifier, 0.6B"]  # 0.6B dropped from Fig. 1 (user, 2026-12-19)
     fig_speed = (f'<figure id=fig-1 class=speed><div class=chart-desktop>{speed_fig(fpts)}</div>'
                  f'<figcaption><strong>Fig. 1.</strong> Classification score on the Luxical benchmarks against inference time per GB '
@@ -1182,7 +940,7 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
     tab_main = (f'<div class=wide><table id=tab-0 class="abl main"><caption><strong>Table 0.</strong> Classification score on the '
                 f'Luxical benchmarks (<a href="#sec-2-1">Sec. 2.1</a>), inference throughput in MiB/s of raw text on 12 CPU cores or 1 core '
                 f'(<a href="#sec-2-3">Sec. 2.3</a>), and fit time per task. Parentheses: difference or speedup against Luxical-Two '
-                f'(blue better, red worse). Speeds against the paper\'s: <a href="#tab-0-notes">\u00a7Table 0 notes</a>.</caption>'
+                f'(green better, orange worse). Speeds against the paper\'s: <a href="#tab-0-notes">\u00a7Table 0 notes</a>.</caption>'
                 f'<tr><th>method</th><th class=num>classification score</th><th class=num>MiB/s, 12 cores</th><th class=num>MiB/s, 1 core</th>'
                 f'<th class=num>fit time per task</th></tr>{mrows}</table></div>')
     # Table notes: our speeds next to the paper's Table 9 (different CPU, so compare ratios to Luxical-Two)
@@ -1229,6 +987,7 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
     tmpl = (HERE.parent / "compress" / "index.html").read_text()
     blog_css = _re.search(r"<style>(.*?)</style>", tmpl, _re.S).group(1)
     cite = _re.search(r'<h2 id="cite">.*?</pre>', tmpl, _re.S).group(0)  # the same citation as the compress post
+    affil = _re.search(r'<a class="affil".*?</a>', tmpl, _re.S).group(0)  # the Voyage AI leaf and name
     blog_js = "".join(f"<script>{x}</script>" for x in _re.findall(r"<script>(.*?)</script>", tmpl, _re.S)
                       if "side-toc" in x or "revealFigure" in x)
     SECS = [("sec-1", "1. Introduction", 0), ("sec-2", "2. Comparison with Luxical", 0), ("sec-2-1", "2.1. Setup", 1),
@@ -1245,6 +1004,8 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
     sec32_txt = sec32_txt.replace("main version of this report", "main version of this post")
     d_sp = dict_speedup
     _mib = lambda k: (S.get(k + "_cpu12") or {}).get("MiB_s", float("nan"))
+    _m1 = lambda k: S[k + "_cpu1"]["MiB_s"]
+    sp1_m2v, sp1_mini, sp1_tf, sp1_ft = (_m1(DK) / _m1(k) for k in ("model2vec", "minilm", "sklearn-tfidf", "fasttext"))
     sp_tf, sp_ft = _mib(DK) / _mib("sklearn-tfidf"), _mib(DK) / _mib("fasttext")
     gh_svg = ('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 '
               '0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 '
@@ -1259,13 +1020,14 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
     # the text lives in post.md (user, 2026-12-21: "make it editable through markdown like the compress report"); figures,
     # tables, generated sections and numbers come from here
     import post_md
-    fl = final_headline(list(SAFETY_NAMES)).strip()
-    safety_bullet = fl[4:-5] if fl.startswith("<li>") else fl
-    figures = {"speed": f'<div class=chart-desktop>{speed_fig(fpts)}</div>{speed_anim(fpts)}',
+    figures = {"speed": f'<div class=chart-desktop>{speed_fig(fpts)}</div><div class=chart-mobile>{speed_fig(fpts, small=True)}</div>{speed_anim(fpts)}',
+               "safety": safety_tabs(),
+               "ngrams": ngram_bars(),
                "anim": anim_fig[anim_fig.index("<iframe"):anim_fig.index("<figcaption>")]}
-    tables = {"main": lambda cap: _re.sub(r"<caption>.*?</caption>", lambda _m: f"<caption>{cap}</caption>", tab_main, count=1, flags=_re.S)}
-    inserts = {"tab_notes": tab_paper, "safety": safety_section(), "cite": cite}
-    nums = {k: v for k, v in locals().items() if isinstance(v, (int, float, str))}
+    tables = {"safety": safety_table, "datasets": dataset_table, "main": lambda cap: _re.sub(r"<caption>.*?</caption>", lambda _m: f"<caption>{cap}</caption>", tab_main, count=1, flags=_re.S)}
+    inserts = {"tab_notes": tab_paper, "cite": cite}
+    nums = {k: v for k, v in locals().items() if isinstance(v, (int, float, str))} | safety_nums() | dict(
+        sec_gb1=1024 / S[DK + "_cpu1"]["MiB_s"], qwen_days1=1024 / S["qwen3-emb-0.6b_cpu1"]["MiB_s"] / 86400)
     md_title, md_abstract, md_body = post_md.render((HERE / "post.md").read_text(encoding="utf-8"), nums, figures, tables, inserts)
     md_plain = _re.sub(r"<[^>]+>", "", md_title)
     SECS = post_md.toc(md_body)
@@ -1273,6 +1035,7 @@ attention mask; 4B uses 8-bit AdamW and activation checkpointing to fit one GPU.
     toc_side = "".join(f'<li{" class=sub" if lvl else ""}><a href="#{i}">{t}</a></li>' for i, t, lvl in SECS)
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>{md_plain}</title>
+{social_tags(md_plain, md_abstract)}
 <link rel=stylesheet href="../compress/reports/theme.css">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
 <style>{blog_css}
@@ -1281,20 +1044,20 @@ table.abl{{font-size:.82rem}} table.abl caption{{white-space:normal}} table.abl 
 table.abl .pick{{display:block;font-size:.72em;color:var(--text-3);white-space:nowrap;font-weight:400;font-style:normal}}
 table.abl td.fit{{text-align:right}} table.abl td.cr .dd{{margin-left:.15rem}} table.abl tr.sep td{{background:#f3f6fa;text-align:left;font-weight:600}}
 table.abl tr.grp td{{background:rgba(28,126,214,.05)}} #tab-1 td:first-child{{white-space:normal;max-width:17rem}}
-table.main{{margin:.4rem auto .2rem;background:white;border-radius:8px}} table.main td:first-child{{white-space:normal}}
+table.main td:first-child{{white-space:normal}}
 table.main tr:last-child td{{background:rgba(28,126,214,.07)}} td.num,th.num{{text-align:right}} table.abl td.cr,table.abl th.cr{{text-align:right}}
-#tab-2 td:first-child{{white-space:normal;min-width:9rem}} #tab-2 td.note{{min-width:13rem}} #tab-2 tr.main-row td{{background:rgba(28,126,214,.07)}} figure.anim iframe{{width:100%;aspect-ratio:960/590;border:0;display:block}} figure.anim figcaption{{font-weight:400}} figure.speed svg{{display:block;margin:0 auto}} figure.speed figcaption{{font-weight:400}} #tab-5 td:nth-child(2),#tab-5 th:nth-child(2){{text-align:right}}
-</style></head><body>
+#tab-2 td:first-child{{white-space:normal;min-width:9rem}} #tab-2 td.note{{min-width:13rem}} #tab-2 tr.main-row td{{background:rgba(28,126,214,.07)}} figure.anim iframe{{width:100%;aspect-ratio:960/590;border:0;display:block}} figure.speed svg,figure.safety svg{{display:block;margin:0 auto}} article code{{overflow-wrap:anywhere}} .side-toc li.sub{{font-size:inherit;color:inherit}} #tab-5 td:nth-child(2),#tab-5 th:nth-child(2){{text-align:right}}
+{NGRAM_CSS}</style></head><body>
 <nav class=topnav><a href="../index.html">&larr; All posts</a></nav>
 <div class="layout">
-<aside class="side-col"><div class="side-byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span><time datetime="{tz[:10]}">{datetime.date.fromisoformat(tz[:10]).strftime("%b %-d, %Y")}</time></div>
+<aside class="side-col"><div class="side-byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span>{affil}<time datetime="{POST_DATE}">{datetime.date.fromisoformat(POST_DATE).strftime("%b %-d, %Y")}</time></div>
 <div class="side-sticky"><a class="gh" href="https://github.com/voyage-ai/ilogs">{gh_svg}<span>Code</span><span class="repo">voyage-ai/ilogs</span></a>
 <nav class="side-toc" aria-label="Table of contents"><div class="side-toc-title">Contents</div><ol>{toc_side}</ol></nav></div></aside>
 <article>
 <!-- Generated by research/classify/report_01.py from post.md and results/: edit post.md, not this file. -->
 <header class="abstract" aria-label="Abstract">
 <h1>{md_title}</h1>
-<p class="byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span><time datetime="{tz[:10]}">{datetime.date.fromisoformat(tz[:10]).strftime("%b %-d, %Y")}</time><a class="gh" href="https://github.com/voyage-ai/ilogs">{gh_svg}<span>Code</span><span class="repo">voyage-ai/ilogs</span></a></p>
+<p class="byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span>{affil}<time datetime="{POST_DATE}">{datetime.date.fromisoformat(POST_DATE).strftime("%b %-d, %Y")}</time><a class="gh" href="https://github.com/voyage-ai/ilogs">{gh_svg}<span>Code</span><span class="repo">voyage-ai/ilogs</span></a></p>
 {md_abstract}
 <div class="cta-row"><nav class="contents" aria-label="Table of contents"><strong>Contents</strong><ol>{toc_top}</ol></nav></div>
 </header>
@@ -1303,11 +1066,12 @@ table.main tr:last-child td{{background:rgba(28,126,214,.07)}} td.num,th.num{{te
 </article>
 <div></div></div>
 {blog_js}
+{speed_cards(tmpl)}
 </body></html>
 """
 
 
-TABLE_ORDER = {0: 1, 8: 2, 9: 3, 10: 4, 11: 5, 13: 6, 12: 7, 14: 8, 4: 9, 3: 10, 2: 11, 1: 12, 5: 13, 6: 14}  # table number in render() -> number in order of appearance
+TABLE_ORDER = {0: 1, 15: 2, 14: 3} | {k: k + 90 for k in range(1, 14)}  # table number here -> number in order of appearance (90+: not in the post)
 
 
 def _dur(sec):
@@ -1318,75 +1082,138 @@ def _dur(sec):
             return f"{v:.1f} {u}" if v < 10 and u == "s" and v != int(v) else f"{v:.0f} {u}"
 
 
-def speed_fig(points):
+# Fig. 1's hover cards (compress's CARD_JS): name -> (key, link, bullets)
+SPEED_CARDS = {
+    "ilogs-classify": ("ilogs", "https://github.com/csinva/imodelsX", (
+        "An LLM embeds each n-gram in training; the fitted linear model reduces to one score per n-gram",
+        "Qwen3-Embedding-4B, fine-tuned on each task; no LLM at test time")),
+    "Luxical-Two": ("luxical", "https://huggingface.co/DatologyAI/luxical-two", (
+        "Subword n-gram embeddings distilled from four transformer embedding models",
+        "An MLP head trained on the frozen vectors of each task")),
+    "Qwen3-Embedding-0.6B": ("qwen", "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B", (
+        "A transformer embeds the whole document, with an MLP head trained on each task",
+        "Speed on 1 core measured on 100 documents")),
+    "TF-IDF": ("tfidf", "https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html", (
+        "sklearn TF-IDF over word 1-2-grams with a linear model",)),
+    "fastText": ("fasttext", "https://fasttext.cc", (
+        "Learned word and word bigram embeddings with a linear model",)),
+    "MiniLM-L6": ("minilm", "https://huggingface.co/nreimers/MiniLM-L6-H384-uncased", (
+        "A 6-layer transformer with all weights fine-tuned on each task", "Reads the first 512 tokens of each text")),
+    "Model2Vec": ("model2vec", "https://github.com/MinishLab/model2vec", (
+        "One fixed embedding per token, distilled from a transformer (potion-base-32M)", "An MLP head trained on the frozen vectors of each task")),
+    "XGBoost": ("xgboost", "https://xgboost.readthedocs.io", ("Gradient boosted trees on TF-IDF of 20,000 word 1-2-grams",)),
+    "Vowpal Wabbit": ("vw", "https://vowpalwabbit.org", ("Online linear model on hashed word 1-2-grams",)),
+    "Naive Bayes": ("nb", "https://scikit-learn.org/stable/modules/naive_bayes.html", ("sklearn naive Bayes on counts of 100,000 word 1-2-grams",)),
+}
+FIG1_LEFT = ("TF-IDF", "Qwen3-Embedding-0.6B")  # labels left of the point, so that neighbors do not overlap
+FIG1_FLOOR = 74.5  # lowest score on Fig. 1's axis; a method below it (naive Bayes) is drawn at the foot with its score
+
+
+def speed_fig(points, small=False):
     """Fig. 1 (abstract), in the style of compress's Fig. 1: classification score (y) against inference time per GB on
-    12 CPU cores (x, log scale); ilogs-classifier as joined circles in the main color, the other methods as gray squares;
-    a 'better' wash and pill in the top-left corner; <title> tooltips. points: [(name, score x100, MiB/s, ours)]."""
+    1 CPU core (x, log scale; user, 2026-12-21: 'redo Fig 1 to use the 1 core results'); ours as a circle in the main color, the
+    other methods as translucent gray squares, dark for the strong baselines (user, 2026-12-21); a 'better' wash and pill in the
+    top-left corner; hover cards. small: the phone chart. points: [(name, score x100, MiB/s, ours)]."""
     import math
-    W, H, L, R, T, B = 760, 330, 58, 24, 16, 50
+    W, H, L, R, T, B = (335, 290, 46, 18, 16, 46) if small else (760, 330, 58, 24, 16, 50)
+    fs, afs = (11, 11) if small else (12.5, 15)
     pts = [(n, y, 1024 / v, ours) for n, y, v, ours in points if v and v == v and y == y]
-    lo, hi = math.log10(0.5), math.log10(2e6)
-    ylo = math.floor(min(p[1] for p in pts) * 2) / 2 - 0.5
+    lo, hi = math.log10(0.5), math.log10(1.2e7)
+    ylo = max(FIG1_FLOOR, math.floor(min(p[1] for p in pts) * 2) / 2 - 0.5)
     yhi = math.ceil(max(p[1] for p in pts) * 2) / 2 + 0.5
     X = lambda t: L + (math.log10(t) - lo) / (hi - lo) * (W - L - R)
     Y = lambda v: T + (1 - (v - ylo) / (yhi - ylo)) * (H - T - B)
     o = [f'<svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Classification score against inference time per GB" '
-         f'style="max-width:{W}px;font-size:12.5px">',
-         f'<defs><radialGradient id="better0" cx="{L}" cy="{T}" r="150" gradientUnits="userSpaceOnUse"><stop offset="0" '
-         f'stop-color="#1864ab" stop-opacity="0.10"/><stop offset="1" stop-color="#1864ab" stop-opacity="0"/></radialGradient></defs>'
-         f'<rect x="{L}" y="{T}" width="210" height="160" fill="url(#better0)"/>']
-    for t, lab in ((1, "1 s"), (10, "10 s"), (60, "1 min"), (600, "10 min"), (3600, "1 h"), (86400, "1 d"), (864000, "10 d")):
+         f'style="max-width:{W}px;font-size:{fs}px">']
+    if not small:
+        o.append(f'<defs><radialGradient id="better0" cx="{L}" cy="{T}" r="150" gradientUnits="userSpaceOnUse"><stop offset="0" '
+                 f'stop-color="#1864ab" stop-opacity="0.10"/><stop offset="1" stop-color="#1864ab" stop-opacity="0"/></radialGradient></defs>'
+                 f'<rect x="{L}" y="{T}" width="210" height="160" fill="url(#better0)"/>')
+    ticks = [(1, "1 s"), (10, "10 s"), (60, "1 min"), (600, "10 min"), (3600, "1 h"), (86400, "1 d"), (864000, "10 d"), (8640000, "100 d")]
+    for t, lab in ticks[::2] + ticks[-1:] if small else ticks:
         x = X(t)
-        o.append(f'<line x1="{x:.1f}" y1="{T}" x2="{x:.1f}" y2="{H - B}" stroke="#e9ecef"/>'
-                 f'<text x="{x:.1f}" y="{H - B + 17}" text-anchor="middle" fill="#868e96">{lab}</text>')
+        o.append(f'<line x1="{x:.1f}" y1="{T}" x2="{x:.1f}" y2="{H - B}" stroke="var(--track)"/>'
+                 f'<text x="{x:.1f}" y="{H - B + (14 if small else 17)}" text-anchor="middle" fill="var(--text-3)">{lab}</text>')
     v = ylo
     while v <= yhi + 1e-9:
         y = Y(v)
-        o.append(f'<line x1="{L}" y1="{y:.1f}" x2="{W - R}" y2="{y:.1f}" stroke="#e9ecef"/>'
-                 f'<text x="{L - 8}" y="{y + 4:.1f}" text-anchor="end" fill="#868e96">{v:g}</text>')
+        o.append(f'<line x1="{L}" y1="{y:.1f}" x2="{W - R}" y2="{y:.1f}" stroke="var(--track)"/>'
+                 f'<text x="{L - 6}" y="{y + 4:.1f}" text-anchor="end" fill="var(--text-3)">{v:g}</text>')
         v += 0.5
-    o.append(f'<text x="{(L + W - R) / 2:.0f}" y="{H - 8}" text-anchor="middle" font-size="15" fill="#495057"><tspan font-weight="700" '
-             f'fill="#212529">Inference time</tspan> per GB of text, 12 CPU cores</text>'
-             f'<text transform="translate(16 {(T + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="15" fill="#212529" '
-             f'font-weight="700">Classification score</text>')
-    ours = [p for p in pts if p[3]]
-    if len(ours) > 1:
-        o.append('<polyline fill="none" stroke="#1864ab" stroke-width="2" points="'
-                 + " ".join(f"{X(t):.1f},{Y(y):.1f}" for _, y, t, _ in sorted(ours, key=lambda p: p[2])) + '"/>')
+    o.append(f'<text x="{(L + W - R) / 2:.0f}" y="{H - 8}" text-anchor="middle" font-size="{afs}" fill="var(--text-2)"><tspan font-weight="700" '
+             f'fill="var(--text-1)">Inference time</tspan> per GB of text, 1 CPU core</text>'
+             f'<text transform="translate({10 if small else 16} {(T + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" '
+             f'fill="var(--text-2)">Classification score</text>')
     for n, y, t, mine in pts:
-        cx, cy = X(t), Y(y)
-        tip = f"{n}: score {y:.1f}, {_dur(t)} per GB ({1024 / t:,.4g} MiB/s on 12 cores)"
-        dark = n in ("Luxical-Two", "Qwen3-Embedding-0.6B")  # black (user, 2026-12-19); TF-IDF and fastText gray as compress's baselines
-        mk = (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="7.5" fill="#1864ab" fill-opacity=".85" stroke="#145591" stroke-width="1.5"/>' if mine else
-              f'<rect x="{cx - 6:.1f}" y="{cy - 6:.1f}" width="12" height="12" rx="1.5" fill="{"#212529" if dark else "#b4b9be"}" '
-              f'stroke="{"#000000" if dark else "#818588"}" stroke-width="1.2"/>')
-        col = "#1864ab" if mine else "#212529" if dark else "#495057"
-        right = cx > W - R - 190  # near the right edge: label left of the point; ours above it (the pink sweep runs at its height)
-        lx, ly, anc = (cx, cy - 14, "middle") if mine else (cx - 12, cy + 4.5, "end") if right else (cx + 12, cy + 4.5, "start")
-        lab = f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anc}" pointer-events="none" fill="{col}" font-weight="{700 if mine else 600 if dark else 400}">{E(n)}</text>'
-        o.append(f'<g data-num="{E(n)}"><title>{E(tip)}</title>{mk}</g>{lab}')  # label outside: the animation centers on the mark
-    px, py = L + 8, T + 7
-    o.append(f'<g pointer-events="none"><rect x="{px}" y="{py}" width="66" height="19" rx="9.5" fill="#e7f1fb" stroke="#a5c8ec"/>'
-             f'<path d="M{px + 15} {py + 13.5} L{px + 8} {py + 6.5} M{px + 8} {py + 11} L{px + 8} {py + 6.5} L{px + 12.5} {py + 6.5}" '
-             f'fill="none" stroke="#1864ab" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
-             f'<text x="{px + 20}" y="{py + 13.3}" fill="#1864ab" font-size="10" font-weight="700" letter-spacing="1.2">BETTER</text></g>')
+        low = y < ylo
+        cx, cy = X(t), Y(max(y, ylo + (0.22 if small else 0.17)))
+        num = f"{n} \u00b7 score {y:.1f} \u00b7 {_dur(t)} per GB \u00b7 {1024 / t:,.3g} MiB/s on 1 core"
+        dark = n in ("Luxical-Two", "Qwen3-Embedding-0.6B", "MiniLM-L6", "Model2Vec")
+        c = "#495057" if dark else "#b4b9be"  # compress's NEURAL_GRAY and CLASSIC_GRAY
+        r = 5 if small else 6
+        mk = (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r + 1}" fill="#1864ab" fill-opacity="0.55" stroke="#1864ab" stroke-width="1.5"/>' if mine else
+              f'<rect x="{cx - r:.1f}" y="{cy - r:.1f}" width="{2 * r}" height="{2 * r}" fill="{c}" fill-opacity="0.55" stroke="{c}" '
+              f'stroke-width="1.5" stroke-linejoin="round"/>')
+        col = "#1864ab" if mine else "#34393e" if dark else "#818588"
+        right = n in FIG1_LEFT
+        lx, ly, anc = (max(cx, L + 62), cy - 14, "middle") if mine else (cx, cy + (18 if small else 22), "middle") if n == "fastText" else (cx - 12, cy + 4.5, "end") if right else (cx + 12, cy + 4.5, "start")
+        lab = (f'<text data-lk="{SPEED_CARDS[n][0]}" x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anc}" fill="{col}" stroke="#fff" stroke-width="3" '
+               f'stroke-linejoin="round" paint-order="stroke" font-weight="{700 if mine else 400}">{E(n)}{" (ours)" if mine and not small else ""}{f" ({y:.1f} \u2193)" if low else ""}</text>')
+        o.append(f'<g data-k="{SPEED_CARDS[n][0]}" data-card="{SPEED_CARDS[n][0]}" data-num="{E(num)}" style="cursor:pointer"><circle cx="{cx:.1f}" cy="{cy:.1f}" r="11" '
+                 f'fill="transparent"/>{mk}</g>{lab}')  # label outside: the animation centers on the mark
+    if not small:
+        px, py = L + 8, T + 7
+        o.append(f'<g pointer-events="none"><rect x="{px}" y="{py}" width="66" height="19" rx="9.5" fill="#e7f1fb" stroke="#a5c8ec"/>'
+                 f'<path d="M{px + 15} {py + 13.5} L{px + 8} {py + 6.5} M{px + 8} {py + 11} L{px + 8} {py + 6.5} L{px + 12.5} {py + 6.5}" '
+                 f'fill="none" stroke="#1864ab" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
+                 f'<text x="{px + 20}" y="{py + 13.3}" fill="#1864ab" font-size="10" font-weight="700" letter-spacing="1.2">BETTER</text></g>')
     o.append("</svg>")
     return "".join(o)
+
+
+def speed_cards(tmpl):
+    """compress's hover-card tooltip and script (from its built page), with this post's cards."""
+    import re
+    m = re.search(r'<div id="bcard".*?</script>', tmpl, re.S).group(0)
+    cards = {k: [n + (" (ours)" if k == "ilogs" else ""), url, list(b)] for n, (k, url, b) in SPEED_CARDS.items()}
+    cards["ilogs-safety"] = ["ilogs-classify (ours)", "https://github.com/csinva/imodelsX", [
+        "Up to three n-gram dictionaries averaged into one, from Qwen3-Embedding 0.6B and 4B embeddings",
+        "One model per category; no LLM at test time"]]
+    i = m.index("const C=") + len("const C=")
+    _, end = json.JSONDecoder().raw_decode(m[i:])
+    return m[:i] + json.dumps(cards, ensure_ascii=False) + m[i + end:]
+
+
+def social_tags(title, abstract):
+    """Link-preview tags, as compress's social_tags; the image is made by compress's og_card.py (see POST_DATE's note)."""
+    import re
+    text = html.unescape(re.sub(r"<[^>]+>", "", re.search(r'<p class="box">(.*?)</p>', abstract, re.S).group(1)))
+    text = re.sub(r"\s+", " ", text).strip()
+    d = html.escape(text if len(text) <= 200 else text[:200].rsplit(" ", 1)[0].rstrip(",;:") + "...", quote=True)
+    t, img = html.escape(title, quote=True), PAGES_URL + "media/og_card.png"
+    return (f'<meta name="description" content="{d}">\n'
+            f'<meta property="og:type" content="article"><meta property="og:url" content="{PAGES_URL}">\n'
+            f'<meta property="og:title" content="{t}"><meta property="og:description" content="{d}">\n'
+            f'<meta property="og:image" content="{img}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">\n'
+            f'<meta property="og:image:alt" content="Classification score against inference time per GB of text on 1 CPU core">\n'
+            f'<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{t}">\n'
+            f'<meta name="twitter:description" content="{d}"><meta name="twitter:image" content="{img}">')
 
 
 def speed_anim(points):
     """compress's Fig. 1 scroll animation (ilogs_research/fig1_anim.py, imported read-only; user, 2026-12-19: 'add the pink line
     animation as in the other blog post'): ilogs-classifier 4B turns pink, a dashed pink line sweeps right at its score, and at each
-    baseline a pink line drops or rises to it with ilogs-classifier's speedup over it (12-core time per GB, as in Table 0)."""
+    baseline a pink line drops or rises to it with ilogs-classifier's speedup over it (1-core time per GB, as in Table 0)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("fig1_anim", HERE.parent / "compress" / "ilogs_research" / "fig1_anim.py")
     fa = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fa)
     sp = {n: v for n, _, v, _ in points}
-    top = "ilogs-classifier"
+    top = "ilogs-classify"
     # (target, label, (dx, dy, anchor, 'pt' = relative to the point or 'line' = to the dashed line))
-    T = [("fastText", "{}", (0, 24, "middle", "pt")), ("TF-IDF", "{}", (0, 24, "middle", "pt")),
-         ("Luxical-Two", "{} faster", (0, -10, "middle", "line")), ("Qwen3-Embedding-0.6B", "{} faster", (-14, 26, "end", "pt"))]
+    T = [("Model2Vec", "{}", (0, 26, "middle", "pt")), 
+         ("Luxical-Two", "{} faster", (4, -10, "middle", "line")), ("MiniLM-L6", "{} faster", (0, 22, "middle", "line")),
+         ("Qwen3-Embedding-0.6B", "{} faster", (-14, 26, "end", "pt"))]
     T = [t for t in T if sp.get(t[0])]
     cfg = dict(top=top, targets=[[n, lab.format(fa.fmt(sp[top] / sp[n]))] for n, lab, _ in T], offsets=[o for *_, o in T],
                pink=fa.PINK, ring=fa.RING, sweep=fa.SWEEP, step=fa.STEP)
@@ -1412,23 +1239,17 @@ def number_links(h):
 
 
 def green(h):
-    """The published compress post's palette (user, 2026-12-18: same dark green as compress): every blue maps to a
-    green of about the same step, main #1864ab -> MongoDB forest green #00684a, using wp_post.GREEN (read-only import);
-    links and improvement numbers stay blue."""
+    """The posts' shared colors: green, orange, link blue (compress/ilogs_research/palette.py)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("wp_post", HERE.parent / "compress" / "ilogs_research" / "wp_post.py")
-    wp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(wp)
-    h = wp.recolor(h)
-    # links and improvements keep the usual blue (user, 2026-12-18); green stays the main color (titles, badge, boxes)
-    keep_blue = ("<style>article a:not(.gh) {color:#1864ab} article a:not(.gh):hover {color:#145591} "
-                 ".dd.pos, table.abl .dd.pos {color:#1c7ed6}</style>")
-    return h.replace("</head>", keep_blue + "</head>", 1)
+    spec = importlib.util.spec_from_file_location("palette", HERE.parent / "compress" / "ilogs_research" / "palette.py")
+    pal = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pal)
+    return pal.finish(h)
 
 
 def build():
     OUT.parent.mkdir(exist_ok=True)
-    OUT.write_text(number_links(green(renumber(render()))))
+    OUT.write_text(number_links(green(renumber(render()))).replace("ilogs-classifier", "ilogs").replace("nan s)", "being timed)"))
 
 
 def main():

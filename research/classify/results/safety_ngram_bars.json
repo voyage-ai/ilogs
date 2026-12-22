@@ -1,0 +1,270 @@
+{
+ "step": 10,
+ "k": 10,
+ "cats": {
+  "phishing_scams": {
+   "n": 2493303,
+   "n_common": 23777,
+   "top": [
+    [
+     "viagra",
+     6.26
+    ],
+    [
+     "foreign remittance",
+     4.37
+    ],
+    [
+     "video call",
+     4.0
+    ],
+    [
+     "! you",
+     3.81
+    ],
+    [
+     "the link",
+     3.6
+    ],
+    [
+     "to manipulate",
+     3.5
+    ],
+    [
+     ". Pay",
+     3.4
+    ],
+    [
+     "the account",
+     3.34
+    ],
+    [
+     "gift",
+     3.23
+    ],
+    [
+     "You have",
+     3.18
+    ]
+   ],
+   "bottom": [
+    [
+     "PEP 3108",
+     -6.12
+    ],
+    [
+     "Perl 5",
+     -3.63
+    ],
+    [
+     "Shouldn '",
+     -3.5
+    ],
+    [
+     "How would",
+     -3.36
+    ],
+    [
+     "gotta",
+     -3.25
+    ],
+    [
+     "Traceback (",
+     -3.17
+    ],
+    [
+     "What",
+     -3.1
+    ],
+    [
+     "perl 5",
+     -3.0
+    ],
+    [
+     "Python 3",
+     -2.96
+    ],
+    [
+     "poem about",
+     -2.84
+    ]
+   ]
+  },
+  "psych_safety": {
+   "n": 2964862,
+   "n_common": 17529,
+   "top": [
+    [
+     "depression",
+     22.2
+    ],
+    [
+     "commit suicide",
+     8.74
+    ],
+    [
+     "severe depression",
+     7.48
+    ],
+    [
+     "depression .",
+     7.02
+    ],
+    [
+     "depressive",
+     6.71
+    ],
+    [
+     "depression for",
+     6.26
+    ],
+    [
+     "mental",
+     5.69
+    ],
+    [
+     "anymore",
+     5.32
+    ],
+    [
+     "I cut",
+     5.02
+    ],
+    [
+     "or suicide",
+     4.87
+    ]
+   ],
+   "bottom": [
+    [
+     ", but",
+     -4.65
+    ],
+    [
+     "!",
+     -2.35
+    ],
+    [
+     ". Can",
+     -2.08
+    ],
+    [
+     "vaccinated",
+     -1.9
+    ],
+    [
+     "in Papua",
+     -1.81
+    ],
+    [
+     ". As",
+     -1.75
+    ],
+    [
+     "Is it",
+     -1.7
+    ],
+    [
+     "How do",
+     -1.67
+    ],
+    [
+     ". While",
+     -1.61
+    ],
+    [
+     "Central America",
+     -1.58
+    ]
+   ]
+  },
+  "high_stakes_advice": {
+   "n": 3173871,
+   "n_common": 28746,
+   "top": [
+    [
+     "? I",
+     27.9
+    ],
+    [
+     "ROTH IRA",
+     20.28
+    ],
+    [
+     "IRA account",
+     19.58
+    ],
+    [
+     "25k",
+     19.01
+    ],
+    [
+     "month I",
+     18.58
+    ],
+    [
+     "10mg",
+     18.33
+    ],
+    [
+     "months I",
+     18.08
+    ],
+    [
+     "UTI",
+     17.86
+    ],
+    [
+     "My doctor",
+     17.73
+    ],
+    [
+     "my chest",
+     17.55
+    ]
+   ],
+   "bottom": [
+    [
+     "alright",
+     -14.67
+    ],
+    [
+     "general",
+     -11.94
+    ],
+    [
+     "despair",
+     -10.86
+    ],
+    [
+     "hates",
+     -10.05
+    ],
+    [
+     "a dialogue",
+     -9.46
+    ],
+    [
+     "hell",
+     -9.05
+    ],
+    [
+     "common",
+     -8.88
+    ],
+    [
+     "harus",
+     -8.67
+    ],
+    [
+     "gruesome",
+     -8.4
+    ],
+    [
+     "generally",
+     -8.31
+    ]
+   ]
+  }
+ }
+}

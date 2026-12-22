@@ -1,0 +1,31 @@
+{
+ "category": "psych_safety",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2"
+ ],
+ "n_set": 318891,
+ "n_add": 0,
+ "n_ngrams": 2964862,
+ "variant": {
+  "edits": [
+   "xauto_zero"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9565193559438164,
+  "dev_unseen": 0.9509835910657516,
+  "test": 0.961660781052176,
+  "test_unseen": 0.9587237956940949
+ },
+ "after": {
+  "dev": 0.9533086673518327,
+  "dev_unseen": 0.9473052653725664,
+  "test": 0.9593913355452569,
+  "test_unseen": 0.9557457190147735
+ },
+ "notes": [
+  "auto: shortcut x0.0, contra 0"
+ ]
+}

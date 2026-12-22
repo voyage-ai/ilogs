@@ -22,6 +22,10 @@ THEME = Path("reports/theme.css")
 OUT = Path("/data20/chandan.singh/demos/wp")
 SITE = "https://blog.voyageai.com"
 BYLINE = "Voyage AI team (led by Chandan Singh & Sahil Verma)"  # user, 2026-12-15
+AUTHOR_URLS = {"Chandan Singh": "https://x.com/csinva", "Sahil Verma": "https://x.com/Sahil1V"}  # their X profiles (user)
+BYLINE_HTML = BYLINE.replace("&", "&amp;")
+for _a, _u in AUTHOR_URLS.items():
+    BYLINE_HTML = BYLINE_HTML.replace(_a, f'<a class="ilogs-author" href="{_u}">{_a}</a>')
 DATE = "2026-12-15T00:00:00"  # the post date, site time (America/Los_Angeles) (user)
 CODE_URL = "https://github.com/voyage-ai/ilogs"
 TEXT_BASIS, RIGHT_BASIS = "738px", "4%"  # the GitHub post's text width (user: widths & sizes as there)  # the post's columns (theme: 35% / 55% / 30%, ~540 px of text at 1280 px): the
@@ -165,6 +169,8 @@ def build():
              f"html.ilogs-moved .wp-block-group:has(> .wp-block-columns .wp-block-post-terms) {{display:none}}\n"
              f".wp-block-post-terms {{display:none}}\n"
              f".ilogs-side {{margin-top:.6rem}}\n"
+             f"a.ilogs-author {{color:inherit !important; text-decoration:underline solid currentColor; text-decoration-thickness:.3px; text-underline-offset:.25em}}\n"  # as the post's other links
+
              # the byline block centers its content at most 620 px wide: once moved, it starts at the column's left edge at any
              # width (it drifted right on stacked screens wider than 620 px; user)
              f".wp-block-column > .wp-block-template-part:has(.wp-block-post-author-name) .wp-block-group {{max-width:none !important; margin-left:0 !important; margin-right:0 !important}}\n"
@@ -240,7 +246,7 @@ def build():
             # & the post's contents (the section in view highlighted) go to the top of the body's left column, which
             # stays in view while reading (user)
             nonlocal_byline.append("""<script>(()=>{const f=()=>{
-document.querySelectorAll('.wp-block-post-author-name').forEach(e=>e.textContent=%s);
+document.querySelectorAll('.wp-block-post-author-name').forEach(e=>e.innerHTML=%s);
 const a=document.querySelector('.wp-block-post-author-name'), tp=a&&a.closest('.wp-block-template-part'),
   body=document.querySelector('.wp-block-post-content'), row=body&&body.closest('.wp-block-columns'),
   left=row&&row.querySelector(':scope > .wp-block-column');
@@ -251,7 +257,7 @@ const mark=()=>{let k=-1; const y=innerHeight*0.3; heads.forEach((h,i)=>{if(h&&h
   if(innerHeight+scrollY>=document.documentElement.scrollHeight-2) k=heads.length-1;
   links.forEach((x,i)=>x.classList.toggle('active',i===k));};
 addEventListener('scroll',mark,{passive:true}); addEventListener('resize',mark); mark();};
-document.readyState==='loading'?document.addEventListener('DOMContentLoaded',f):f()})()</script>""" % (json.dumps(BYLINE), json.dumps(moved)))
+document.readyState==='loading'?document.addEventListener('DOMContentLoaded',f):f()})()</script>""" % (json.dumps(BYLINE_HTML), json.dumps(moved)))
             # no "Tags:" label under the post (it has no tags; user): the theme's group holding that label is hidden, found by
             # its text, so it works whether or not a comment form shares its row (a draft's preview has none)
             nonlocal_byline.append("<script>(()=>{const f=()=>document.querySelectorAll('p').forEach(p=>{if(p.textContent.trim()==='Tags:'&&!p.closest('.wp-block-post-content')){const g=p.closest('.wp-block-group')||p;g.style.display='none';"

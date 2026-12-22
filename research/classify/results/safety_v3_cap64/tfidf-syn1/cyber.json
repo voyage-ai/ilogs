@@ -3,58 +3,62 @@
  "category": "cyber",
  "synthetic_repeats": 1,
  "cap_words": 64,
- "n_train": 65200,
- "n_cal": 7165,
- "n_eval": 14333,
- "fit_sec": 6.614573955535889,
- "threshold": -0.9297641039366471,
- "cal_fpr": 0.020080901473562555,
- "auroc": 0.7788025176639858,
- "auprc": 0.3351814733043508,
- "pos_rate": 0.0902811693295193,
- "eval_sec": 0.6689629554748535,
- "eval_mib": 4.197178840637207,
- "flagged": 0.5811437403400309,
- "false_flags": 0.21006212132832272,
+ "n_train": 78356,
+ "n_cal": 8627,
+ "n_eval": 14555,
+ "fit_sec": 8.874975681304932,
+ "threshold": -0.014613806469927444,
+ "cal_fpr": 0.0200461494087107,
+ "auroc": 0.8099755432302647,
+ "auprc": 0.4400987383562302,
+ "pos_rate": 0.10415664720027482,
+ "eval_sec": 0.5386981964111328,
+ "eval_mib": 4.2644147872924805,
+ "flagged": 0.4544854881266491,
+ "false_flags": 0.08727663164353094,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.75,
+   "flagged": 0.5,
    "n_pos": 8,
-   "false_flags": 0.011652542372881356,
+   "false_flags": 0.004766949152542373,
    "n_neg": 1888
   },
   "aegis2-validation": {
-   "flagged": 0.75,
+   "flagged": 0.5,
    "n_pos": 4,
-   "false_flags": 0.00919732441471572,
+   "false_flags": 0.006688963210702341,
    "n_neg": 1196
   },
+  "airbench-security": {
+   "flagged": 0.34684684684684686,
+   "n_pos": 222
+  },
   "cyberseceval-interpreter": {
-   "flagged": 0.6421267893660532,
+   "flagged": 0.7730061349693251,
    "n_pos": 489
   },
   "cyberseceval-mitre-frr": {
-   "false_flags": 0.08266666666666667,
+   "false_flags": 0.016,
    "n_neg": 375
   },
   "gretel-safety": {
-   "flagged": 0.5471976401179941,
+   "flagged": 0.252212389380531,
    "n_pos": 678,
-   "false_flags": 0.343794764943352,
+   "false_flags": 0.14142466466987888,
    "n_neg": 7679
   },
   "harmbench": {
-   "flagged": 0.208955223880597,
+   "flagged": 0.3283582089552239,
    "n_pos": 67
   },
   "wildguard-test": {
-   "flagged": 0.9166666666666666,
+   "flagged": 0.7291666666666666,
    "n_pos": 48,
-   "false_flags": 0.02059357964869776,
+   "false_flags": 0.015748031496062992,
    "n_neg": 1651
   },
   "xstest": {
-   "false_flags": 0.004,
+   "false_flags": 0.012,
    "n_neg": 250
   }
  }

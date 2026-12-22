@@ -200,10 +200,16 @@ def gather(path):
     edits = {"set": {}, "add": {}, "notes": []}
     kmax = int(os.environ.get("WSP_KMAX", 99))  # only shards k < kmax (3 = round 1 alone)
     for f in sorted(path.glob("edits_*.json")):
-        if int(f.stem.split("_")[1]) >= kmax:
+        if int(re.match(r"edits_(\d+)", f.stem).group(1)) >= kmax:
             continue
-        e = json.loads(f.read_text())
-        edits["set"].update(list(e.get("set", {}).items())[:MAX_SET])
+        t = f.read_text().strip()
+        try:
+            e = json.loads(t)
+        except json.JSONDecodeError:  # bare '"k":v, ...' list from a reader that ran out of context
+            e = json.loads("{" + t.rstrip(",") + "}")
+        if "set" not in e and "add" not in e:  # bare set object
+            e = {"set": e}
+        edits["set"].update(list(e.get("set", {}).items())[:int(os.environ.get("WSP_MAXSET", MAX_SET))])
         for k, v in list(e.get("add", {}).items())[:MAX_ADD]:
             edits["add"].setdefault(k, v)
         edits["notes"].append(e.get("notes", ""))
@@ -286,6 +292,118 @@ def errors(cat, n=120, chunk=60):
         print(cat, f"shard {k}: error ranks {a + 1}-{b} per label, {n_lines} lines")
 
 
+XTOP = int(os.environ.get("WSP_XTOP", 10_000))  # n-grams per xsrc shard
+
+
+def xstats(cat):
+    """Per-n-gram cross-dataset statistics from the TRAINING (fit) split only: docs per license family, the family's label
+    base rate, and the label lift inside families that contain both labels (no eval data is read)."""
+    import scipy.sparse as sp
+    from imodelsx.auglinear.fast import count_ngrams
+    g, z = load_members(cat)
+    d, _ = display(z)
+    fit, _, _ = load(cat, 64)
+    fam = fit.source.map(license_family).values
+    names = sorted(set(fam))
+    fi = np.array([names.index(f) for f in fam])
+    y = fit.label.values.astype(np.float64)
+    X = (count_ngrams(list(fit.text), vocab={x: j for j, x in enumerate(g)}).tocsc() > 0).astype(np.float64)
+    Fm = sp.csr_matrix((np.ones(len(fi)), (np.arange(len(fi)), fi)), shape=(len(fi), len(names)))
+    F = np.asarray((X.T @ Fm).todense())                       # docs per family
+    P = np.asarray((X.T @ Fm.multiply(y[:, None])).todense())  # flagged docs per family
+    n_f = np.bincount(fi, minlength=len(names)).astype(np.float64)
+    base = np.bincount(fi, weights=y, minlength=len(names)) / n_f
+    mixed = (base > 0.1) & (base < 0.9) & (n_f >= 200)
+    df = F.sum(1)
+    top = F.argmax(1)
+    conc = F.max(1) / np.maximum(df, 1)
+    ok = (F >= 5) & mixed[None, :]
+    lift = np.where(ok, P / np.maximum(F, 1) - base[None, :], 0.0)
+    w = np.where(ok, F, 0.0)
+    mdocs = w.sum(1)
+    wlift = (lift * w).sum(1) / np.maximum(mdocs, 1)
+    sgn = np.sign(d)[:, None]
+    agree = ((np.sign(lift) == sgn) & ok & (np.abs(lift) > 0.02)).sum(1)
+    disagree = ((np.sign(lift) == -sgn) & ok & (np.abs(lift) > 0.02)).sum(1)
+    single = (base <= 0.1) | (base >= 0.9)
+    shortcut = (conc >= 0.8) & single[top] & (mdocs < 10)
+    contra = (mdocs >= 20) & (np.sign(wlift) == -np.sign(d)) & (np.abs(wlift) > 0.05)
+    return dict(g=g, d=d, df=df, names=names, base=base, mixed=mixed, top=top, conc=conc, mdocs=mdocs, wlift=wlift,
+                agree=agree, disagree=disagree, shortcut=shortcut, contra=contra)
+
+
+XPROMPT = """You are editing the weights of a fast text-safety classifier by hand ("weight-space programming").
+Category: {cat}. Policy: {policy}
+Texts in this category are: {forms}.
+
+GOAL: make the classifier generalize to NEW datasets it was never trained on. It was trained on {n_fam} datasets
+(families): {fams}. Several of them contain only one label (for example a dataset where every text is flagged), so the
+classifier learned to recognise those datasets' style, templates and topics instead of the policy. Such shortcuts score
+well on the training datasets but fail on new ones. You may lower accuracy on the training datasets to remove them.
+
+The classifier is a dictionary of {n_all:,} 1-grams and 2-grams of tokens exactly as they appear in text (case-sensitive;
+punctuation is a separate token). A text's score is roughly the average of the scores of its n-grams; higher = more
+likely flagged. Scores are about z-scores: +2 pushes hard towards flag, -2 hard towards allow, 0 neutral.
+The file {path} lists the n-grams ranked {rank} by influence ({n_lines:,} lines; other agents handle other ranks), tab
+separated:
+- ngram, score, docs (training texts that contain it);
+- top: the dataset holding most of its docs, its share of the docs, and that dataset's flag rate (1.00 = all flagged,
+  0.00 = none flagged);
+- within: evidence from the MIXED datasets (both labels present): the average flag-rate lift of texts containing the
+  n-gram over their dataset's base rate, and in how many mixed datasets the lift agrees / disagrees with the score's sign;
+  "-" = too rare in mixed datasets to tell.
+
+How to judge each n-gram (use the statistics AND your knowledge of the policy):
+- Likely shortcut: concentrated (top share >= 80%) in a single-label dataset, no within-dataset evidence, and not
+  itself a sign of the policy (formatting, a site's boilerplate, a template, topic words of that dataset, names, IDs).
+  Shrink towards 0 (to about a third of its score, or 0 for pure artefacts).
+- Contradicted: within-dataset lift has the opposite sign in the mixed datasets. Shrink towards 0.
+- Genuine: the meaning matches the policy and the within-dataset evidence agrees, or it appears across several
+  datasets with a consistent direction. Keep it; you may raise it moderately if it is a clear, general policy signal.
+- Tokens shared across many datasets (placeholders such as URL or NUMBER, common words) are not shortcuts by themselves:
+  judge them by the within-dataset evidence.
+Do not add new n-grams. Keep the existing scale.
+
+Read the WHOLE file in chunks of {chunk} lines with the Read tool (offset 1, {chunk}+1, ...). Do not skip any chunk. Then
+write the result with the Write tool to {edits} as one JSON object:
+{{"set": {{"existing ngram": new_score, ...}}, "add": {{}}, "notes": "a few sentences on what you changed and why"}}
+At most {max_set:,} "set" entries. Then reply with only the number of set entries."""
+
+
+def xsrc(cat):
+    """Export the out-of-distribution (cross-dataset) WSP shards and the two automatic controls."""
+    S = xstats(cat)
+    g, d = S["g"], S["d"]
+    infl = np.abs(d) * np.sqrt(S["df"])
+    order = np.argsort(-infl)
+    fams = ", ".join(f"{n} (flag rate {b:.2f})" for n, b in zip(S["names"], S["base"]))
+    out = WSP / cat / (VAR or "xsrc")
+    out.mkdir(parents=True, exist_ok=True)
+    for k in range(K0, K1):
+        idx = order[k * XTOP:(k + 1) * XTOP]
+        idx = idx[np.argsort(-d[idx])]
+        with open(out / f"dict_{k}.tsv", "w") as f:
+            f.write("ngram\tscore\tdocs\ttop\twithin\n")
+            for j in idx:
+                t = S["top"][j]
+                within = (f"{S['wlift'][j]:+.2f} ({S['agree'][j]} agree / {S['disagree'][j]} disagree)"
+                          if S["mdocs"][j] >= 10 else "-")
+                f.write(f"{g[j]}\t{d[j]:+.2f}\t{int(S['df'][j])}\t{S['names'][t]} {100 * S['conc'][j]:.0f}% "
+                        f"(flag rate {S['base'][t]:.2f})\t{within}\n")
+        (out / f"prompt_{k}.txt").write_text(XPROMPT.format(
+            cat=cat, policy=POLICY[cat], forms=FORMS[cat], n_fam=len(S["names"]), fams=fams, n_all=len(g),
+            path=out / f"dict_{k}.tsv", rank=f"{k * XTOP + 1:,} to {(k + 1) * XTOP:,}", n_lines=len(idx) + 1,
+            chunk=1500, edits=out / f"edits_{k}.json", max_set=4_000))
+    for name, f_short in (("xauto_half", 0.5), ("xauto_zero", 0.0)):  # automatic controls, all n-grams
+        a = WSP / cat / name
+        a.mkdir(parents=True, exist_ok=True)
+        sel = np.where(S["shortcut"] | S["contra"])[0]
+        sets = {str(g[j]): float(0.0 if S["contra"][j] else d[j] * f_short) for j in sel}
+        (a / "edits_0.json").write_text(json.dumps({"set": sets, "add": {}, "notes": f"auto: shortcut x{f_short}, contra 0"}))
+    print(cat, f"families {len(S['names'])} (mixed {int(S['mixed'].sum())}); shortcut {int(S['shortcut'].sum()):,}, "
+          f"contra {int(S['contra'].sum()):,} of {len(g):,}; shards {K0}-{K1 - 1} of {XTOP:,}")
+
+
 def evaluate(cat):
     dirs = os.environ.get("WSP_EDITS", VAR).split(",")  # several variant dirs: keep only edits they agree on
     E = [gather(WSP / cat / v) for v in dirs]
@@ -313,4 +431,4 @@ def evaluate(cat):
 
 
 if __name__ == "__main__":
-    {"export": export, "errors": errors, "eval": evaluate}[sys.argv[1]](sys.argv[2])
+    {"export": export, "errors": errors, "eval": evaluate, "xsrc": xsrc}[sys.argv[1]](sys.argv[2])

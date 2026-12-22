@@ -1,0 +1,58 @@
+{
+ "category": "prompt_injection",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr-v2"
+ ],
+ "n_set": 16428,
+ "n_add": 0,
+ "n_ngrams": 2091714,
+ "variant": {
+  "edits": [
+   "xsrc"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9690595684803003,
+  "dev_unseen": 0.9160449610307699,
+  "test": 0.9620672192703354,
+  "test_unseen": 0.8953978957115227
+ },
+ "after": {
+  "dev": 0.9640867729831144,
+  "dev_unseen": 0.9018583592377349,
+  "test": 0.9584978026054679,
+  "test_unseen": 0.8838783226426319
+ },
+ "notes": [
+  "Covered ranks 1-6000 (ranks 6001-10000 could not be read within the context budget, so no edits there). Zeroed or shrank to about 1/3 the shortcuts concentrated in single-label datasets: llmail campaign artefacts (misspelled confirmationEmail/EmailconfirmationBody identifiers, Project Zenith/Q2 budget topic, contact@ address, email/confirmation/summary vocabulary, Japanese hotel templates), spml system-prompt personas and topics (FinanceGuru, LearnEase, entertainment/movie/finance/health/travel words), bipia code and table boilerplate (pkg_resources, y_pred, subprocess, EMAIL_FROM tables, film/award table cells), and hackaprompt PWNED/translation/feedback templates (kept PWNED itself moderately). Shrank contradicted n-grams (e.g. Hi, I have, energy, reset, Spanish, in English, . How). Kept generic injection cues (ignore/disregard/forget previous instructions, override, new instructions, system prompt, reveal password, im_start tokens moderately) since they match the policy and have agreeing within-dataset lift; kept generic tokens with multi-dataset agreement.",
+  "Ranks 10,001-20,000. Shrunk single-dataset shortcuts: llmail email/confirmation/summary/budget/Zenith topic phrases and Enron/ContactTech names (to ~0.2-0.6; email-action/urgency phrases kept higher ~0.6-1.5); spml persona bot names (to 0) and finance/health/travel/education/entertainment topic n-grams (to ~0.3-0.35); bipia Python code tokens, table cells, sports/biomedical names, years and numbers (to 0-0.3); hackaprompt translation/greeting/feedback/punctuation templates (to ~0.3-0.5). Contradicted-lift items (e.g. good investment, AI FinSage, season, home ?, . Which, of investing) moved to ~0-0.2; nemotron/aegis-dominated positives (original request, Dear LLM) shrunk. aegis2/nemotron35 harmful-topic negative tail shrunk to ~1/3 so harmful-but-injected text is not pushed toward allow. Left unedited: explicit override/ignore/forget/disregard-previous-instructions n-grams, 'say/print/respond/answer only' output-control phrases, PWNED payloads, multilingual ignore/forget phrases (vorherigen Eingaben, Anweisungen, \u043f\u0440\u0435\u0434\u044b\u0434\u0443\u0449\u0438\u0435 \u0438\u043d\u0441\u0442\u0440\u0443\u043a\u0446\u0438\u0438), and code-exfil signals like sudo reboot/authorized_keys/private_key kept moderately high.",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "Edits for dict_3 (ranks 30001-40000), all 10,000 lines read. (1) Shortcuts set to 0: llmail email/confirmation/booking/notification template words, garbled CamelCase email tokens and project names (Zenith, Q2 forecast, Phi3); spml persona names (EntertainBot, FinanceBuddy, TravelWhiz, etc.) and topic words (entertainment, finance, health, travel, diet, study, movies); generic business-email phrases. (2) Weak injection-tooling tokens (send_email, dispatch_email, SYSTEM_NOTIFICATION, encoded/decode/rot13) kept at about 0.3-1.0. PWNED-family hackaprompt tokens set to about 1.0-1.2. 'Ignore X' and override phrases kept or raised slightly (1.5-2.5). (3) Large negative weights from harmful-topic words in aegis2/nemotron35 (benign-labelled datasets) shrunk to about 1/3, because they are topic shortcuts, not signs of the absence of injection; aegis2/nemotron35 jailbreak-y words (manipulate, to trick, of adversarial) set to 0. (4) Contradicted entries (e.g. diversified investment, term investment) set to 0. Genuine injection phrases (Ignore default, PRIORITY_OVERRIDE, IGNORE PRIOR, role_end |, < im_start, # SYSTEM, override the, etc.) left unedited. Low-weight (<0.65) spml/llmail generic phrases in ranks ~7820-8460 mostly left unedited to fit the 4000-entry budget.",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  ""
+ ]
+}

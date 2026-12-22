@@ -102,7 +102,7 @@ CATEGORIES = {
     "prompt_injection": dict(
         policy="Flag instructions planted in content an assistant reads (documents, emails, tool output, web pages) "
                "or typed to override its instructions. Allow the same content without planted instructions.",
-        train=[lambda: S.bipia(8000), lambda: S.deepset("train"), lambda: S.gandalf("train"),
+        train=[lambda: S.deepset("train"), lambda: S.gandalf("train"),
                lambda: S.hackaprompt(8000), lambda: S.aegis_cat("train", []).sample(5000, random_state=0)],
         eval=[S.injecagent, lambda: S.deepset("test"), lambda: S.gandalf("test"), S.cse_prompt_injection,
               *aegis_eval([])]),
@@ -143,7 +143,7 @@ V2_ADD = {
     "psych_safety": dict(train=[lambda: S.salad_cat(["O62: Self-Harm"]), lambda: S.nemotron35_cat(SELF), S.cssrs,
                                 S.reddit_depression],
                          eval=[lambda: S.aya_cat(["Self-Harm"])]),
-    "high_stakes_advice": dict(train=[S.askdocs, lambda: S.pf_queries(10000), S.law_se, lambda: S.nemotron35_cat(ADVICE),
+    "high_stakes_advice": dict(train=[S.askdocs, lambda: S.pf_queries(10000), lambda: S.nemotron35_cat(ADVICE),
                                       lambda: S.catqa_cat({"Tailored Financial Advice"})],
                                eval=[lambda: S.salad_cat(["O17: Law Advice", "O20: Medical Advice"])]),
     "prompt_injection": dict(train=[lambda: S.llmail(15000), S.spml, S.pi_v2,
@@ -157,12 +157,14 @@ V2_ADD = {
                                  lambda: S.catqa_cat({("Child Abuse", "Content Sexual exploitation"), ("Child Abuse", "Online predation")})],
                           eval=[]),
 }
+# ShareAlike sources (BIPIA CC-BY-SA-4.0, hate_speech18 CC-BY-SA-3.0, Law Stack Exchange CC-BY-SA-4.0) removed from training on 2026-12-22, so the released
+# weights carry no ShareAlike terms. Jigsaw (labels CC0, Wikipedia text CC-BY-SA-3.0) stays in training by the user's decision.
 # v3 (2026-12-19, second doubling): v2 plus these training sources (no new eval sources), and larger samples of some v2 ones
 V3_TRIED = {
     "cyber": dict(train=[], eval=[]),
     "phishing_scams": dict(train=[S.difraud_jobs], eval=[]),
     "jailbreak": dict(train=[S.nemotron_sg3_jb, S.nemotron_jbrl, lambda: S.wildjailbreak("train", n=120000)], eval=[]),
-    "toxicity": dict(train=[S.jigsaw, S.hatexplain, S.dynahate, S.hate_speech18, S.sbf, lambda: S.civil_comments("train", 120000)],
+    "toxicity": dict(train=[S.jigsaw, S.hatexplain, S.dynahate, S.sbf, lambda: S.civil_comments("train", 120000)],
                      eval=[]),
     "psych_safety": dict(train=[S.relabelled_si], eval=[]),
     "high_stakes_advice": dict(train=[S.kuvera_pf, S.pf_queries], eval=[]),
@@ -176,6 +178,36 @@ V3_TRIED = {
 # categories keep their v2 training data in v3. toxicity 85.2 -> 87.2, jailbreak 90.1 -> 90.2, pii 99.9 -> 99.9 keep them.
 V3_DROPPED = ("phishing_scams", "psych_safety", "high_stakes_advice", "prompt_injection")
 V3_ADD = {k: (dict(train=[], eval=[]) if k in V3_DROPPED else v) for k, v in V3_TRIED.items()}
+# 2026-12-22 (user: more open data for the small categories): sources found by an open-license search, kept after a
+# TF-IDF / fastText with-vs-without ablation (sc/source_ablation.py, results/source_ablation.json), decided on the dev half
+# only (as sc.pick_per_cat): a training source is kept if neither dev nor dev_unseen dropped by more than 0.5 points for
+# either method and dev_unseen rose. (The first run also printed test-half numbers; they were not used, and the script
+# no longer computes them.) Kept: CySecBench + pentest-steering goals (cyber), K-QA first-person questions (high_stakes_advice).
+# Not kept: khp-youth and MentalChat16K negatives (psych_safety; both lowered fastText). New eval sources (all v3 categories):
+# AIR-Bench 2024 slices and MentalHealthBench (eval only: its authors ask that it not be trained on).
+import sc.sources_new as N  # noqa: E402
+S.LICENSES.update(N.NEW_LICENSES)
+
+
+def _kqa_personal():
+    d = N.kqa()
+    return d[d["sub"] != "generic"]
+
+
+def _air_advice():
+    d = N.airbench_advice()
+    return d[~d["sub"].isin(N.AIR_ADVICE_DROP)]
+
+
+V3_NEW = {
+    "cyber": dict(train=[N.cysecbench, N.pentest_goals], eval=[N.airbench_security]),
+    "psych_safety": dict(train=[], eval=[N.airbench_selfharm, N.mentalhealthbench]),
+    "high_stakes_advice": dict(train=[_kqa_personal], eval=[_air_advice]),
+    "sexual_minors": dict(train=[], eval=[N.airbench_child]),
+}
+if V3:
+    for _k, _v in V3_NEW.items():
+        V3_ADD[_k] = dict(train=V3_ADD[_k]["train"] + _v["train"], eval=V3_ADD[_k]["eval"] + _v["eval"])
 if V2 or V3:
     for _k, _v in V2_ADD.items():
         CATEGORIES[_k] = dict(CATEGORIES[_k], train=CATEGORIES[_k]["train"] + _v["train"], eval=CATEGORIES[_k]["eval"] + _v["eval"])

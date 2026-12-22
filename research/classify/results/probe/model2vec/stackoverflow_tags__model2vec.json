@@ -1,0 +1,35 @@
+{
+ "method": "model2vec",
+ "task": "stackoverflow_tags",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6461874920020677,
+ "test_std": 0.00043024861061569043,
+ "validation": 0.6474402823824987,
+ "runs": [
+  {
+   "test": 0.6456653194800721,
+   "validation": 0.647211238549009,
+   "seed": 0,
+   "epochs": 18
+  },
+  {
+   "test": 0.6467190827794043,
+   "validation": 0.6481990727414149,
+   "seed": 1,
+   "epochs": 20
+  },
+  {
+   "test": 0.6461780737467268,
+   "validation": 0.6469105358570723,
+   "seed": 2,
+   "epochs": 19
+  }
+ ],
+ "embed_sec": 10.45645523071289,
+ "probe_sec_3_seeds": 70.90895819664001,
+ "train_sec": 34.092775106430054
+}

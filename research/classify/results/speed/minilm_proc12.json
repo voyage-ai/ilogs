@@ -1,0 +1,20 @@
+{
+ "method": "minilm_proc12",
+ "docs": 20000,
+ "MiB": 59.506775856018066,
+ "sec": 127.86381721496582,
+ "docs_s": 156.4164158056991,
+ "MiB_s": 0.4653918297775729,
+ "host": "voyage-gpu-49",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents (first 20,000 used)",
+ "threads": 1,
+ "processes": 12,
+ "repeats": 2,
+ "sec_all": [
+  128.32767629623413,
+  127.86381721496582
+ ],
+ "dtype": "float32",
+ "max_len": 512
+}

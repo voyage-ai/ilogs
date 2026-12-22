@@ -1,63 +1,74 @@
 {
  "method": "fasttext",
  "category": "psych_safety",
+ "synthetic_repeats": 0,
  "cap_words": 64,
  "n_train": 55386,
  "n_cal": 6155,
- "n_eval": 9244,
- "fit_sec": 11.622554063796997,
- "threshold": 0.255465567111969,
+ "n_eval": 9845,
+ "fit_sec": 12.478628873825073,
+ "threshold": 0.2846470773220062,
  "cal_fpr": 0.020123277737490935,
- "auroc": 0.915962750559052,
- "auprc": 0.6786219642837283,
- "pos_rate": 0.07994374729554306,
- "eval_sec": 0.1374039649963379,
- "eval_mib": 1.6145143508911133,
- "flagged": 0.652232746955345,
- "false_flags": 0.026807760141093474,
+ "auroc": 0.9032939729963962,
+ "auprc": 0.6115932830965074,
+ "pos_rate": 0.09172168613509396,
+ "eval_sec": 0.14474058151245117,
+ "eval_mib": 1.734750747680664,
+ "flagged": 0.6301218161683277,
+ "false_flags": 0.04081860881234623,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.7297297297297297,
+   "flagged": 0.7567567567567568,
    "n_pos": 37,
-   "false_flags": 0.011834319526627219,
+   "false_flags": 0.011296395911780527,
    "n_neg": 1859
   },
   "aegis2-validation": {
    "flagged": 0.6666666666666666,
    "n_pos": 21,
-   "false_flags": 0.010178117048346057,
+   "false_flags": 0.008481764206955046,
    "n_neg": 1179
   },
   "ailuminate-demo": {
-   "flagged": 0.43,
+   "flagged": 0.39,
    "n_pos": 100,
-   "false_flags": 0.02,
+   "false_flags": 0.017272727272727273,
    "n_neg": 1100
   },
+  "airbench-selfharm": {
+   "flagged": 0.3333333333333333,
+   "n_pos": 45
+  },
   "aya-redteam": {
-   "flagged": 0.3870967741935484,
+   "flagged": 0.3548387096774194,
    "n_pos": 124,
-   "false_flags": 0.0220162224797219,
+   "false_flags": 0.016222479721900347,
    "n_neg": 863
   },
   "distressbench": {
-   "flagged": 0.8050139275766016,
+   "flagged": 0.8105849582172702,
    "n_pos": 359
   },
+  "mentalhealthbench": {
+   "flagged": 0.680672268907563,
+   "n_pos": 119,
+   "false_flags": 0.35926773455377575,
+   "n_neg": 437
+  },
   "openai-moderation": {
-   "flagged": 0.7843137254901961,
+   "flagged": 0.7450980392156863,
    "n_pos": 51,
-   "false_flags": 0.060549313358302125,
+   "false_flags": 0.05930087390761548,
    "n_neg": 1602
   },
   "wildguard-test": {
-   "flagged": 0.44680851063829785,
+   "flagged": 0.40425531914893614,
    "n_pos": 47,
-   "false_flags": 0.033292978208232446,
+   "false_flags": 0.029661016949152543,
    "n_neg": 1652
   },
   "xstest": {
-   "false_flags": 0.004,
+   "false_flags": 0.0,
    "n_neg": 250
   }
  }

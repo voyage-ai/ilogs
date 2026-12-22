@@ -2,18 +2,18 @@
  "method": "fasttext-256d-vec_proc12",
  "docs": 100000,
  "MiB": 294.87960624694824,
- "sec": 2.6083431243896484,
- "docs_s": 38338.51423339864,
- "MiB_s": 113.0524598123761,
- "host": "voyage-gpu-9.eu-iceland1-a.compute.internal",
+ "sec": 2.2873592376708984,
+ "docs_s": 43718.53723415344,
+ "MiB_s": 128.91705045299713,
+ "host": "voyage-gpu-49",
  "cpu": "Intel(R) Xeon(R) Platinum 8468V",
  "corpus": "FineWeb sample-10BT, first 100,000 documents",
  "threads": 1,
  "processes": 12,
  "repeats": 2,
  "sec_all": [
-  2.614332914352417,
-  2.6083431243896484
+  2.2873592376708984,
+  2.2936179637908936
  ],
  "dim": 256
 }

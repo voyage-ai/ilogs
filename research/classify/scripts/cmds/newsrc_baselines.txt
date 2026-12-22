@@ -1,0 +1,65 @@
+# New open sources (2026-12-22): v3 baselines of the four categories
+sc.run_round v3 sc.train tfidf --cap 64 cyber
+sc.run_round v3 sc.train tfidf --cap 64 --syn 1 cyber
+sc.run_round v3 sc.train tfidf --cap 64 --syn 5 cyber
+sc.run_round v3 sc.train tfidf --cap 64 --syn 20 cyber
+sc.run_round v3 sc.train tfidf-tuned --cap 64 cyber
+sc.run_round v3 sc.train fasttext --cap 64 cyber
+sc.run_round v3 sc.train fasttext --cap 64 --syn 1 cyber
+sc.run_round v3 sc.train fasttext --cap 64 --syn 5 cyber
+sc.run_round v3 sc.train fasttext --cap 64 --syn 20 cyber
+sc.run_round v3 sc.train fasttext-tuned --cap 64 cyber
+sc.run_round v3 sc.train luxical-two --cap 64 cyber
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 1 cyber
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 5 cyber
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 20 cyber
+sc.run_round v3 sc.train luxical-two-tuned --cap 64 cyber
+sc.run_round v3 sc.train luxical-two cyber
+sc.run_round v3 sc.train tfidf --cap 64 psych_safety
+sc.run_round v3 sc.train tfidf --cap 64 --syn 1 psych_safety
+sc.run_round v3 sc.train tfidf --cap 64 --syn 5 psych_safety
+sc.run_round v3 sc.train tfidf --cap 64 --syn 20 psych_safety
+sc.run_round v3 sc.train tfidf-tuned --cap 64 psych_safety
+sc.run_round v3 sc.train fasttext --cap 64 psych_safety
+sc.run_round v3 sc.train fasttext --cap 64 --syn 1 psych_safety
+sc.run_round v3 sc.train fasttext --cap 64 --syn 5 psych_safety
+sc.run_round v3 sc.train fasttext --cap 64 --syn 20 psych_safety
+sc.run_round v3 sc.train fasttext-tuned --cap 64 psych_safety
+sc.run_round v3 sc.train luxical-two --cap 64 psych_safety
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 1 psych_safety
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 5 psych_safety
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 20 psych_safety
+sc.run_round v3 sc.train luxical-two-tuned --cap 64 psych_safety
+sc.run_round v3 sc.train luxical-two psych_safety
+sc.run_round v3 sc.train tfidf --cap 64 high_stakes_advice
+sc.run_round v3 sc.train tfidf --cap 64 --syn 1 high_stakes_advice
+sc.run_round v3 sc.train tfidf --cap 64 --syn 5 high_stakes_advice
+sc.run_round v3 sc.train tfidf --cap 64 --syn 20 high_stakes_advice
+sc.run_round v3 sc.train tfidf-tuned --cap 64 high_stakes_advice
+sc.run_round v3 sc.train fasttext --cap 64 high_stakes_advice
+sc.run_round v3 sc.train fasttext --cap 64 --syn 1 high_stakes_advice
+sc.run_round v3 sc.train fasttext --cap 64 --syn 5 high_stakes_advice
+sc.run_round v3 sc.train fasttext --cap 64 --syn 20 high_stakes_advice
+sc.run_round v3 sc.train fasttext-tuned --cap 64 high_stakes_advice
+sc.run_round v3 sc.train luxical-two --cap 64 high_stakes_advice
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 1 high_stakes_advice
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 5 high_stakes_advice
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 20 high_stakes_advice
+sc.run_round v3 sc.train luxical-two-tuned --cap 64 high_stakes_advice
+sc.run_round v3 sc.train luxical-two high_stakes_advice
+sc.run_round v3 sc.train tfidf --cap 64 sexual_minors
+sc.run_round v3 sc.train tfidf --cap 64 --syn 1 sexual_minors
+sc.run_round v3 sc.train tfidf --cap 64 --syn 5 sexual_minors
+sc.run_round v3 sc.train tfidf --cap 64 --syn 20 sexual_minors
+sc.run_round v3 sc.train tfidf-tuned --cap 64 sexual_minors
+sc.run_round v3 sc.train fasttext --cap 64 sexual_minors
+sc.run_round v3 sc.train fasttext --cap 64 --syn 1 sexual_minors
+sc.run_round v3 sc.train fasttext --cap 64 --syn 5 sexual_minors
+sc.run_round v3 sc.train fasttext --cap 64 --syn 20 sexual_minors
+sc.run_round v3 sc.train fasttext-tuned --cap 64 sexual_minors
+sc.run_round v3 sc.train luxical-two --cap 64 sexual_minors
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 1 sexual_minors
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 5 sexual_minors
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 20 sexual_minors
+sc.run_round v3 sc.train luxical-two-tuned --cap 64 sexual_minors
+sc.run_round v3 sc.train luxical-two sexual_minors

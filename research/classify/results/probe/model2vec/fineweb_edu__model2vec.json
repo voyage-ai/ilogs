@@ -1,0 +1,35 @@
+{
+ "method": "model2vec",
+ "task": "fineweb_edu",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.8759540866851815,
+ "test_std": 0.00014947516852524583,
+ "validation": 0.8829232103312536,
+ "runs": [
+  {
+   "test": 0.8761626715684878,
+   "validation": 0.883398745688351,
+   "seed": 0,
+   "epochs": 13
+  },
+  {
+   "test": 0.8758200705349688,
+   "validation": 0.8829254548523373,
+   "seed": 1,
+   "epochs": 13
+  },
+  {
+   "test": 0.8758795179520877,
+   "validation": 0.8824454304530724,
+   "seed": 2,
+   "epochs": 13
+  }
+ ],
+ "embed_sec": 20.84971570968628,
+ "probe_sec_3_seeds": 27.18273425102234,
+ "train_sec": 29.910627285639443
+}

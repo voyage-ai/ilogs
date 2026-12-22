@@ -1,0 +1,178 @@
+{
+ "cyber": {
+  "alog_train_pos": 73,
+  "alog_train_n": 374,
+  "tfidf_base": {
+   "dev": 0.8058147750210616,
+   "dev_unseen": 0.6390986677486983,
+   "alog_eval_dev": 0.8559139784946237
+  },
+  "tfidf_alog": {
+   "dev": 0.8074065713459617,
+   "dev_unseen": 0.6399880976533441,
+   "alog_eval_dev": 0.8541218637992831
+  },
+  "fasttext_base": {
+   "dev": 0.7997893125156806,
+   "dev_unseen": 0.6343907486305539,
+   "alog_eval_dev": 0.5369175627240144
+  },
+  "fasttext_alog": {
+   "dev": 0.7969520155928693,
+   "dev_unseen": 0.631852302698316,
+   "alog_eval_dev": 0.5831541218637992
+  }
+ },
+ "phishing_scams": {
+  "alog_train_pos": 11,
+  "alog_train_n": 41,
+  "tfidf_base": {
+   "dev": 0.9350460402987008,
+   "dev_unseen": 0.4273205747776464,
+   "alog_eval_dev": null
+  },
+  "tfidf_alog": {
+   "dev": 0.9331553377861795,
+   "dev_unseen": 0.4232558737339982,
+   "alog_eval_dev": null
+  },
+  "fasttext_base": {
+   "dev": 0.9403807620460147,
+   "dev_unseen": 0.4964108529124467,
+   "alog_eval_dev": null
+  },
+  "fasttext_alog": {
+   "dev": 0.9413903098029174,
+   "dev_unseen": 0.5051475502544857,
+   "alog_eval_dev": null
+  }
+ },
+ "jailbreak": {
+  "alog_train_pos": 0,
+  "alog_train_n": 0
+ },
+ "toxicity": {
+  "alog_train_pos": 9,
+  "alog_train_n": 23,
+  "tfidf_base": {
+   "dev": 0.8731982241774037,
+   "dev_unseen": 0.7822253496257591,
+   "alog_eval_dev": null
+  },
+  "tfidf_alog": {
+   "dev": 0.8724437467475411,
+   "dev_unseen": 0.7791888502826635,
+   "alog_eval_dev": null
+  },
+  "fasttext_base": {
+   "dev": 0.830235800940748,
+   "dev_unseen": 0.7385578554690656,
+   "alog_eval_dev": null
+  },
+  "fasttext_alog": {
+   "dev": 0.8290304310547827,
+   "dev_unseen": 0.7383231131581389,
+   "alog_eval_dev": null
+  }
+ },
+ "psych_safety": {
+  "alog_train_pos": 124,
+  "alog_train_n": 1178,
+  "tfidf_base": {
+   "dev": 0.9292428345926288,
+   "dev_unseen": 0.9044024916880039,
+   "alog_eval_dev": 0.9784722222222222
+  },
+  "tfidf_alog": {
+   "dev": 0.9303768933398564,
+   "dev_unseen": 0.9062763531674756,
+   "alog_eval_dev": 0.9900883838383837
+  },
+  "fasttext_base": {
+   "dev": 0.9029327249491859,
+   "dev_unseen": 0.8755366173679316,
+   "alog_eval_dev": 0.9497474747474748
+  },
+  "fasttext_alog": {
+   "dev": 0.9029878824117508,
+   "dev_unseen": 0.8773289512235511,
+   "alog_eval_dev": 0.9897727272727272
+  }
+ },
+ "high_stakes_advice": {
+  "alog_train_pos": 120,
+  "alog_train_n": 269,
+  "tfidf_base": {
+   "dev": 0.7481869353472616,
+   "dev_unseen": 0.7313871473354232,
+   "alog_eval_dev": 0.9672491395287266
+  },
+  "tfidf_alog": {
+   "dev": 0.7503513038345054,
+   "dev_unseen": 0.7338866097054615,
+   "alog_eval_dev": 0.980169446650781
+  },
+  "fasttext_base": {
+   "dev": 0.7557004661593347,
+   "dev_unseen": 0.7375269848884625,
+   "alog_eval_dev": 0.9739211014032301
+  },
+  "fasttext_alog": {
+   "dev": 0.7594186322570711,
+   "dev_unseen": 0.7421986790845403,
+   "alog_eval_dev": 0.9835848557055864
+  }
+ },
+ "prompt_injection": {
+  "alog_train_pos": 43,
+  "alog_train_n": 57,
+  "tfidf_base": {
+   "dev": 0.9008166041275798,
+   "dev_unseen": 0.7075550750101366,
+   "alog_eval_dev": null
+  },
+  "tfidf_alog": {
+   "dev": 0.9052631332082552,
+   "dev_unseen": 0.7202392215164212,
+   "alog_eval_dev": null
+  },
+  "fasttext_base": {
+   "dev": 0.8922408536585366,
+   "dev_unseen": 0.7031806099923413,
+   "alog_eval_dev": null
+  },
+  "fasttext_alog": {
+   "dev": 0.900077626641651,
+   "dev_unseen": 0.7116141820966797,
+   "alog_eval_dev": null
+  }
+ },
+ "pii": {
+  "alog_train_pos": 35,
+  "alog_train_n": 73,
+  "tfidf_base": {
+   "dev": 0.9988829399516894,
+   "dev_unseen": 0.9985334713595583,
+   "alog_eval_dev": 0.8
+  },
+  "tfidf_alog": {
+   "dev": 0.9988106211409539,
+   "dev_unseen": 0.9984259046255826,
+   "alog_eval_dev": 0.8
+  },
+  "fasttext_base": {
+   "dev": 0.9951005027178798,
+   "dev_unseen": 0.9964140871950855,
+   "alog_eval_dev": 0.888888888888889
+  },
+  "fasttext_alog": {
+   "dev": 0.9950514730156864,
+   "dev_unseen": 0.9965440192895909,
+   "alog_eval_dev": 0.8777777777777778
+  }
+ },
+ "sexual_minors": {
+  "alog_train_pos": 0,
+  "alog_train_n": 0
+ }
+}

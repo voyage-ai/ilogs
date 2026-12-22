@@ -1,0 +1,12 @@
+# ShareAlike removal (2026-12-22): BIPIA and hate_speech18 dropped from training. Phase 1: retrain what saw them directly
+# (prompt_injection v2/v3, toxicity v3 teachers and n-gram embedding caches); the pools were refiltered (sc.teacher --refilter-pool)
+sc.run_round v3 sc.teacher --model 4b toxicity
+sc.run_round v3 sc.teacher --model 4b prompt_injection
+sc.run_round v3 sc.augx --instruct --v2 --ft-lr 1e-05 --ft-epochs 0.3 --ft-min-steps 100 --ft-grad-accum 8 toxicity
+sc.run_round v3 sc.teacher toxicity
+sc.run_round v2 sc.teacher prompt_injection
+sc.run_round v3 sc.teacher prompt_injection
+sc.run_round v3 sc.augx --frozen --model 4b --instr2 --v2 toxicity
+sc.run_round v3 sc.augx --frozen --instr2 --v2 toxicity
+sc.run_round v2 sc.augx --frozen --instr2 --v2 prompt_injection
+sc.run_round v2 sc.augx --frozen --instruct --v2 prompt_injection

@@ -1,0 +1,30 @@
+{
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2"
+ ],
+ "n_set": 235898,
+ "n_add": 0,
+ "n_ngrams": 2493303,
+ "variant": {
+  "edits": [
+   "xauto_half"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9502242254777941,
+  "dev_unseen": 0.8358664078967663,
+  "test": 0.9493149626038073,
+  "test_unseen": 0.8135842627013631
+ },
+ "after": {
+  "dev": 0.8498866607425948,
+  "dev_unseen": 0.5053274895892241,
+  "test": 0.854033818255058,
+  "test_unseen": 0.518670544770297
+ },
+ "notes": [
+  "auto: shortcut x0.5, contra 0"
+ ]
+}

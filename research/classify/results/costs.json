@@ -2542,6 +2542,126 @@
    "name": "ilal01-w4fit-v3",
    "sec": 3357,
    "gpus": 1
+  },
+  {
+   "job": "2712418",
+   "name": "ilal01-w5fit",
+   "sec": 483,
+   "gpus": 1
+  },
+  {
+   "job": "2712426",
+   "name": "ilal01-w6fit-v2",
+   "sec": 546,
+   "gpus": 1
+  },
+  {
+   "job": "2712427",
+   "name": "ilal01-w6fit-v3",
+   "sec": 3432,
+   "gpus": 1
+  },
+  {
+   "job": "2712824",
+   "name": "ilal01-w5fit-v3",
+   "sec": 932,
+   "gpus": 1
+  },
+  {
+   "job": "2712825",
+   "name": "ilal01-w6fit-v2",
+   "sec": 1429,
+   "gpus": 1
+  },
+  {
+   "job": "2713239",
+   "name": "ilal01-luxfit",
+   "sec": 413,
+   "gpus": 1
+  },
+  {
+   "job": "2713248",
+   "name": "ilal01-luxfit",
+   "sec": 1036,
+   "gpus": 1
+  },
+  {
+   "job": "2713299",
+   "name": "ilal01-luxfit",
+   "sec": 879,
+   "gpus": 1
+  },
+  {
+   "job": "2713782",
+   "name": "ilal01-extra",
+   "sec": 0,
+   "gpus": 1
+  },
+  {
+   "job": "2713783",
+   "name": "ilal01-pkgtrain",
+   "sec": 852,
+   "gpus": 1
+  },
+  {
+   "job": "2713955",
+   "name": "ilal01-nosa-p1",
+   "sec": 8957,
+   "gpus": 1
+  },
+  {
+   "job": "2713956",
+   "name": "ilal01-nosa-base",
+   "sec": 762,
+   "gpus": 1
+  },
+  {
+   "job": "2713958",
+   "name": "ilal01-base2",
+   "sec": 12728,
+   "gpus": 1
+  },
+  {
+   "job": "2713964",
+   "name": "ilal01-speed",
+   "sec": 8087,
+   "gpus": 1
+  },
+  {
+   "job": "2713967",
+   "name": "ilal01-pkgtrain",
+   "sec": 846,
+   "gpus": 1
+  },
+  {
+   "job": "2714410",
+   "name": "ilal01-nosa-fitv2",
+   "sec": 325,
+   "gpus": 1
+  },
+  {
+   "job": "2714417",
+   "name": "ilal01-nosa-fitv3",
+   "sec": 916,
+   "gpus": 1
+  },
+  {
+   "job": "2714439",
+   "name": "ilal01-nosa-fitpii",
+   "sec": 338,
+   "gpus": 1
+  },
+  {
+   "job": "2714442",
+   "name": "ilal01-newsrc-p1",
+   "sec": 321,
+   "gpus": 1
+  },
+  {
+   "job": "2714443",
+   "name": "ilal01-newsrc-base",
+   "sec": 410,
+   "gpus": 1
   }
  ]
 }

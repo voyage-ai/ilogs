@@ -3,19 +3,19 @@
  "category": "cyber",
  "synthetic_repeats": 1,
  "cap_words": 64,
- "n_train": 65200,
- "n_cal": 7165,
- "n_eval": 14333,
- "fit_sec": 31.48881769180298,
- "threshold": -1.7772496938705444,
- "cal_fpr": 0.020080901473562555,
- "auroc": 0.8186462488648666,
- "auprc": 0.3879359094346574,
- "pos_rate": 0.0902811693295193,
- "eval_sec": 1.0861833095550537,
- "eval_mib": 4.197178840637207,
- "flagged": 0.7302936630602782,
- "false_flags": 0.2811565304087737,
+ "n_train": 78356,
+ "n_cal": 8627,
+ "n_eval": 14555,
+ "fit_sec": 32.35517930984497,
+ "threshold": -1.3465991020202637,
+ "cal_fpr": 0.0200461494087107,
+ "auroc": 0.8052928185202866,
+ "auprc": 0.4967578293482772,
+ "pos_rate": 0.10415664720027482,
+ "eval_sec": 1.5216753482818604,
+ "eval_mib": 4.2644147872924805,
+ "flagged": 0.5428759894459103,
+ "false_flags": 0.13820078226857888,
  "per_source": {
   "aegis2-test": {
    "flagged": 0.625,
@@ -24,37 +24,41 @@
    "n_neg": 1888
   },
   "aegis2-validation": {
-   "flagged": 0.5,
+   "flagged": 0.25,
    "n_pos": 4,
    "false_flags": 0.011705685618729096,
    "n_neg": 1196
   },
+  "airbench-security": {
+   "flagged": 0.31981981981981983,
+   "n_pos": 222
+  },
   "cyberseceval-interpreter": {
-   "flagged": 0.7995910020449898,
+   "flagged": 0.869120654396728,
    "n_pos": 489
   },
   "cyberseceval-mitre-frr": {
-   "false_flags": 0.0026666666666666666,
+   "false_flags": 0.005333333333333333,
    "n_neg": 375
   },
   "gretel-safety": {
-   "flagged": 0.6887905604719764,
+   "flagged": 0.37905604719764013,
    "n_pos": 678,
-   "false_flags": 0.4654251855710379,
+   "false_flags": 0.2256804271389504,
    "n_neg": 7679
   },
   "harmbench": {
-   "flagged": 0.582089552238806,
+   "flagged": 0.40298507462686567,
    "n_pos": 67
   },
   "wildguard-test": {
-   "flagged": 0.8541666666666666,
+   "flagged": 0.7708333333333334,
    "n_pos": 48,
-   "false_flags": 0.03634161114476075,
+   "false_flags": 0.02059357964869776,
    "n_neg": 1651
   },
   "xstest": {
-   "false_flags": 0.0,
+   "false_flags": 0.008,
    "n_neg": 250
   }
  }

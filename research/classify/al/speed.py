@@ -27,6 +27,9 @@ RESULTS = Path(__file__).resolve().parents[1] / "results" / "speed"
 TASK = "fineweb_edu"
 
 
+BASE2 = ("model2vec", "minilm", "vw", "xgboost", "naive-bayes")
+
+
 def corpus(n=None):
     from al.fineweb_sample import load
 
@@ -234,13 +237,56 @@ def run_qwen(a):
            "dtype": "bfloat16", "max_len": 512, "note": "first --n test documents; MLP head not included"})
 
 
+# ---- the baselines of al.baselines2 (user, 2026-12-22), fitted on the binary task with their own settings ------------------
+def run_base2(a):
+    """Both modes in one call: one thread pool (cpu<threads>) or, with --procs, one single-thread process per core. Model2Vec is timed
+    without its MLP head, as Luxical-Two and Qwen3."""
+    import al.baselines2 as b2
+    from al.tasks import load_split
+
+    texts, m = corpus(a.n), a.mode
+    if m == "model2vec":
+        from model2vec import StaticModel
+        mod = StaticModel.from_pretrained(b2.POTION)
+        make, run = lambda: mod, lambda e, t: e.encode(t, max_length=None)
+    elif m == "minilm":  # speed does not depend on the weights
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        def make():
+            torch.set_num_threads(1 if a.procs else a.threads)
+            tok = AutoTokenizer.from_pretrained(b2.MINILM)
+            return b2.minilm_scores(AutoModelForSequenceClassification.from_pretrained(b2.MINILM, num_labels=1).eval(), tok, "binary", "cpu", 32, a.dtype)
+        run = lambda f, t: f(t)
+    else:
+        (X, y), (Xv, yv) = load_split(TASK, "train"), load_split(TASK, "validation")
+        fit = {"vw": b2.fit_vw, "xgboost": b2.fit_xgb, "naive-bayes": b2.fit_nb}[m]
+        f, info = fit("binary", X, np.asarray(y, np.float32), (Xv, np.asarray(yv, np.float32)), None, 0, TASK)
+        print(m, info, flush=True)
+        if m == "xgboost":
+            f.booster.set_param({"nthread": 1 if a.procs else a.threads})
+        make, run = lambda: f, lambda g, t: g.decision_function(t)
+    extra = {"dtype": a.dtype, "max_len": 512} if m == "minilm" else {}
+    if a.procs:
+        return run_procs(f"{m}_proc{len(_cores())}", texts, make, run, extra)
+    g = make()
+    run(g, texts[:50])  # warm-up
+    sec = []
+    for _ in range(1 if m == "minilm" else 2):
+        t0 = time.time()
+        run(g, texts)
+        sec.append(time.time() - t0)
+    report(f"{m}_cpu{a.threads}", texts, min(sec), {"threads": a.threads, "repeats": len(sec), "sec_all": sec, **extra})
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["luxical", "dict", "tfidf", "fasttext", "qwen"])
+    ap.add_argument("mode", choices=["luxical", "dict", "tfidf", "fasttext", "qwen", *BASE2])
     ap.add_argument("--threads", type=int, default=12)
     ap.add_argument("--procs", action="store_true", help="one single-thread process per allowed core (run_procs)")
+    ap.add_argument("--dtype", default="float32", help="minilm: bfloat16 or float32")
     ap.add_argument("--ft-dim", type=int, default=100, help="fastText dim; 256 times a document vector as in the paper")
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--min-frequency", type=int, default=2, help="dict: keep n-grams in >= this many train documents")
     a = ap.parse_args()
-    {"luxical": run_luxical, "dict": run_dict, "tfidf": run_tfidf, "fasttext": run_fasttext, "qwen": run_qwen}[a.mode](a)
+    {"luxical": run_luxical, "dict": run_dict, "tfidf": run_tfidf, "fasttext": run_fasttext, "qwen": run_qwen, **{m: run_base2 for m in BASE2}}[a.mode](a)

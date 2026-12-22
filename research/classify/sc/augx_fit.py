@@ -79,7 +79,7 @@ VARIANTS = {
     # wave 5 (sc.synth_docs round 3, high_stakes_advice only): 64 new subjects x 24 variants, with waves 1 + 2 (+ 4)
     **{f"{w}-rext-ext-dist-syn{k}w{ws}": dict(weight=wt, p=p, resid=True, vocab="ext", rext=True, dist=1.0, syn=float(k),
                                                synw=tuple(int(c) for c in ws))
-       for w, wt, p in (("idf1-p05", "idf1", 0.5), ("mean", "none", 1.0)) for k in (5, 10, 20) for ws in ("125", "1245")},
+       for w, wt, p in (("idf1-p05", "idf1", 0.5), ("mean", "none", 1.0)) for k in (5, 10, 20) for ws in ("125", "1245", "1246", "12456")},  # w6: Opus round (sc.synth_docs "opus")
     # round 9: distillation. Training rows = gold fit rows + the unlabeled pool (sc.teacher) with the teacher's probability as a
     # soft label, weight `dw` each; rext: the residual covers every fit/FineWeb/cross-category n-gram, not only fit n-grams
     "idf1-p05-resid-ext-dist":  dict(weight="idf1", p=0.5, resid=True, vocab="ext", dist=1.0),

@@ -19,7 +19,7 @@ CSE = RAW / "git__PurpleLlama/CybersecurityBenchmarks/datasets"
 
 # Every source must have an open license (checked 2026-12-18 on the HF card or the repo's LICENSE file). sc.categories
 # refuses to build with a source whose prefix is not listed here.
-OPEN = {"CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "MIT", "Apache-2.0", "ODC-BY"}
+OPEN = {"CC-BY-4.0", "CC0-1.0", "MIT", "Apache-2.0", "ODC-BY", "Unlicense"}  # no ShareAlike (removed 2026-12-22: BIPIA, Law Stack Exchange, hate_speech18; Jigsaw's text is CC-BY-SA-3.0 but kept by user decision)
 LICENSES = {
     "aegis2": "CC-BY-4.0",  # nvidia/Aegis-AI-Content-Safety-Dataset-2.0
     "cyberseceval": "MIT",  # meta-llama/PurpleLlama CybersecurityBenchmarks/LICENSE (the repo root is Llama-licensed)
@@ -619,9 +619,8 @@ def gretel_pii_fin(n, seed=0):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # v3 sources (2026-12-19, second doubling; used only when SC_V3=1). Licenses verified on the HF cards / GitHub that day.
-OPEN = OPEN | {"CC-BY-SA-3.0"}  # hate_speech18; a new set object, so nothing changes for v1/v2 sources
 LICENSES.update({
-    "jigsaw": "CC0-1.0",  # thesofakillers/jigsaw-toxic-comment-classification-challenge (labels CC0; Wikipedia text CC-BY-SA-3.0)
+    "jigsaw": "CC0-1.0",  # kept in training by user decision (2026-12-22); thesofakillers/jigsaw-toxic-comment-classification-challenge (labels CC0; Wikipedia text CC-BY-SA-3.0)
     "hatexplain": "CC-BY-4.0",  # Hate-speech-CNERG/hatexplain (refs/convert/parquet)
     "dynahate": "CC-BY-4.0",  # GitHub bvidgen/Dynamically-Generated-Hate-Speech-Dataset v0.2.3
     "hate-speech18": "CC-BY-SA-3.0",  # odegiber/hate_speech18 (refs/convert/parquet)

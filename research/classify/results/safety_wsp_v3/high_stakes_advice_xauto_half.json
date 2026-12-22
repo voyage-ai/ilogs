@@ -1,0 +1,32 @@
+{
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "n_set": 421932,
+ "n_add": 0,
+ "n_ngrams": 3173871,
+ "variant": {
+  "edits": [
+   "xauto_half"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8266385083128078,
+  "dev_unseen": 0.8152988828625637,
+  "test": 0.847595912697058,
+  "test_unseen": 0.8372478816087839
+ },
+ "after": {
+  "dev": 0.8034983941166592,
+  "dev_unseen": 0.7948511866530099,
+  "test": 0.8174169947136078,
+  "test_unseen": 0.8090485316933791
+ },
+ "notes": [
+  "auto: shortcut x0.5, contra 0"
+ ]
+}

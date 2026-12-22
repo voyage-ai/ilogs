@@ -1,0 +1,17 @@
+{
+ "method": "naive-bayes",
+ "task": "language_id",
+ "test": 0.975255755820615,
+ "test_std": 0.0,
+ "validation": 0.9749310087070164,
+ "train_sec": 442.32361221313477,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.9749310087070164,
+   "test": 0.975255755820615,
+   "train_sec": 442.32361221313477,
+   "picked": "MultinomialNB alpha=0.01"
+  }
+ ]
+}

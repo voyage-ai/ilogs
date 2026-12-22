@@ -24,3 +24,6 @@ research/compress/ilogs_research/fig1_video.py
 research/compress/data/benchmarks/results/demos/
 research/compress/slurm_scripts/il00_demos.sh
 research/compress/slurm_scripts/il00_cli_demo.sh
+
+# development record of the safety classifiers (safety_dev.py): local only, GitHub Pages would serve it
+research/classify/internal_safety.html

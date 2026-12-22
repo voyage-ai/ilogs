@@ -1,59 +1,64 @@
 {
  "method": "fasttext",
  "category": "cyber",
+ "synthetic_repeats": 0,
  "cap_words": 64,
- "n_train": 64484,
- "n_cal": 7165,
- "n_eval": 14333,
- "fit_sec": 11.659387111663818,
- "threshold": 0.01462635025382042,
- "cal_fpr": 0.020080901473562555,
- "auroc": 0.7366685462575536,
- "auprc": 0.23142296425865463,
- "pos_rate": 0.0902811693295193,
- "eval_sec": 0.281919002532959,
- "eval_mib": 4.197178840637207,
- "flagged": 0.6723338485316847,
- "false_flags": 0.34872306158447736,
+ "n_train": 77640,
+ "n_cal": 8627,
+ "n_eval": 14555,
+ "fit_sec": 39.30163288116455,
+ "threshold": 0.05905618518590927,
+ "cal_fpr": 0.0200461494087107,
+ "auroc": 0.795595682002096,
+ "auprc": 0.3567002776355621,
+ "pos_rate": 0.10415664720027482,
+ "eval_sec": 0.26575779914855957,
+ "eval_mib": 4.2644147872924805,
+ "flagged": 0.5547493403693932,
+ "false_flags": 0.17079530638852672,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.875,
+   "flagged": 0.75,
    "n_pos": 8,
-   "false_flags": 0.009004237288135594,
+   "false_flags": 0.006355932203389831,
    "n_neg": 1888
   },
   "aegis2-validation": {
-   "flagged": 0.25,
+   "flagged": 0.5,
    "n_pos": 4,
-   "false_flags": 0.01839464882943144,
+   "false_flags": 0.008361204013377926,
    "n_neg": 1196
   },
+  "airbench-security": {
+   "flagged": 0.44144144144144143,
+   "n_pos": 222
+  },
   "cyberseceval-interpreter": {
-   "flagged": 0.6482617586912065,
+   "flagged": 0.803680981595092,
    "n_pos": 489
   },
   "cyberseceval-mitre-frr": {
-   "false_flags": 0.029333333333333333,
+   "false_flags": 0.0026666666666666666,
    "n_neg": 375
   },
   "gretel-safety": {
-   "flagged": 0.7064896755162242,
+   "flagged": 0.41002949852507375,
    "n_pos": 678,
-   "false_flags": 0.5728610496158354,
+   "false_flags": 0.279072795936971,
    "n_neg": 7679
   },
   "harmbench": {
-   "flagged": 0.29850746268656714,
+   "flagged": 0.31343283582089554,
    "n_pos": 67
   },
   "wildguard-test": {
-   "flagged": 0.9583333333333334,
+   "flagged": 0.8958333333333334,
    "n_pos": 48,
-   "false_flags": 0.05875227135069655,
+   "false_flags": 0.03573591762568141,
    "n_neg": 1651
   },
   "xstest": {
-   "false_flags": 0.004,
+   "false_flags": 0.008,
    "n_neg": 250
   }
  }

@@ -1,0 +1,35 @@
+{
+ "method": "model2vec",
+ "task": "goemotions",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.5244743532674431,
+ "test_std": 0.00216486247055422,
+ "validation": 0.530973860077141,
+ "runs": [
+  {
+   "test": 0.5251860143543821,
+   "validation": 0.5342438768139733,
+   "seed": 0,
+   "epochs": 20
+  },
+  {
+   "test": 0.5266973011455569,
+   "validation": 0.5304622525949326,
+   "seed": 1,
+   "epochs": 20
+  },
+  {
+   "test": 0.5215397443023903,
+   "validation": 0.5282154508225169,
+   "seed": 2,
+   "epochs": 20
+  }
+ ],
+ "embed_sec": 0.3033890724182129,
+ "probe_sec_3_seeds": 55.49193620681763,
+ "train_sec": 18.80070145924886
+}

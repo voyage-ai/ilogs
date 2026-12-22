@@ -130,7 +130,7 @@ The `ilogs` lines are the same as Fig. [1](#fig-1). Each ablation is measured ag
 ::: table tab-ablate ablate21
 **Table 1.** The changes in `ilogs`, by group. Where a change can be taken out of the final version, the row gives the
 effect of taking it out at 8K segments, measured against `ilogs` in the same job on 64 MB of each dataset: the compression
-ratio (on the `ilogs` eval set, & on Wikipedia & agent logs alone; the change from `ilogs` in parentheses, blue higher, red lower), zip & unzip time as multiples of `ilogs`', & zip +
+ratio (on the `ilogs` eval set, & on Wikipedia & agent logs alone; the change from `ilogs` in parentheses, green higher, orange lower), zip & unzip time as multiples of `ilogs`', & zip +
 unzip minutes for 1 GB. Other rows give the gain measured when the change was added.
 :::
 

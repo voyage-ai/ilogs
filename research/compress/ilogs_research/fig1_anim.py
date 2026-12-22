@@ -12,7 +12,7 @@ report_00 calls script(overview) & adds the result after the page's other script
 import json
 from math import floor, log10
 
-PINK = "#e64980"
+PINK = "#c2410c"  # the posts' orange (palette.ORANGE; was pink until 2026-12-22, so the names below still say pink)
 # (text in the point's data-num label that picks it in the SVG, src of the point in report_00's overview)
 TOP = ("main model, 32K-event segments", ("v197sgb", "v21.1 32K"))
 TARGETS = [("paq8px -8 ·", ("classical", "paq8px -8")),

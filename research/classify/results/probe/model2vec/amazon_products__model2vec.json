@@ -1,0 +1,35 @@
+{
+ "method": "model2vec",
+ "task": "amazon_products",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6822186706845123,
+ "test_std": 0.00497424403387114,
+ "validation": 0.6890520837085127,
+ "runs": [
+  {
+   "test": 0.6772551861955015,
+   "validation": 0.692210048592757,
+   "seed": 0,
+   "epochs": 13
+  },
+  {
+   "test": 0.6803832933038202,
+   "validation": 0.6813114003403448,
+   "seed": 1,
+   "epochs": 13
+  },
+  {
+   "test": 0.6890175325542153,
+   "validation": 0.6936348021924362,
+   "seed": 2,
+   "epochs": 13
+  }
+ ],
+ "embed_sec": 25.52807641029358,
+ "probe_sec_3_seeds": 28.094189405441284,
+ "train_sec": 34.89280652999878
+}

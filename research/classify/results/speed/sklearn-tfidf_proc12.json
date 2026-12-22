@@ -2,17 +2,17 @@
  "method": "sklearn-tfidf_proc12",
  "docs": 100000,
  "MiB": 294.87960624694824,
- "sec": 4.367170810699463,
- "docs_s": 22898.11970601251,
- "MiB_s": 67.52188522704455,
- "host": "voyage-gpu-9.eu-iceland1-a.compute.internal",
+ "sec": 3.5753846168518066,
+ "docs_s": 27969.018921397015,
+ "MiB_s": 82.47493286654998,
+ "host": "voyage-gpu-49",
  "cpu": "Intel(R) Xeon(R) Platinum 8468V",
  "corpus": "FineWeb sample-10BT, first 100,000 documents",
  "threads": 1,
  "processes": 12,
  "repeats": 2,
  "sec_all": [
-  4.367170810699463,
-  4.397827863693237
+  3.5753846168518066,
+  3.6224782466888428
  ]
 }

@@ -1,0 +1,6 @@
+# ShareAlike removal (2026-12-22): refit the final members of prompt_injection and toxicity (after nosa_phase1) with the refiltered distillation pool, same recipe as before
+sc.run_round v3 sc.augx_fit toxicity --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist01 --save-dict
+sc.run_round v3 sc.augx_fit toxicity --tag cap64-4b-frozen-instr2-v2 --variants mean-rext-ext-dist4b-syn20w2 --save-dict --pool-max 663000
+sc.run_round v3 sc.augx_fit toxicity --tag cap64-instr-v2-ftlr1e-05-e0.3-m100-nt --variants mean-rext-ext-dist4b-syn20w2 --save-dict
+sc.run_round v2 sc.augx_fit prompt_injection --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist01 --save-dict
+sc.run_round v2 sc.augx_fit prompt_injection --tag cap64-frozen-instr-v2 --variants mean-rext-ext-dist --save-dict

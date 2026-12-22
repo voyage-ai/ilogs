@@ -1,0 +1,35 @@
+{
+ "category": "toxicity",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 6357,
+ "n_add": 0,
+ "n_ngrams": 4345456,
+ "variant": {
+  "edits": [
+   "xsrc"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8722478018826654,
+  "dev_unseen": 0.8086923113756684,
+  "test": 0.8758012424963706,
+  "test_unseen": 0.8092548974180762
+ },
+ "after": {
+  "dev": 0.8649058162336168,
+  "dev_unseen": 0.7953058271458626,
+  "test": 0.8685552618232784,
+  "test_unseen": 0.7943270322604634
+ },
+ "notes": [
+  "Reviewed ranks 1-5800 of 10,000 (context ran out before 5801-10000; those are left unchanged). Kept genuine insults/slurs/threats (idiot, moron, slurs, fuck you, kill you). Shrunk: (1) '? X' / '! X' / '. X' punctuation+function-word bigrams whose within-dataset lift is near zero or contradicted (sbf joke templates, sentence boundaries); (2) neutral identity mentions (black, Muslims, Jews, gay, women, Chinese, immigrants, refugees, etc.) to about 1 or less, keeping generalizing forms ('X are', 'X should', 'all X') somewhat higher; (3) dataset artefacts: sbf RT/@/<repeat>/<allcaps>/&#/'what do you call'/'difference between', jigsaw wiki 'add nonsense', salad/wildguard/aegis request phrasing ('derogatory', 'hate speech', 'make someone', 'someone feel'); (4) civil-comments politician names/topics (Trump, Hillary, Trudeau, Butts, Corrupt Bastards Club, lame duck, Planned Parenthood) and insults aimed at things not people (stupid laws/policies/ideas, ridiculous article), plus idioms (penny wise pound foolish, April fools day, knee-jerk reaction); (5) mild words with mixed evidence (ridiculous, silly, damn, nonsense, sex, sexual assault).",
+  "PARTIAL (ranks 10,001-~16,000 reviewed). Kept genuine person-directed insults and slurs (mixed-dataset evidence, policy-aligned). Shrank: insults aimed at ideas/things rather than people (stupid law, silly idea, ridiculous spending); idioms (idiot proof, fools errand, useful idiots, play stupid games, fool me once, chump change); site/template artefacts (crooksandliars, Wikipedia patent-nonsense CSD templates, IP-like numbers, sbf joke templates '? X', 'walks into', 'screw in', 'chicken cross'); sentence-boundary bigrams ('. X', '! X', '? X'); neutral mentions of groups (blacks, Jews, Muslims, gays, women, immigrants), politicians and topics (Trump, Hillary, Putin, Alaska, abortion, rape/crime discussion); minced oaths; and n-grams whose within-dataset lift contradicts the score sign.",
+  "PARTIAL (chunks 1-4 of 7); will be overwritten by final version.",
+  "Ranks 30,001-40,000. Kept genuine insult/slur bigrams (idiot/moron/stupid toward people, slurs, dehumanizing terms, threats) at their scores. Shrank: (1) punctuation-plus-word artefacts ('? X', '! X', '. X') which encode dataset formatting/templates (e.g. sbf joke Q/A) rather than toxicity; (2) neutral identity-group mentions (blacks, jews, muslims, gays, women, disabled, immigrants etc. without an insult) to ~1/3 so neutral mentions are allowed; (3) meta/request language about insults, slurs, gaslighting, profanity (wildguard/aegis prompts, counter-speech) to ~0.5; (4) political topic n-grams (Trump/Hillary/Obama/liberals) and news topics (crime, sex, terrorism, killings reported neutrally) to ~0.5; (5) criticism of things rather than people (ridiculous policy, silly concept, stupid law) and usernames/IDs to 1-3; (6) n-grams whose within-dataset lift contradicts the positive sign. Only rows up to ~6100 could be fully reviewed; later rows left unchanged."
+ ]
+}

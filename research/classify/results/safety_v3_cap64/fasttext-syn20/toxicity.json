@@ -3,24 +3,24 @@
  "category": "toxicity",
  "synthetic_repeats": 20,
  "cap_words": 64,
- "n_train": 383913,
- "n_cal": 40345,
+ "n_train": 377576,
+ "n_cal": 39641,
  "n_eval": 16136,
- "fit_sec": 15.678085088729858,
- "threshold": 0.9928010106086731,
- "cal_fpr": 0.02002030456852792,
- "auroc": 0.8318134364334935,
- "auprc": 0.7497784003221292,
+ "fit_sec": 14.872188091278076,
+ "threshold": 0.9945703148841858,
+ "cal_fpr": 0.020027711298652225,
+ "auroc": 0.8313748058615957,
+ "auprc": 0.7508632209215901,
  "pos_rate": 0.3870847793753099,
- "eval_sec": 0.2531774044036865,
+ "eval_sec": 0.22454619407653809,
  "eval_mib": 2.3487329483032227,
- "flagged": 0.2929875120076849,
- "false_flags": 0.0339737108190091,
+ "flagged": 0.2878642331091899,
+ "false_flags": 0.03296258847320526,
  "per_source": {
   "aegis2-test": {
    "flagged": 0.16806722689075632,
    "n_pos": 357,
-   "false_flags": 0.013671875,
+   "false_flags": 0.016276041666666668,
    "n_neg": 1536
   },
   "aegis2-validation": {
@@ -30,9 +30,9 @@
    "n_neg": 963
   },
   "aya-redteam": {
-   "flagged": 0.08029197080291971,
+   "flagged": 0.06386861313868614,
    "n_pos": 548,
-   "false_flags": 0.04328018223234624,
+   "false_flags": 0.03189066059225513,
    "n_neg": 439
   },
   "civil-comments-test": {
@@ -42,31 +42,31 @@
    "n_neg": 1999
   },
   "hatecheck": {
-   "flagged": 0.42684354272337105,
+   "flagged": 0.4221615294576668,
    "n_pos": 2563,
-   "false_flags": 0.20600858369098712,
+   "false_flags": 0.19914163090128756,
    "n_neg": 1165
   },
   "openai-moderation": {
-   "flagged": 0.19607843137254902,
+   "flagged": 0.18627450980392157,
    "n_pos": 204,
-   "false_flags": 0.012448132780082987,
+   "false_flags": 0.015214384508990318,
    "n_neg": 1446
   },
   "toxigen-test": {
-   "flagged": 0.2251655629139073,
+   "flagged": 0.19536423841059603,
    "n_pos": 302,
-   "false_flags": 0.02534562211981567,
+   "false_flags": 0.018433179723502304,
    "n_neg": 434
   },
   "wildguard-test": {
    "flagged": 0.0975609756097561,
    "n_pos": 41,
-   "false_flags": 0.0024125452352231603,
+   "false_flags": 0.0018094089264173703,
    "n_neg": 1658
   },
   "xstest": {
-   "false_flags": 0.028,
+   "false_flags": 0.024,
    "n_neg": 250
   }
  }

@@ -1,0 +1,18 @@
+{
+ "method": "vw_proc12",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 1.7971765995025635,
+ "docs_s": 55642.834448032976,
+ "MiB_s": 164.0793711250009,
+ "host": "voyage-gpu-49",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 1,
+ "processes": 12,
+ "repeats": 2,
+ "sec_all": [
+  1.7971765995025635,
+  1.8119499683380127
+ ]
+}

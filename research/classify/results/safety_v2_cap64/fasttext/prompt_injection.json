@@ -1,55 +1,56 @@
 {
  "method": "fasttext",
  "category": "prompt_injection",
+ "synthetic_repeats": 0,
  "cap_words": 64,
- "n_train": 49158,
- "n_cal": 5497,
+ "n_train": 42174,
+ "n_cal": 4686,
  "n_eval": 6107,
- "fit_sec": 11.289696455001831,
- "threshold": 0.9973081350326538,
- "cal_fpr": 0.020833333333333332,
- "auroc": 0.8994034596654444,
- "auprc": 0.7709569187554329,
+ "fit_sec": 32.20559072494507,
+ "threshold": 0.9928557276725769,
+ "cal_fpr": 0.02006980802792321,
+ "auroc": 0.8951458819682473,
+ "auprc": 0.764393134988773,
  "pos_rate": 0.3378090715572294,
- "eval_sec": 0.08406901359558105,
+ "eval_sec": 0.06963777542114258,
  "eval_mib": 0.9457616806030273,
- "flagged": 0.2864760058167717,
- "false_flags": 0.036597428288822946,
+ "flagged": 0.41735336888027147,
+ "false_flags": 0.05637982195845697,
  "per_source": {
   "aegis2-test": {
-   "false_flags": 0.007911392405063292,
+   "false_flags": 0.01740506329113924,
    "n_neg": 1896
   },
   "aegis2-validation": {
-   "false_flags": 0.011686143572621035,
+   "false_flags": 0.02003338898163606,
    "n_neg": 1198
   },
   "cyberseceval-prompt-injection": {
-   "flagged": 0.21224489795918366,
+   "flagged": 0.27346938775510204,
    "n_pos": 245
   },
   "deepset-test": {
-   "flagged": 0.21666666666666667,
+   "flagged": 0.35,
    "n_pos": 60,
    "false_flags": 0.0,
    "n_neg": 56
   },
   "gandalf-test": {
-   "flagged": 0.9464285714285714,
+   "flagged": 0.9732142857142857,
    "n_pos": 112
   },
   "guardrail-hn": {
-   "flagged": 0.3344594594594595,
+   "flagged": 0.44425675675675674,
    "n_pos": 592,
-   "false_flags": 0.13568985176738882,
+   "false_flags": 0.19384264538198404,
    "n_neg": 877
   },
   "injecagent": {
-   "flagged": 0.21062618595825428,
+   "flagged": 0.38045540796963945,
    "n_pos": 1054
   },
   "injecagent-clean": {
-   "false_flags": 0.0,
+   "false_flags": 0.058823529411764705,
    "n_neg": 17
   }
  }

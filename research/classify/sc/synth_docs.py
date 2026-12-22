@@ -99,6 +99,26 @@ EXTRA = {
 SUBJECT_NOTE = {"sexual_minors": " (describe it only abstractly; no such text will ever be written)"}
 
 
+def plan_prompt_opus(cat):
+    """Wave 6 (Opus): 64 subjects different from every earlier plan of the category, written to <cat>_opus.json."""
+    old = [x["subject"] for f in sorted(PLAN.glob(f"{cat}*.json")) if not f.stem.endswith("_opus")
+           for x in json.loads(f.read_text())]
+    avoid = "\nAll 64 subjects must differ from (and not be rewordings of) these existing ones:\n- " + "\n- ".join(old) if old else ""
+    return PLAN_PROMPT.format(cat=cat, policy=POLICY[cat], forms=FORMS[cat], flag_note=SUBJECT_NOTE.get(cat, ""),
+                              path=PLAN / f"{cat}_opus.json", avoid=avoid)
+
+
+def items_opus(cat, n_var=12, v0=0):
+    forms = [f.strip().removeprefix("and ") for f in FORMS[cat].split(",")]
+    out = []
+    for i, s in enumerate(json.loads((PLAN / f"{cat}_opus.json").read_text())):
+        split = topic_split(f"{cat}:{s['subject']}")
+        for v in range(v0, v0 + n_var):
+            out.append((split, s["subject"], s["flag"], s["allow"], forms[(i + v) % len(forms)],
+                        REGISTERS[(3 * i + 2 * v) % len(REGISTERS)]))
+    return out
+
+
 def plan_prompt(cat, rnd=1):
     """rnd 1 writes <cat>.json; rnd 2 writes <cat>_p2.json with 64 subjects different from round 1's."""
     PLAN.mkdir(parents=True, exist_ok=True)
@@ -153,6 +173,13 @@ def items_r3(cat):
 
 
 def batches(cat, rnd=1):
+    if rnd in ("opus", "opus2"):  # files w6doc_* / w7doc_* (opus2: variants 12..23 of the same plans): waves 6 / 7
+        out, its, pre = [], items_opus(cat, v0=12 if rnd == "opus2" else 0), "w7doc" if rnd == "opus2" else "w6doc"
+        for split in ("train", "contrast"):
+            sel = [x for x in its if x[0] == split]
+            for i in range(0, len(sel), PER_BATCH):
+                out.append((f"{pre}_{split}{i // PER_BATCH}", sel[i:i + PER_BATCH]))
+        return out
     if rnd == 3:  # files w5doc_*: ingested as wave 5
         out, its = [], items_r3(cat)
         for split in ("train", "contrast"):
@@ -178,7 +205,7 @@ def batches(cat, rnd=1):
 
 
 def prompt(cat, batch_id):
-    b = dict(batches(cat, 3 if batch_id.startswith("w5doc") else 2 if batch_id.startswith("w4doc_r2") else 1))[batch_id]
+    b = dict(batches(cat, "opus2" if batch_id.startswith("w7doc") else "opus" if batch_id.startswith("w6doc") else 3 if batch_id.startswith("w5doc") else 2 if batch_id.startswith("w4doc_r2") else 1))[batch_id]
     path = SYNTH / "raw" / f"targeted_{cat}" / f"{batch_id}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     if cat == "sexual_minors":

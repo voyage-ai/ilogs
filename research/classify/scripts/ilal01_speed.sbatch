@@ -3,7 +3,8 @@
 #SBATCH --partition=P4
 #SBATCH --nodes=1
 #SBATCH --exclusive
-#SBATCH --time=02:00:00
+#SBATCH --gres=gpu:1
+#SBATCH --time=04:00:00
 #SBATCH --exclude=voyage-gpu-[1-2],voyage-gpu-13,voyage-gpu-19,voyage-gpu-31,voyage-gpu-41,voyage-gpu-42
 #SBATCH --output=/data20/chandan.singh/runs/slurm_logs/%x_%j.out
 # Throughput of every method of report 01 Table 1 on the Luxical 2.0 paper's speed corpus (first 100,000 FineWeb sample-10BT documents; al/fineweb_sample.py).
@@ -48,4 +49,14 @@ run $T1 taskset -c $C12 .venv/bin/python -m al.speed fasttext --procs --ft-dim 2
 run $T1 taskset -c $C1 .venv/bin/python -m al.speed fasttext --threads 1 --ft-dim 256
 run $T12 taskset -c $C12 .venv/bin/python -m al.speed qwen --threads 12 --n 1000
 run $T1 taskset -c $C1 .venv/bin/python -m al.speed qwen --threads 1 --n 100
+# more baselines (al.baselines2); packages in a separate folder
+export PYTHONPATH=/data20/chandan.singh/venvs/cls_extra
+for m in model2vec vw naive-bayes xgboost; do
+  run $T1 taskset -c $C12 .venv/bin/python -m al.speed $m --procs
+  run $T12 taskset -c $C12 .venv/bin/python -m al.speed $m --threads 12
+  run $T1 RAYON_NUM_THREADS=1 taskset -c $C1 .venv/bin/python -m al.speed $m --threads 1
+done
+run $T1 taskset -c $C12 .venv/bin/python -m al.speed minilm --procs --n 20000
+run $T12 taskset -c $C12 .venv/bin/python -m al.speed minilm --threads 12 --n 20000
+run $T1 taskset -c $C1 .venv/bin/python -m al.speed minilm --threads 1 --n 2000
 uptime

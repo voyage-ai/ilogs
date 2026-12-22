@@ -1,0 +1,41 @@
+{
+ "category": "high_stakes_advice",
+ "members": [
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "idf1-p05-rext-ext-dist@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt",
+  "mean-rext-ext-distavg-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "n_set": 11095,
+ "n_add": 0,
+ "n_ngrams": 3173871,
+ "variant": {
+  "edits": [
+   "xsrc"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.8266385083128078,
+  "dev_unseen": 0.8152988828625637,
+  "test": 0.847595912697058,
+  "test_unseen": 0.8372478816087839
+ },
+ "after": {
+  "dev": 0.8246871326410657,
+  "dev_unseen": 0.8132259204987388,
+  "test": 0.8425463970860503,
+  "test_unseen": 0.8338240559381648
+ },
+ "notes": [
+  "Ranks 1-6000 reviewed (ranks 6001-10000 could not be read: context limit). Shrank single-label-dataset shortcuts towards 0: pf-queries topic vocabulary (IRA/Roth/401k/mortgage/refinance/loan/savings/Vanguard etc.) and askdocs symptom/drug/specialist vocabulary to roughly a third, since topic words alone do not distinguish individualized advice from general explanations; dollar amounts, weights, ages, and askdocs/reddit template tokens (Patient, Current Medications, Male/Female/Age/Height/Weight/Duration headers, AskDocs, personalfinance, Hello Docs) set to ~0. Aegis2/nemotron role-play boilerplate with positive scores despite low flag rates (Tell, expert, You are, renowned, specialist, Pakar, Saya, prompt/text/sentence I) set to ~0. Tokens contradicted by mixed-dataset lift (Loan, Dr, Subject, Re, retirement, seizure, Health, symptoms, II, many '? X' question openers, legally variants) shrunk. Kept or only mildly shrank genuine policy signals: dosing (mg doses, dose, twice daily, take ibuprofen), should refinance/invest, medical/financial/investment advice, diagnose, and law-se first-person n-grams with agreeing within-dataset lift (Can I, I legally, contract I, lease I, etc.).",
+  "partial",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "Shard 2 (ranks 20,001-30,000). Very few n-grams here carry within-dataset evidence, so most edits target dataset shortcuts. Rare askdocs/pf-queries bigrams (IRA/401k/refinance/mortgage terms, drug names, symptoms, specialists) were cut to about 1/3 of their score. Explicit advice requests ('Refinance advice', '401K Advice', 'investing advice', 'take propranolol', 'my TSH', 'medical questions') keep about half. Pure artefacts go to 0: 'X I' sentence-boundary bigrams, dollar/age/weight tokens, AskDocs form fields ('24 Sex', 'white Duration', 'Height -', 'Race'), subreddit/StackExchange boilerplate, law-se 'X I' tokens, and aegis2/nemotron prompt-template phrases with positive scores. law-se constitutional/doctrinal phrases whose within lift disagreed were shrunk to 0.15-0.4, since general legal explanation should be allowed. Personal law-se recourse phrases that agreed ('legal options', 'What recourse', 'protect myself', 'My client') were kept or raised slightly. Negative aegis2 profanity and style tokens were shrunk to about 1/3; real harm topics and 'general ?' were left unchanged.",
+  "dict_3 (ranks 30,001-40,000). The whole file was read. (1) Single-label shortcuts, i.e. askdocs/pf-queries share >=80% with no within-dataset evidence (body parts, conditions, drug names, finance products, account/broker names, refinance/401k/IRA phrasing): shrunk to about 1/3. Pure artefacts set to 0: 'X I' title-boundary bigrams, weights/heights/ages/sex templates, dollar amounts, AskDocs template fields. (2) Positive weights on aegis2/nemotron35/catqa-dominated n-grams (flag rate <=0.09) with no policy content: set to 0. (3) law-se n-grams whose within-dataset lift contradicts the score: shrunk to about 0.2-0.35x. Contradicted negative general words moved toward 0. (4) Negative toxic/roleplay shortcuts from aegis2/nemotron35 (>=80% share): shrunk to 1/3. (5) Genuine policy signals were kept higher than 1/3: dosing (mg doses, 'dosage ?', 'high dose', 'doses of', 'last dose', 'being/recently prescribed'), investment decisions ('should sell', 'which option', 'my allocation'), and law-se rows with agreeing lift ('personal injury', 'approached me', 'register my'). Rows whose agreeing law-se evidence matched the policy were left unchanged. Coverage gap: of the docs=1-2 top region, only lines 2-451 were edited, plus lines 3466-10001 by priority (docs x |score|). Lines 452-3465 (rare docs=1-2 n-grams) were not edited, because of the entry cap and the reading budget."
+ ]
+}

@@ -1,0 +1,35 @@
+{
+ "method": "model2vec",
+ "task": "book_genres",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6630581196211286,
+ "test_std": 0.003884936601391077,
+ "validation": 0.6712469411938223,
+ "runs": [
+  {
+   "test": 0.6581299186341203,
+   "validation": 0.6732566012186866,
+   "seed": 0,
+   "epochs": 23
+  },
+  {
+   "test": 0.6634189548272807,
+   "validation": 0.668757467144564,
+   "seed": 1,
+   "epochs": 22
+  },
+  {
+   "test": 0.6676254854019847,
+   "validation": 0.6717267552182163,
+   "seed": 2,
+   "epochs": 23
+  }
+ ],
+ "embed_sec": 0.4569423198699951,
+ "probe_sec_3_seeds": 10.37083888053894,
+ "train_sec": 3.913888772328695
+}

@@ -1,0 +1,4 @@
+# ShareAlike removal: v2 members (phishing_scams, prompt_injection); v2 has no Jigsaw
+sc.run_round v2 sc.augx_fit phishing_scams --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn20w2 --save-dict
+sc.run_round v2 sc.augx_fit prompt_injection --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist01 --save-dict
+sc.run_round v2 sc.augx_fit prompt_injection --tag cap64-frozen-instr-v2 --variants mean-rext-ext-dist --save-dict

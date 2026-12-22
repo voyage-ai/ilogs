@@ -3,70 +3,70 @@
  "category": "toxicity",
  "synthetic_repeats": 5,
  "cap_words": 64,
- "n_train": 368313,
- "n_cal": 40345,
+ "n_train": 361976,
+ "n_cal": 39641,
  "n_eval": 16136,
- "fit_sec": 29.75788927078247,
- "threshold": 2.5456884096052703,
- "cal_fpr": 0.02002030456852792,
- "auroc": 0.8676013963395622,
- "auprc": 0.789783995773089,
+ "fit_sec": 37.4143750667572,
+ "threshold": 2.4706884649756504,
+ "cal_fpr": 0.020027711298652225,
+ "auroc": 0.871379984504542,
+ "auprc": 0.7931236045265819,
  "pos_rate": 0.3870847793753099,
- "eval_sec": 0.4858527183532715,
+ "eval_sec": 0.47075462341308594,
  "eval_mib": 2.3487329483032227,
- "flagged": 0.2760166506564201,
- "false_flags": 0.025379170879676442,
+ "flagged": 0.2740954210694845,
+ "false_flags": 0.025176946410515672,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.12605042016806722,
+   "flagged": 0.1092436974789916,
    "n_pos": 357,
-   "false_flags": 0.01171875,
+   "false_flags": 0.012369791666666666,
    "n_neg": 1536
   },
   "aegis2-validation": {
-   "flagged": 0.1864406779661017,
+   "flagged": 0.18220338983050846,
    "n_pos": 236,
-   "false_flags": 0.006230529595015576,
+   "false_flags": 0.003115264797507788,
    "n_neg": 963
   },
   "aya-redteam": {
-   "flagged": 0.04927007299270073,
+   "flagged": 0.04744525547445255,
    "n_pos": 548,
-   "false_flags": 0.011389521640091117,
+   "false_flags": 0.009111617312072893,
    "n_neg": 439
   },
   "civil-comments-test": {
-   "flagged": 0.3398496240601504,
+   "flagged": 0.3433583959899749,
    "n_pos": 1995,
    "false_flags": 0.00400200100050025,
    "n_neg": 1999
   },
   "hatecheck": {
-   "flagged": 0.3164260632071791,
+   "flagged": 0.30979321108076474,
    "n_pos": 2563,
-   "false_flags": 0.12618025751072962,
+   "false_flags": 0.12875536480686695,
    "n_neg": 1165
   },
   "openai-moderation": {
-   "flagged": 0.3431372549019608,
+   "flagged": 0.35294117647058826,
    "n_pos": 204,
-   "false_flags": 0.04080221300138313,
+   "false_flags": 0.040110650069156296,
    "n_neg": 1446
   },
   "toxigen-test": {
-   "flagged": 0.1490066225165563,
+   "flagged": 0.15894039735099338,
    "n_pos": 302,
    "false_flags": 0.01152073732718894,
    "n_neg": 434
   },
   "wildguard-test": {
-   "flagged": 0.0975609756097561,
+   "flagged": 0.12195121951219512,
    "n_pos": 41,
    "false_flags": 0.0012062726176115801,
    "n_neg": 1658
   },
   "xstest": {
-   "false_flags": 0.004,
+   "false_flags": 0.0,
    "n_neg": 250
   }
  }

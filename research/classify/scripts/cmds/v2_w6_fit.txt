@@ -1,0 +1,4 @@
+# v2: wave 6 (Opus round), synthetic waves 1, 2, 4 and 6
+sc.augx_fit phishing_scams --tag cap64-4b-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn5w1246,idf1-p05-rext-ext-dist-syn10w1246,idf1-p05-rext-ext-dist-syn20w1246,mean-rext-ext-dist-syn5w1246,mean-rext-ext-dist-syn10w1246,mean-rext-ext-dist-syn20w1246 --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr-v2 --variants idf1-p05-rext-ext-dist-syn5w1246,idf1-p05-rext-ext-dist-syn10w1246,idf1-p05-rext-ext-dist-syn20w1246,mean-rext-ext-dist-syn5w1246,mean-rext-ext-dist-syn10w1246,mean-rext-ext-dist-syn20w1246 --save-dict
+sc.augx_fit prompt_injection --tag cap64-frozen-instr2-v2 --variants idf1-p05-rext-ext-dist-syn5w1246,idf1-p05-rext-ext-dist-syn10w1246,idf1-p05-rext-ext-dist-syn20w1246,mean-rext-ext-dist-syn5w1246,mean-rext-ext-dist-syn10w1246,mean-rext-ext-dist-syn20w1246 --save-dict

@@ -2,17 +2,17 @@
  "method": "luxical-two_proc12",
  "docs": 100000,
  "MiB": 294.87960624694824,
- "sec": 10.751874685287476,
- "docs_s": 9300.703637928074,
- "MiB_s": 27.4258782657179,
- "host": "voyage-gpu-9.eu-iceland1-a.compute.internal",
+ "sec": 9.309548139572144,
+ "docs_s": 10741.659906663943,
+ "MiB_s": 31.674964437156945,
+ "host": "voyage-gpu-49",
  "cpu": "Intel(R) Xeon(R) Platinum 8468V",
  "corpus": "FineWeb sample-10BT, first 100,000 documents",
  "threads": 1,
  "processes": 12,
  "repeats": 2,
  "sec_all": [
-  10.751874685287476,
-  11.385401964187622
+  9.309548139572144,
+  9.312347650527954
  ]
 }

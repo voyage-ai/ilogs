@@ -2,13 +2,13 @@
  "method": "teacher-4b",
  "category": "prompt_injection",
  "cap_words": 64,
- "auroc": 0.9378167112801357,
- "auprc": 0.8687516173398686,
+ "auroc": 0.9401400397853376,
+ "auprc": 0.8720742372566899,
  "pos_rate": 0.3378090715572294,
- "cal_auroc": 0.9970557033947066,
+ "cal_auroc": 0.9990877135898877,
  "epoch": 0,
- "fit_sec": 804.9087710380554,
- "eval_sec_gpu": 16.92452883720398,
+ "fit_sec": 688.8589577674866,
+ "eval_sec_gpu": 17.234280824661255,
  "eval_mib": 0.9457616806030273,
  "hardware": "1 H100, bf16, batch 512"
 }

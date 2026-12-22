@@ -1,0 +1,238 @@
+{
+ "pairs": {
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn5w1246@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.9221527777777777
+     },
+     "with": {
+      "dev": 0.9475749455000787,
+      "dev_unseen": 0.8006368567168782,
+      "test": 0.9469363947520295,
+      "test_unseen": 0.7720954380650787,
+      "contrast": 0.9819444444444444
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.9221527777777777
+    },
+    "with": {
+     "dev": 0.9475749455000787,
+     "dev_unseen": 0.8006368567168782,
+     "test": 0.9469363947520295,
+     "test_unseen": 0.7720954380650787,
+     "contrast": 0.9819444444444444
+    }
+   },
+   "contrast_waves": [
+    6
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn10w1246@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.9221527777777777
+     },
+     "with": {
+      "dev": 0.9375795279819945,
+      "dev_unseen": 0.7895352424039895,
+      "test": 0.9362840386040313,
+      "test_unseen": 0.7659598880168892,
+      "contrast": 0.9900694444444444
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.9221527777777777
+    },
+    "with": {
+     "dev": 0.9375795279819945,
+     "dev_unseen": 0.7895352424039895,
+     "test": 0.9362840386040313,
+     "test_unseen": 0.7659598880168892,
+     "contrast": 0.9900694444444444
+    }
+   },
+   "contrast_waves": [
+    6
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:idf1-p05-rext-ext-dist-syn20w1246@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.9221527777777777
+     },
+     "with": {
+      "dev": 0.9334196543887069,
+      "dev_unseen": 0.7487307850496119,
+      "test": 0.9336800403557366,
+      "test_unseen": 0.7297518243150214,
+      "contrast": 0.9951388888888888
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.9221527777777777
+    },
+    "with": {
+     "dev": 0.9334196543887069,
+     "dev_unseen": 0.7487307850496119,
+     "test": 0.9336800403557366,
+     "test_unseen": 0.7297518243150214,
+     "contrast": 0.9951388888888888
+    }
+   },
+   "contrast_waves": [
+    6
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn5w1246@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.9221527777777777
+     },
+     "with": {
+      "dev": 0.9240087903724039,
+      "dev_unseen": 0.7521399928024266,
+      "test": 0.9256560116928159,
+      "test_unseen": 0.7188460920648033,
+      "contrast": 0.9632638888888889
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.9221527777777777
+    },
+    "with": {
+     "dev": 0.9240087903724039,
+     "dev_unseen": 0.7521399928024266,
+     "test": 0.9256560116928159,
+     "test_unseen": 0.7188460920648033,
+     "contrast": 0.9632638888888889
+    }
+   },
+   "contrast_waves": [
+    6
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn10w1246@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.9221527777777777
+     },
+     "with": {
+      "dev": 0.9224752321549757,
+      "dev_unseen": 0.7864569944989974,
+      "test": 0.9242048805064917,
+      "test_unseen": 0.7576758915048878,
+      "contrast": 0.979375
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.9221527777777777
+    },
+    "with": {
+     "dev": 0.9224752321549757,
+     "dev_unseen": 0.7864569944989974,
+     "test": 0.9242048805064917,
+     "test_unseen": 0.7576758915048878,
+     "contrast": 0.979375
+    }
+   },
+   "contrast_waves": [
+    6
+   ]
+  },
+  "idf1-p05-rext-ext-dist-syn20w2@cap64-4b-frozen-instr-v2:mean-rext-ext-dist-syn20w1246@cap64-4b-frozen-instr-v2": {
+   "per_cat": {
+    "phishing_scams": {
+     "without": {
+      "dev": 0.9502242254777942,
+      "dev_unseen": 0.8358664078967663,
+      "test": 0.9493149626038072,
+      "test_unseen": 0.8135842627013631,
+      "contrast": 0.9221527777777777
+     },
+     "with": {
+      "dev": 0.9151742782143619,
+      "dev_unseen": 0.793963035319521,
+      "test": 0.9161464367522993,
+      "test_unseen": 0.773013332415439,
+      "contrast": 0.9884027777777779
+     }
+    }
+   },
+   "mean": {
+    "without": {
+     "dev": 0.9502242254777942,
+     "dev_unseen": 0.8358664078967663,
+     "test": 0.9493149626038072,
+     "test_unseen": 0.8135842627013631,
+     "contrast": 0.9221527777777777
+    },
+    "with": {
+     "dev": 0.9151742782143619,
+     "dev_unseen": 0.793963035319521,
+     "test": 0.9161464367522993,
+     "test_unseen": 0.773013332415439,
+     "contrast": 0.9884027777777779
+    }
+   },
+   "contrast_waves": [
+    6
+   ]
+  }
+ }
+}

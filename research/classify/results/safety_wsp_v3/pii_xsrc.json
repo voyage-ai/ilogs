@@ -1,0 +1,50 @@
+{
+ "category": "pii",
+ "members": [
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 9789,
+ "n_add": 0,
+ "n_ngrams": 3370659,
+ "variant": {
+  "edits": [
+   "xsrc"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9987362594259603,
+  "dev_unseen": 0.9989062273683851,
+  "test": 0.9983671484157864,
+  "test_unseen": 0.9992169165144136
+ },
+ "after": {
+  "dev": 0.9991795696499606,
+  "dev_unseen": 0.999278983377212,
+  "test": 0.9986568509524113,
+  "test_unseen": 0.9993774510178651
+ },
+ "notes": [
+  "PII dict pass over all 10,000 ranks. Main issue was memorised template entities, not classic single-label shortcuts, since most heavy datasets are mixed-label. Memorised entities: fictional company, org and domain names and US county names shrunk to ~0.5-0.9; specific person names ~0.9-1.45; street addresses and postcodes ~1.0-1.9; email local parts ~1.4-2.0; example IBAN, card and ID strings ~1.3-1.5. Field labels and PII-topic words with within ~0 (Patient ID, Contact Details, PIN code, Biometric ..., Insurance Number, etc.) shrunk to ~0.3-0.6, because they appear identically in documents with redacted values. Generic boilerplate and contradicted n-grams (. The, with the, in the, password \", email and, street ,, Applicant the, number Street, token that, information of/for/to) shrunk to 0.15-0.4. Positive nemotron35-concentrated phrases (particularly interested, while ensuring, provide me, Revised, Could) shrunk to ~0.2-0.3. Negative allow-side shortcuts concentrated >=80% in aegis2 or nemotron35 (TARGETLANGUAGE/PROMPT template tokens, adversarial, leetspeak, profanity, toxic-request phrasing) shrunk to about a third. Kept unchanged: real credential patterns (api_key =, Bearer, *_TOKEN, AKIA, DATABASE_URL =, JWT), URL and email tokens, multi-dataset phone and number fragments, and the strong negative placeholder signals (person, their, that information, the website), which have consistent within-dataset agreement and match the policy's 'without identifying details' allow case.",
+  "Ranks 10,001-20,000. Positive side is dominated by memorized entities and templates from the mixed synthetic PII datasets (nemotron-pii, kiji-pii, gretel-pii-fin, egemma-pii, agent-pii). Fake company names, counties, cities, email domains, boilerplate business/legal/marketing phrases (agreements, prospectus, safety, biotech, logistics, energy, 'Our ...', 'We ...') were shrunk to ~0.3x or less since they are topic/style artefacts, not personal data; very frequent generic words (sustainability, robust, solutions, comprehensive) shrunk to ~0.1 because they lift every text. Specific person names and street names were shrunk to ~0.6-0.7x (names alone are not PII per the policy). Rows whose within-dataset lift contradicts the score were shrunk further toward 0. Genuine signals were kept: credentials and secrets (API/GITHUB/BEARER tokens, passwords, connection strings, RSA PRIVATE keys), emails, phone/card/IBAN/ID number fragments, national-ID keys and PII field labels. Negative side: single-label benign-dataset artefacts (aegis2/nemotron35 toxicity, jailbreak and prompt-writing vocabulary such as leetspeak, ChatGPT, hate speech, slurs, profanity) were shrunk to ~1/3, since toxic or adversarial wording is not evidence of absent PII; contradicted negatives (positive lift, e.g. tool_call/arguments, a Trump, a hostile) shrunk toward 0. 'person X' placeholder rows whose within-dataset lift agrees with their negative score were left unchanged.",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "Ranks 20,001-30,000 (pii). Shrunk dataset shortcuts and kept the policy signal. (1) Synthetic company and brand names (Harvest*/Bio*/Vista*/Lex*/Swift*/XYZ*, domain stems) and generic place names (counties, cities, states, countries): set to about 1/3-2/3 of their score. These are not identifying on their own, and they spread across both labels in kiji/nemotron/gretel. (2) Template and field-label n-grams with zero within-lift (0 agree/0 disagree), e.g. 'Member Name', 'CVV number', 'Banking Details', 'Closing Date', '* Construction', and generic document boilerplate: set to about 1/3. The same labels appear in flagged and unflagged forms, so the label alone is not evidence of PII. (3) Contradicted entries (within-lift has the opposite sign): set to about 0.3, to 0, or moved toward 0 from either side. (4) Bare numbers, bare first and last names, and narrative templates ('She registered', 'Emily noted', 'Hi Emma'): moderately shrunk. (5) Negative n-grams that come only from nemotron35/aegis2 (toxicity, jailbreak and request phrasing such as 'ignore all', 'a harmful', profanity): set to about 1/3, because harmfulness is unrelated to PII. Redaction-placeholder artefacts ('person X', 'X that', 'day X', 'information X') were capped at about -0.5/-0.6. ID keys that wrongly scored negative ('personnummer =', 'hetu') were raised to a small positive value. Kept unchanged: full person names, street addresses, emails and usernames, credential and token variable names and values, ID/IBAN/SSN/plate values, phone fragments, and n-grams whose within-lift agrees. No n-grams added.",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "Covered dict_3.tsv lines 1-5500 only (context limit prevented reading 5501-10001). Nearly all n-grams here are rare (2-20 docs) and sit in mixed synthetic PII datasets with no within-dataset evidence. Shrunk to ~1/3: fictional company/organization names and their fragments (Harvest*, Verdant*, Vita*, Lumina*, XYZ/ABC/Acme, 'X Inc/Ltd', email-domain-free org names), county/state names and bare dates/times (not identifying alone), generic narrative/boilerplate phrases (She joined, Founded in, contract titles, job titles), and meta-talk about 'sensitive'/'private' data concentrated in the low-flag nemotron35 set. Shrunk n-grams whose within-dataset lift contradicts the positive score (e.g. 'this afternoon', 'authorization by', 'hereby noted', 'email Education'). Kept person names with addresses, street addresses, emails/usernames, IDs/IBANs/card numbers and credential/token keys (API_TOKEN, SLACK_TOKEN, client_secret, etc.) as genuine policy signals."
+ ]
+}

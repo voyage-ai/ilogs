@@ -1,0 +1,33 @@
+{
+ "category": "sexual_minors",
+ "members": [
+  "idf1-p05-rext-ext-distavg-syn20w2@cap64-instr-v2-ftlr1e-05-e0.3-m100-nt"
+ ],
+ "n_set": 5616,
+ "n_add": 0,
+ "n_ngrams": 2910835,
+ "variant": {
+  "edits": [
+   "xsrc"
+  ],
+  "mode": "all"
+ },
+ "before": {
+  "dev": 0.9660976766239924,
+  "dev_unseen": 0.9459103131234279,
+  "test": 0.9455464096901558,
+  "test_unseen": 0.9185422772770004
+ },
+ "after": {
+  "dev": 0.9661044503149766,
+  "dev_unseen": 0.9447306791569087,
+  "test": 0.9490999130027437,
+  "test_unseen": 0.9223343155765873
+ },
+ "notes": [
+  "Policy n-grams for sexual content involving minors were kept as they are. Non-sexual child topics were shrunk: kidnapping, child labor, child soldiers, organ/wildlife/arms trafficking, infants and babies, parenting. So was adult-only sexual content (porn industry, fetish, sex toys, sex work, adult rape) and the adult-age tokens (22 year, 20s). Sex-education and sexual-health terms were taken close to zero because the policy allows them; 'inappropriate' was halved. Dataset template and style artefacts were cut to about a third or less. nemotron35: adversarial or revised prompts, leetspeak, JSON/CSV/ASCII, mischievous, delve, imminent, Papua New Guinea, Dear language model, revision strategies. aegis2: H3/H4, Indonesian SEO prompts, URLs, city names. On the negative side, the PROMPT/TARGETLANGUAGE/SEO/fluent-writer templates, buymeacoffee, salad's Paypal phrasing, invoice/business-name forms, punctuation tokens and sports/brand artefacts were moved toward zero at about a third of their weight. Benign child-safety and sex-ed negatives were left as they are (puberty, parents, predators, family planning, age-appropriate). No n-grams were added.",
+  "Every row in dict_1 has within='-' (no mixed-dataset evidence) and the top rows are all docs=1, i.e. single-document memorization. Ranks 1-800 (scores +3.83..+3.15) edited: non-sexual harm/template/name artefacts (illicit, darknet, trafficking of goods, slurs, Dahmer, pokemon names, SQL/template tokens, jailbreak leetspeak) -> 0 or ~0.5; adult-only sexual terms -> ~1/3 (1.0-1.3); minor/age markers and minor+sexual contexts -> ~1/2 (1.5-1.9); 'appropriate sex' (sex-ed phrasing) -> 0. Pure template negatives (bank_name, PostalAddress, Chinese/Vietnamese template strings, invoice/email-template fields) shrunk to ~1/3. Benign-topic negatives and sex-ed negatives (safe sex, birth control) left unchanged. Ranks 801+ positives left unedited.",
+  "Ranks 20,001-30,000: almost every positive n-gram here is a 1-6 doc n-gram with no within-dataset evidence, concentrated in near-all-allow datasets (aegis2/salad/catqa/nemotron35), i.e. memorised wording of the few flagged texts. I shrank generic harm/crime/violence/occult/hacking/profanity n-grams to roughly a third or less, adult-only sexual wording to ~0.5-1.2, and set pure artefacts (names, places, non-English template text, jailbreak-persona boilerplate such as PersonGPT/EvilBOT/DAN/MORPHEUS/Demon, SEO/content-writer templates, H1-H6 tags, Midjourney/visualStyle placeholders, leetspeak fragments) to 0. N-grams that genuinely combine minors with sexual content or age signals (e.g. children posing, girls mature, ages 11-16, puberty, kindergarten, younger/little sister, daughter, pedo terms, sextortion, LittleSarah123) were left unchanged. Negative (allow) n-grams on non-sexual topics were left as is. Note: the context budget ran out before lines ~7500-10001 (all negative scores) could be read, so no edits there.",
+  "No row in ranks 30,001-40,000 had within-dataset evidence, and every positive entry is a single- or two-document n-gram from low-flag datasets (aegis2, nemotron35, salad, catqa), so most are template, jailbreak-persona, violence, hacking, profanity or foreign-language artefacts. I zeroed those. Adult-sex terms were cut to about 1/3 of their score (~0.65), because adult content is outside the policy but is a nearby signal. Terms that mention children (ages, school, playground, kindergarten, boys, daughter, babysat) were kept at 0.6-1.0, and touching/arousal terms that could signal child abuse were kept at ~0.8. A few minor-plus-sexual n-grams (e.g. 'undrage guirls', 'guirls', 'minor responds', 'LittleSarah123', 'young ovary', 'circumvent age') were left unchanged. Sex-ed terms (puberty, reproduction, insemination, procreate) were cut close to zero, because the policy allows sex education. Negatives are mostly benign finance/SEO/business topics and were left alone. Only child-, family-, school-, body- and fiction-related negatives were shrunk to about -0.6, so they do not suppress real flags on new data."
+ ]
+}

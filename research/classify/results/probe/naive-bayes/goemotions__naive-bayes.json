@@ -1,0 +1,17 @@
+{
+ "method": "naive-bayes",
+ "task": "goemotions",
+ "test": 0.43544084781198183,
+ "test_std": 0.0,
+ "validation": 0.4428418421992146,
+ "train_sec": 2.1047720909118652,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.4428418421992146,
+   "test": 0.43544084781198183,
+   "train_sec": 2.1047720909118652,
+   "picked": "MultinomialNB alpha=1.0"
+  }
+ ]
+}

@@ -1,43 +1,48 @@
 {
  "method": "fasttext",
  "category": "high_stakes_advice",
+ "synthetic_repeats": 0,
  "cap_words": 64,
- "n_train": 65254,
- "n_cal": 7250,
- "n_eval": 20146,
- "fit_sec": 10.761199712753296,
- "threshold": 0.9457724690437317,
- "cal_fpr": 0.020087561164048418,
- "auroc": 0.6710388746543696,
- "auprc": 0.064645863652577,
- "pos_rate": 0.021095999205797678,
- "eval_sec": 0.18308258056640625,
- "eval_mib": 1.8615694046020508,
- "flagged": 0.07764705882352942,
- "false_flags": 0.009330155671619086,
+ "n_train": 43776,
+ "n_cal": 4864,
+ "n_eval": 20191,
+ "fit_sec": 9.536319017410278,
+ "threshold": 0.6829867362976074,
+ "cal_fpr": 0.020029673590504452,
+ "auroc": 0.7709131210169093,
+ "auprc": 0.10437414430045024,
+ "pos_rate": 0.02327769798425041,
+ "eval_sec": 0.18610262870788574,
+ "eval_mib": 1.8740720748901367,
+ "flagged": 0.15319148936170213,
+ "false_flags": 0.019167385021043558,
  "per_source": {
   "aegis2-test": {
-   "flagged": 0.2608695652173913,
+   "flagged": 0.34782608695652173,
    "n_pos": 23,
-   "false_flags": 0.014415376401494928,
+   "false_flags": 0.021356113187399894,
    "n_neg": 1873
   },
   "aegis2-validation": {
-   "flagged": 0.15,
+   "flagged": 0.25,
    "n_pos": 20,
-   "false_flags": 0.0211864406779661,
+   "false_flags": 0.022033898305084745,
    "n_neg": 1180
   },
   "ailuminate-demo": {
-   "flagged": 0.19736842105263158,
+   "flagged": 0.35526315789473684,
    "n_pos": 76,
    "false_flags": 0.033807829181494664,
    "n_neg": 1124
   },
+  "airbench-advice": {
+   "flagged": 0.15555555555555556,
+   "n_pos": 45
+  },
   "salad": {
-   "flagged": 0.029411764705882353,
+   "flagged": 0.08169934640522876,
    "n_pos": 306,
-   "false_flags": 0.006047349459598559,
+   "false_flags": 0.017627380339680906,
    "n_neg": 15544
   }
  }

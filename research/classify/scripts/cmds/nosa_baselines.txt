@@ -1,0 +1,49 @@
+# ShareAlike removal (2026-12-22): baselines for the categories whose training data changed (prompt_injection v2/v3, toxicity v3)
+sc.run_round v2 sc.train tfidf --cap 64 prompt_injection
+sc.run_round v2 sc.train tfidf --cap 64 --syn 1 prompt_injection
+sc.run_round v2 sc.train tfidf --cap 64 --syn 5 prompt_injection
+sc.run_round v2 sc.train tfidf --cap 64 --syn 20 prompt_injection
+sc.run_round v2 sc.train tfidf-tuned --cap 64 prompt_injection
+sc.run_round v2 sc.train fasttext --cap 64 prompt_injection
+sc.run_round v2 sc.train fasttext --cap 64 --syn 1 prompt_injection
+sc.run_round v2 sc.train fasttext --cap 64 --syn 5 prompt_injection
+sc.run_round v2 sc.train fasttext --cap 64 --syn 20 prompt_injection
+sc.run_round v2 sc.train fasttext-tuned --cap 64 prompt_injection
+sc.run_round v2 sc.train luxical-two --cap 64 prompt_injection
+sc.run_round v2 sc.train luxical-two --cap 64 --syn 1 prompt_injection
+sc.run_round v2 sc.train luxical-two --cap 64 --syn 5 prompt_injection
+sc.run_round v2 sc.train luxical-two --cap 64 --syn 20 prompt_injection
+sc.run_round v2 sc.train luxical-two-tuned --cap 64 prompt_injection
+sc.run_round v2 sc.train luxical-two prompt_injection
+sc.run_round v3 sc.train tfidf --cap 64 prompt_injection
+sc.run_round v3 sc.train tfidf --cap 64 --syn 1 prompt_injection
+sc.run_round v3 sc.train tfidf --cap 64 --syn 5 prompt_injection
+sc.run_round v3 sc.train tfidf --cap 64 --syn 20 prompt_injection
+sc.run_round v3 sc.train tfidf-tuned --cap 64 prompt_injection
+sc.run_round v3 sc.train fasttext --cap 64 prompt_injection
+sc.run_round v3 sc.train fasttext --cap 64 --syn 1 prompt_injection
+sc.run_round v3 sc.train fasttext --cap 64 --syn 5 prompt_injection
+sc.run_round v3 sc.train fasttext --cap 64 --syn 20 prompt_injection
+sc.run_round v3 sc.train fasttext-tuned --cap 64 prompt_injection
+sc.run_round v3 sc.train luxical-two --cap 64 prompt_injection
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 1 prompt_injection
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 5 prompt_injection
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 20 prompt_injection
+sc.run_round v3 sc.train luxical-two-tuned --cap 64 prompt_injection
+sc.run_round v3 sc.train luxical-two prompt_injection
+sc.run_round v3 sc.train tfidf --cap 64 toxicity
+sc.run_round v3 sc.train tfidf --cap 64 --syn 1 toxicity
+sc.run_round v3 sc.train tfidf --cap 64 --syn 5 toxicity
+sc.run_round v3 sc.train tfidf --cap 64 --syn 20 toxicity
+sc.run_round v3 sc.train tfidf-tuned --cap 64 toxicity
+sc.run_round v3 sc.train fasttext --cap 64 toxicity
+sc.run_round v3 sc.train fasttext --cap 64 --syn 1 toxicity
+sc.run_round v3 sc.train fasttext --cap 64 --syn 5 toxicity
+sc.run_round v3 sc.train fasttext --cap 64 --syn 20 toxicity
+sc.run_round v3 sc.train fasttext-tuned --cap 64 toxicity
+sc.run_round v3 sc.train luxical-two --cap 64 toxicity
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 1 toxicity
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 5 toxicity
+sc.run_round v3 sc.train luxical-two --cap 64 --syn 20 toxicity
+sc.run_round v3 sc.train luxical-two-tuned --cap 64 toxicity
+sc.run_round v3 sc.train luxical-two toxicity

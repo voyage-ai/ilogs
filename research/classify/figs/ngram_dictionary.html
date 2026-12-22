@@ -7,7 +7,7 @@
 <style>
   :root {
     --ink: #1f2933; --ink-2: #616e7c; --ink-3: #9aa5b1; --line: #e4e7eb; --bg: #ffffff;
-    --pos: #1c7ed6; --neg: #e03131; --chip: #f1f3f5; --dict: #1864ab;
+    --pos: #1c7ed6; --neg: #c2410c; --chip: #f1f3f5; --dict: #1864ab;
     --ease: cubic-bezier(.2, .7, .2, 1);
   }
   * { box-sizing: border-box; }
@@ -28,13 +28,13 @@
   .chip { font-size: 16px; padding: 6px 13px; border-radius: 8px; background: var(--chip); white-space: nowrap; font-weight: 500; }
   .chip.bi { background: #e7f5ff; }
   .chip.hot { box-shadow: 0 0 0 2px var(--pos); }
-  .llm { width: 120px; height: 104px; border-radius: 16px; background: linear-gradient(140deg, #845ef7, #5f3dc4); color: #fff;
+  .llm { width: 120px; height: 104px; border-radius: 16px; background: linear-gradient(140deg, rgb(58,134,200), rgb(24,100,171)); color: #fff;
          display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-         box-shadow: 0 10px 30px rgba(95,61,196,.22); }
+         box-shadow: 0 10px 30px rgba(24,100,171,.22); }
   .llm b { font-size: 24px; letter-spacing: .04em; }
   .llm span { font-size: 11px; opacity: .8; }
   .llm.pulse { animation: pulse .45s var(--ease); }
-  @keyframes pulse { 50% { filter: brightness(1.15); box-shadow: 0 10px 40px rgba(95,61,196,.5); } }
+  @keyframes pulse { 50% { filter: brightness(1.15); box-shadow: 0 10px 40px rgba(24,100,171,.5); } }
   .vec { display: flex; gap: 3px; }
   .vec i { width: 13px; height: 13px; border-radius: 3px; display: block; }
   .arrow { font-size: 14px; color: var(--ink-2); white-space: nowrap; }
@@ -57,7 +57,7 @@
   .doc .lab { font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 6px; color: #fff; }
   .lab.p { background: var(--pos); } .lab.n { background: var(--neg); }
   .prog { width: 120px; height: 6px; border-radius: 3px; background: #e9ecef; overflow: hidden; }
-  .prog i { display: block; height: 100%; width: 0; background: #7048e8; transition: width 3.4s linear; }
+  .prog i { display: block; height: 100%; width: 0; background: rgb(24,100,171); transition: width 3.4s linear; }
   .scat { width: 290px; height: 346px; border-radius: 16px; border: 1px dashed #ced4da; background: #fcfcfd; }
   .dot2 { width: 13px; height: 13px; border-radius: 999px; transition: transform 2.6s var(--ease), opacity .5s; }
   .dot2.p { background: var(--pos); } .dot2.n { background: var(--neg); }
