@@ -1,0 +1,6 @@
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_000", "seconds": 11.40, "hash_s": 4.03, "sort_s": 1.89, "blocks": 352268430, "distinct": 175994447, "bits": 22, "bytes": 2834924704}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_001", "seconds": 11.66, "hash_s": 4.62, "sort_s": 1.65, "blocks": 352518885, "distinct": 208541913, "bits": 22, "bytes": 2836928344}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_002", "seconds": 11.37, "hash_s": 5.24, "sort_s": 1.27, "blocks": 348097608, "distinct": 190305496, "bits": 22, "bytes": 2801558128}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_003", "seconds": 10.46, "hash_s": 3.77, "sort_s": 1.89, "blocks": 348321790, "distinct": 172342587, "bits": 22, "bytes": 2803351584}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_004", "seconds": 10.15, "hash_s": 3.83, "sort_s": 1.61, "blocks": 349247842, "distinct": 163597977, "bits": 22, "bytes": 2810760000}
+{"shard": "/scratch/chandan.singh/fast-search/devseg/fsx/index_seg/shard_005", "seconds": 9.96, "hash_s": 4.10, "sort_s": 1.27, "blocks": 322076327, "distinct": 192231644, "bits": 22, "bytes": 2593387880}

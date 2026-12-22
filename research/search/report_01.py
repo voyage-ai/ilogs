@@ -110,7 +110,20 @@ def lfmt(y):
 
 AG = os.path.join(RES, "agent")
 AGENT_ROWS = [("report_old", "fsx v10 (as tuned on web text)"), ("report_new", "+ common blocks skipped by galloping"),
-              ("report_ht", "+ cost model, heavy-string tree")]
+              ("report_ht", "+ cost model, heavy-string tree"), ("report_seg", "+ six segments built in parallel")]
+
+
+def qps_text():
+    q = {e: (jl(f"{AG}/qps_{e}.json") or {}).get("qps") for e in ("interleave", "pair0", "pair1")}
+    if not all(q.values()):
+        return ""
+    m = lambda x: f"{x / 1e6:.1f}"
+    i = q["interleave"]
+    return (f"<p><b>Throughput</b> (one segment, 460,000 distinct queries, engine time only). One thread answers {i['one_1'] / 1e3:.0f},000 counts per "
+            f"second, or {i['batch8_1'] / 1e3:.0f},000 when it works on 8 queries at once, so that waits for memory overlap. With 64 threads on both "
+            f"sockets: {m(i['one_64'])} and {m(i['batch8_64'])} million. A copy of the index for each socket (twice the RAM), each with 64 threads and "
+            f"running at the same time: {m(q['pair0']['one_64'] + q['pair1']['one_64'])} and {m(q['pair0']['batch8_64'] + q['pair1']['batch8_64'])} million "
+            f"together. These runs last only 0.1 to 0.2 s each, so take them as approximate.</p>")
 
 
 def agent_section():
@@ -119,6 +132,7 @@ def agent_section():
     ig = jl(f"{AG}/igm_ram.json")
     fit = (jl(f"{AG}/fsx_fit.json") or {}).get("fsx_fit_s")
     ht = jl(f"{AG}/htree_256.json")
+    seg, seg12 = jl(f"{AG}/pseg6_fit.json"), jl(f"{AG}/pseg12_fit.json")
     rows = ([("igm", "infini-gram mini")] if ig else []) + AGENT_ROWS
     st = lambda v: (sum(v) / len(v) * 1e6, sorted(v)[len(v) // 2] * 1e6, sorted(v)[int(.99 * len(v))] * 1e6)
     f = lambda x: f"{x:,.0f}" if x >= 100 else f"{x:.1f}"
@@ -127,33 +141,42 @@ def agent_section():
         d, cold = jl(f"{AG}/{e}_ram.json" if e == "igm" else f"{AG}/{e}.json"), jl(f"{AG}/{e}_cold.json")
         r = d["rows"]
         a = st([x["s"] for x in r])
-        ft = (jl(f"{AG}/igm_fit.json") or {}).get("igm_fit_s") if e == "igm" else fit + (ht["seconds"] if e == "report_ht" else 0)
+        ft = (jl(f"{AG}/igm_fit.json") or {}).get("igm_fit_s") if e == "igm" else seg["index_s"] + seg["tables_s"] if e == "report_seg" else fit + (ht["seconds"] if e == "report_ht" else 0)
         g = lambda k: st([x["s"] for x in r if k(x)])[1]
         cm = st([x["s"] for x in cold["rows"]]) if cold else None
         tr.append(f"<tr{' class=ref' if e == 'igm' else ''}><td class=l>{E(name)}</td><td>{d['index_bytes'] / c['bytes']:.2f}x</td><td>{fmt_t(ft)}</td>"
                   f"<td>{f(a[0])}</td><td>{f(a[1])}</td><td>{f(a[2])}</td><td>{f(g(lambda x: x['len'] < 47))}</td>"
                   f"<td>{f(g(lambda x: x['len'] >= 47 and 1 <= x['count'] <= 10))}</td><td>{f(g(lambda x: x['len'] >= 47 and x['count'] > 1000))}</td>"
                   f"<td>{'&ndash;' if not cm else f'{cm[0] / 1e3:.1f}'}</td></tr>")
+    ratio_c = lambda e: sum(x["s"] for x in jl(f"{AG}/igm_cold.json")["rows"]) / sum(x["s"] for x in jl(f"{AG}/{e}_cold.json")["rows"])
+    vs = (f" Against infini-gram mini on the same queries the one-segment index is {st([x['s'] for x in ig['rows']])[0] / st([x['s'] for x in jl(f'{AG}/report_ht.json')['rows']])[0]:.0f}x "
+          f"faster in RAM and {ratio_c('report_ht'):.0f}x cold.") if ig else ""
     o, n = (st([x["s"] for x in jl(f"{AG}/{e}.json")["rows"]]) for e in ("report_old", "report_ht"))
     return f"""<h2 id=sec-6>6. Agent logs</h2>
 <p>The versions above were tuned on web text, where a long string usually occurs once. Agent logs repeat system prompts, tool output and
 runs of spaces. {c['bytes'] / 1e9:.1f} GB of logs from {len(c['per_source'])} agent sources ({c['docs'] / 1e6:.0f}M events, one document per
 event; sessions with a detected credential left out) were indexed with v10 unchanged. A mean count took {f(o[0])} &micro;s, against about
-6 &micro;s on web text (<a href="#tab-3">Table 3</a>). Two changes brought it to {f(n[0])} &micro;s:</p>
+6 &micro;s on web text (<a href="#tab-3">Table 3</a>). Two changes brought it to {f(n[0])} &micro;s.{vs}</p>
 <ul>
 <li><b>Common blocks.</b> The 24-byte table stepped through every entry of a block, and some blocks occur very often. It now jumps over them,
 and leaves a pattern to the FM-index when an estimate says that is faster.</li>
 <li><b>Heavy-string tree.</b> Every string with at least 256 occurrences belongs to one node of a suffix tree of {ht['ht_nodes'] / 1e6:.0f}M nodes,
 found by hashing prefixes of the pattern (about log2 of its length in lookups) and confirmed with one comparison with the text. It costs
 {ht['bytes'] / 1e9:.1f} GB and {ht['seconds']:.0f} s of fit time.</li>
+<li><b>Segments.</b> Six indexes over a sixth of the text each, built at the same time, cut fit time from {fmt_t(fit + ht['seconds'])} to
+{fmt_t(seg['index_s'] + seg['tables_s'])} ({fmt_t(seg12['index_s'] + seg12['tables_s'])} with twelve). A query searches them on one thread each,
+which keeps its latency but uses six threads: on one thread it takes {f(st([x['s'] for x in jl(f'{AG}/tune/seg_t1.json')['rows']])[0])} &micro;s
+(tuning queries). New logs can be added as a new segment.</li>
 </ul>
 <table id=tab-3><caption><b>Table 3.</b> {c['bytes'] / 1e9:.1f} GB of agent logs: size (x the text), fit time (one build), and latency of one count in &micro;s
 (cold in ms) on 6,000 queries used for no tuning: strings of 5-1000 bytes cut at random positions, paths, error lines, identifiers, and
 strings with one letter changed. The three medians on the right are for strings under 47 bytes, and of 47 bytes or more with 1-10 and with
-over 1,000 matches. Cold: 600 of the queries. All runs bound to one CPU socket.{'' if ig else ' infini-gram mini on this corpus is still being built.'}</caption>
+over 1,000 matches. Cold: 600 of the queries. Fit times are single builds on different nodes of the same type. All runs bound to one CPU socket.{'' if ig else ' infini-gram mini on this corpus is still being built.'}</caption>
 <tr><th class=l>index</th><th>size</th><th>fit</th><th>mean</th><th>median</th><th>p99</th><th>&lt;47 B</th><th>47+ B, 1-10</th><th>47+ B, &gt;1,000</th><th>cold mean, ms</th></tr>
 {''.join(tr)}</table>
-<p>All versions of fsx returned the same counts. Latency varies by about 10% between identical runs. Queries are not in the
+{qps_text()}
+<p>All rows returned the same counts. infini-gram mini cannot find the smallest byte of its corpus; in these logs that is the space, so one
+document holding a newline was added for both engines. Latency varies by about 10% between identical runs. Queries are not in the
 repository because they quote the logs.</p>
 """
 
@@ -205,7 +228,7 @@ def render(rows, jobs):
             f"{ms(metrics('igm_miss', 'igm_miss')['count_ram'])} ms. The two engines returned the same count for all 3,000 queries. "
             f"An earlier version of this page gave 167x in RAM: infini-gram mini had not been bound to one socket, which makes it "
             f"{metrics('igm_unbound', 'igm_unbound')['count_ram'] / ref['count_ram']:.2f}x faster.</p>")
-    summary = (f"We index FineWeb-Edu (46.0 GB of text, {docs / 1e6:.1f}M documents) on one 128-core CPU node, no GPU, and measure three "
+    summary = (f"We index FineWeb-Edu (46.0 GB of text, {docs / 1e6:.1f}M documents) on one CPU node (128 hardware threads), no GPU, and measure three "
                f"things: index size, fit time and inference time (count latency, mean over query lengths 5-1000 bytes). "
                f"infini-gram mini: {ref['size']:.2f}x the text, fit {fmt_t(ref['fit_s'])}, count {ms(ref['count_ram'])} ms in RAM and "
                f"{ms(ref['count_cold'])} ms from a cold disk. Best fsx ({E(best['name'])}): {best['size']:.2f}x the text, fit {fmt_t(best.get('fit_s'))}, "
@@ -223,7 +246,7 @@ document.addEventListener("click",e=>{{const a=e.target.closest('a[href^="#"]');
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
 <h1>01. Fast corpus search on CPU: infini-gram mini and fsx</h1>
 <table id=tab-1><caption><b>Table 1.</b> Key results, one row per version (each new iteration adds a row): size (index, text and metadata on
-disk, x the 46.0 GB of text), fit time (jsonl to usable index, 128 cores) and inference time (ms, one query at a time; mean over query
+disk, x the 46.0 GB of text), fit time (jsonl to usable index, 128 hardware threads) and inference time (ms, one query at a time; mean over query
 lengths 5-1000 bytes for counts and 5-100 bytes for snippets; RAM = index in memory, cold = page cache dropped before every query) of
 infini-gram mini (shaded baseline) and fsx, all on the same CPU node type, no GPU. In parentheses: how many times better than
 infini-gram mini (blue better, red worse). infini-gram mini and v6-v10 run bound to one CPU socket, v0-v5 unbound. Fit times are
@@ -236,7 +259,7 @@ of the row above reused, plus its new tables timed separately. Changes per row i
 <li><b>Goal:</b> count any byte string in a large corpus and return the text around its matches, as fast as possible, on CPU.</li>
 <li><b>Data:</b> FineWeb-Edu sample-10BT (<a href="#sec-1">Sec. 1</a>).</li>
 <li><b>Metrics:</b> size, fit time, inference time (<a href="#sec-2">Sec. 2</a>); results in <a href="#tab-1">Table 1</a>, iterations in <a href="#tab-2">Table 2</a>.</li>
-<li><b>Hardware:</b> one node, 128 cores of Intel Xeon Platinum 8468V, 944 GB RAM, local NVMe; no GPU.</li>
+<li><b>Hardware:</b> one node with two Intel Xeon Platinum 8468V (88 physical cores, 176 hardware threads; jobs get 128 threads), 944 GB RAM, local NVMe; no GPU.</li>
 </ul>
 
 <h2 id=sec-1>1. Data</h2>
@@ -249,7 +272,7 @@ Queries are byte strings cut at random from the first 200,000 documents: 100 per
 <h2 id=sec-2>2. Metrics</h2>
 <ul>
 <li><b>Size</b>: bytes on disk of everything a query reads (index, text and metadata), divided by the 46.0 GB of text.</li>
-<li><b>Fit time</b>: wall time from the jsonl files to a usable index, on the 128 cores.</li>
+<li><b>Fit time</b>: wall time from the jsonl files to a usable index, on 128 hardware threads.</li>
 <li><b>Inference time</b>: mean latency of one count query (number of occurrences), over the query lengths 5-1000 bytes, with the index
 in RAM and from a cold disk (page cache dropped before every query; 20 queries per length). Also the latency of one snippet (the match
 with 500 bytes of context on each side, plus the document's metadata). One query at a time, from Python.</li>
@@ -290,7 +313,7 @@ NEXT, EXPLORED = [], []  # set from report01_rows.json
 REPRO = """In ~/misc/ilogs/research/search (README.md; data_root -> /data20/chandan.singh/fast-search, .venv -> data_root/.venv),
 compare infini-gram mini (github.com/xuhaoxh/infini-gram-mini, commit e628b09, data_root/src) with fsx (fsx/: FM-index with a
 Huffman-shaped wavelet tree and the raw text kept for snippets) on FineWeb-Edu sample-10BT
-(/data20/chandan.singh/data/agent_logs/raw/fineweb_edu/sample/10BT, read-only), CPU only (one 128-core node, --gres=gpu:0, P4).
+(/data20/chandan.singh/data/agent_logs/raw/fineweb_edu/sample/10BT, read-only), CPU only (one node, 128 hardware threads, --gres=gpu:0, P4).
 1. scripts/make_jsonl.py --raw <that dir> --out data_root/data/fwe_jsonl --subsets all; scripts/make_queries.py --src
    data_root/data/fwe_jsonl/chunks/chunk_00_00.jsonl --out results/queries_fwe.json.
 2. infini-gram mini build and benchmarks: scripts/run_fwe.sbatch (sbatch -J ilfs01-fwe; SKIP_IGM unset).

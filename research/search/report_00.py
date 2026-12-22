@@ -158,7 +158,7 @@ LEVERS = [
      "most log regexes (they contain a literal)", "P1"),
     ("Cache answers", "Counts of frequent strings and recent queries per segment", "Microseconds to nanoseconds for repeated queries", "P2"),
     ("Faster builds", "Parallel suffix array or merging the suffix arrays of parts; dedupe first", "Single 46 GB segment from 22 min "
-     "toward 5 min on 128 cores", "P2"),
+     "toward 5 min on 128 hardware threads", "P2"),
     ("Smaller text", "zstd blocks with dictionaries; LM coding for the archive", "{zstd}", "P1"),
 ]
 

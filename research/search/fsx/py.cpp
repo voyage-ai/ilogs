@@ -104,12 +104,31 @@ struct Index {
     u64 locate(size_t s, u64 row) const { return shards.at(s)->locate(row); }
     std::vector<u64> count_many(const std::vector<std::string>& qs, int threads) const {
         std::vector<u64> out(qs.size(), 0);
+        const double t0 = now();
         const size_t S = shards.size();
 #pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
         for (size_t t = 0; t < qs.size() * S; t++) {
             size_t i = t / S, s = t % S;
-            __atomic_fetch_add(&out[i], search2(*shards[s], (const u8*)qs[i].data(), qs[i].size()).count(), __ATOMIC_RELAXED);
+            __atomic_fetch_add(&out[i], count2(*shards[s], (const u8*)qs[i].data(), qs[i].size()), __ATOMIC_RELAXED);
         }
+        g_last_s = now() - t0;
+        return out;
+    }
+    // count_many with G queries in flight per thread (count_block), blocks of B queries
+    std::vector<u64> count_batch(const std::vector<std::string>& qs, int threads, int G, int B) const {
+        std::vector<u64> out(qs.size(), 0);
+        const double t0 = now();
+        const size_t nb = (qs.size() + B - 1) / B;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (size_t b = 0; b < nb; b++) {
+            const size_t a = b * B, e = std::min(qs.size(), a + B);
+            std::vector<BQ> q;
+            for (size_t i = a; i < e; i++) q.push_back({(const u8*)qs[i].data(), (uint32_t)qs[i].size()});
+            std::vector<u64> c(e - a, 0);  // blocks belong to one thread: no sharing of result lines
+            for (auto* s : shards) count_block(*s, q.data(), q.size(), G, c.data());
+            std::copy(c.begin(), c.end(), out.begin() + a);
+        }
+        g_last_s = now() - t0;
         return out;
     }
     // interleaved version of count_many: each thread runs G (query, shard) searches in lockstep, early verification on
@@ -173,6 +192,12 @@ struct Index {
             return t;
         }
         if (chunk_w() && q.size() >= 2 * chunk_w()) return count_fast(q);  // long pattern: chunked search per shard
+        if (S > 1 && shards[0]->HT) {  // segments, each with its own tables: one after another, or g_seg_threads at a time
+            u64 c = 0;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(S, std::max(1u, g_seg_threads))) reduction(+ : c) if (g_seg_threads > 1)
+            for (size_t i = 0; i < S; i++) c += count2(*shards[i], (const u8*)q.data(), q.size());
+            return c;
+        }
         if (S == 1 && g_ht == 1 && q.size() > 8) {
             u64 c, p;
             if (shards[0]->ht_count((const u8*)q.data(), q.size(), c, p)) return c;
@@ -219,6 +244,7 @@ struct Index {
 };
 
 PYBIND11_MODULE(fsx, m) {
+    m.def("last_seconds", []() { return g_last_s; });  // engine time of the last count_many / count_batch, without conversions
     m.def("ht_count", [](const Index& x, py::bytes q) {  // tree alone: count, or -1 (tests)
         std::string s = q; u64 c, p;
         return x.shards.at(0)->ht_count((const u8*)s.data(), s.size(), c, p) ? (long long)c : -1LL;
@@ -234,6 +260,7 @@ PYBIND11_MODULE(fsx, m) {
         else if (k == "willneed") g_willneed = (uint32_t)v;
         else if (k == "kg") g_kg = (uint32_t)v;
         else if (k == "ht") g_ht = (uint32_t)v;
+        else if (k == "seg_threads") g_seg_threads = (uint32_t)v;
         else if (k == "q8") g_q8 = (uint32_t)v;
         else if (k == "kg_cap") g_kg_cap = v;
         else if (k == "kg_deep") g_kg_deep = (uint32_t)v;
@@ -258,6 +285,8 @@ PYBIND11_MODULE(fsx, m) {
             return py::make_tuple(r.first, l);
         }, "q"_a, "k"_a, "ctx"_a)
         .def("locate", &Index::locate, py::call_guard<py::gil_scoped_release>())
+        .def("count_batch", [](const Index& x, std::vector<std::string> qs, int threads, int G, int B) {
+            py::gil_scoped_release g; return x.count_batch(qs, threads, G, B); }, "qs"_a, "threads"_a, "G"_a = 16, "B"_a = 256)
         .def("count_many", [](const Index& x, std::vector<std::string> qs, int threads) {
             py::gil_scoped_release g; return x.count_many(qs, threads); })
         .def("count_il", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.count_il(s); })

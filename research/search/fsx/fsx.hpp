@@ -259,6 +259,8 @@ static inline u64 ht_hash(const u8* p, uint32_t f) {
 }
 static inline uint32_t fattest(uint32_t a, uint32_t b) { return b & (~0u << (31 - __builtin_clz(a ^ b))); }  // in (a, b], a < b
 // 0 off; 1 looked up first; 2 only when the k-gram table gives up (cold index: its probes are dependent page reads)
+inline double g_last_s = 0;
+inline uint32_t g_seg_threads = getenv("FSX_SEG_THREADS") ? (uint32_t)atoi(getenv("FSX_SEG_THREADS")) : 1;  // threads per query over segments
 inline uint32_t g_ht = getenv("FSX_HT") ? (uint32_t)atoi(getenv("FSX_HT")) : 1;
 constexpr u64 KG_MAGIC = 0x326d6172676b7366ULL;  // "fskgram2": entries hold the 32 hash bits below the bucket bits, sorted
 constexpr u64 KG_MAGIC1 = 0x316d6172676b7366ULL;  // "fskgram1" (older layout: ignored, rebuild with fsx_kgram)
@@ -1568,6 +1570,84 @@ static inline Shard::Hits search2(const Shard& s, const u8* q, size_t m) {
     if (s.kg_search(q, m, H.pos)) { H.direct = true; return H; }
     if (chunk_search(s, q, m, H.pos)) { H.direct = true; return H; }
     return s.search(q, m);
+}
+
+// Counts of a block of queries on one shard by one thread, as count2 but with G queries in flight: the lookups of the
+// heavy-string tree advance in turn, each prefetching its next slot (or text line), so the misses of different queries overlap;
+// long patterns not in the tree go through the k-gram table (whose probes already overlap), all others through interleaved
+// FM-index searches. Adds to cnt[].
+struct BQ { const u8* q; uint32_t m; };
+static inline void count_block(const Shard& s, const BQ* Q, size_t n, int G, u64* cnt) {
+    std::vector<uint32_t> rest;
+    rest.reserve(n);
+    const bool ht = s.HT && g_ht && !s.text.z;
+    if (!ht) for (size_t i = 0; i < n; i++) rest.push_back((uint32_t)i);
+    else {
+        struct W { uint32_t i, a, b, f, have, last; u64 h; const HtSlot* z; std::array<u64, HT_MAXD / 8 + 1> st; };
+        std::vector<W> w(G);
+        std::vector<uint32_t> act;
+        size_t nx = 0;
+        const u64 mask = s.HT->nslots - 1;
+        auto ask = [&](W& x) {  // choose the next prefix length, hash it, fetch its slot
+            const BQ& q = Q[x.i];
+            x.last = x.a >= x.b;
+            x.f = x.last ? x.a + 1 : fattest(x.a, x.b);
+            for (; x.have < x.f / 8; x.have++) { u64 v; memcpy(&v, q.q + 8 * x.have, 8); x.st[x.have + 1] = ht_mix(x.st[x.have], v); }
+            x.h = ht_tail(x.st[x.f / 8], q.q, x.f);
+            __builtin_prefetch(&s.HS[x.h & mask]);
+        };
+        auto next = [&](W& x) {
+            while (nx < n) {
+                const uint32_t i = (uint32_t)nx++;
+                if (Q[i].m <= 8 || Q[i].m > s.HT->maxd) { rest.push_back(i); continue; }
+                x.i = i; x.a = 0; x.b = Q[i].m; x.have = 0; x.z = nullptr; x.st[0] = 0x243F6A8885A308D3ULL;
+                ask(x);
+                return true;
+            }
+            return false;
+        };
+        for (int g = 0; g < G; g++) if (next(w[g])) act.push_back(g);
+        while (!act.empty()) {
+            for (size_t j = 0; j < act.size();) {
+                W& x = w[act[j]];
+                const uint32_t m = Q[x.i].m;
+                bool done = false;
+                if (x.z) {  // text line fetched: confirm
+                    const u64 p = x.z->b & ((1ULL << 36) - 1);
+                    if (s.text.eq(p, Q[x.i].q, m)) cnt[x.i] += ((x.z->a & 255) << 28) | (x.z->b >> 36);
+                    else rest.push_back(x.i);
+                    done = true;
+                } else {
+                    const HtSlot* z = s.ht_probe(x.h);
+                    const uint32_t d = z ? (z->a >> 21) & 8191 : 0, pd = z ? (z->a >> 8) & 8191 : 0;
+                    if (z && d >= m) {  // locus candidate
+                        if (pd < m) { x.z = z; __builtin_prefetch(s.text.addr(z->b & ((1ULL << 36) - 1))); }
+                        else { rest.push_back(x.i); done = true; }
+                    } else if (x.last || (z && d < x.f)) { rest.push_back(x.i); done = true; }
+                    else {
+                        if (z) x.a = d; else x.b = x.f - 1;
+                        ask(x);
+                    }
+                }
+                if (done && !next(x)) { act[j] = act.back(); act.pop_back(); } else j++;
+            }
+        }
+    }
+    std::vector<uint32_t> fm;
+    std::vector<u64> pos;
+    for (uint32_t i : rest) {
+        if (s.KH && Q[i].m >= 2 * s.KH->K - 1 && s.kg_search(Q[i].q, Q[i].m, pos)) cnt[i] += pos.size();
+        else fm.push_back(i);
+    }
+    size_t k = 0;
+    run_tasks(G, true,
+        [&](Task& t) {
+            if (k >= fm.size()) return false;
+            const uint32_t i = fm[k++];
+            t = Task{&s, Q[i].q, Q[i].m, 0, 0, 0, 0, i};
+            return true;
+        },
+        [&](const Task& t) { cnt[t.out] += t.hi - t.lo; });
 }
 
 }  // namespace fsx

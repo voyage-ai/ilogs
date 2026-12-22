@@ -1,0 +1,6 @@
+{"ht_nodes": 35929148, "slots": 134217728, "bytes": 2147483712, "left_out": 0, "enumerate_s": 12.6, "sort_parents_s": 1.2, "locate_hash_s": 1.5, "write_s": 1.7, "seconds": 17.1}
+{"ht_nodes": 34336210, "slots": 134217728, "bytes": 2147483712, "left_out": 0, "enumerate_s": 11.6, "sort_parents_s": 1.3, "locate_hash_s": 1.5, "write_s": 1.7, "seconds": 16.1}
+{"ht_nodes": 30358407, "slots": 134217728, "bytes": 2147483712, "left_out": 0, "enumerate_s": 10.1, "sort_parents_s": 1.4, "locate_hash_s": 1.5, "write_s": 1.7, "seconds": 14.6}
+{"ht_nodes": 29380728, "slots": 134217728, "bytes": 2147483712, "left_out": 0, "enumerate_s": 9.3, "sort_parents_s": 1.2, "locate_hash_s": 1.4, "write_s": 1.7, "seconds": 13.6}
+{"ht_nodes": 36696422, "slots": 134217728, "bytes": 2147483712, "left_out": 0, "enumerate_s": 11.8, "sort_parents_s": 1.3, "locate_hash_s": 1.6, "write_s": 1.7, "seconds": 16.4}
+{"ht_nodes": 24776817, "slots": 67108864, "bytes": 1073741888, "left_out": 0, "enumerate_s": 11.4, "sort_parents_s": 0.9, "locate_hash_s": 1.1, "write_s": 0.9, "seconds": 14.3}
