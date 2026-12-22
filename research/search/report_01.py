@@ -108,6 +108,56 @@ def lfmt(y):
     return f"{y * 1000:g} &micro;s" if y < 1 else f"{y:g} ms" if y < 1000 else f"{y / 1000:g} s"
 
 
+AG = os.path.join(RES, "agent")
+AGENT_ROWS = [("report_old", "fsx v10 (as tuned on web text)"), ("report_new", "+ common blocks skipped by galloping"),
+              ("report_ht", "+ cost model, heavy-string tree")]
+
+
+def agent_section():
+    """Agent logs: held-out queries (scripts/agent_queries.py --seed 2), one row per version; per-query rows in results/agent/."""
+    c = jl(f"{AG}/corpus.json")
+    ig = jl(f"{AG}/igm_ram.json")
+    fit = (jl(f"{AG}/fsx_fit.json") or {}).get("fsx_fit_s")
+    ht = jl(f"{AG}/htree_256.json")
+    rows = ([("igm", "infini-gram mini")] if ig else []) + AGENT_ROWS
+    st = lambda v: (sum(v) / len(v) * 1e6, sorted(v)[len(v) // 2] * 1e6, sorted(v)[int(.99 * len(v))] * 1e6)
+    f = lambda x: f"{x:,.0f}" if x >= 100 else f"{x:.1f}"
+    tr = []
+    for e, name in rows:
+        d, cold = jl(f"{AG}/{e}_ram.json" if e == "igm" else f"{AG}/{e}.json"), jl(f"{AG}/{e}_cold.json")
+        r = d["rows"]
+        a = st([x["s"] for x in r])
+        ft = (jl(f"{AG}/igm_fit.json") or {}).get("igm_fit_s") if e == "igm" else fit + (ht["seconds"] if e == "report_ht" else 0)
+        g = lambda k: st([x["s"] for x in r if k(x)])[1]
+        cm = st([x["s"] for x in cold["rows"]]) if cold else None
+        tr.append(f"<tr{' class=ref' if e == 'igm' else ''}><td class=l>{E(name)}</td><td>{d['index_bytes'] / c['bytes']:.2f}x</td><td>{fmt_t(ft)}</td>"
+                  f"<td>{f(a[0])}</td><td>{f(a[1])}</td><td>{f(a[2])}</td><td>{f(g(lambda x: x['len'] < 47))}</td>"
+                  f"<td>{f(g(lambda x: x['len'] >= 47 and 1 <= x['count'] <= 10))}</td><td>{f(g(lambda x: x['len'] >= 47 and x['count'] > 1000))}</td>"
+                  f"<td>{'&ndash;' if not cm else f'{cm[0] / 1e3:.1f}'}</td></tr>")
+    o, n = (st([x["s"] for x in jl(f"{AG}/{e}.json")["rows"]]) for e in ("report_old", "report_ht"))
+    return f"""<h2 id=sec-6>6. Agent logs</h2>
+<p>The versions above were tuned on web text, where a long string usually occurs once. Agent logs repeat system prompts, tool output and
+runs of spaces. {c['bytes'] / 1e9:.1f} GB of logs from {len(c['per_source'])} agent sources ({c['docs'] / 1e6:.0f}M events, one document per
+event; sessions with a detected credential left out) were indexed with v10 unchanged. A mean count took {f(o[0])} &micro;s, against about
+6 &micro;s on web text (<a href="#tab-3">Table 3</a>). Two changes brought it to {f(n[0])} &micro;s:</p>
+<ul>
+<li><b>Common blocks.</b> The 24-byte table stepped through every entry of a block, and some blocks occur very often. It now jumps over them,
+and leaves a pattern to the FM-index when an estimate says that is faster.</li>
+<li><b>Heavy-string tree.</b> Every string with at least 256 occurrences belongs to one node of a suffix tree of {ht['ht_nodes'] / 1e6:.0f}M nodes,
+found by hashing prefixes of the pattern (about log2 of its length in lookups) and confirmed with one comparison with the text. It costs
+{ht['bytes'] / 1e9:.1f} GB and {ht['seconds']:.0f} s of fit time.</li>
+</ul>
+<table id=tab-3><caption><b>Table 3.</b> {c['bytes'] / 1e9:.1f} GB of agent logs: size (x the text), fit time (one build), and latency of one count in &micro;s
+(cold in ms) on 6,000 queries used for no tuning: strings of 5-1000 bytes cut at random positions, paths, error lines, identifiers, and
+strings with one letter changed. The three medians on the right are for strings under 47 bytes, and of 47 bytes or more with 1-10 and with
+over 1,000 matches. Cold: 600 of the queries. All runs bound to one CPU socket.{'' if ig else ' infini-gram mini on this corpus is still being built.'}</caption>
+<tr><th class=l>index</th><th>size</th><th>fit</th><th>mean</th><th>median</th><th>p99</th><th>&lt;47 B</th><th>47+ B, 1-10</th><th>47+ B, &gt;1,000</th><th>cold mean, ms</th></tr>
+{''.join(tr)}</table>
+<p>All versions of fsx returned the same counts. Latency varies by about 10% between identical runs. Queries are not in the
+repository because they quote the logs.</p>
+"""
+
+
 def render(rows, jobs):
     ref, start, best = rows[0], rows[1], rows[-1]
     now = datetime.now(ET).strftime("%Y-%m-%d %H:%M")
@@ -161,7 +211,7 @@ def render(rows, jobs):
                f"{ms(ref['count_cold'])} ms from a cold disk. Best fsx ({E(best['name'])}): {best['size']:.2f}x the text, fit {fmt_t(best.get('fit_s'))}, "
                f"count {ms(best['count_ram'])} ms in RAM ({sp('count_ram'):.0f}x faster) and {ms(best['count_cold'])} ms cold ({sp('count_cold'):.0f}x), "
                f"snippets {sp('snip_ram'):.0f}x faster in RAM. fsx pays for speed with size: it keeps the raw text next to the index. "
-               f"Generated {now} ET.")
+               f"On agent logs, which repeat far more, it needed two further changes (<a href=\"#sec-6\">Sec. 6</a>). Generated {now} ET.")
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Fast corpus search on CPU: infini-gram mini and fsx</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}}
@@ -225,6 +275,7 @@ in parentheses the speedup over the row above (blue faster, red slower).</captio
 <h2 id=sec-5>5. Next steps</h2>
 <ul>{''.join(f'<li>{x}</li>' for x in NEXT)}</ul>
 
+{agent_section()}
 <details id=sec-cost><summary>Computational cost</summary>
 <p>{len(jobs)} Slurm jobs, {nh:.1f} node-hours, all CPU (no GPU). Times in ET.</p>
 <table><tr><th>job</th><th class=l>name</th><th class=l>node</th><th>start</th><th>hours</th><th>CPUs</th></tr>{jrows}</table>

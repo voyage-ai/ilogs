@@ -1,0 +1,110 @@
+{
+ "per_source": {
+  "agentlogs": {
+   "bytes": 9019853951,
+   "docs": 3618216,
+   "sessions": 28306,
+   "dropped_secret": 337
+  },
+  "bcp_search": {
+   "bytes": 1501017390,
+   "docs": 190108,
+   "sessions": 3436,
+   "dropped_secret": 0
+  },
+  "dataclaw_pom": {
+   "bytes": 1791007228,
+   "docs": 274113,
+   "sessions": 2620,
+   "dropped_secret": 22
+  },
+  "dataclaw_woc": {
+   "bytes": 381331585,
+   "docs": 48186,
+   "sessions": 486,
+   "dropped_secret": 0
+  },
+  "dataclaw_zw": {
+   "bytes": 905033126,
+   "docs": 178426,
+   "sessions": 1001,
+   "dropped_secret": 1
+  },
+  "forum_swarm": {
+   "bytes": 3060977500,
+   "docs": 1349667,
+   "sessions": 440,
+   "dropped_secret": 0
+  },
+  "hermes_traces": {
+   "bytes": 1318886224,
+   "docs": 314278,
+   "sessions": 13738,
+   "dropped_secret": 116
+  },
+  "openresearcher": {
+   "bytes": 4001457146,
+   "docs": 3124471,
+   "sessions": 17305,
+   "dropped_secret": 0
+  },
+  "pairlogs": {
+   "bytes": 4508957691,
+   "docs": 3559821,
+   "sessions": 10555,
+   "dropped_secret": 27
+  },
+  "pi_sessions": {
+   "bytes": 428634965,
+   "docs": 123566,
+   "sessions": 556,
+   "dropped_secret": 9
+  },
+  "posttrainbench": {
+   "bytes": 3542615541,
+   "docs": 7344124,
+   "sessions": 1084,
+   "dropped_secret": 3
+  },
+  "pybot_swarm": {
+   "bytes": 3144369982,
+   "docs": 4693860,
+   "sessions": 90,
+   "dropped_secret": 0
+  },
+  "subagent_study": {
+   "bytes": 2548096487,
+   "docs": 1058995,
+   "sessions": 1171,
+   "dropped_secret": 53
+  },
+  "swe_chat": {
+   "bytes": 9141354235,
+   "docs": 3536693,
+   "sessions": 4907,
+   "dropped_secret": 67
+  },
+  "swebl_traces": {
+   "bytes": 1382200340,
+   "docs": 2931224,
+   "sessions": 1454,
+   "dropped_secret": 1
+  },
+  "terminal_trials": {
+   "bytes": 2017378575,
+   "docs": 6686789,
+   "sessions": 1015,
+   "dropped_secret": 1
+  },
+  "wildclaw_roller": {
+   "bytes": 1008505541,
+   "docs": 31199,
+   "sessions": 238,
+   "dropped_secret": 0
+  }
+ },
+ "bytes": 49701677507,
+ "docs": 39063736,
+ "sessions": 88402,
+ "dropped_secret": 637
+}
