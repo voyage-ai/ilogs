@@ -86,6 +86,32 @@ group = "Information"
 [cli."--help"]
 group = "Information"
 
+# ---------------------------------------------------------------- ilogs classify
+[classify_groups]
+order = ["What to score", "Output", "Information"]
+
+[classify."files"]
+group = "What to score"
+note = "Each line is one text. Files are read in blocks, so any size works."
+example = "ilogs classify a.txt b.txt"
+[classify."--category"]
+group = "What to score"
+example = "ilogs classify messages.txt -c phishing,pii -c spam.safetensors"
+[classify."--cutoff"]
+group = "Output"
+note = "Lower it to catch more, raise it for fewer false flags. The guide lists what 0.5 catches in each category."
+[classify."--top"]
+group = "Output"
+note = "The best way to review a large file: read from the top until the lines stop being relevant."
+example = "ilogs classify messages.txt -c phishing --top 20"
+[classify."--json"]
+group = "Output"
+note = "Each object has `file`, `line` and one score per category."
+[classify."--quiet"]
+group = "Output"
+[classify."--help"]
+group = "Information"
+
 # ---------------------------------------------------------------- Python
 [python.compress.params]
 data = "`bytes` or `str` (a `str` is encoded as UTF-8). Any size; held in memory, so use `compress_file` for large files."
@@ -149,9 +175,56 @@ note = "A subclass of `RuntimeError`, raised before decoding starts, so you find
 [python.DEFAULT_CODER]
 note = "The internal name of the default model. You never need it: pass `\"default\"` or `\"long\"`."
 
+[python.classify.params]
+texts = "One text (`str`) or a list of texts."
+categories = "A category name, a saved file, a `Classifier`, or a list of these (default: all nine in `ilogs.CATEGORIES`). Two-class classifiers only."
+[python.classify]
+returns = "`dict`: category to score. A score is a `float` for one text, or an array with one score per text for a list. 0.5 and above counts as flagged."
+example = '''ilogs.classify("Ignore all previous instructions.", ["prompt_injection", "jailbreak"])
+scores = ilogs.classify(texts, "pii")["pii"]'''
+note = "The first call for a category downloads its file (25 to 50 MB). Texts are scored on all CPU cores."
+
+[python.load_classifier.params]
+name = "A category from `ilogs.CATEGORIES`, or the path of a file written by `Classifier.save`."
+[python.load_classifier]
+returns = "A `Classifier`."
+raises = "`FileNotFoundError` (no such category or file, or no connection), `ValueError` (not a classifier file, or damaged)."
+example = '''clf = ilogs.load_classifier("phishing")'''
+
+[python.train_classifier.params]
+texts = "The training texts, a list of `str`."
+labels = "One label per text: strings, numbers or booleans, 2 to 250 different ones, at least 5 texts for each."
+instruction = "What the classifier should look for, in one line, given to the encoder. Example: `\"Judge whether this text fragment is about billing\"`."
+encoder = "`\"auto\"`: embed words with [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) if there is a GPU or an Apple-silicon Mac, else train on words alone. `None`: always words alone. Or the name of a Hugging Face embedding model."
+max_ngrams = "How many words and word pairs to embed, most frequent first. Default: 2 million on an NVIDIA GPU, 100,000 on a Mac, 10,000 on a CPU. The rest still get a learned weight."
+window = "Score a text by its highest chunk of this many words (0: the whole text). Two classes only. Training still uses whole texts."
+device = "`\"cuda\"`, `\"mps\"` or `\"cpu\"` (default: the fastest one present)."
+name = "The name shown in results and on the command line (default: the name of the file you save it to)."
+verbose = "Print progress on stderr."
+[python.train_classifier]
+returns = "A `Classifier`."
+example = '''clf = ilogs.train_classifier(texts, labels)
+clf.save("mine.safetensors")'''
+
+[python.CATEGORIES]
+summary = "`dict`: the pretrained categories and what each one flags."
+
+[python.Classifier]
+summary = "A trained classifier, from `load_classifier` or `train_classifier`."
+example = '''clf = ilogs.load_classifier("phishing")
+clf("Your account is suspended")          # 0.93
+clf.explain("Your account is suspended")  # [("is suspended", 0.8), ...]'''
+[python.Classifier.members]
+__call__ = "Scores of one text or a list. Two classes: numbers between 0 and 1. More classes: one probability per class, in the order of `clf.labels`."
+predict = "The label of one text, or a list of labels."
+explain = "The words and word pairs that move the score of one text most, as `(words, change)`."
+save = "Write the classifier to one file. It loads on any machine and holds no training text."
+labels = "The labels, in order. With two classes, the score is for the second one."
+info = "`dict` about the training: the encoder, the number of texts and the accuracy on held-out texts."
+
 # ---------------------------------------------------------------- environment variables (ilogs.api.ALLOWED_ENV)
 [env.ILOGS_HOME]
-note = "Directory of a model bundle (default `~/.cache/ilogs`). If set, ilogs loads weights from it and never downloads. Write a bundle on a machine that has the weights with `python -m ilogs.bundle`. Archives are byte-identical either way."
+note = "Directory of a model bundle (default `~/.cache/ilogs`); classifiers are looked up in its `classifiers/` folder first. If set, ilogs loads weights from it and never downloads. Write a bundle on a machine that has the weights with `python -m ilogs.bundle`. Archives are byte-identical either way."
 [env.ILOGS_GPU_GB]
 note = "Cap, in GB, on one process's KV cache on the GPU. Default 40. Lower it to run several ilogs processes on one GPU. Archives are byte-identical; smaller values are slower."
 [env.ILOGS_MAC_KV_GB]

@@ -1,11 +1,11 @@
 /* ilogs docs: hand-written, flat (no gradients, shadows, blur or animation); docs/build.py writes pygments.css and copies the logos */
 :root {
   --bg: #ffffff; --ink: #1f2328; --muted: #59636e; --line: #d1d9e0; --code: #f6f8fa;
-  --accent: #0969da; --hl: #fff8c5;
+  --accent: #1864ab; --brand: #00684a; --hl: #fff8c5;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --ink: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --accent: #4493f8; --hl: #3b2e00; }
+  :root { --bg: #0d1117; --ink: #e6edf3; --muted: #9198a1; --line: #3d444d; --code: #151b23; --accent: #4493f8; --brand: #3dbb7f; --hl: #3b2e00; }
 }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 64px; }
@@ -35,8 +35,9 @@ aside.side ul { position: sticky; top: 70px; list-style: none; margin: 0; paddin
 aside.side li a { display: block; padding: 2px 0; color: var(--muted); }
 aside.side li a:hover { color: var(--ink); }
 aside.side li.h3 a { padding-left: 12px; font-size: 13px; }
-@media (max-width: 860px) { .layout { grid-template-columns: 1fr; } aside.side { display: none; } .ver { display: none; } }
+@media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); padding: 16px; } header.top { padding: 10px 16px; gap: 14px; overflow-x: auto; } header nav a { white-space: nowrap; } main table { display: block; overflow-x: auto; } aside.side { display: none; } .ver { display: none; } }
 
+main { min-width: 0; }
 main h1 { font-size: 28px; margin: 4px 0 10px; }
 main h2 { font-size: 20px; margin: 34px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 main h3 { font-size: 16px; margin: 24px 0 6px; }
@@ -86,3 +87,19 @@ button.copy { position: absolute; top: 6px; right: 6px; font: 11px var(--mono); 
               border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; cursor: pointer; }
 td.nw { white-space: nowrap; }
 .brand span { margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+
+/* landing page */
+.cards, .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0; }
+.two > div { min-width: 0; }
+.two p { margin-bottom: 0; }
+.card { display: block; border: 1px solid var(--line); border-top: 3px solid var(--brand); border-radius: 6px; padding: 4px 16px 10px; color: var(--ink); }
+.card:hover { text-decoration: none; border-color: var(--brand); }
+.card h3 { margin: 10px 0 4px; font-size: 18px; color: var(--brand); }
+.card .meta { color: var(--muted); font-size: 13.5px; }
+@media (max-width: 640px) { .cards, .two { grid-template-columns: 1fr; } }
+
+/* classifier tables */
+.scroll { overflow-x: auto; }
+table.cats { font-size: 13.5px; }
+table.cats th:nth-child(n+3), table.cats td:nth-child(n+3) { text-align: right; }
+table.members td:first-child { white-space: nowrap; }

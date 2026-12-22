@@ -4,11 +4,15 @@ title: Command line
 
 # Command line
 
+[`ilogs FILE`](#compress) compresses and [`ilogs classify FILE`](#classify) classifies.
+
+## Compress {#compress}
+
 `ilogs` works like gzip or zstd: it writes `FILE.ilog` next to each `FILE` and keeps the input unless you pass `--rm`.
 
 {{cli_usage}}
 
-## Common tasks
+### Common tasks
 
 ```bash
 ilogs app.log                     # compress: app.log -> app.log.ilog
@@ -24,11 +28,11 @@ ilogs -t app.log.ilog             # check an archive decodes, write nothing
 ilogs --doctor                    # can this machine run ilogs?
 ```
 
-## Options
+### Options
 
 {{cli_options}}
 
-## Details
+### Details
 
 <details><summary>Output names and overwriting</summary>
 
@@ -59,3 +63,29 @@ ilogs --doctor                    # can this machine run ilogs?
 Drawn on stderr only when it is a terminal and a job runs for more than a second. It shows the share done, the bytes
 and the estimated time left, measured from the first coded byte (model loading excluded). `-q` turns it off.
 </details>
+
+## Classify {#classify}
+
+`ilogs classify` scores each line of text files on the CPU and prints the flagged lines as `file:line`, category, score and the text that
+scored highest. See the [guide](classify.html) for what each category means and how far to trust it.
+
+{{classify_usage}}
+
+### Common tasks {#classify-tasks}
+
+```bash
+ilogs classify messages.txt                        # flagged lines, all nine categories
+ilogs classify messages.txt -c phishing,pii        # only these categories
+ilogs classify *.txt -c phishing --cutoff 0.9      # stricter
+ilogs classify messages.txt -c phishing --top 20   # the 20 highest-scoring lines
+ilogs classify messages.txt --json > scores.jsonl  # every line's scores
+ilogs classify mail.txt -c spam.safetensors        # a classifier you trained
+cat messages.txt | ilogs classify -c pii           # from stdin
+```
+
+### Options {#classify-options}
+
+{{classify_options}}
+
+The exit code is 0 if every file was read, 1 if one could not be read or a classifier could not be loaded, and 2 for invalid arguments.
+Flagged lines do not change it. To compress a file named `classify`, write `ilogs ./classify`.

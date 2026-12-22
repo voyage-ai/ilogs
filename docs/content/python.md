@@ -4,6 +4,11 @@ title: Python
 
 # Python API
 
+[Compress](#compress): `compress`, `decompress`, `compress_file`, `decompress_file`, `info`, `doctor`. [Classify](#classify): `classify`,
+`load_classifier`, `train_classifier`. `import ilogs` is quick; models load when first used.
+
+## Compress {#compress}
+
 ```python
 import ilogs
 
@@ -16,33 +21,33 @@ ilogs.decompress_file("app.log.ilog")         # app.log
 The first call loads the model onto the GPU; later calls in the same process reuse it. A process holds one model at a
 time, so alternating between `"default"` and `"long"` reloads it.
 
-## In memory
+### In memory
 
 {{api:compress}}
 {{api:decompress}}
 
-## Files
+### Files
 
 {{api:compress_file}}
 {{api:decompress_file}}
 
-## Inspect and check
+### Inspect and check
 
 {{api:info}}
 {{api:doctor}}
 
-## Errors
+### Errors
 
 {{api:FormatError}}
 {{api:CoderMismatch}}
 
 Missing files and existing outputs raise the usual `FileNotFoundError` and `FileExistsError`.
 
-## Constants
+### Constants
 
 {{api:DEFAULT_CODER}}
 
-## Recipes
+### Recipes
 
 <details><summary>A progress bar with tqdm</summary>
 
@@ -102,4 +107,59 @@ except ilogs.FormatError:
 except ilogs.CoderMismatch:
     ...   # written with other weights: install the version that wrote it
 ```
+</details>
+
+## Classify {#classify}
+
+```python
+import ilogs
+
+ilogs.classify("some text")                       # {category: score}
+clf = ilogs.load_classifier("phishing")           # or a file you saved
+clf = ilogs.train_classifier(texts, labels)       # your own
+```
+
+### Score text
+
+{{api:classify}}
+{{api:load_classifier}}
+{{api:CATEGORIES}}
+
+### Train
+
+{{api:train_classifier}}
+
+### The classifier object
+
+{{api:Classifier}}
+
+### Recipes {#classify-recipes}
+
+<details><summary>Score a column of a data frame</summary>
+
+```python
+import pandas as pd, ilogs
+
+df = pd.read_parquet("messages.parquet")
+df["phishing"] = ilogs.classify(df["text"].tolist(), "phishing")["phishing"]
+df.nlargest(20, "phishing")
+```
+</details>
+
+<details><summary>Score the messages inside agent logs (JSON lines)</summary>
+
+Score the text of each message, not the JSON around it:
+
+```python
+import json, ilogs
+
+texts = [m["content"] for m in map(json.loads, open("session.jsonl")) if isinstance(m.get("content"), str)]
+scores = ilogs.classify(texts, ["phishing", "pii"])
+```
+</details>
+
+<details><summary>Threads and processes</summary>
+
+Large lists are scored on all the CPU cores the process may use, without the GIL. A classifier is safe to share between threads, and works in
+forked or spawned processes.
 </details>
