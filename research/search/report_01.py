@@ -115,16 +115,15 @@ AGENT_ROWS = [("report_old", "fsx v10 (as tuned on web text)"), ("report_new", "
 
 
 def qps_text():
-    q = {e: (jl(f"{AG}/qps_{e}.json") or {}).get("qps") for e in ("interleave", "pair0", "pair1")}
-    if not all(q.values()):
+    q, b = (jl(f"{AG}/f1_qps_{e}.json") for e in ("interleave", "bind"))
+    if not q or not b:
         return ""
-    m = lambda x: f"{x / 1e6:.1f}"
-    i = q["interleave"]
-    return (f"<p><b>Throughput</b> (one segment, 460,000 distinct queries, engine time only). One thread answers {i['one_1'] / 1e3:.0f},000 counts per "
-            f"second, or {i['batch8_1'] / 1e3:.0f},000 when it works on 8 queries at once, so that waits for memory overlap. With 64 threads on both "
-            f"sockets: {m(i['one_64'])} and {m(i['batch8_64'])} million. A copy of the index for each socket (twice the RAM), each with 64 threads and "
-            f"running at the same time: {m(q['pair0']['one_64'] + q['pair1']['one_64'])} and {m(q['pair0']['batch8_64'] + q['pair1']['batch8_64'])} million "
-            f"together. These runs last only 0.1 to 0.2 s each, so take them as approximate.</p>")
+    q, b, m = q["qps"], b["qps"], lambda x: f"{x / 1e6:.1f}"
+    old, new = ([sum(x["s"] for x in jl(f"{AG}/{e}.json")["rows"]) / 6000 * 1e6 for e in es] for es in (("f1_old_same_node", "f1_old_same_node_again"), ("report_f1_1", "f1_new_again")))
+    return (f"<p><b>Same node.</b> Rows of <a href=\"#tab-1\">Table 1</a> ran on different nodes. On one node, two runs each, the version before the last change takes {old[0]:.1f} and {old[1]:.1f} &micro;s per count and the last one "
+            f"{new[0]:.1f} and {new[1]:.1f}.</p><p><b>Throughput</b> (one segment, 460,000 distinct queries, engine time only). One thread answers {q['one_1'] / 1e3:.0f},000 counts per second, or {q['batch8_1'] / 1e3:.0f},000 when it works on 8 "
+            f"queries at once. With 64 threads: {m(q['one_64'])} and {m(q['batch8_64'])} million on both sockets, {m(b['one_64'])} and {m(b['batch8_64'])} million on one socket with its own memory. These runs last under 0.1 s, "
+            f"so take them as approximate.</p>")
 
 
 def agent_section():
@@ -189,6 +188,45 @@ counts were 37% slower, and speed comes first.</li>
 document holding a newline was added for both engines. Latency varies by about 10% between identical runs. Queries are not in the
 repository because they quote the logs.</p>
 """
+
+
+BASE = [("fsx", "fsx (this work)", "any string"), ("sa", "suffix array, 5 bytes per position *", "any string"), ("trigram", "trigram index *", "any string of 3+ bytes"), ("tantivy", "tantivy 0.27", "whole words, any case"),
+        ("scan", "scan with memmem, 128 threads *", "any string"), ("rg", "ripgrep 13, 128 threads", "any string"), ("duckdb", "DuckDB 2.0, 128 threads", "any string")]
+
+
+def base_table():
+    """Other engines on the same strings: matching events and the newest 10 (results/agent/base/, scripts/run_base.sbatch)."""
+    B, c = f"{AG}/base", jl(f"{AG}/corpus.json")
+    Q = jl(f"{B}/sets.json")
+    if not Q or not jl(f"{B}/fsx.json"):
+        return ""
+    ref, t, tb = jl(f"{B}/fsx.json")["rows"], [], c["bytes"]
+    lt = lambda x: "&ndash;" if x is None else f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 1e-3 else f"{x * 1e3:,.1f} ms" if x < 1 else f"{x:.1f} s"
+    q = lambda v, p: sorted(v)[min(len(v) - 1, int(p * len(v)))] if v else None
+    for e, name, what in BASE:
+        if os.path.exists(f"{B}/{e}.jsonl"):
+            r, m = [json.loads(l) for l in open(f"{B}/{e}.jsonl")], jl(f"{B}/{e}.build.json")
+        elif jl(f"{B}/{e}.json"):
+            m = jl(f"{B}/{e}.json"); r = m["rows"]
+        else:
+            continue
+        fit = m.get("build_s")
+        if e == "fsx":
+            k = jl(f"{AG}/f1_1_fit.json"); fit = k["index_s"] + k["tables_s"]
+        size = m.get("bytes")
+        cells = []
+        for st in ("agent searches", "test strings"):
+            v = [x["events_s"] for x, y in zip(r, Q) if y == st and x["events_s"] is not None and x["events"] is not None and x["events"] >= 0]
+            cells += [lt(q(v, .5)), lt(q(v, .99))]
+        nw = [x["newest_s"] for x, y in zip(r, Q) if y == "agent searches" and x.get("newest_s", -1) >= 0]
+        both = [(a, b) for a, b in zip(ref, r) if b["events"] is not None and b["events"] >= 0 and a["events"] >= 0]
+        same = sum(a["events"] == b["events"] for a, b in both) / len(both)
+        t.append(f"<tr{' class=ref' if e == 'fsx' else ''}><td class=l>{name}</td><td class=l>{what}</td><td>{'&ndash;' if not size else f'{size / tb:.2f}x'}</td><td>{'none' if not fit else fmt_t(fit)}</td>"
+                 f"<td>{cells[0]}</td><td>{cells[1]}</td><td>{lt(q(nw, .5))}</td><td>{cells[2]}</td><td>{cells[3]}</td><td>{same * 100:.0f}%</td></tr>")
+    return ("<table id=tab-5><caption><b>Table 5.</b> Other engines on the same logs, one node, everything in memory: time to find all matching events and the newest 10. 1,000 plain searches that agents ran in these logs and 1,000 of our test "
+            "strings (100 in all for the engines that read the whole text). Size includes the text except for tantivy, which does not store it. &ldquo;Newest 10 only&rdquo;: stops at the tenth match, where the engine can. Same answer: share of strings with the number of events fsx finds. "
+            "* written for this comparison; the trigram index follows the published design of Google Code Search and zoekt, which turbopuffer's globs and expressions also use.</caption>"
+            "<tr><th class=l>engine</th><th class=l>finds</th><th>size</th><th>fit</th><th>agent searches, median</th><th>p99</th><th>newest 10 only, median</th><th>test strings, median</th><th>p99</th><th>same answer</th></tr>" + "".join(t) + "</table>")
 
 
 def query_table():
@@ -269,6 +307,7 @@ document.addEventListener("click",e=>{{const a=e.target.closest('a[href^="#"]');
 <h1>01. Fast search on CPU: infini-gram mini and fsx</h1>
 {agent_top}
 {query_table()}
+{base_table()}
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
 <li><b>Goal:</b> count any byte string in a large corpus and return the text around its matches, as fast as possible, on CPU.</li>
@@ -349,6 +388,15 @@ Metrics: size = index_bytes of bench_query (every file a query maps) / 45,984,03
 inference = mean count latency over lengths 5-1000 bytes (snippets 5-100 bytes, 500 bytes of context)."""
 
 
+def renumber(h):
+    """Tables numbered in reading order, whatever their ids were when written."""
+    import re
+    m = {o: str(i) for i, o in enumerate(re.findall(r"<table id=tab-(\d+)", h), 1)}
+    h = re.sub(r"(<table id=tab-|href=\"#tab-|#tab-)(\d+)", lambda x: x.group(1) + "~" + m.get(x.group(2), x.group(2)), h)
+    h = re.sub(r"(<b>Table |\">Table )(\d+)", lambda x: x.group(1) + m.get(x.group(2), x.group(2)), h)
+    return h.replace("~", "")
+
+
 def number_links(h):
     return re.sub(r'<a href="#((?:fig|tab|sec)-[\w-]+)">(Fig\.|Table|Sec\.) (\d+(?:\.\d+)*)([^<]*)</a>',
                   lambda m: f'{m.group(2)} <a href="#{m.group(1)}">{m.group(3)}</a>{m.group(4)}', h)
@@ -375,7 +423,7 @@ def main():
             rows.append(m)
     jobs = [j for j in (jl(f"{RES}/jobs.json") or []) if j["name"] in cfg.get("jobs", []) or str(j["id"]) in map(str, cfg.get("job_ids", []))]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    open(OUT, "w").write(green(number_links(render(rows, jobs))))
+    open(OUT, "w").write(green(number_links(renumber(render(rows, jobs)))))
     print("wrote", OUT)
     subprocess.run([sys.executable, os.path.join(HERE, "..", "compress", "reports", "make_index.py")], check=True)
 

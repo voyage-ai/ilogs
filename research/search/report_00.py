@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from query_types import Q as QUERIES  # noqa: E402
-from report_01 import green, number_links  # noqa: E402
+from report_01 import green, number_links, renumber  # noqa: E402
 
 AG = os.path.join(HERE, "results", "agent")
 OUT = os.path.join(HERE, "reports", "00_plan.html")
@@ -142,8 +142,8 @@ SHORT = [
 ]
 
 EXP = [
-    ("1", "Real searches from start to answer", "Finding, fetching and unpacking the newest 10 events costs 10 to 100 times the count, so the count is no longer the target", "Replay the 3,000 searches with text and fields returned, time per stage (counts and events are in Sec. 2.1)",
-     "over 70% of the time outside the count: word lists in time order are required", "1"),
+    ("1", "Real searches from start to answer", "Finding the events costs far more than the count", "Done for counts and events (Sec. 2.1): plain searches take {cnt} to count and {evs} to find their events and the newest 10 (medians). Left: fetching text and fields",
+     "over 70% of the time outside the count: word lists in time order are required. <b>Met</b>", "1"),
     ("2", "Word index", "Whole words answered in about 1 &micro;s; under 0.15x the text at full size", "Lists, dictionary and its text index on one 8 GB segment; replay of the real searches", "size under 0.15x and at least 3x faster to the newest 10: build it in", "4"),
     ("3", "Alternations together, and the start after the frequent part", "Short strings under 6 &micro;s; three alternatives for 1.5x the time of one", "count_batch on the 807 real alternations; tree keyed by endings on a small index", "either goal missed: keep the current search", "3"),
     ("4", "RAM for a quarter of the index", "Median under 1 ms, p99 under 10 ms with the rest on NVMe", "Memory limit on the six segments, searches skewed to new data", "missed: page-sized blocks and parallel reads before any work at 10 TB", "2"),
@@ -223,7 +223,7 @@ def render():
                "for an index in RAM and are guesses unless marked as measured (one thread).", ["query", "example on agent logs", "today", "how it would work here", "50 GB", "1 TB", "days", "main risk"],
                [(f"{a}<div class=op>{b}</div>", ex, st, how, l50.format(**k), l1, d, risk) for a, b, ex, st, out, how, l50, l1, d, risk in QUERIES])
     summary = (f"The goal is one search engine for agent logs that answers what turbopuffer answers, with exact search of any string as its strength and speed first. Today fsx counts any string in "
-               f"{c['bytes'] / 1e9:.0f} GB of agent logs in {mean * 1e6:.0f} &micro;s on average ({size:.1f}x the text, CPU only), and little else: no filters, no regular expressions, no ranking, no writes. "
+               f"{c['bytes'] / 1e9:.0f} GB of agent logs in {mean * 1e6:.0f} &micro;s on average ({size:.1f}x the text, CPU only), and finds and shows matching events, but little else: no filters, no regular expressions, no ranking, no writes. "
                f"Three findings set the plan. (1) {g['patterns']:,} searches that agents ran inside these logs have a median length of {g['median_length']} bytes, {pc(sh['alternation'])} are alternatives (a|b|c), and only "
                f"{pc(sh['literal >= 47'])} have a piece of 47 bytes or more, the length our newest table needs; {pc(jl('words.json')['pieces']['one whole word'])} of the pieces are one whole word. Work moves to short strings, words and alternatives, and from counts to answers (<a href=\"#sec-4\">Sec. 4</a>). "
                f"(2) The design holds to about 1 TB in RAM, needs older data on NVMe at 10 TB, and needs a coarser index on object storage at 100 TB (<a href=\"#sec-5\">Sec. 5</a>). (3) Most of turbopuffer's query types are "
@@ -231,6 +231,10 @@ def render():
                f"questions for the next reviewer are in <a href=\"#sec-8\">Sec. 8</a>. Generated {now} ET.")
     cls, w = pc(sh["class or \\w"]), jl("words.json")
     fill.update(oneword=pc(w["pieces"]["one whole word"]), several=pc(w["pieces"]["several words"]), lists=f"{w['list_bytes_per_text_byte']:.2f}", dic=f"{w['dictionary_bytes_per_text_byte']:.2f}", wgb=f"{w['sample_gb']:.0f}", alt=pc(sh["alternation"]))
+    pl = [r for r in gb or [] if r["cls"] == "plain"]
+    evs, cnt = q50([r["events_s"] for r in pl if r["events"] >= 0]), q50([r["s"] for r in pl])
+    fill.update(evs=us(evs), cnt=us(cnt))
+    evratio = f"{evs / cnt:,.0f}" if pl else "many"
     F = lambda rows: [tuple(x.format(**fill, grepres=grepres) if "{" in x else x for x in r) for r in rows]
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
@@ -278,7 +282,7 @@ are alternatives, {pc(sh['has .*'])} contain .*, {cls} a character class, and {p
 </ul>
 
 <h2 id=sec-4>4. Next: short strings and alternatives</h2>
-<p>A person or agent who searches wants the newest matching events, not a number. The matches of a string in an FM-index are sorted by what follows the string, so finding the newest means locating all of them, at a few &micro;s each. A word index keeps
+<p>A person or agent who searches wants the newest matching events, not a number. The matches of a string in an FM-index are sorted by what follows the string, so finding the newest means locating all of them. On the searches of agents that takes {evratio}x as long as the count (<a href="#tab-2">Table 2</a>), and strings with more than 100,000 matches are not answered at all. A word index keeps
 its lists in time order and has no such step. Strings of 47 bytes or more use the anchor table, and strings with 256 matches or more the tree. What is left, 9 to 46 bytes with few matches, is searched one byte at a time (<a href="#tab-4">Table 4</a>), and it is the most common real search.</p>
 {grid}
 <div class=wide>{table("tab-5", "<b>Table 5.</b> Ideas for short strings and alternatives. Gains are guesses unless marked as measured.", ["idea", "how", "helps", "gain and cost", "days", "order"], F(SHORT))}</div>
@@ -317,15 +321,6 @@ answer it, expected time on 50 GB and 1 TB, days and risk. Measure what can be m
 /data20), scripts/bench_greps.py (those searches replayed), scripts/bench_kinds.py (count, events and newest 10, count ignoring case, by class and number of matches; --check compares with brute force). Have a second model
 review scale (1, 10, 100 TB) and query coverage. Write the plan with report_00.py: queries, agent logs, design, short strings, scale, experiments with stopping rules, narrow tuning, open questions.''')}</pre></details>
 </body></html>"""
-
-
-def renumber(h):
-    """Tables numbered in reading order, whatever their ids were when written."""
-    import re
-    m = {o: str(i) for i, o in enumerate(re.findall(r"<table id=tab-(\d+)", h), 1)}
-    h = re.sub(r"(<table id=tab-|href=\"#tab-|#tab-)(\d+)", lambda x: x.group(1) + "~" + m.get(x.group(2), x.group(2)), h)
-    h = re.sub(r"(<b>Table |\">Table )(\d+)", lambda x: x.group(1) + m.get(x.group(2), x.group(2)), h)
-    return h.replace("~", "")
 
 
 def main():
