@@ -81,15 +81,15 @@ int main(int argc, char** argv) {
             }
             for (auto& v : per) n8 += v.size();
             u64 ns = 1024;
-            while (ns < 2 * n8) ns <<= 1;
+            ns = std::max<u64>(ns, n8 + n8 / 3);  // load 0.75
             std::vector<u8> buf(sizeof(Q8Header) + ns * sizeof(Q8Slot), 0);
             Q8Header* H = (Q8Header*)buf.data();
-            *H = Q8Header{}; H->nslots = ns; H->nent = n8; H->thresh = T8;
+            *H = Q8Header{}; H->magic = Q8_MAGIC2; H->nslots = ns; H->nent = n8; H->thresh = T8;
             Q8Slot* S = (Q8Slot*)(buf.data() + sizeof(Q8Header));
             for (auto& v : per)
                 for (auto& e : v) {
-                    u64 x = q8_hash(e.kb, e.len) & (ns - 1);
-                    while (S[x].len) x = (x + 1) & (ns - 1);
+                    u64 x = reduce(q8_hash(e.kb, e.len), ns);
+                    while (S[x].len) x = x + 1 == ns ? 0 : x + 1;
                     S[x] = Q8Slot{e.kb, e.len, 0, e.lo, e.hi};
                 }
             std::string t2 = dir + "/q8.bin.tmp";

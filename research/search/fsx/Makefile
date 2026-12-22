@@ -3,7 +3,7 @@
 LIBSAIS ?= /data20/chandan.singh/fast-search/src/libsais
 ZSTD ?= /data20/chandan.singh/fast-search/src/zstd/lib
 PY ?= /data20/chandan.singh/fast-search/.venv/bin/python
-CXXFLAGS = -DLIBSAIS_OPENMP -O3 -march=native -std=c++17 -fopenmp -Wall -Wno-unused-result -I$(LIBSAIS)/include -I$(ZSTD)
+CXXFLAGS = -DLIBSAIS_OPENMP $(EXTRA) -O3 -march=native -std=c++17 -fopenmp -Wall -Wno-unused-result -I$(LIBSAIS)/include -I$(ZSTD)
 B ?= build
 LIBCUBWT ?= /data20/chandan.singh/fast-search/src/libcubwt_old
 CUDA ?= /usr/local/cuda
@@ -33,3 +33,11 @@ $(B)/fsx_kgram: kgram.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) kgram.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_heavy: heavy.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) heavy.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_sizes: sizes.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) sizes.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_tdict: tdict.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) tdict.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_compact: compact.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) compact.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_anchor: anchor.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) anchor.cpp $(ZSTD)/libzstd.a -o $@

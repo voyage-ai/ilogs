@@ -1,0 +1,23 @@
+{
+ "patterns": 383057,
+ "median_length": 19,
+ "share": {
+  "shell": 0.8123,
+  "ignore case": 0.0506,
+  "plain string": 0.393,
+  "alternation": 0.4564,
+  "has .*": 0.0756,
+  "class or \\w": 0.0981,
+  "literal >= 1": 0.9869,
+  "literal >= 3": 0.9126,
+  "literal >= 4": 0.856,
+  "literal >= 8": 0.474,
+  "literal >= 12": 0.2817,
+  "literal >= 24": 0.0557,
+  "literal >= 47": 0.0044,
+  "tool": 0.1877,
+  "file globs": 0.0243
+ },
+ "sources_with_patterns": 16,
+ "top_source_share": 0.283
+}

@@ -25,6 +25,7 @@ using namespace fsx;
 struct Job { std::string out; std::vector<std::string> pre; };
 
 struct Stage1 {
+    uint32_t unit = 1;  // Header.samp_unit
     Job job;
     u64 n = 0, ndocs = 0, msz = 0;
     u8* T = nullptr;  // text
@@ -94,14 +95,18 @@ static void from_sa(Stage1& st, const I* SA, u64 S, int mode, int threads) {
         for (u64 i = j * LB, e = std::min(n, i + LB); i < e; i++)
             if ((u64)SA[i] % S == 0) MK[j].w[(i % LB) >> 6] |= 1ULL << (i & 63);
     line_counts(MK, st.nl, threads);
+    st.unit = (uint32_t)S;  // positions are multiples of S: store position / S
+    st.sb = 1;
+    while ((1ULL << (8 * st.sb)) <= n / S) st.sb++;
+    const u64 sq = st.sb;
     st.nsamp = (n - 1) / S + 1;
-    st.SP = big_alloc(st.nsamp * sb);
+    st.SP = big_alloc(st.nsamp * sq);
     u8* SP = st.SP;
 #pragma omp parallel for schedule(static) num_threads(threads)
     for (u64 j = 0; j < st.nl; j++) {
         u64 r = MK[j].cnt;
         for (u64 i = j * LB, e = std::min(n, i + LB); i < e; i++)
-            if ((MK[j].w[(i % LB) >> 6] >> (i & 63)) & 1) put_sample(SP + (r++) * sb, (u64)SA[i], sb);
+            if ((MK[j].w[(i % LB) >> 6] >> (i & 63)) & 1) put_sample(SP + (r++) * sq, (u64)SA[i] / S, sq);
     }
 }
 
@@ -168,13 +173,17 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
     printf("[stat] bwt_runs %llu n %llu\n", (unsigned long long)runs, (unsigned long long)n);
     for (int c = 0; c < 256; c++) h.C[c + 1] = h.C[c] + freq[c];
     const int ar = getenv("FSX_ARITY") ? atoi(getenv("FSX_ARITY")) : 2;  // 4- or 16-ary wavelet tree
-    if (ar == 16) huffman_shape16(freq.data(), h); else if (ar == 4) huffman_shape4(freq.data(), h); else huffman_shape(freq.data(), h);
-    Line* L = ar == 16 ? (Line*)build_wt16(st.B, n, h, threads) : ar == 4 ? (Line*)build_wt4(st.B, n, h, threads) : build_wt(st.B, n, h, threads);
-    const u64 wt_bytes = h.nlines * (ar == 16 ? sizeof(Line16) : sizeof(Line));
+    u64 rl_bytes = 0;
+    u8* rl = ar == 1 ? build_rl(st.B, n, freq.data(), h, threads, rl_bytes) : nullptr;
+    if (ar == 1) {}
+    else if (ar == 16) huffman_shape16(freq.data(), h); else if (ar == 4) huffman_shape4(freq.data(), h); else huffman_shape(freq.data(), h);
+    Line* L = ar == 1 ? (Line*)rl : ar == 16 ? (Line*)build_wt16(st.B, n, h, threads) : ar == 4 ? (Line*)build_wt4(st.B, n, h, threads) : build_wt(st.B, n, h, threads);
+    const u64 wt_bytes = ar == 1 ? rl_bytes : h.nlines * (ar == 16 ? sizeof(Line16) : sizeof(Line));
     big_free(st.B, n);
     tm.step("wavelet tree");
     if (st.MK) h.samp_mode = 1;
     h.sb = st.sb;
+    h.samp_unit = st.unit;
     const std::string& o = st.job.out;
     FILE* f = fopen((o + "/hdr.bin").c_str(), "wb");
     fwrite(&h, sizeof(h), 1, f);

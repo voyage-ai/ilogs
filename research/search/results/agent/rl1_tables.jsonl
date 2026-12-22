@@ -1,0 +1,4 @@
+{"shard": "/scratch/chandan.singh/fast-search/runsm/fsx/index_rl1", "seconds": 9.82, "nonempty3": 1328065, "q8_entries": 42733327, "q8_s": 9.51}
+{"shard": "/scratch/chandan.singh/fast-search/runsm/fsx/index_rl1", "seconds": 44.02, "hash_s": 18.04, "sort_s": 7.11, "blocks": 2072530885, "distinct": 1068566299, "bits": 24, "bytes": 12502294228}
+{"ht_nodes": 198929899, "slots": 344930346, "bytes": 5518885600, "left_out": 0, "enumerate_s": 17.0, "sort_parents_s": 4.7, "locate_hash_s": 11.5, "write_s": 2.9, "seconds": 36.1}
+{"shard": "/scratch/chandan.singh/fast-search/runsm/fsx/index_rl1", "kind": "meta", "raw": 7038223850, "stored": 447167003, "blocks": 1718317, "dict": 0, "train_s": 0.000, "compress_s": 16.481}
