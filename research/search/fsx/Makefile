@@ -41,3 +41,5 @@ $(B)/fsx_compact: compact.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) compact.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_anchor: anchor.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) anchor.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_base: base.cpp fsx.hpp $(B)/libsais64.o
+	mkdir -p $(B) && g++ $(CXXFLAGS) base.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@
