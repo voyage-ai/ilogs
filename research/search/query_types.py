@@ -10,7 +10,7 @@ Q = [
      "up to 255 matches: positions to documents; more: distinct events and sessions stored in every node of the common-string tree",
      "{ev}", "0.1-1 ms", "done", "an occurrence is not an event: one event can hold a string many times, and history sent again repeats it"),
     ("Newest matches first, with context", "order_by timestamp desc, limit, Highlight", "the last 10 times this command failed", "yes",
-     "Strong for the newest 10; more than 10 of a common string is slow today", "the newest 10 events stored in every node of the common-string tree; rarer strings from their positions; segments searched from the newest", "{nw}",
+     "Strong for the newest 10; the next pages of a common string take about 1 to 200 ms", "the newest 10 events stored in every node of the common-string tree; rarer strings from their positions; segments searched from the newest", "{nw}",
      "20-500 &micro;s", "done", "the next page: results 11 and on of a common string"),
     ("Ignore case", "IGlob, NotIGlob", "TimeoutError in any capitalization", "partly", "Good: prototype works; slow for short all-letter strings",
      "backward search that follows both cases of each letter; stop after about 10 letters and compare the candidates", "{ic}", "0.1-5 ms", "2",

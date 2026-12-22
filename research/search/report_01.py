@@ -210,6 +210,8 @@ def base_table():
     if not Q or not me:
         return ""
     ref, t, tb = jl(f"{B}/{me}.json")["rows"], [], c["bytes"]
+    pg = sorted(r["k100_t16"] * 1e3 for r in jl(f"{AG}/pages.json"))
+    p16, p99 = f"{pg[len(pg) // 2]:.1f} ms", f"{pg[int(.99 * len(pg))]:.0f} ms"
     INF = float("inf")
     no = {}
     lt = lambda x: "&ndash;" if x is None else "not answered" if x == INF else f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 1e-3 else f"{x * 1e3:,.1f} ms" if x < 1 else f"{x:.1f} s"
@@ -242,7 +244,7 @@ def base_table():
     return ("<table id=tab-5 class=base><caption><b>Table 5.</b> Other engines on the same logs, nodes of one type, everything in memory: time to find all matching events and the newest 10. 1,000 plain searches that agents ran in these logs and 1,000 of our test "
             "strings (100 in all for the engines that read the whole text, 40 for grep). grep and ripgrep only count the matching events; their time to the newest 10 would be longer. Size includes the text except for tantivy, which does not store it. &ldquo;Newest 10 only&rdquo;: stops at the tenth match, where the engine can. Same answer: share of strings with the number of events fsx finds. "
             "* written for this comparison; the trigram index follows the published design of Google Code Search and zoekt, which turbopuffer's globs and expressions also use. "
-            "fsx reads the answer for strings with 256 or more matches from its common-string tree and locates the matches of the others; it stores the newest 10 only, so a request for more is slower. Strings with over 20 million matches are left "
+            f"fsx reads the answer for strings with 256 or more matches from its common-string tree and locates the matches of the others; it stores the newest 10 only: the newest 100 of a common string take {p16} (median) and {p99} (p99) on 16 threads. Strings with over 20 million matches are left "
             "unanswered by the suffix array.</caption>"
             "<tr><th class=l>engine</th><th>size</th><th>fit</th><th>agent searches,<br>median</th><th>p99</th><th>newest 10 only,<br>median</th><th>test strings,<br>median</th><th>p99</th><th>same<br>answer</th></tr>" + "".join(t) + "</table>")
 

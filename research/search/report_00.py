@@ -133,8 +133,9 @@ SCALE = [
 SHORT = [
     ("Events stored with common strings", "every node of the common-string tree (256 matches or more) holds the number of events and sessions of its string and its newest 10 events", "every search for a common string, of any length",
      "measured: median of the searches of agents from 676 to 2.4 &micro;s, p99 from 2.6 s to 1.0 ms; +0.22x", "&ndash;", "done"),
-    ("More than ten results", "keep the newest 10 per node and continue from there: a small structure over the rows that returns the next newest match, or lists of events for the most common strings only", "the second page of results",
-     "10 to 50 &micro;s per result (guess); 0.05 to 0.25x", "3", "first"),
+    ("More than ten results", "today: read back through the newest text, or locate all matches, whichever the stored counts say is cheaper (no space). Next: a node&rsquo;s children in the tree hold their own newest 10, so further results "
+     "come from opening only the children that can still hold a newer event", "the second page of results", "measured, newest 100 of a common string: median {p1} on one thread and {p16} on 16, but p99 {p99} on 16; slow for strings that fill a few old "
+     "events. The tree walk needs row ranges per node, about 0.04x", "3", "first"),
     ("Word index", "for each distinct word the list of events that hold it. {oneword} of the pieces agents search for are one whole word", "ranking, sets of words, typo tolerance; no longer needed for plain searches",
      "lists {lists}x and dictionary {dic}x the text, measured on {wgb} GB", "4", "with ranking"),
     ("Several words, or words with punctuation", "take the shortest lists, intersect, compare the text of the events left", "{several} of the pieces have several words", "2-50 &micro;s (guess)", "2", "with the word index"),
@@ -147,7 +148,7 @@ SHORT = [
 
 EXP = [
     ("1", "Events instead of counts", "Finding the events costs far more than the count", "Done: 180 times the count before, now {evs} (median of plain searches of agents). Left: fetching text and fields", "met; events are now stored with common strings", "done"),
-    ("2", "Results 11 and on", "The next page of a common string costs under 1 ms", "Rows of 1,000 common strings on an 8 GB segment: next newest match from stored maxima per 64 rows", "under 1 ms for 100 results at under 0.1x: build", "3"),
+    ("2", "Results 11 and on", "Opening tree nodes by their stored newest events gives the next page of any common string in under 1 ms", "Count the nodes and rows opened for 1,000 common strings, before writing the index format", "p99 under 5 ms for 100 results at under 0.1x: build", "3"),
     ("3", "Alternations together, and the start after the frequent part", "Short strings under 6 &micro;s; three alternatives for 1.5x the time of one", "count_batch on the 807 real alternations; tree keyed by endings on a small index", "either goal missed: keep the current search", "3"),
     ("4", "RAM for a quarter of the index", "Median under 1 ms, p99 under 10 ms with the rest on NVMe", "Memory limit on the six segments, searches skewed to new data", "missed: page-sized blocks and parallel reads before any work at 10 TB", "2"),
     ("5", "Word index", "Ranking and sets of words in 1 to 10 ms; under 0.15x the text at full size", "Lists and dictionary on one 8 GB segment against tantivy", "at least as fast as tantivy at the same size: build; else use tantivy", "4"),
@@ -239,6 +240,8 @@ def render():
     fill.update(oneword=pc(w["pieces"]["one whole word"]), several=pc(w["pieces"]["several words"]), lists=f"{w['list_bytes_per_text_byte']:.2f}", dic=f"{w['dictionary_bytes_per_text_byte']:.2f}", wgb=f"{w['sample_gb']:.0f}", alt=pc(sh["alternation"]))
     pl = [r for r in gb or [] if r["cls"] == "plain"]
     fill.update(evs=evs)
+    pg = jl("pages.json")
+    fill.update(p1=us(q50([r["k100_t1"] for r in pg])), p16=us(q50([r["k100_t16"] for r in pg])), p99=us(q50([r["k100_t16"] for r in pg], .99)))
     F = lambda rows: [tuple(x.format(**fill, grepres=grepres) if "{" in x else x for x in r) for r in rows]
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
