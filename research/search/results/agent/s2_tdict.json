@@ -1,0 +1,1 @@
+{"text_bytes": 49740741245, "coded_bytes": 16472323702, "ratio": 3.020, "entries_over_16_bytes": 12504, "dictionary_kb": 1460, "tree_strings": 867665, "blocks": 388599541, "pointer_blocks": 122663188, "copies_s": 44.9, "candidates_s": 5.1, "rounds_s": 17.8, "code_and_check_s": 101.9, "seconds": 169.8}

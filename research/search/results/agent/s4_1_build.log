@@ -1,0 +1,48 @@
+[step] prepare: 9.185 s (121 files) (wall 9.4 s)
+{
+ "engine": "fsx_s4_1",
+ "textref": true,
+ "set": "alog",
+ "host": "voyage-gpu-5.eu-iceland1-a.compute.internal",
+ "cpus": 128,
+ "shards": 1,
+ "shard_chunks": 0,
+ "concurrent": 1,
+ "sample": 32,
+ "text_bytes": 49740741246,
+ "builder": "v2",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 1,
+ "shard_bytes": 60000000000.0,
+ "shard_text_bytes": [
+  49740741245
+ ],
+ "split_key": "",
+ "shard_labels": [
+  ""
+ ],
+ "arity": 1,
+ "qtab": false,
+ "wall_s": 972.9049582481384,
+ "prepare_s": 9.432905912399292,
+ "build_s": 963.4720523357391,
+ "steps_sum_over_shards": {
+  "read chunks": 13.816,
+  "suffix array + BWT + samples (cpu)": 866.625,
+  "wavelet tree": 55.339,
+  "write": 19.283,
+  "total": 962.924
+ },
+ "peak_rss_gb": 506.236824,
+ "files": {
+  "samp.bin": 6217592656,
+  "marks.bin": 7105820224,
+  "moff.bin": 312509904,
+  "wt.bin": 16468805232,
+  "doff.bin": 312509896,
+  "hdr.bin": 31816,
+  "text (prepare parts)": 49740741245,
+  "meta (prepare parts)": 7038223850
+ }
+}

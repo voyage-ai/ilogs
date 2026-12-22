@@ -74,6 +74,11 @@ struct Index {
     std::pair<u64, std::vector<std::pair<size_t, Shard::Snip>>> snippets(const std::string& q, size_t k, u64 ctx) const {
         if (k == 1 && shards.size() == 1 && g_ht == 1 && q.size() > 8) {
             u64 c, p;
+            std::vector<u64> ps;
+            if (shards[0]->an_rare((const u8*)q.data(), q.size(), ps)) {
+                if (ps.empty()) return {0, {}};
+                return {ps.size(), {{0, shards[0]->snippet_at(ps[0], q.size(), ctx)}}};
+            }
             if (shards[0]->ht_count((const u8*)q.data(), q.size(), c, p)) return {c, {{0, shards[0]->snippet_at(p, q.size(), ctx)}}};
         }
         std::vector<Shard::Hits> H(shards.size());
@@ -192,6 +197,7 @@ struct Index {
             return t;
         }
         if (chunk_w() && q.size() >= 2 * chunk_w()) return count_fast(q);  // long pattern: chunked search per shard
+        if (S == 1 && shards[0]->an_fits(q.size())) return count_anchor(*shards[0], (const u8*)q.data(), q.size());
         if (S > 1 && shards[0]->HT) {  // segments, each with its own tables: one after another, or g_seg_threads at a time
             u64 c = 0;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(S, std::max(1u, g_seg_threads))) reduction(+ : c) if (g_seg_threads > 1)
@@ -200,16 +206,27 @@ struct Index {
         }
         if (S == 1 && g_ht == 1 && q.size() > 8) {
             u64 c, p;
-            if (shards[0]->ht_count((const u8*)q.data(), q.size(), c, p)) return c;
+            ST_BEGIN
+            const bool hit = shards[0]->ht_count((const u8*)q.data(), q.size(), c, p);
+            ST_END(0)
+            if (hit) return c;
         }
-        if (g_kg && shards[0]->KH && q.size() >= 2 * shards[0]->KH->K - 1) {
-            if (S == 1 && g_ht == 1) return search2(*shards[0], (const u8*)q.data(), q.size()).count();  // tree already tried
+        if (g_kg && shards[0]->KH && q.size() >= 2 * shards[0]->KH->k() - 1) {
+            if (S == 1 && g_ht == 1) {  // tree already tried
+                std::vector<u64> pos;
+                if (shards[0]->kg_search((const u8*)q.data(), q.size(), pos)) return pos.size();
+                ST_BEGIN
+                const u64 c = shards[0]->search((const u8*)q.data(), q.size()).count();
+                ST_END(6)
+                return c;
+            }
             return count_fast(q);
         }  // k-gram table first
         static const int TMAX = getenv("FSX_IL_THREADS") ? atoi(getenv("FSX_IL_THREADS")) : 32;  // threads per query
         const int T = (int)std::min<size_t>(TMAX, S);
         const int G = (int)((S + T - 1) / std::max(1, T));
         u64 total = 0;
+        ST_BEGIN
 #pragma omp parallel for schedule(static) num_threads(std::max(1, T)) reduction(+ : total) if (T > 1)
         for (int j = 0; j < std::max(1, T); j++) {
             size_t a = S * j / std::max(1, T), e = S * (j + 1) / std::max(1, T), nx = a;
@@ -221,18 +238,64 @@ struct Index {
                 },
                 [&](const Task& t) { total += t.hi - t.lo; });
         }
+        ST_END(6)
         return total;
+    }
+    // ---- prototypes for report 00 (queries beyond counting)
+    // text positions of every occurrence in shard s; false when there are more than most
+    bool all_positions(const Shard& s, const std::string& q, u64 most, std::vector<u64>& pos) const {
+        const u8* p = (const u8*)q.data(); pos.clear();
+        if (s.an_rare(p, q.size(), pos)) return true;
+        const Shard::Hits H = search2(s, p, q.size());
+        if (H.count() > most) return false;
+        if (H.direct) { pos = H.pos; return true; }
+        std::vector<u64> rows; for (u64 r = H.lo; r < H.hi; r++) rows.push_back(r);
+        s.locate_rows(rows, pos);
+        return true;
+    }
+    // (occurrences, distinct documents, newest k documents); documents = -1 when there are more than most occurrences in a shard
+    std::tuple<u64, long long, std::vector<u64>> events(const std::string& q, u64 most, size_t k) const {
+        u64 occ = 0; long long docs = 0; std::vector<u64> top, pos;
+        for (size_t i = shards.size(); i-- > 0;) {
+            const Shard& s = *shards[i];
+            if (!all_positions(s, q, most, pos)) { occ += count2(s, (const u8*)q.data(), q.size()); docs = -1; continue; }
+            occ += pos.size(); for (u64& x : pos) x = s.doc_of(x);
+            std::sort(pos.begin(), pos.end(), std::greater<u64>()); pos.erase(std::unique(pos.begin(), pos.end()), pos.end());
+            if (docs >= 0) docs += (long long)pos.size();
+            for (u64 x : pos) if (top.size() < k) top.push_back(doc_base[i] + x);
+        }
+        return {occ, docs, top};
+    }
+    // occurrences ignoring ASCII case: backward search that follows both cases of a letter; steps = backward-search steps taken, at most limit
+    std::pair<u64, u64> icount(const std::string& q, u64 limit) const {
+        u64 tot = 0, steps = 0;
+        struct St { int k; u64 lo, hi; };
+        for (auto* s : shards) {
+            std::vector<St> st{{(int)q.size(), 0, s->h.n}};
+            while (!st.empty()) {
+                const St x = st.back(); st.pop_back();
+                if (!x.k) { tot += x.hi - x.lo; continue; }
+                const u8 c = q[x.k - 1], alt = isalpha(c) ? c ^ 32 : c;
+                for (int v = 0; v < (alt != c ? 2 : 1); v++) {
+                    u64 lo = x.lo, hi = x.hi; s->bstep(v ? alt : c, lo, hi);
+                    if (++steps > limit) return {0, steps};
+                    if (lo < hi) st.push_back({x.k - 1, lo, hi});
+                }
+            }
+        }
+        return {tot, steps};
     }
     // every file the index maps (for cache eviction in benchmarks)
     std::vector<std::string> files() const {
         std::vector<std::string> f;
         for (auto* s : shards) {
             for (const char* b : {"/hdr.bin", "/wt.bin", "/samp.bin", "/doff.bin", "/moff.bin"}) f.push_back(s->dir + b);
-            if (s->h.samp_mode == 1) f.push_back(s->dir + "/marks.bin");
+            if (s->h.samp_mode == 1) f.push_back(s->dir + (s->MB ? "/mk8.bin" : "/marks.bin"));
             if (s->Q3) f.push_back(s->dir + "/q3.bin");
             if (s->KH) f.push_back(s->dir + "/kg.bin");
             if (s->Q8H) f.push_back(s->dir + "/q8.bin");
             if (s->HT) f.push_back(s->dir + "/ht.bin");
+            if (s->AH) f.push_back(s->dir + "/an.bin");
             for (auto& p : s->text.paths) f.push_back(p);
             for (auto& p : s->meta.paths) f.push_back(p);
         }
@@ -244,6 +307,13 @@ struct Index {
 };
 
 PYBIND11_MODULE(fsx, m) {
+    m.def("stages", []() {  // per-stage seconds since the last call (builds with -DFSX_PROF)
+        std::vector<double> v;
+#ifdef FSX_PROF
+        v.assign(g_stage, g_stage + 8); std::fill(g_stage, g_stage + 8, 0.0);
+#endif
+        return v;
+    });
     m.def("last_seconds", []() { return g_last_s; });  // engine time of the last count_many / count_batch, without conversions
     m.def("ht_count", [](const Index& x, py::bytes q) {  // tree alone: count, or -1 (tests)
         std::string s = q; u64 c, p;
@@ -260,6 +330,7 @@ PYBIND11_MODULE(fsx, m) {
         else if (k == "willneed") g_willneed = (uint32_t)v;
         else if (k == "kg") g_kg = (uint32_t)v;
         else if (k == "ht") g_ht = (uint32_t)v;
+        else if (k == "an_few") g_an_few = (uint32_t)v;
         else if (k == "seg_threads") g_seg_threads = (uint32_t)v;
         else if (k == "q8") g_q8 = (uint32_t)v;
         else if (k == "kg_cap") g_kg_cap = v;
@@ -312,6 +383,8 @@ PYBIND11_MODULE(fsx, m) {
         .def_property_readonly("labels", [](const Index& x) { return x.label; })
         .def("count_many_il", [](const Index& x, std::vector<std::string> qs, int threads, int G) {
             py::gil_scoped_release g; return x.count_many_il(qs, threads, G); })
+        .def("events", [](const Index& x, py::bytes q, u64 most, size_t k) { std::string s = q; py::gil_scoped_release g; return x.events(s, most, k); })
+        .def("icount", [](const Index& x, py::bytes q, u64 limit) { std::string s = q; py::gil_scoped_release g; return x.icount(s, limit); })
         .def("files", &Index::files)
         .def("text_slice", &Index::text_slice)
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })

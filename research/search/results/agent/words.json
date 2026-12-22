@@ -1,0 +1,18 @@
+{
+ "sample_gb": 3.971987474,
+ "events": 3042843,
+ "words_per_event": 72.75003376776259,
+ "list_bytes_per_text_byte": 0.06690181722360587,
+ "distinct_words": 12953871,
+ "words_seen_once": 0.6861741945708738,
+ "dictionary_bytes_per_text_byte": 0.10357735508810419,
+ "ids_and_numbers_share_of_words": 0.48167879701750926,
+ "search_pieces": 4150,
+ "pieces": {
+  "one whole word": 0.587,
+  "several words": 0.22,
+  "one word with punctuation": 0.093,
+  "word-like, not a word of the sample": 0.085,
+  "punctuation only": 0.015
+ }
+}

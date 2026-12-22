@@ -1,5 +1,5 @@
-"""Render research/search/reports/00_plan.html: the plan for a search engine for agent logs with the features of turbopuffer
-and much lower latency. Measured numbers come from results/ (report 01 runs); the rest is design. Rebuilds the reports index.
+"""Render research/search/reports/00_plan.html: the plan for a search engine for agent logs with the query types of turbopuffer. Measured numbers come from
+results/ (report 01 runs, results/agent/), the query list from query_types.py; estimates are marked. Rebuilds the reports index.
   .venv/bin/python report_00.py
 """
 import html, json, os, subprocess, sys
@@ -8,260 +8,50 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from query_types import Q as QUERIES  # noqa: E402
 from report_01 import green, number_links  # noqa: E402
 
-RES = os.path.join(HERE, "results")
+AG = os.path.join(HERE, "results", "agent")
 OUT = os.path.join(HERE, "reports", "00_plan.html")
 ET = ZoneInfo("America/New_York")
 E = html.escape
-LENS = ["5", "10", "20", "50", "100", "200", "500", "1000"]
 
 
 def jl(p):
-    p = os.path.join(RES, p)
+    p = os.path.join(AG, p)
     return json.load(open(p)) if os.path.exists(p) else None
 
 
-def count_ms(eng, mode):
-    q = jl(f"query/{eng}_fwe_{mode}.json")
-    if not q:
-        return None
-    ls = [L for L in LENS if L in q["count"]]
-    return sum(q["count"][L]["mean"] for L in ls) / len(ls) * 1e3
+def q50(v, p=.5):
+    v = sorted(v)
+    return v[min(len(v) - 1, int(p * len(v)))] if v else None
 
 
-def evidence():
-    ev = {}
-    ref = "igm_fin" if count_ms("igm_fin", "ram") else "igm"
-    best = next((e for e in ("fsx_it5", "fsx_it4", "fsx_s2g") if count_ms(e, "ram")), None)
-    ev["igm_ram"], ev["igm_cold"] = count_ms(ref, "ram"), count_ms(ref, "cold")
-    ev["best"], ev["best_ram"], ev["best_cold"] = best, count_ms(best, "ram"), count_ms(best, "cold")
-    lab = {m: jl(f"label/fwe_lab1g_{m}.json") for m in ("ram", "cold")}
-    if lab["cold"]:
-        t = lab["cold"]["time"]
-        ev["lab_cold"] = sum(t[L]["all"]["mean"] for L in t) / sum(t[L]["sel"]["mean"] for L in t)
-        ev["lab_frac"] = lab["cold"]["n_sel"] / lab["cold"]["n"]
-        ev["lab_shards"] = (lab["cold"]["shards_sel"], lab["cold"]["shards"])
-    z = jl("ztext/fwe_lab1g6.json") or {}
-    if "3:16384:64" in z:
-        e = z["3:16384:64"]
-        ev["z_text"], ev["z_total"], ev["z_raw_total"] = e["text"]["ratio"], e["index_total"] / e["text"]["raw"], e["index_total_raw"] / e["text"]["raw"]
-    return ev
+def us(x):
+    return "&ndash;" if x is None else f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 1e-3 else f"{x * 1e3:.1f} ms" if x < 1 else f"{x:.1f} s"
 
 
-# turbopuffer feature -> how this design provides it -> component -> phase (Sec. 5)
-FEATURES = [
-    ("Namespaces; documents with an id and typed attributes; schema inferred or declared",
-     "Same model. A namespace is a prefix on object storage with a manifest listing its segments and schema.", "manifest", "P1"),
-    ("upsert, patch, delete by id", "Appended to the namespace WAL; a segment keeps a deletion bitmap, and a patch writes a new attribute "
-     "version that shadows the old one until compaction.", "WAL, segments", "P1"),
-    ("delete_by_filter, patch_by_filter, conditional writes", "Filter evaluated at commit; one writer per namespace with group commit "
-     "gives compare-and-set.", "WAL", "P2"),
-    ("Copy and branch a namespace", "Segments are immutable, so a branch is a new manifest that points at the same files (constant time).",
-     "manifest", "P2"),
-    ("Attribute filters: Eq, In, Lt/Gt, And/Or/Not, array Contains", "Columnar attributes, roaring bitmaps for values with few distinct "
-     "values, min/max per block for numbers and times; segments partitioned by tenant, time and labels are skipped whole.", "columns", "P1"),
-    ("Glob, Regex, ContainsTokenSequence (phrase)", "Byte-level FM-index: exact count and positions of any byte string, no tokenizer, "
-     "so code, paths, hashes and JSON keys match exactly. Regex: count each literal in the FM-index, start from the rarest, verify "
-     "candidates in the text.", "FM-index", "P1"),
-    ("Highlight", "Positions from the FM-index, text window read from the block store (report 01: tens of microseconds in RAM).",
-     "FM-index, text blocks", "P1"),
-    ("BM25 full text: tokenizer, stemming, stop words, k1/b", "Token inverted index per segment with block-max WAND (as in Lucene and "
-     "tantivy; reusing tantivy is an option).", "inverted index", "P2"),
-    ("Fuzzy (edit distance 1-2), ContainsAnyToken with prefix", "Levenshtein automaton over the segment's token dictionary (FST).",
-     "inverted index", "P3"),
-    ("Order by attribute, top_k, offset", "Sort keys in columns; time order comes from time-partitioned segments.", "columns", "P1"),
-    ("aggregate_by, group_by (Count, Sum, Avg, Min, Max, percentiles, Distinct)", "Vectorized over the filtered bitmap of each segment, "
-     "merged across segments. String counts per group from the FM-index when groups are partitions.", "columns, FM-index", "P2"),
-    ("Multi-query with RRF; rerank", "Planner runs sub-queries on one manifest snapshot and fuses ranks.", "planner", "P2"),
-    ("Vector ANN, exact kNN, several vector columns, sparse vectors", "Optional for logs: centroid index (IVF) with 1-bit codes on NVMe "
-     "and an int8 rerank; exact kNN over a filtered bitmap; sparse vectors as weighted postings.", "vectors", "P3"),
-    ("Strong and eventual consistency", "Strong: scan the unindexed WAL tail at memory speed (SIMD substring search) besides the segments. "
-     "Eventual: the last manifest only.", "WAL tail scan", "P1"),
-    ("Object storage as truth, NVMe and RAM caches", "Same: query nodes are stateless caches. Tier per segment: RAM (FM-index), NVMe "
-     "(FM-index pages), object storage (block n-gram index and compressed blocks, Table 3).", "tiers", "P1-P2"),
-    ("Export; encryption; self-hosting", "Segments use documented formats (columns as Parquet, text as zstd blocks); server-side "
-     "encryption of the bucket; self-hosted by design.", "formats", "P2"),
-]
+def kinds():
+    """Measured medians and p99 of the prototypes (scripts/bench_kinds.py), filled into the query list; dashes while missing."""
+    r = jl("kinds.json")
+    if not r:
+        return {k: "to be measured" for k in ("sub", "ev", "nw", "ic")}
+    f = lambda k, sel: (lambda v: f"measured: median {us(q50(v))}, p99 {us(q50(v, .99))}")([x[k] for x in r if x[k] is not None and sel(x)])
+    few = lambda x: x["count"] <= 255
+    return {"sub": f("count_s", lambda x: 1), "ev": f("events_s", few) + " up to 255 matches", "nw": f("events_s", few) + " up to 255 matches",
+            "ic": f("icount_s", lambda x: x["steps"] <= 300000)}
 
-TRADEOFFS = [
-    ("Text and JSON only", "No images, audio or arbitrary binary blobs; tool outputs that are binary are stored as references. Every "
-     "byte is UTF-8 text, so a byte-level index and byte compression fit."),
-    ("Append-only, arriving in time order", "Logs are rarely edited; deletes are retention or privacy deletes, by filter. Segments can be "
-     "immutable and time-partitioned, and most queries carry a time range that prunes segments."),
-    ("Heavy repetition", "Every session repeats the system prompt and tool schemas; agents read the same files and get the same command "
-     "output many times. Indexing each distinct block of content once, with reference counts, shrinks index and build."),
-    ("Exact strings matter more than semantics", "Typical queries are error messages, file paths, function names, commit hashes, tool names "
-     "and ids. Exact substring and regex search come first; BM25 second; vectors are optional."),
-    ("Structure is known", "Sessions, events, roles, tool names, repos, agents and timestamps are fields, not free text. They become "
-     "columns and partitions, so filters and group-bys never touch the text."),
-    ("Seconds of staleness are fine", "Logs are queried after the fact; a new event searchable within a few seconds is enough, so writes "
-     "can be batched (group commit) and indexes built in bulk."),
-]
-
-DECISIONS = [
-    ("Source of truth", "Object storage (S3, GCS, MinIO, or a local directory) holding a WAL and immutable segments per namespace",
-     "Local disks with replication", "Cheap and durable; query nodes become caches that can be added or lost (turbopuffer's design)."),
-    ("Unit of indexing", "Segments partitioned by namespace, time and a few labels; 1-50 GB of distinct text each; small segments merged "
-     "as they age (LSM)", "One index per namespace", "Time and label filters skip whole segments; builds are minutes per segment on CPU "
-     "(report 01) and run in parallel."),
-    ("Exact text index (hot)", "Byte-level FM-index: 4-ary wavelet tree, positions sampled in text order, 3-byte start table (report 01)",
-     "Suffix array (8 bytes per text byte); trigram index plus scan", "Counts any string in microseconds whatever its frequency, gives "
-     "positions for snippets, and needs no tokenizer."),
-    ("Exact text index (cold, on object storage)", "Block n-gram index: for every 64 KB compressed block, which n-grams it contains; "
-     "query = fetch posting lists, then fetch and scan candidate blocks", "FM-index read over object storage",
-     "An FM-index query makes 50-100 dependent random reads; at 60-100 ms per object-storage GET that is seconds. The block index needs 2 "
-     "rounds of parallel GETs (about 150-250 ms)."),
-    ("Text storage", "Distinct content blocks stored once (content hash), zstd with trained dictionaries per field on 16-64 KB blocks; "
-     "the ilogs LM coder for the archive only", "Raw text; whole-file zstd", "Snippets need random access; agent logs compress 4.3-8.1x "
-     "with zstd as one stream but only 2.8-3.2x in 16 KB blocks without a dictionary (PairLogs and SWE-chat samples)."),
-    ("Document granularity", "One document per event (message, tool call, tool result), session id as an attribute; counts reported "
-     "per occurrence, per event and per session", "One document per session", "Events are the unit users filter and read; sessions are "
-     "too long to return whole."),
-    ("Attributes", "Columnar, per segment: roaring bitmaps, min/max per block, dictionary encoding", "Row store",
-     "Filters and aggregations read only the columns they use."),
-    ("Labels", "ilogs-classifier at ingest (931 MiB/s on 12 cores) writes labels as attributes; the most used labels partition segments",
-     "Labels at query time", "A label filter then costs nothing: with 14% of FineWeb-Edu selected by quality score, counts were 2.4x faster cold."),
-    ("Vectors", "Optional, small: 256 dimensions, 1-bit codes searched first, int8 rerank, centroid lists on NVMe", "Float32 HNSW in RAM",
-     "Semantic search is secondary for logs; 1-bit codes are 32x smaller than float32."),
-    ("Freshness", "Group commit to the WAL every ~100 ms; the unindexed tail is scanned (SIMD substring search, GB/s per core); segments "
-     "built in bulk", "Index every write", "Building in bulk is far cheaper; the tail stays small."),
-    ("API", "turbopuffer-shaped JSON over HTTP (write, query, filters, rank_by, aggregate_by), plus substring, regex, count and snippet "
-     "operators", "A new API", "Clients port by changing a URL; the extra operators are what logs need."),
-    ("Language", "Engine in Rust (server, write path, BM25 via tantivy, bitmaps via roaring-rs, columns and aggregations via arrow-rs / "
-     "DataFusion, object storage via object_store, io_uring for cold reads), Python bindings with PyO3 and maturin; the FM-index core "
-     "stays C++ behind a small FFI layer until a Rust port is measured to match it", "All C++ with pybind11; or a full Rust rewrite now",
-     "Query time is memory and disk latency, not instructions: the same rank and popcount loops compile to near-identical code in either "
-     "language, and a Python call costs ~0.2 microseconds with pybind11 or PyO3. Rust pays off in the parts not yet built (libraries "
-     "exist for each), in a thread pool we control (sleeping OpenMP threads cost 0.1-0.3 ms per query in report 01), and in safe "
-     "concurrency for a server. Porting the 1,500-line core is cheap if a measurement favors it."),
-]
-
-LEVERS = [
-    ("Do less work: index each distinct block once", "Content hashing of large fields (tool outputs, file reads, prompts) before the "
-     "segment build; reference counts keep per-event counts exact", "Index and build shrink by the repetition factor (to be measured on "
-     "agent logs; system prompts and tool schemas repeat in every session)", "P1"),
-    ("Do less work: skip segments", "Partitions by tenant, time and labels; min/max and bloom summaries per segment",
-     "Proportional to selectivity: {lab}", "P1"),
-    ("Fewer, larger segments in RAM", "One search per segment, no threads per query", "20-byte counts 32 to 13 microseconds on fresh queries (24 shards to 1)", "P1"),
-    ("Fewer memory misses per query byte", "4-ary wavelet tree, text-order samples, delayed text check, 3-byte start table",
-     "{best}", "done"),
-    ("Huge pages for the RAM tier", "2 MB pages remove most TLB misses on random access over 50 GB", "Not measurable here (needs root); "
-     "commonly 1.3-2x for random access", "P1"),
-    ("Batch and interleave queries", "Many searches in flight per thread so their misses overlap", "fsx 270k counts/s on 128 threads vs "
-     "29k for infini-gram mini (report 01 runs)", "done"),
-    ("Cold from NVMe: parallel reads", "Request the pages of the next tree level for all open searches at once (io_uring)",
-     "Up to 2x on wide ranges; plus the 2x fewer levels of the 4-ary tree", "P2"),
-    ("Cold from object storage: 2 rounds", "Block n-gram index, parallel GETs, scan candidate blocks", "About 150-250 ms against 316 ms "
-     "p50 published for turbopuffer's cold BM25 on 1M documents", "P2"),
-    ("Plan regex by literal counts", "FM-index counts of each literal pick the rarest; only its matches are verified", "Avoids scans for "
-     "most log regexes (they contain a literal)", "P1"),
-    ("Cache answers", "Counts of frequent strings and recent queries per segment", "Microseconds to nanoseconds for repeated queries", "P2"),
-    ("Faster builds", "Parallel suffix array or merging the suffix arrays of parts; dedupe first", "Single 46 GB segment from 22 min "
-     "toward 5 min on 128 hardware threads", "P2"),
-    ("Smaller text", "zstd blocks with dictionaries; LM coding for the archive", "{zstd}", "P1"),
-]
-
-def cite(text, q):
-    return f'<a href="https://scholar.google.com/scholar?q={q.replace(" ", "+")}">{text}</a>'
-
-
-SEM_ROWS = [
-    ("Query vector from n-grams", "Mean of the stored embeddings of the query's dictionary n-grams (ilogs-classifier): microseconds, "
-     "no model at query time", "Same; weight n-grams by IDF or center the means, or frequent n-grams dominate (hubness, " +
-     cite("Radovanovi&cacute; et al., JMLR 2010", "Radovanovic hubs in space JMLR 2010") + ")", "keep"),
-    ("Layer A: vocabulary graph", "Not in the first draft", "Nodes = the ~8M dictionary n-grams, edges = 16-32 embedding neighbors filtered "
-     "by co-occurrence; global, 1-2 GB, in RAM. Expand the query to its 50-200 nearest n-grams, run WAND over the token postings with "
-     "those weights, rerank 1-4k candidates with the exact score. The classifier score is linear in the mean of n-gram embeddings, so it "
-     "is a sparse model and runs on the inverted index (as learned sparse retrieval: " + cite("SPLADE, Formal et al., SIGIR 2021",
-     "SPLADE sparse lexical and expansion model SIGIR 2021") + "; " + cite("Seismic, Bruch et al., SIGIR 2024",
-     "Efficient inverted indexes for approximate retrieval over learned sparse representations") + ")", "build first"),
-    ("Layer B: document graph", "Seeds from the FM-index or BM25, then a precomputed event-to-event similarity graph, rescoring only the "
-     "visited events (as " + cite("LADR, Kulkarni et al., SIGIR 2023", "Lexically accelerated dense retrieval") + "; " +
-     cite("GAR, MacAvaney et al., CIKM 2022", "Adaptive re-ranking with a corpus graph") + ")", "Only if Layer A falls short. Nodes must "
-     "be deduplicated event templates (otherwise an event's neighbors are its own copies); 1 hop, at most 2, read in one batch; built per "
-     "segment with " + cite("NN-Descent (Dong et al., WWW 2011)", "Efficient k-nearest neighbor graph construction for generic similarity "
-     "measures") + ", rebuilt at compaction; no edges across segments", "test"),
-    ("Edges from log structure", "Tool call to its result, previous and next event, the same error string across sessions (exact, from the "
-     "FM-index): free, and meaningful for agents", "Add a few such edges to Layer B", "test with B"),
-    ("More like this event", "The event's neighbor list is stored at build time, so the answer is a lookup, with no search", "Agrees "
-     "(this is the strongest use of a document graph)", "keep"),
-    ("Baseline to beat", "HNSW, IVF with 1-bit codes", "A brute-force scan of 1-bit codes (" + cite("RaBitQ, Gao and Long, SIGMOD 2024",
-     "RaBitQ quantizing high-dimensional vectors SIGMOD 2024") + ") after attribute filters: sequential, no build, may win at this scale; "
-     "and IVF, whose cold cost is 1-2 rounds of reads whatever the query", "include"),
-]
-
-# brainstorm with a Fable 5.2 agent (Sec. 4.3): idea, mechanism, metric and estimated gain, engineering days, verdict
-IDEAS = [
-    ("1. NUMA binding", "The 100 GB index fits one of the two sockets' memory; bind query threads and memory to it (numactl); a "
-     "replica per socket for throughput", "RAM latency 1.2-1.4x if half the lines are now remote", "&lt; 1", "done: count 28.9 to 22.9 &micro;s (report 01, it6)"),
-    ("2. Page-cache hints on the cold path", "madvise(WILLNEED) on the pages of lo, hi and of every interleaved chunk before reading "
-     "them: a CPU prefetch does nothing on a page that is not in memory, so cold reads now run one after another",
-     "cold 1.3-1.8x at 5-20 bytes; cold parallelism for chunked search without threads", "0.5", "done: cold 5/10/20 bytes 1.7/1.7/1.3x faster (it6)"),
-    ("3. Sampled k-gram hash table", "hash of the 16 (or 32) bytes at every 16th (32nd) text position, to that position; a pattern "
-     "of at least K+s-1 bytes probes its s offsets at once, takes the smallest bucket and checks the text; large buckets fall back "
-     "to the FM-index", "50-1000 bytes: RAM 42 to 1-2 &micro;s, cold 9-13 to 0.2-0.4 ms; +0.19-0.37x size. Same structure as "
-     "the block n-gram index of the cold tier", "3-4", "done at 24 bytes (16 bytes: too many candidates on web text): 50-1000 bytes RAM 30-37 to 9-14 &micro;s, cold 9-13 to 0.5-1.0 ms; +0.38x size (it6). Exact counts check the candidates of all K probes, not only the smallest bucket"),
-    ("4. Marks in the root line; 4-byte samples", "LF reads the root line of a row anyway: store its sampled bit and rank there; "
-     "samples as position/32", "locate about 25% faster; -1.4 GB", "1.5", "after 3"),
-    ("5. Skip table of frequent k-grams", "[lo, hi) of every 4- to 8-gram with at least 65,536 rows (about 90 MB, pinned): skips the "
-     "widest backward steps, where lo and hi are on different pages", "5-20 bytes: 20-30% in RAM, 30-40% cold", "2", "done (v8): 376k strings, 32 MB, 1 s; 5/10 bytes 35% faster in RAM, 25-30% cold; down to 256 rows (v10, 21.9M strings, 2.1 GB): 5/10 bytes 1.3/2.3 &micro;s"),
-    ("6. 16-ary wavelet tree", "4-bit digits in 128- or 256-byte blocks, SIMD rank; about 1.35 levels per byte instead of 2.6",
-     "per-byte cost about 1.9x lower, RAM and cold, at equal or smaller size", "3-4", "done (report 01, v7): cold 10/20-byte counts 1.54/3.31 to 0.93/1.87 ms, RAM 20 bytes 12 to 8 &micro;s; tree 4% larger"),
-    ("7. Segment pruning summaries", "per segment a bitmap of present 3-grams or a Bloom filter of 5-grams, tested before the "
-     "segment is searched", "an identifier lives in few segments: fan-out about 30x lower; makes small segments cheap",
-     "1-2", "with segments (P1)"),
-    ("8. Dedupe with binary weight tiers", "content with reference count w is indexed in tier j for every set bit j of w; count = "
-     "sum of 2^j count_j, exact without locates; plus storing only the new suffix of each turn when logs repeat the history",
-     "size and build by the repetition factor of agent logs", "3-4", "needs the agent-log corpus (P0)"),
-    ("9. Case-insensitive and character-class search", "backward search that branches over the class; most branches die in a "
-     "few bytes", "feature (logs need it); feeds the regex planner", "1-2", "P1"),
-    ("10. Thread-per-core server, batch endpoint", "searches of many queries interleaved per core (4.5x per thread measured); "
-     "binary batch API so HTTP and JSON (5-20 &micro;s) do not dominate", "served throughput", "2-3", "P1"),
-    ("11. Fix the throughput benchmark", "10,000 queries at 128 threads last about 45 ms, so start-up dominates; use 1M+ queries and "
-     "a warm pool", "a correct number (linear scaling would be about 1.4M counts/s)", "&lt; 1", "next"),
-    ("12. Page-sized BWT blocks for NVMe", "one 4 KB page holds about 12K symbols and their counts; superblock counts pinned",
-     "cold 2-2.5x", "4-5", "only if the NVMe tier matters after 2 and 3"),
-    ("r-index (run-length BWT)", "size proportional to runs, good for repetitive text", "predecessor searches cost 1-2 &micro;s per "
-     "step, slower than now; dedupe gives the size win without that", "", "no"),
-    ("Suffix array + LCP", "binary search on the suffix array", "5x the text, two misses per step", "", "no (except seconds-fresh "
-     "small segments)"),
-    ("Token-level FM-index", "words and punctuation as symbols: 5 steps for 20 bytes, about 3x smaller", "unaligned patterns need "
-     "dictionary expansion; hashes and numbers blow up the vocabulary", "", "research bet; measure on agent logs"),
-    ("Readahead, larger disk pages", "", "successive ranks are not adjacent: wasted device time", "", "no"),
-    ("Rust port of the core", "", "latency is memory misses, not instructions", "", "no (Rust for the server only)"),
-]
-
-ROADMAP = [
-    ("P0", "Agent-log benchmark", "A 20-50 GB corpus of agent sessions from the ilogs agent_logs data (several agents and sources), "
-     "a query set from real use (error strings, paths, tool names, regexes, filters by agent, repo and time, group-bys), and baselines on "
-     "one CPU node: ripgrep scan, zoekt, tantivy, infini-gram mini, fsx.", "size, fit time, latency warm and cold, freshness lag", "1-2"),
-    ("P1", "Single-node engine (Rust, PyO3)", "Segments on disk or object storage, WAL with tail scan, FM-index with snippets, columns "
-     "and filters, dedupe, zstd blocks, regex planner, turbopuffer-shaped API for write and query; the backward-search core ported to "
-     "Rust and timed against the C++ core on the same index.", "same, plus filter selectivity sweep and Rust vs C++ core latency", "2-4"),
-    ("P2", "Feature parity for text", "BM25, aggregations, delete and patch by filter, branch and copy, multi-query, cold tier on object "
-     "storage, parallel NVMe reads, faster builds.", "same, plus cold from object storage", "2-4"),
-    ("P2b", "Semantic search experiment", "2-5M deduplicated events; about 500 queries of each kind: exact strings, held-out events "
-     "(more like this) and paraphrases written by an LLM, bucketed by word overlap; ground truth from exhaustive search and from full "
-     "Qwen3-Embedding run offline; compare BM25, BM25 with RM3 expansion, brute-force 1-bit scan, IVF, HNSW, Layer A, Layer A + B. Drop "
-     "the semantic layer if n-gram embeddings are within a few nDCG points of BM25 while the Qwen oracle is far above; drop Layer B if it "
-     "adds under 3-5 recall@10 points over Layer A on low-overlap queries at equal cost; drop both if brute force or IVF match them at "
-     "equal cold reads.", "recall@10/100 against vectors scored, nDCG@10, p50/p99 latency, cold rounds of reads, bytes per event, build "
-     "core-hours", "4-8"),
-    ("P3", "Vectors and scale-out", "1-bit vector index, fuzzy, sparse vectors, classifier labels, many query nodes.", "recall and "
-     "latency of vector search; scaling", "4"),
-]
 
 ARCH = [  # (x, y, w, h, title, lines, tooltip)
     (10, 40, 150, 70, "Agents", ["JSONL events"], "Agent runs write events (messages, tool calls, tool results) to the write API."),
-    (190, 40, 170, 70, "Write path", ["group commit to WAL", "dedupe, labels"], "Writes are batched every ~100 ms into the namespace WAL; "
-     "large fields are hashed so repeated content is stored once; ilogs-classifier adds labels."),
-    (390, 10, 200, 130, "Object storage", ["WAL", "manifests", "segments:", "  FM-index, n-gram blocks,", "  columns, text blocks"],
+    (190, 40, 170, 70, "Write path", ["group commit to WAL", "decode JSON, fields"], "Writes are batched every ~100 ms into the namespace WAL; "
+     "JSON strings are decoded once, fields become columns; ilogs-classifier can add labels."),
+    (390, 10, 200, 130, "Object storage", ["WAL", "manifests", "segments:", "  text indexes, columns,", "  counts per segment"],
      "Source of truth. Immutable segments per namespace, time and label partition; a manifest lists them."),
-    (620, 40, 160, 70, "Segment builder", ["minutes per segment", "on CPU"], "Builds segments from the WAL in bulk and merges small ones (LSM)."),
-    (390, 190, 200, 110, "Query nodes", ["RAM: FM-index, columns", "NVMe: segment pages", "S3: n-gram blocks", "+ WAL tail scan"],
-     "Stateless caches. Hot segments answer from RAM in microseconds; cold ones from NVMe or object storage."),
-    (190, 210, 170, 70, "Query API", ["substring, regex, BM25,", "filters, aggregations"], "turbopuffer-shaped JSON plus count, substring, "
+    (620, 40, 160, 70, "Segment builder", ["minutes per segment", "on CPU"], "Builds each segment once at its final size, in time order. There is no cheap merge of an FM-index: a merge is a rebuild."),
+    (390, 190, 200, 110, "Query nodes", ["RAM: newest segments", "NVMe: older segments", "router: which segments", "+ table of newest data"],
+     "Caches that can be lost and refilled. A router keeps a small summary of every segment and skips those that cannot match."),
+    (190, 210, 170, 70, "Query API", ["substring, regex, filters,", "ranking, aggregations"], "turbopuffer-shaped JSON plus count, substring, "
      "regex and snippet operators."),
     (10, 210, 150, 70, "Users, agents", ["search, count,", "read context"], "People and agents query the logs."),
 ]
@@ -283,134 +73,264 @@ def arch_svg():
     return "".join(o)
 
 
-def table(tid, cap, head, rows):
+def table(tid, cap, head, rows, cls="plan"):
     th = "".join(f"<th class=l>{h}</th>" for h in head)
     tr = "".join("<tr>" + "".join(f"<td class=l>{c}</td>" for c in r) + "</tr>" for r in rows)
-    return f"<table id={tid} class=plan><caption>{cap}</caption><tr>{th}</tr>{tr}</table>"
+    return f"<table id={tid} class={cls}><caption>{cap}</caption><tr>{th}</tr>{tr}</table>"
+
+
+LOGS = [  # property of agent logs, what it breaks or allows, idea, evidence or test
+    ("Stored bytes are not what a person types", "Events are JSON lines: a newline is stored as \\n, a quote as \\&quot;, and a tool result inside a message is escaped twice. A typed "
+     "error message with a quote or a line break finds nothing.", "Index the decoded strings and keep a map back to the raw line. Until then, search the raw, once escaped and twice "
+     "escaped forms and add the counts.", "Take 200 multi-line and quoted strings from real events, search them as typed, and count the misses."),
+    ("Events belong to sessions and turns", "The useful unit of an answer is an event or a session, not an occurrence.", "Order events by session and turn inside each segment, so a session "
+     "is one range of document numbers. Store event and session counts in the nodes of the heavy-string tree.", "Count both for 1,000 strings against brute force; size under 5% of the text."),
+    ("Known fields", "Role, tool name, exit status, repo, model, user, time, parent call. JSON keys repeat in every event.", "Take them out of the text into columns; answer &quot;tool = Bash&quot; from a "
+     "bitmap instead of a string search.", "Bytes and number of values per field on the 17 sources."),
+    ("History is sent again on every turn", "When the log is of raw API requests, each turn repeats all earlier turns, so size grows with the square of the turns.", "Store only the new part of "
+     "each turn and point to the rest.", "In our corpus 95% of the bytes are in events that are not exact copies, so this matters for raw API logs only; measure it there."),
+    ("Repeated text", "System prompts, file contents, tool output.", "Already used: the BWT is stored as runs (a third of its former size), and frequent strings are answered from the "
+     "heavy-string tree.", "Distinct chunks of about 140, 450 and 900 bytes hold 57%, 68% and 78% of the bytes: not enough repetition to index only distinct text first."),
+    ("Paths, hashes and ids", "Short strings with few matches, the slowest kind for the current index.", "A word index (Sec. 4) and, per segment, a small filter of the ids it holds, "
+     "so that a search for one id skips the other segments.", "Latency by class and number of matches (Sec. 4)."),
+    ("Arrival in time order, no edits", "New data is searched most.", "Segments follow time; retention drops whole segments; the newest data stays in RAM.", "Share of searches answered by the newest 10% of segments."),
+    ("Agents are the users", "They send many searches at once, repeat them, and search for things that do not exist.", "A batch call; a cache of recent answers; a fast &quot;not present&quot;.", "Replay the searches found in the logs."),
+]
+
+NEW = [  # queries turbopuffer has no operator for
+    ("First and last time seen", "when did this error start?", "lowest and highest document number stored per tree node; rare strings from their positions", "microseconds", "2"),
+    ("What usually follows", "the most common endings of &quot;ModuleNotFoundError: No module named&quot;", "children of a tree node with their counts; needs the row range of each node", "0.1-1 ms", "2"),
+    ("Strings that mark failure", "text more common in failed than in passed sessions", "session counts per label in every tree node, then a scan of the nodes", "seconds, offline", "4"),
+    ("Order of steps", "Read, then Edit, then a failing Bash within 5 turns", "a second small text index over the sequence of tool names and results of each session", "under 1 ms", "4"),
+    ("The call behind a result", "the command that produced this output", "parent call id as a column", "microseconds after the search", "1"),
+    ("Seen before?", "longest earlier copy of a new tool output", "anchors of the output looked up, matches extended in the text", "0.1-1 ms", "2"),
+    ("One hit per session", "distinct sessions, newest first", "documents ordered by session; skip to the next session", "as newest first", "1"),
+]
+
+LIMITS = [
+    ("Common-string tree, anchor positions", "36-bit text positions; fewer than 2^32 anchors", "about 64 GB of text per segment", "keep segments at 8 to 16 GB; the limits then never matter"),
+    ("Build memory", "about 10 bytes of RAM per byte of text (measured: 467 GB for 46 GB)", "one 50 GB segment per 512 GB node", "segments of 8 to 16 GB need 80 to 160 GB each, and several build at once"),
+    ("RAM for the whole index", "{size} x the text", "1 TB of logs: {ram1} TB of RAM, 3 nodes; 10 TB: {ram10} TB", "from 10 TB on, only the newest part in RAM"),
+    ("Search of every segment", "about {seg} &micro;s per segment on one thread", "64 segments of 16 GB: {fan} ms of work per query", "skip segments: time, fields, and a filter per segment; the rest in parallel"),
+    ("Merging", "two FM-indexes cannot be merged cheaply", "a merge costs a rebuild", "build each segment once at its final size; never merge"),
+    ("Small data sets", "the 3-byte table takes 270 MB per segment whatever its size", "thousands of small namespaces", "no index under about 100 MB: scan"),
+]
+
+SCALE = [
+    ("Segments of 16 GB", "3", "64", "640", "6,400"),
+    ("In RAM", "all", "all ({ram1} TB, 3 nodes)", "newest 10%, filters, fields", "filters, fields, newest 1%"),
+    ("On NVMe", "&ndash;", "copy", "the rest", "about the last month"),
+    ("On object storage", "copy", "copy", "copy", "the rest, with a coarser index (which 64 KB block holds which piece)"),
+    ("Rare string, time range or id known", "10-20 &micro;s", "10-50 &micro;s", "0.05-3 ms", "3-250 ms"),
+    ("Rare string, anywhere", "15-40 &micro;s", "0.1-0.3 ms", "1-30 ms", "0.03-3 s"),
+    ("String that does not occur", "5-20 &micro;s", "0.05-0.3 ms", "0.5-10 ms with filters", "10-500 ms with filters"),
+    ("Common string, newest 10", "10-50 &micro;s", "10-50 &micro;s", "10-50 &micro;s", "10-50 &micro;s"),
+    ("Common string, exact count", "2-10 &micro;s", "50-200 &micro;s", "0.5-2 ms (counts kept in RAM)", "5-50 ms (counts kept per segment)"),
+    ("Build, one node at 122 MB/s", "7 min", "2.3 h", "23 h (10 nodes: 2.3 h)", "10 days (100 nodes: 2.3 h)"),
+]
+
+SHORT = [
+    ("Word index", "for each distinct word (letters, digits, underscore) the list of events that hold it, newest first. A search for a word also has to find longer words that contain it, so the "
+     "distinct words get a small text index of their own, and the lists of all words found are joined", "{oneword} of the pieces agents search for are one whole word; also the base for ranking, token filters and typo tolerance",
+     "about 1 &micro;s to the newest 10 events for one word (guess), 2-20 &micro;s when many words contain it; lists {lists}x and dictionary {dic}x the text, measured on {wgb} GB", "4", "first"),
+    ("Several words, or words with punctuation", "take the shortest lists, intersect, compare the text of the events left", "{several} of the pieces have several words", "2-50 &micro;s (guess)", "2", "with the word index"),
+    ("Parts of an alternation together", "their searches advance in turn, so waits for memory overlap", "{alt} of real searches", "1.3x measured on one thread for separate queries; 2x hoped for", "1", "second"),
+    ("Backward search that starts after the frequent part", "store the row range of frequent strings, found by their ending (today's tree finds them by their beginning), and pay one step per byte only for the rare rest", "pieces that cut through words",
+     "perhaps 4 to 14 &micro;s down to 2 to 6 (guess); needs a second key per tree node", "3", "third"),
+    ("Lower threshold of the short-string table", "ranges for strings of 4 to 8 bytes from 16 matches instead of 4,096", "the first 8 bytes of rare strings", "saves 1 to 3 steps; about 0.05x", "0.5", "cheap test"),
+    ("Anchor table for short strings", "8-byte strings in windows of 4", "strings of 11 bytes or more", "2.8x the text: larger than the text itself", "&ndash;", "rejected"),
+]
+
+EXP = [
+    ("1", "Real searches from start to answer", "Finding, fetching and unpacking the newest 10 events costs 10 to 100 times the count, so the count is no longer the target", "Replay the 3,000 searches with text and fields returned, time per stage (counts and events are in Sec. 2.1)",
+     "over 70% of the time outside the count: word lists in time order are required", "1"),
+    ("2", "Word index", "Whole words answered in about 1 &micro;s; under 0.15x the text at full size", "Lists, dictionary and its text index on one 8 GB segment; replay of the real searches", "size under 0.15x and at least 3x faster to the newest 10: build it in", "4"),
+    ("3", "Alternations together, and the start after the frequent part", "Short strings under 6 &micro;s; three alternatives for 1.5x the time of one", "count_batch on the 807 real alternations; tree keyed by endings on a small index", "either goal missed: keep the current search", "3"),
+    ("4", "RAM for a quarter of the index", "Median under 1 ms, p99 under 10 ms with the rest on NVMe", "Memory limit on the six segments, searches skewed to new data", "missed: page-sized blocks and parallel reads before any work at 10 TB", "2"),
+    ("5", "Event and session counts", "Exact stored counts for every string with 256 or more matches, at 3% of the text", "Colour counting over the tree, checked by brute force on a small index", "under 5% and fit time under 1.3x: build", "3"),
+    ("6", "Typed text against stored text", "One in ten searches with a quote or line break misses because of escaping", "200 strings, as typed and as stored", "over 5% misses: index decoded strings", "1"),
+    ("7", "Many segments", "The dictionary of words tells which segments can hold a word, so an id skips nearly all of them", "The same 50 GB as 96 segments", "10x fewer segments searched for ids and paths", "3"),
+    ("8", "Filter and substring", "The exact count is enough to choose the plan", "Bitmaps on source and session, both plans timed", "within 2x of the better plan in 95% of cases", "4"),
+    ("9", "Regular expressions", "Nine in ten have a literal that leaves few events", "The 1,041 real expressions, literals taken out, RE2 on the events left", "median under 1 ms", "4"),
+    ("10", "Newest data", "Words and anchors of the newest 256 MB can be kept in memory as data arrives", "Prototype at 50 MB/s", "p99 of the added time under 1 ms", "4"),
+    ("11", "Compressed text for old segments", "Coded text is 3x smaller and 37% slower: right for segments that would otherwise leave RAM", "Experiment 4 with coded text in the older segments", "faster than raw text on NVMe: use it by age", "1"),
+    ("12", "Is the anchor table worth 0.44x?", "It serves 0.4% of the real searches, but makes long pasted strings 1.6x faster", "Share of long strings once people search logs with the tool", "under 1%: remove it or thin it out", "0.5"),
+]
+
+DONE = [
+    ("Runs instead of a plain BWT", "index 3.15x to 2.07x the text", "no measurable slowdown", "kept"),
+    ("Anchor table for 47+ bytes", "13 to 8.5 &micro;s mean on our benchmark, +0.19x", "serves 0.4% of real searches", "kept for now; must be extended to short strings or shrunk"),
+    ("Heavy-string tree", "frequent strings from 110 to 2 &micro;s", "0.11x", "kept; next: event and session counts"),
+    ("Parallel segments", "fit 19.5 to 6.8 min", "one thread per segment and query", "kept"),
+    ("Text as codes of a 65,536-string dictionary with pointers to earlier copies", "text 3.0x smaller", "37% slower counts", "not used in RAM; candidate for old segments"),
+    ("Smaller tree (from 1,024 matches)", "-4 GB", "10% slower", "dropped"),
+    ("Long candidate lists (8,192)", "few more queries answered", "30% slower", "dropped"),
+    ("Chunked search of long strings", "&ndash;", "slower in RAM and cold", "dropped"),
+    ("Batches of queries per thread", "1.3x on one thread, 1.1x on 64", "&ndash;", "kept as an option"),
+]
+
+OPEN = [
+    "Is a word index the right center for short searches, with the FM-index as the exact fallback? How should it treat a piece that many longer words contain, such as err or id?",
+    "Should the anchor table (22 GB, 0.4% of real searches, but 1.6x faster on long strings) stay, be thinned out, or go?",
+    "What should the default count be: occurrences, events or sessions? They differ most when history is sent again.",
+    "Is 8 to 16 GB the right segment size, given that every segment costs a lookup and small ones build and drop easily?",
+    "At 10 TB, is compressed text in RAM better than raw text on NVMe?",
+    "Which turbopuffer query types would users of agent logs miss first if we left them out? Vectors and typo tolerance are our guess for the last places.",
+    "Our real searches come from agents working on code. What do people and agents type when the target is a log?",
+]
 
 
 def render():
-    ev = evidence()
     now = datetime.now(ET).strftime("%Y-%m-%d %H:%M")
-    f = lambda x, d=3: "&ndash;" if x is None else f"{x:.{d}f}"
-    lab = (f"measured {ev['lab_cold']:.1f}x faster cold counts when {ev['lab_frac'] * 100:.0f}% of FineWeb-Edu was selected by quality "
-           f"score ({ev['lab_shards'][0]} of {ev['lab_shards'][1]} shards)") if "lab_cold" in ev else "to be measured"
-    best = (f"report 01: mean count {f(ev['best_ram'])} ms in RAM and {f(ev['best_cold'], 1)} ms cold, against {f(ev['igm_ram'])} and "
-            f"{f(ev['igm_cold'], 0)} ms for infini-gram mini") if ev.get("best_ram") else "report 01"
-    zst = (f"FineWeb-Edu: index {ev['z_raw_total']:.2f}x to {ev['z_total']:.2f}x the text with zstd blocks, no latency cost"
-           if "z_total" in ev else "to be measured")
-    levers = [(a, b, c.format(lab=lab, best=best, zstd=zst), d) for a, b, c, d in LEVERS]
-    t1 = table("tab-1", '<b>Table 1.</b> turbopuffer features (from its docs, December 2026) and how this design provides them; '
-               'component and phase (<a href="#sec-5">Sec. 5</a>).', ["turbopuffer feature", "this design", "component", "phase"], FEATURES)
-    sem = table("tab-5", "<b>Table 5.</b> Semantic search from n-grams: each part, the first draft's view, the view after review by a "
-                "Fable agent, and the decision.", ["part", "first draft", "after review", "decision"], SEM_ROWS)
-    ideas = table("tab-7", "<b>Table 7.</b> Ideas from the brainstorm, ranked by expected gain per engineering day (numbered), then "
-                  "those advised against. Gains are estimates from report 01's numbers.", ["idea", "mechanism", "metric and expected "
-                  "gain", "days", "verdict"], IDEAS)
-    summary = (f"A plan for a search engine for agent logs that offers what turbopuffer offers (namespaces, writes, attribute filters, "
-               f"BM25, vectors, aggregations, object storage as the source of truth) plus exact substring and regex search, and answers "
-               f"text queries in microseconds from RAM. It builds on report 01, where an FM-index on CPU counts any string in "
-               f"{f(ev['best_ram'])} ms on average over 46 GB, against {f(ev['igm_ram'])} ms for infini-gram mini and 13 ms (p50, "
-               f"warm, BM25 on 1M documents) published by turbopuffer. Agent logs allow trade-offs that make this faster: text only, "
-               f"append-only in time order, heavy repetition, exact strings more than semantics, known structure "
-               f"(<a href=\"#tab-2\">Table 2</a>). The largest planned gains come from doing less work (index each distinct block of "
-               f"content once; skip segments by tenant, time and label), keeping hot segments in RAM as FM-indexes, and a cold tier on "
-               f"object storage that needs two rounds of reads. For semantic "
-               f"search, the query is embedded by n-gram lookups (no model) and expanded over a graph of n-grams to drive the inverted "
-               f"index; a graph over events is tested but probably not needed (<a href=\"#sec-4-2\">Sec. 4.2</a>). First step: an agent-log benchmark with baselines (P0, 1-2 node-hours). "
-               f"Generated {now} ET.")
+    k, g, gb, kd = kinds(), jl("greps.json"), jl("greps_bench.json"), jl("kinds.json")
+    rep, c = jl("report_f1_1.json") or jl("report_ht.json"), jl("corpus.json")
+    size = rep["index_bytes"] / c["bytes"]
+    mean = sum(r["s"] for r in rep["rows"]) / len(rep["rows"])
+    sh = g["share"]
+    pc = lambda x: f"{x * 100:.0f}%" if x >= .01 else f"{x * 100:.1f}%"
+    seg = jl("tune/seg_t1.json")
+    segus = sum(r["s"] for r in seg["rows"]) / len(seg["rows"]) / 6 * 1e6
+    fill = dict(size=f"{size:.2f}", ram1=f"{size:.1f}", ram10=f"{size * 10:.0f}", seg=f"{segus:.0f}", fan=f"{segus * 64 / 1e3:.1f}")
+    greps = ""
+    grepres = "being measured"
+    if gb:
+        rows = []
+        for name, sel in (("plain strings", lambda r: r["cls"] == "plain"), ("alternatives (all parts, one after another)", lambda r: r["cls"] == "alternatives")):
+            v = [r for r in gb if sel(r)]
+            ev = [r for r in v if r["events"] >= 0]
+            rows.append((name, f"{len(v):,}", f"{q50([r['len'] for r in v])}", f"{sum(r['count'] == 0 for r in v) / len(v) * 100:.0f}%", us(q50([r["s"] for r in v])), us(q50([r["s"] for r in v], .99)),
+                         us(q50([r["events_s"] for r in ev])), us(q50([r["events_s"] for r in ev], .99)), us(q50([r["icount_s"] for r in v])), us(q50([r["icount_s"] for r in v], .99))))
+        v = [r["s"] for r in gb]
+        grepres = f"median {us(q50(v))}, p99 {us(q50(v, .99))}; our benchmark: median {us(q50([r['s'] for r in rep['rows']]))}"
+        greps = table("tab-2", f"<b>Table 2.</b> {len(gb):,} searches of agents replayed on {c['bytes'] / 1e9:.0f} GB of agent logs (one thread, index in RAM; expressions with wildcards left out). "
+                      "Events: distinct matching events and the newest 10, for strings with at most 100,000 matches.",
+                      ["searches", "number", "median bytes", "no match", "count, median", "count, p99", "events, median", "events, p99", "ignoring case, median", "p99"], rows)
+    grid = ""
+    if kd:
+        bins = [(0, 0, "0"), (1, 1, "1"), (2, 255, "2-255"), (256, 100000, "256-100,000"), (100001, 1e15, "more")]
+        cls = [("strings of 5-20 bytes", lambda r: r["cls"] == "span" and r["len"] <= 20), ("strings of 50+ bytes", lambda r: r["cls"] == "span" and r["len"] > 46), ("identifiers", lambda r: r["cls"] == "ident"),
+               ("paths", lambda r: r["cls"] == "path"), ("error lines", lambda r: r["cls"] == "error")]
+        rows = []
+        for n, f in cls:
+            row = [n]
+            for a, b, _ in bins:
+                v = [r["count_s"] for r in kd if f(r) and a <= r["count"] <= b]
+                row.append(f"{us(q50(v))} <span class=dd>/ {us(q50(v, .99))} ({len(v)})</span>" if len(v) >= 5 else "&ndash;")
+            rows.append(tuple(row))
+        grid = table("tab-4", "<b>Table 4.</b> Time of one exact count by kind of string and number of matches: median / p99 (queries). Same index; cells with fewer than 5 queries are left out.",
+                     ["kind"] + [f"{b[2]} matches" for b in bins], rows)
+    qt = table("tab-1", "<b>Table 1.</b> Query types of turbopuffer (operator names from its docs, December 2026) and how each would work here, most useful for agent logs first. Times are "
+               "for an index in RAM and are guesses unless marked as measured (one thread).", ["query", "example on agent logs", "today", "how it would work here", "50 GB", "1 TB", "days", "main risk"],
+               [(f"{a}<div class=op>{b}</div>", ex, st, how, l50.format(**k), l1, d, risk) for a, b, ex, st, out, how, l50, l1, d, risk in QUERIES])
+    summary = (f"The goal is one search engine for agent logs that answers what turbopuffer answers, with exact search of any string as its strength and speed first. Today fsx counts any string in "
+               f"{c['bytes'] / 1e9:.0f} GB of agent logs in {mean * 1e6:.0f} &micro;s on average ({size:.1f}x the text, CPU only), and little else: no filters, no regular expressions, no ranking, no writes. "
+               f"Three findings set the plan. (1) {g['patterns']:,} searches that agents ran inside these logs have a median length of {g['median_length']} bytes, {pc(sh['alternation'])} are alternatives (a|b|c), and only "
+               f"{pc(sh['literal >= 47'])} have a piece of 47 bytes or more, the length our newest table needs; {pc(jl('words.json')['pieces']['one whole word'])} of the pieces are one whole word. Work moves to short strings, words and alternatives, and from counts to answers (<a href=\"#sec-4\">Sec. 4</a>). "
+               f"(2) The design holds to about 1 TB in RAM, needs older data on NVMe at 10 TB, and needs a coarser index on object storage at 100 TB (<a href=\"#sec-5\">Sec. 5</a>). (3) Most of turbopuffer's query types are "
+               f"standard parts next to an index that makes exact counts almost free, which also tells a planner what to do first (<a href=\"#tab-1\">Table 1</a>). This plan was reviewed by a Fable agent; "
+               f"questions for the next reviewer are in <a href=\"#sec-8\">Sec. 8</a>. Generated {now} ET.")
+    cls, w = pc(sh["class or \\w"]), jl("words.json")
+    fill.update(oneword=pc(w["pieces"]["one whole word"]), several=pc(w["pieces"]["several words"]), lists=f"{w['list_bytes_per_text_byte']:.2f}", dic=f"{w['dictionary_bytes_per_text_byte']:.2f}", wgb=f"{w['sample_gb']:.0f}", alt=pc(sh["alternation"]))
+    F = lambda rows: [tuple(x.format(**fill, grepres=grepres) if "{" in x else x for x in r) for r in rows]
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Plan: fast search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
-<style>table.plan td{{white-space:normal;vertical-align:top}} table.plan td:first-child{{font-weight:600;min-width:150px}} td.l,th.l{{text-align:left}}
-.dd{{font-size:.68rem}} pre{{white-space:pre-wrap}}</style>
+<title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
+<style>table.plan td{{white-space:normal;vertical-align:top;font-size:.8rem}} table.plan td:first-child{{font-weight:600;min-width:120px}} td.l,th.l{{text-align:left}} .dd{{font-size:.68rem;color:var(--text-2)}} pre{{white-space:pre-wrap}}
+.op{{font-weight:400;font-size:.7rem;color:var(--text-2);margin-top:3px;overflow-wrap:anywhere}} #tab-1 td:nth-child(1){{width:19%}} #tab-1 td:nth-child(2){{width:14%}} #tab-1 td:nth-child(4){{width:27%}} #tab-1 td:nth-child(8){{width:17%}} #tab-1{{width:100%}}</style>
 <script>function openTo(h){{const el=h&&document.getElementById(h.slice(1));if(!el)return;for(let d=el.closest("details");d;d=d.parentElement.closest("details"))d.open=true;el.scrollIntoView();}}
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
-<h1>00. Plan: fast search for agent logs</h1>
+<h1>00. Plan: search for agent logs</h1>
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
-<li><b>Goal:</b> an engine with turbopuffer's features (<a href="https://turbopuffer.com/docs">docs</a>) whose code is open, tailored to agent logs, and much faster for the queries logs need.</li>
-<li><b>Basis:</b> <a href="01_infinigram_mini_fsx.html">report 01</a> (FM-index on CPU, 46 GB of FineWeb-Edu) and the ilogs compression and classifier projects.</li>
-<li><b>Layout:</b> features (<a href="#tab-1">Table 1</a>), trade-offs of agent logs (<a href="#tab-2">Table 2</a>), design (<a href="#fig-1">Fig. 1</a>, <a href="#tab-3">Table 3</a>), speed levers (<a href="#tab-4">Table 4</a>), semantic search from n-grams (<a href="#sec-4-2">Sec. 4.2</a>, <a href="#tab-5">Table 5</a>), brainstorm and revised order (<a href="#sec-4-3">Sec. 4.3</a>, <a href="#tab-7">Table 7</a>), roadmap (<a href="#tab-6">Table 6</a>).</li>
+<li><b>Rules:</b> one index, not two; query speed first, size second; CPU only; every version reports size, fit time and search time (<a href="01_infinigram_mini_fsx.html">report 01</a>).</li>
+<li><b>Data:</b> {c['bytes'] / 1e9:.1f} GB of logs from {len(c['per_source'])} agent sources, {c['docs'] / 1e6:.0f} million events in {c['sessions']:,} sessions.</li>
+<li><b>Contents:</b> query types (<a href="#sec-1">Sec. 1</a>), what agents search for and how logs are built (<a href="#sec-2">Sec. 2</a>), design (<a href="#sec-3">Sec. 3</a>), short strings (<a href="#sec-4">Sec. 4</a>), scale (<a href="#sec-5">Sec. 5</a>), experiments (<a href="#sec-6">Sec. 6</a>), what we may have tuned too narrowly (<a href="#sec-7">Sec. 7</a>), open questions (<a href="#sec-8">Sec. 8</a>).</li>
 </ul>
 
-<h2 id=sec-1>1. Background</h2>
-<p>turbopuffer keeps each namespace on object storage (a WAL plus indexes) and caches it on the NVMe and RAM of query nodes. It publishes
-warm p50 latencies of 13-14 ms (BM25 on 1M documents, vectors on 10M) and cold p50 of 316-874 ms, with writes committed in up to 200 ms.
-Its time goes to object-storage round trips (60-100 ms per GET) when cold, and to network and request handling when warm (a ~10 ms floor
-for consistent reads). Report 01 showed that an in-memory FM-index answers exact text counts in microseconds, so for text the warm floor
-can be far lower. <a href="#tab-1">Table 1</a> lists turbopuffer's features and how this design provides each.</p>
-{t1}
+<h2 id=sec-1>1. Queries to support</h2>
+<p>turbopuffer answers filters, regular expressions and globs from an index of three-letter pieces and checks the candidates; its docs call a search for *term* in the middle of a value its most expensive kind. That is
+what an agent does with every grep, and what fsx is built for. The rest of <a href="#tab-1">Table 1</a> is work to do.</p>
+<div class=wide>{qt}</div>
+<p>Four uses of what we have are easy to miss. An exact count costs microseconds, so a planner knows the size of each part of a query before it starts. Phrases can be checked in the text, so a word index needs no word
+positions, usually its largest part. The matches of a string are a contiguous range of rows, so a random sample of them is cheap and gives group counts with an error bar. And event counts stored for frequent strings are
+the document frequencies that relevance ranking needs.</p>
+{table("tab-7", "<b>Table 7.</b> Questions about agent logs that turbopuffer has no operator for. Times and days are guesses.", ["query", "example", "how", "time on 50 GB", "days"], NEW)}
 
-<h2 id=sec-2>2. The workload: agent logs</h2>
-<p>An agent log is a session of JSON events: a header (agent, repo, source), then user and assistant messages and tool calls with
-their inputs and outputs (a PairLogs sample session: 115 events, 215 KB, 70 of them tool calls). Three quarters of the ilogs compression
-evaluation set is such logs. <a href="#tab-2">Table 2</a> lists what this workload lets the design give up.</p>
-{table("tab-2", "<b>Table 2.</b> Properties of agent logs and the trade-offs they allow.", ["property", "trade-off it allows"], TRADEOFFS)}
+<h2 id=sec-2>2. The target: agent logs</h2>
+<h3 id=sec-2-1>2.1 What agents search for</h3>
+<p>The logs hold the searches that agents ran themselves (grep, rg and search tools): {g['patterns']:,} in a 12 GB sample. The median pattern has {g['median_length']} bytes; {pc(sh['plain string'])} are plain strings, {pc(sh['alternation'])}
+are alternatives, {pc(sh['has .*'])} contain .*, {cls} a character class, and {pc(sh['ignore case'])} ask to ignore case. Every alternative has a literal piece of at least 4 bytes in {pc(sh['literal >= 4'])} of them, at least 12 bytes in
+{pc(sh['literal >= 12'])} and at least 47 bytes in {pc(sh['literal >= 47'])}. They search mostly source files, so they are a guide to how people and agents type, not to what they would ask of a log.</p>
+{greps}
+<h3 id=sec-2-2>2.2 How agent logs are built, and what to do with it</h3>
+<div class=wide>{table("tab-3", "<b>Table 3.</b> Properties of agent logs, the idea each suggests, and the evidence or the test.", ["property", "consequence", "idea", "evidence or test"], LOGS)}</div>
 
 <h2 id=sec-3>3. Design</h2>
-<figure id=fig-1>{arch_svg()}<figcaption><b>Fig. 1.</b> Architecture: writes go through a WAL on object storage; a builder turns the WAL
-into immutable segments; stateless query nodes cache segments in RAM and on NVMe and scan the unindexed tail. <span class=sub>Hover a box
-for details.</span></figcaption></figure>
-{table("tab-3", "<b>Table 3.</b> Design decisions: the choice, the main alternative, and why.", ["decision", "choice", "alternative", "why"], DECISIONS)}
+<figure id=fig-1>{arch_svg()}<figcaption><b>Fig. 1.</b> Parts of the system. Only the segment builder and the text search inside the query nodes exist today. <span class=sub>Hover a box for details.</span></figcaption></figure>
+<ul>
+<li><b>Unit of search and answer:</b> a document is one event; its session, turn, role, tool, time and user are fields. Counts name their unit: occurrences, events or sessions.</li>
+<li><b>Segments:</b> 8 to 16 GB of text, in time order, built once and never merged, dropped whole when they expire. They hold the text, its indexes, the fields as columns, and stored counts.</li>
+<li><b>Planner:</b> (1) skip segments by time, fields and their filters; (2) take exact counts of the literals; (3) start from the rarest condition; (4) check the rest on those events only; (5) stop at the k newest or best.</li>
+<li><b>Newest data:</b> a log on object storage makes writes durable; the last few hundred MB are searched through a table in memory that only needs insertions, so a query sees them without a scan.</li>
+<li><b>Deletes:</b> a deleted event is indexed again in a small index of deletions and its counts are subtracted, which keeps counts exact; a deletion for privacy rebuilds the segment.</li>
+<li><b>Language:</b> the C++ core stays, since its time is spent waiting for memory; the server, columns, ranking and object storage use Rust libraries (tantivy, arrow, object_store), with Python bindings.</li>
+<li><b>Meaning:</b> vectors for sessions and distinct messages only, as a later step. The earlier idea of walking a graph of n-grams from the words of the query stays an experiment: it needs the word index first.</li>
+</ul>
 
-<h2 id=sec-4>4. How to make it much faster</h2>
-<h3 id=sec-4-1>4.1 Speed levers</h3>
-<p>Latency comes from three places: how much data a query touches, how many dependent memory or disk reads it makes, and how far the
-data is (RAM ~100 ns, NVMe ~100 &micro;s, object storage ~60-100 ms per read). <a href="#tab-4">Table 4</a> lists the levers in that
-order; "done" marks those measured in report 01.</p>
-{table("tab-4", "<b>Table 4.</b> Speed levers: mechanism, expected or measured gain, phase.", ["lever", "mechanism", "gain (evidence)", "phase"], levers)}
+<h2 id=sec-4>4. Next: short strings and alternatives</h2>
+<p>A person or agent who searches wants the newest matching events, not a number. The matches of a string in an FM-index are sorted by what follows the string, so finding the newest means locating all of them, at a few &micro;s each. A word index keeps
+its lists in time order and has no such step. Strings of 47 bytes or more use the anchor table, and strings with 256 matches or more the tree. What is left, 9 to 46 bytes with few matches, is searched one byte at a time (<a href="#tab-4">Table 4</a>), and it is the most common real search.</p>
+{grid}
+<div class=wide>{table("tab-5", "<b>Table 5.</b> Ideas for short strings and alternatives. Gains are guesses unless marked as measured.", ["idea", "how", "helps", "gain and cost", "days", "order"], F(SHORT))}</div>
 
-<h3 id=sec-4-2>4.2 Semantic search seeded by n-grams (discussed with Fable)</h3>
-<p>Idea: spend more at indexing time (embeddings and a similarity graph) so that a semantic query needs no vector index scan and no
-model: start from the query's n-grams, found exactly by the FM-index or the token index, and walk a precomputed graph to similar
-events. The first draft of this section was checked by a separate Fable agent, which was given the problem and the idea but not the
-draft. Its main change is to put the graph over the vocabulary rather than over documents.
-<a href="#tab-5">Table 5</a> lists each part, the two views and the decision.</p>
-{sem}
-<p>Agreed: seeding from exact n-gram hits suits this system (no GPU at query time, lexical indexes already built), and "more like this
-event" is best answered from stored neighbor lists. Main risks: queries that share no words with their targets (seeds land in the wrong
-place, and 1-2 hops rarely recover), and whether embeddings trained for a classifier retrieve well at all. That last risk is independent
-of any index, so the experiment (P2b in <a href="#tab-6">Table 6</a>) measures it first. Expected outcome: Layer A is kept, Layer B
-probably not. Citations were given from memory and are linked to a search.</p>
+<h2 id=sec-5>5. Scale</h2>
+<p>The microseconds of report 01 come from random reads into an index that is fully in RAM, on one node. <a href="#tab-6">Table 6</a> lists what stops that from growing, and <a href="#tab-8">Table 8</a> a layout per size. The largest risk is not the
+FM-index but the raw text and the anchor table, two thirds of the index: they have no compressed form that is as fast, and no layout for NVMe yet.</p>
+{table("tab-6", "<b>Table 6.</b> What limits growth. Measured on agent logs unless stated.", ["part", "cost or limit", "where it bites", "answer"], F(LIMITS))}
+{table("tab-8", "<b>Table 8.</b> Layout and expected times by amount of logs (guesses, except for the build rate, measured with six segments).", ["", "50 GB", "1 TB", "10 TB", "100 TB"], F(SCALE))}
+<p>An exact count over everything has to ask every segment that may hold the string, so it can be spread over threads and nodes or answered from stored counts, but not skipped. The newest ten matches stop at the first segments. Strings that do
+not occur are the worst case for a search and common for agents, which look for names that do not exist; the filter per segment is there for them.</p>
 
-<h3 id=sec-4-3>4.3 Brainstorm and revised order</h3>
-<p>A Fable 5.2 agent read the engine code, this plan and the measurements of report 01, and listed 39 ideas with estimates; 
-<a href="#tab-7">Table 7</a> keeps the ranked ones and those it advises against. Two facts it checked change the picture: every
-random access costs about two dependent misses (the 36 GB tree spans 9M pages of 4 KB, far more than the TLB covers, and huge pages
-are off on these nodes), and the index is not bound to one of the two sockets. Estimates are back-of-envelope until measured.</p>
-{ideas}
-<p>Measured so far (report 01, rows v6-v10): with one socket, the 24-byte table, sampled-row snippets, page-cache hints, the 16-ary
-tree, the skip table and probing the rarest aligned block, counts average 6 &micro;s in RAM and 0.65 ms cold at v10 (from 29
-&micro;s and 7.4 ms at v5), at 2.68x the text and a 16.4 min fit. The chunked search was dropped (slower
-than the serial search). Revised order of work: finish the chunked search, sampled-row snippets and document table now being measured; then NUMA binding
-and the throughput benchmark (hours), page-cache hints for cold queries (half a day), a prototype of the sampled k-gram table on
-4 GB (go if the median query checks 4 or fewer positions and under 5% fall back), then the skip table and the 16-ary tree. The
-agent-log corpus (P0) is still needed before dedupe and field-specific indexes can be judged.</p>
+<h2 id=sec-6>6. Experiments</h2>
+<div class=wide>{table("tab-9", "<b>Table 9.</b> Experiments in order. Each has a test that can stop it early.", ["no.", "experiment", "we expect", "cheapest test", "decision", "days"], F(EXP))}</div>
+<p>Phases: first the short strings and event answers on one node (1 to 5), then many segments and older data on NVMe (6, 7, 12), then fields, regular expressions and the newest data (8 to 11), and last ranking, aggregations over fields, namespaces, and vectors.</p>
 
-<h2 id=sec-5>5. Roadmap</h2>
-{table("tab-6", "<b>Table 6.</b> Phases: deliverable, what is measured, and the compute it needs (node-hours, CPU only).", ["phase", "deliverable", "contents", "measured", "node-hours"], ROADMAP)}
-<p>Open questions to settle in P0: how much agent logs repeat (sets the gain of dedupe), which queries users run most (substring,
-regex, BM25 or semantic), and the size range of a namespace (sets when a segment fits in RAM).</p>
+<h2 id=sec-7>7. What we may have tuned too narrowly</h2>
+<ul>
+<li><b>Random strings of 5 to 1,000 bytes.</b> They always exist, match the stored bytes exactly, and are long. Real searches are short, often have no match, and are typed without escapes.</li>
+<li><b>One corpus.</b> Thresholds (256 matches, 24 bytes, 1,024 entries) were chosen on one 50 GB mix of 17 sources. One user's logs repeat more; web text repeats less.</li>
+<li><b>One query at a time, warm, nothing else running.</b> No measurements yet during a build, under load, or with part of the index on disk.</li>
+<li><b>Counts.</b> An answer needs events, their text and their fields, and those cost more than the count.</li>
+</ul>
+<p>The benchmark from now on: kind of string by number of matches by operation (count, events, newest 10 with text) by state (RAM, NVMe, during a build), at 1, 6 and 96 segments, with the real searches as a separate row.</p>
 
-<details id=sec-cost><summary>Computational cost</summary>
-<p>This plan used no Slurm jobs: it reuses the measurements of report 01 and reads turbopuffer's public docs. The zstd ratios of agent
-logs come from the 20-session PairLogs and SWE-chat samples of the compression project, compressed on the login node.</p>
+<h2 id=sec-8>8. Open questions for review</h2>
+<ol>{"".join(f"<li>{x}</li>" for x in OPEN)}</ol>
+
+<details id=sec-done><summary>Ideas already tried and what came of them</summary>
+{table("tab-10", "<b>Table 10.</b> Results on 50 GB of agent logs, compared on one node (report 01).", ["idea", "gain", "cost", "decision"], DONE)}
 </details>
+<details id=sec-cost><summary>Computational cost</summary><p>The plan reuses the runs of report 01, which lists its Slurm jobs. The two measurements made for it (<a href="#tab-2">Table 2</a>, <a href="#tab-4">Table 4</a>) took under 0.2 node-hours, CPU only.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary>
-<pre>{E('''In ~/misc/ilogs/research/search, write a plan (reports/00_plan.html via report_00.py) for a search engine for agent logs with
-turbopuffer's features (read https://turbopuffer.com/docs: write, query, filtering, schema, tradeoffs pages) but open code and much lower
-latency. Ground it in report 01 (results/query/*_fwe_*.json: infini-gram mini and fsx count latency on 46 GB of FineWeb-Edu;
-results/label/fwe_lab1g_cold.json: label-partitioned search; results/ztext/fwe_lab1g6.json: zstd text blocks) and in agent-log samples
-(research/compress/data/pairlogs/sample, swe_chat/sample: zstd -3/-19 on the whole stream and on 16 KB blocks). Cover: feature map,
-trade-offs agent logs allow, design decisions with alternatives, speed levers with evidence, and a phased roadmap with compute.''')}</pre>
-</details>
+<pre>{E('''In ~/misc/ilogs/research/search: read turbopuffer's docs (query, filtering, fts, vector, limits, tradeoffs, write) and list every query type in query_types.py with an example on agent logs, how fsx would
+answer it, expected time on 50 GB and 1 TB, days and risk. Measure what can be measured on the agent-log index: scripts/agent_greps.py (shape of the searches agents ran in the logs; aggregates only, searches stay on
+/data20), scripts/bench_greps.py (those searches replayed), scripts/bench_kinds.py (count, events and newest 10, count ignoring case, by class and number of matches; --check compares with brute force). Have a second model
+review scale (1, 10, 100 TB) and query coverage. Write the plan with report_00.py: queries, agent logs, design, short strings, scale, experiments with stopping rules, narrow tuning, open questions.''')}</pre></details>
 </body></html>"""
+
+
+def renumber(h):
+    """Tables numbered in reading order, whatever their ids were when written."""
+    import re
+    m = {o: str(i) for i, o in enumerate(re.findall(r"<table id=tab-(\d+)", h), 1)}
+    h = re.sub(r"(<table id=tab-|href=\"#tab-|#tab-)(\d+)", lambda x: x.group(1) + "~" + m.get(x.group(2), x.group(2)), h)
+    h = re.sub(r"(<b>Table |\">Table )(\d+)", lambda x: x.group(1) + m.get(x.group(2), x.group(2)), h)
+    return h.replace("~", "")
 
 
 def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    open(OUT, "w").write(green(number_links(render())))
+    open(OUT, "w").write(green(number_links(renumber(render()))))
     print("wrote", OUT)
     subprocess.run([sys.executable, os.path.join(HERE, "..", "compress", "reports", "make_index.py")], check=True)
 

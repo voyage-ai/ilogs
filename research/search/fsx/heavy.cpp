@@ -31,6 +31,7 @@ static bool extend(const Shard& s, u8 a, const Nd& w, u64 T, Nd& r) {
 }
 
 int main(int argc, char** argv) {
+    setenv("FSX_RAW_TEXT", "1", 1);  // build from the raw text even when a coded copy exists
     if (argc < 4) { fprintf(stderr, "usage: fsx_heavy SHARD THREADS T [MAXDEPTH]\n"); return 1; }
     const int threads = atoi(argv[2]);
     const u64 T = strtoull(argv[3], nullptr, 10);
@@ -116,11 +117,12 @@ int main(int argc, char** argv) {
         stk.push_back(i);
     }
     const double t2 = now();
-    u64 ns = 1024;
-    while (ns * 3 < v.size() * 2 * 4) ns <<= 1;  // load at most 0.75
-    HtHeader hd; hd.nslots = ns; hd.nnodes = v.size(); hd.T = T; hd.maxd = MD;
+    u64 keys = 0;
+#pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : keys)
+    for (u64 i = 0; i < v.size(); i++) keys += v[i].pd + 1 == fattest(v[i].pd, v[i].d) ? 1 : 2;
+    const u64 ns = std::max<u64>(1024, keys + keys / 3);  // load 0.75
+    HtHeader hd; hd.nslots = ns; hd.nnodes = v.size(); hd.T = T; hd.maxd = MD; hd.pad[0] = 1;
     HtSlot* HS = (HtSlot*)big_alloc(ns * sizeof(HtSlot));
-    const u64 mask = ns - 1;
     u64 bad = 0;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
     for (u64 c = 0; c < v.size(); c += 64) {
@@ -137,8 +139,8 @@ int main(int argc, char** argv) {
             tmp.clear(); s.text.copy(p, std::max(f1, f2), tmp);
             for (int k = 0; k < (f1 == f2 ? 1 : 2); k++) {
                 const u64 h = ht_hash((const u8*)tmp.data(), k ? f2 : f1);
-                const HtSlot z{((h >> 34) << 34) | ((u64)x.d << 21) | ((u64)x.pd << 8) | (cnt >> 28), ((cnt & ((1ULL << 28) - 1)) << 36) | p};
-                for (u64 y = h & mask;; y = (y + 1) & mask) {
+                const HtSlot z{((h & ((1ULL << 30) - 1)) << 34) | ((u64)x.d << 21) | ((u64)x.pd << 8) | (cnt >> 28), ((cnt & ((1ULL << 28) - 1)) << 36) | p};
+                for (u64 y = reduce(h, ns);; y = y + 1 == ns ? 0 : y + 1) {
                     u64 zero = 0;
                     if (!HS[y].a && __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { HS[y].b = z.b; break; }
                 }

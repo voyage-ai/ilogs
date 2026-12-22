@@ -1,0 +1,58 @@
+[step] prepare: 8.863 s (121 files) (wall 9.1 s)
+{
+ "engine": "fsx_f1_6",
+ "textref": true,
+ "set": "alog",
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpus": 128,
+ "shards": 6,
+ "shard_chunks": 0,
+ "concurrent": 6,
+ "sample": 32,
+ "text_bytes": 49740741251,
+ "builder": "v2",
+ "backend": "cpu",
+ "gpus": 0,
+ "mode": 1,
+ "shard_bytes": 8600000000.0,
+ "shard_text_bytes": [
+  8454442329,
+  8460453263,
+  8354342594,
+  8359722981,
+  8381948230,
+  7729831848
+ ],
+ "split_key": "",
+ "shard_labels": [
+  "",
+  "",
+  "",
+  "",
+  "",
+  ""
+ ],
+ "arity": 1,
+ "qtab": false,
+ "wall_s": 321.9485168457031,
+ "prepare_s": 9.132313966751099,
+ "build_s": 312.816202878952,
+ "steps_sum_over_shards": {
+  "read chunks": 14.007000000000001,
+  "suffix array + BWT + samples (cpu)": 1620.714,
+  "wavelet tree": 130.711,
+  "write": 19.224,
+  "total": 1789.771
+ },
+ "peak_rss_gb": 86.34514,
+ "files": {
+  "wt.bin": 18734881072,
+  "moff.bin": 312509944,
+  "doff.bin": 312509896,
+  "hdr.bin": 190896,
+  "samp.bin": 6217592672,
+  "marks.bin": 7105820352,
+  "text (prepare parts)": 49740741245,
+  "meta (prepare parts)": 7038223850
+ }
+}

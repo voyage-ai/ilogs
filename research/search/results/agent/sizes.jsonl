@@ -1,0 +1,43 @@
+{"bwt_block": 1024, "entropy_bits": 1.444, "bits16": 2.794, "levels16": 0.699, "bits4": 1.912, "levels4": 0.956, "bits2": 1.615, "one_symbol_blocks": 0.363, "distinct": 13.7}
+{"bwt_block": 4096, "entropy_bits": 1.643, "bits16": 3.124, "levels16": 0.781, "bits4": 2.160, "levels4": 1.080, "bits2": 1.836, "one_symbol_blocks": 0.292, "distinct": 19.1}
+{"bwt_block": 16384, "entropy_bits": 1.840, "bits16": 3.418, "levels16": 0.855, "bits4": 2.388, "levels4": 1.194, "bits2": 2.047, "one_symbol_blocks": 0.229, "distinct": 27.1}
+{"bwt_block": 65536, "entropy_bits": 2.047, "bits16": 3.683, "levels16": 0.921, "bits4": 2.610, "levels4": 1.305, "bits2": 2.258, "one_symbol_blocks": 0.173, "distinct": 38.6}
+{"bwt_block": 262144, "entropy_bits": 2.274, "bits16": 3.926, "levels16": 0.982, "bits4": 2.833, "levels4": 1.416, "bits2": 2.481, "one_symbol_blocks": 0.123, "distinct": 54.4}
+{"bwt_block": 1048576, "entropy_bits": 2.544, "bits16": 4.208, "levels16": 1.052, "bits4": 3.098, "levels4": 1.549, "bits2": 2.741, "one_symbol_blocks": 0.065, "distinct": 75.9}
+{"bwt_runs_per_symbol": 0.1372, "run_length_gamma_bits_per_symbol": 0.330}
+{"text_block": 1024, "level": 3, "dict_kb": 0, "ratio": 1.94, "decode_us": 3.43}
+{"text_block": 1024, "level": 19, "dict_kb": 0, "ratio": 1.99, "decode_us": 3.18}
+{"text_block": 4096, "level": 3, "dict_kb": 0, "ratio": 2.56, "decode_us": 6.97}
+{"text_block": 4096, "level": 19, "dict_kb": 0, "ratio": 2.65, "decode_us": 7.07}
+{"text_block": 16384, "level": 3, "dict_kb": 0, "ratio": 3.25, "decode_us": 16.99}
+{"text_block": 16384, "level": 19, "dict_kb": 0, "ratio": 3.45, "decode_us": 17.63}
+{"text_block": 65536, "level": 3, "dict_kb": 0, "ratio": 4.02, "decode_us": 41.41}
+{"text_block": 65536, "level": 19, "dict_kb": 0, "ratio": 4.39, "decode_us": 42.43}
+{"text_block": 1024, "level": 3, "dict_kb": 112, "ratio": 2.43, "decode_us": 2.04}
+{"text_block": 1024, "level": 19, "dict_kb": 112, "ratio": 2.73, "decode_us": 2.49}
+{"text_block": 4096, "level": 3, "dict_kb": 112, "ratio": 2.97, "decode_us": 5.85}
+{"text_block": 4096, "level": 19, "dict_kb": 112, "ratio": 3.32, "decode_us": 6.54}
+{"text_block": 16384, "level": 3, "dict_kb": 112, "ratio": 3.52, "decode_us": 16.58}
+{"text_block": 16384, "level": 19, "dict_kb": 112, "ratio": 3.94, "decode_us": 17.89}
+{"text_block": 65536, "level": 3, "dict_kb": 112, "ratio": 4.22, "decode_us": 53.21}
+{"text_block": 65536, "level": 19, "dict_kb": 112, "ratio": 4.76, "decode_us": 48.91}
+{"text_block": 1024, "level": 3, "dict_kb": 1024, "ratio": 2.37, "decode_us": 3.64}
+{"text_block": 1024, "level": 19, "dict_kb": 1024, "ratio": 2.74, "decode_us": 3.64}
+{"text_block": 4096, "level": 3, "dict_kb": 1024, "ratio": 2.96, "decode_us": 6.86}
+{"text_block": 4096, "level": 19, "dict_kb": 1024, "ratio": 3.43, "decode_us": 6.98}
+{"text_block": 16384, "level": 3, "dict_kb": 1024, "ratio": 3.53, "decode_us": 17.86}
+{"text_block": 16384, "level": 19, "dict_kb": 1024, "ratio": 4.07, "decode_us": 24.06}
+{"text_block": 65536, "level": 3, "dict_kb": 1024, "ratio": 4.23, "decode_us": 66.91}
+{"text_block": 65536, "level": 19, "dict_kb": 1024, "ratio": 4.88, "decode_us": 69.36}
+{"text_block": 1024, "level": 3, "dict_kb": 8192, "ratio": 2.37, "decode_us": 4.34}
+{"text_block": 1024, "level": 19, "dict_kb": 8192, "ratio": 3.02, "decode_us": 5.05}
+{"text_block": 4096, "level": 3, "dict_kb": 8192, "ratio": 2.97, "decode_us": 9.96}
+{"text_block": 4096, "level": 19, "dict_kb": 8192, "ratio": 3.74, "decode_us": 8.54}
+{"text_block": 16384, "level": 3, "dict_kb": 8192, "ratio": 3.54, "decode_us": 18.06}
+{"text_block": 16384, "level": 19, "dict_kb": 8192, "ratio": 4.37, "decode_us": 19.67}
+{"text_block": 65536, "level": 3, "dict_kb": 8192, "ratio": 4.24, "decode_us": 52.54}
+{"text_block": 65536, "level": 19, "dict_kb": 8192, "ratio": 5.16, "decode_us": 56.22}
+{"dedup_chunk": 0, "chunks": 39063737, "distinct_chunks": 30284908, "bytes_kept": 0.9505, "mean_bytes": 1273}
+{"dedup_chunk": 128, "chunks": 348212931, "distinct_chunks": 178788142, "bytes_kept": 0.5665, "mean_bytes": 143}
+{"dedup_chunk": 512, "chunks": 110900305, "distinct_chunks": 71464384, "bytes_kept": 0.6761, "mean_bytes": 449}
+{"dedup_chunk": 2048, "chunks": 54262238, "distinct_chunks": 40294172, "bytes_kept": 0.7772, "mean_bytes": 917}
