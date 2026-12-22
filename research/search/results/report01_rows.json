@@ -3,7 +3,8 @@
   {
    "eng": "igm_fin",
    "name": "infini-gram mini",
-   "change": "reference: the authors' code (suffix array merge in Rust, sdsl FM-index), one index over all 46 GB"
+   "change": "reference: the authors' code (suffix array merge in Rust, sdsl FM-index), one index over all 46 GB",
+   "q_eng": "igm_bound"
   },
   {
    "eng": "fsx_start",
@@ -38,7 +39,8 @@
   {
    "eng": "fsx_it6",
    "name": "v6: + 24-byte table, one socket, sampled snippets",
-   "change": "a table of the 24 bytes at every 24th text position (by hash) answers patterns of 47 bytes or more with three rounds of independent reads instead of a chain of dependent ones, every candidate checked against the text (17.5 GB, built in 56 s); the process and its memory are bound to one of the two sockets (numactl); snippets use rows that carry a position sample; documents are found by a per-MB table; cold queries ask the kernel for both pages of a wide range at once (madvise)"
+   "change": "a table of the 24 bytes at every 24th text position (by hash) answers patterns of 47 bytes or more with three rounds of independent reads instead of a chain of dependent ones, every candidate checked against the text (17.5 GB, built in 56 s); the process and its memory are bound to one of the two sockets (numactl); snippets use rows that carry a position sample; documents are found by a per-MB table; cold queries ask the kernel for both pages of a wide range at once (madvise)",
+   "fit_reused": true
   },
   {
    "eng": "fsx_it7",
@@ -48,17 +50,20 @@
   {
    "eng": "fsx_it8",
    "name": "v8: + 4-8-byte skip table, one-line table probes",
-   "change": "q8.bin holds the match range of every 4- to 8-byte string with at least 65,536 rows (376k strings, 32 MB, 1 s to build), so short queries start from their longest such suffix and skip the widest steps; the 24-byte table gets a 64 MB directory and entries sorted by 32 more hash bits, so each probe reads one interpolated line of entries instead of a 2 GB directory and then the bucket"
+   "change": "q8.bin holds the match range of every 4- to 8-byte string with at least 65,536 rows (376k strings, 32 MB, 1 s to build), so short queries start from their longest such suffix and skip the widest steps; the 24-byte table gets a 64 MB directory and entries sorted by 32 more hash bits, so each probe reads one interpolated line of entries instead of a 2 GB directory and then the bucket",
+   "fit_reused": true
   },
   {
    "eng": "fsx_it9",
    "name": "v9: + rarest aligned block per phase",
-   "change": "a phase whose 24-byte block is a common phrase (thousands of candidates, which used to exceed the cap and fall back to the FM-index at about 30 us) takes its candidates from the rarest of its next aligned blocks instead: every aligned block of the pattern must sit at an aligned text position, so this stays exact"
+   "change": "a phase whose 24-byte block is a common phrase (thousands of candidates, which used to exceed the cap and fall back to the FM-index at about 30 us) takes its candidates from the rarest of its next aligned blocks instead: every aligned block of the pattern must sit at an aligned text position, so this stays exact",
+   "fit_reused": true
   },
   {
    "eng": "fsx_it10",
    "name": "v10: + skip table down to 256 rows",
-   "change": "the 4-8-byte skip table keeps every string with at least 256 rows instead of 65,536 (21.9M strings, 2.1 GB, 18 s): 5- and 10-byte queries skip more steps (sweep of 65,536 / 8,192 / 1,024 / 256 rows on fresh queries: 5/10/20 bytes 1.9/3.8/7.5, 1.9/3.3/7.1, 1.8/3.1/6.9, 1.3/2.3/6.2 us in RAM)"
+   "change": "the 4-8-byte skip table keeps every string with at least 256 rows instead of 65,536 (21.9M strings, 2.1 GB, 18 s): 5- and 10-byte queries skip more steps (sweep of 65,536 / 8,192 / 1,024 / 256 rows on fresh queries: 5/10/20 bytes 1.9/3.8/7.5, 1.9/3.3/7.1, 1.8/3.1/6.9, 1.3/2.3/6.2 us in RAM)",
+   "fit_reused": true
   }
  ],
  "explored": [
@@ -87,6 +92,7 @@
   "ilfs01-dev-kg",
   "ilfs01-dev-q8",
   "ilfs01-dev-q8t",
+  "ilfs01-fair",
   "ilfs01-final",
   "ilfs01-it10",
   "ilfs01-it6",

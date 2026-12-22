@@ -29,9 +29,9 @@ def jl(p):
     return json.load(open(p)) if os.path.exists(p) else None
 
 
-def metrics(eng):
+def metrics(eng, q_eng=None):
     b = jl(f"{RES}/build/{eng}_{SET}.json")
-    q = {m: jl(f"{RES}/query/{eng}_{SET}_{m}.json") for m in ("ram", "cold")}
+    q = {m: jl(f"{RES}/query/{q_eng or eng}_{SET}_{m}.json") for m in ("ram", "cold")}
     tp = jl(f"{RES}/throughput/{eng}_{SET}_ram.json")
     r = {"eng": eng, "b": b, "q": q}
     text = 45984030010  # bytes of document text (fsx prepare count, as infini-gram mini's)
@@ -119,7 +119,7 @@ def render(rows, jobs):
     for i, r in enumerate(rows):
         cls = ' class="ref"' if i == 0 else ' class="gap"' if i == 1 else ""
         d = (lambda k, lb=True: ratio(ref.get(k), r.get(k), lb)) if i else (lambda k, lb=True: "")
-        t1.append(f"<tr{cls}><td class=l>{E(r['name'])}</td><td>{r['size']:.2f}x{d('size')}</td><td>{fmt_t(r.get('fit_s'))}{d('fit_s')}</td>"
+        t1.append(f"<tr{cls}><td class=l>{E(r['name'])}</td><td>{r['size']:.2f}x{d('size')}</td><td>{fmt_t(r.get('fit_s'))}{'*' if r.get('fit_reused') else ''}{d('fit_s')}</td>"
                   f"<td>{ms(r.get('count_ram'))}{d('count_ram')}</td><td>{ms(r.get('count_cold'))}{d('count_cold')}</td>"
                   f"<td>{ms(r.get('snip_ram'))}{d('snip_ram')}</td><td>{ms(r.get('snip_cold'))}{d('snip_cold')}</td></tr>")
     # Table 2: iteration log; diffs against the row above
@@ -145,6 +145,16 @@ def render(rows, jobs):
     jrows = "".join(f"<tr><td>{j['id']}</td><td class=l>{E(j['name'])}</td><td class=l>{E(j['node'])}</td><td>{j['start']}</td>"
                     f"<td>{j['hours']:.2f}</td><td>{j['cpus']}</td></tr>" for j in jobs)
     sp = lambda k: ref[k] / best[k]
+    hq = {e: metrics(e, e) for e in ("igm_held", "fsx_held")}
+    held = lambda k: hq["igm_held"][k] / hq["fsx_held"][k]
+    fair = (f"<p>Checks. The versions were tuned with the queries of <a href=\"#tab-1\">Table 1</a>, so v10 and infini-gram mini were also run on "
+            f"queries cut from another part of the corpus and used for nothing else (100 per length in RAM, 50 cold): counts "
+            f"{ms(hq['fsx_held']['count_ram'])} against {ms(hq['igm_held']['count_ram'])} ms in RAM ({held('count_ram'):.0f}x) and "
+            f"{ms(hq['fsx_held']['count_cold'])} against {ms(hq['igm_held']['count_cold'])} ms cold ({held('count_cold'):.0f}x). On the same queries "
+            f"with one letter changed (72% of them do not occur) fsx takes {ms(metrics('fsx_miss', 'fsx_miss')['count_ram'])} ms and infini-gram mini "
+            f"{ms(metrics('igm_miss', 'igm_miss')['count_ram'])} ms. The two engines returned the same count for all 3,000 queries. "
+            f"An earlier version of this page gave 167x in RAM: infini-gram mini had not been bound to one socket, which makes it "
+            f"{metrics('igm_unbound', 'igm_unbound')['count_ram'] / ref['count_ram']:.2f}x faster.</p>")
     summary = (f"We index FineWeb-Edu (46.0 GB of text, {docs / 1e6:.1f}M documents) on one 128-core CPU node, no GPU, and measure three "
                f"things: index size, fit time and inference time (count latency, mean over query lengths 5-1000 bytes). "
                f"infini-gram mini: {ref['size']:.2f}x the text, fit {fmt_t(ref['fit_s'])}, count {ms(ref['count_ram'])} ms in RAM and "
@@ -166,7 +176,9 @@ document.addEventListener("click",e=>{{const a=e.target.closest('a[href^="#"]');
 disk, x the 46.0 GB of text), fit time (jsonl to usable index, 128 cores) and inference time (ms, one query at a time; mean over query
 lengths 5-1000 bytes for counts and 5-100 bytes for snippets; RAM = index in memory, cold = page cache dropped before every query) of
 infini-gram mini (shaded baseline) and fsx, all on the same CPU node type, no GPU. In parentheses: how many times better than
-infini-gram mini (blue better, red worse). Changes per row in <a href="#tab-2">Table 2</a>; metric details in <a href="#sec-2">Sec. 2</a>.</caption>
+infini-gram mini (blue better, red worse). infini-gram mini and v6-v10 run bound to one CPU socket, v0-v5 unbound. Fit times are
+single runs and vary: the same 46 GB suffix array took 830 to 1,280 s, so v4-v10 do not differ in fit time beyond noise; * = the index build
+of the row above reused, plus its new tables timed separately. Changes per row in <a href="#tab-2">Table 2</a>; metric details in <a href="#sec-2">Sec. 2</a>.</caption>
 <tr><th class=l>index</th><th>size</th><th>fit time</th><th>count, RAM</th><th>count, cold</th><th>snippet, RAM</th><th>snippet, cold</th></tr>
 {''.join(t1)}</table>
 <p class=box><b>Summary.</b> {summary}</p>
@@ -198,6 +210,8 @@ with 500 bytes of context on each side, plus the document's metadata). One query
 <figure id=fig-1>{''.join(['<div class=two>'] + panels + ['</div>'])}
 <figcaption><b>Fig. 1.</b> Count latency against query length for infini-gram mini, the fsx start and the best fsx, in RAM (left) and from a
 cold disk (right). <span class=sub>Mean of 100 queries per length (20 cold), one query at a time; log-log axes; hover for values.</span></figcaption></figure>
+
+{fair}
 
 <h2 id=sec-4>4. Iterations</h2>
 <p>Each step changed one thing and kept it only if inference got faster without a large cost elsewhere; inference speed came first.</p>
@@ -257,7 +271,7 @@ def main():
     NEXT, EXPLORED = [E(x) for x in cfg["next"]], cfg.get("explored", [])
     rows = []
     for r in cfg["rows"]:
-        m = metrics(r["eng"])
+        m = metrics(r["eng"], r.get("q_eng"))
         m.update(r)
         if m.get("count_ram") is not None and m.get("count_cold") is not None:  # rows still being measured are left out
             rows.append(m)
