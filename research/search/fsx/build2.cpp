@@ -110,6 +110,32 @@ static void from_sa(Stage1& st, const I* SA, u64 S, int mode, int threads) {
     }
 }
 
+// FSX_DA_DIR: the document of every row (u32), known here from the suffix array, for fsx_heavy (events per node): a file in that directory (use one in
+// memory, such as /dev/shm), named after the index directory; fsx_heavy removes it
+template <class I>
+static void save_docs(const Stage1& st, const I* SA, int threads) {
+    const char* dd = getenv("FSX_DA_DIR");
+    if (!dd || st.ndocs >> 32) return;
+    const u64 n = st.n;
+    std::vector<uint32_t> B((n >> 20) + 2);  // first document that starts after byte b << 20
+    for (u64 b = 0; b < B.size(); b++) B[b] = (uint32_t)(std::upper_bound(st.D, st.D + st.ndocs, b << 20) - st.D);
+    mkdir(st.job.out.c_str(), 0755);  // the name is made from the real path
+    const std::string fn = da_name(dd, st.job.out);
+    const int fd = open(fn.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0 || ftruncate(fd, n * 4)) { fprintf(stderr, "cannot write %s\n", fn.c_str()); if (fd >= 0) close(fd); return; }
+    uint32_t* o = (uint32_t*)mmap(nullptr, n * 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (o == MAP_FAILED) { unlink(fn.c_str()); return; }
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u64 i = 0; i < n; i++) {
+        if (i + 24 < n) { __builtin_prefetch(&B[(u64)SA[i + 24] >> 20]); }
+        if (i + 12 < n) __builtin_prefetch(st.D + B[(u64)SA[i + 12] >> 20]);
+        const u64 p = std::min<u64>((u64)SA[i], n - 2), b = p >> 20;
+        o[i] = (uint32_t)(std::upper_bound(st.D + B[b], st.D + B[b + 1], p) - st.D) - 1;
+    }
+    munmap(o, n * 4);
+}
+
 static void sa_stage(Stage1& st, const std::string& backend, u64 S, int mode, int threads) {
     const u64 n = st.n;
     if (backend == "gpu") {
@@ -139,11 +165,13 @@ static void sa_stage(Stage1& st, const std::string& backend, u64 S, int mode, in
         int32_t* SA = (int32_t*)big_alloc(n * 4);
         if (libsais_omp(st.T, SA, (int32_t)n, 0, nullptr, threads) != 0) abort();
         from_sa(st, SA, S, mode, threads);
+        save_docs(st, SA, threads);
         big_free(SA, n * 4);
     } else {
         int64_t* SA = (int64_t*)big_alloc(n * 8);
         if (libsais64_omp(st.T, SA, (int64_t)n, 0, nullptr, threads) != 0) abort();
         from_sa(st, SA, S, mode, threads);
+        save_docs(st, SA, threads);
         big_free(SA, n * 8);
     }
 }

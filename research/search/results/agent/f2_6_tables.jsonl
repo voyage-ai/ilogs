@@ -1,0 +1,30 @@
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_000", "seconds": 1.08, "nonempty3": 751180, "q8_entries": 806091, "q8_s": 0.69}
+{"k": 24, "w": 24, "anchors": 703496941, "entries": 523097103, "bytes": 3695234235, "select_s": 18.8, "seconds": 37.7}
+{"ht_nodes": 35929148, "slots": 63446281, "bytes": 1015140560, "left_out": 0, "enumerate_s": 15.1, "sort_parents_s": 1.7, "locate_hash_s": 8.3, "write_s": 58.2, "seconds": 83.4}
+{"stride": 32, "samples": 264201323, "marks_bytes": 396302055, "samples_bytes": 1056805292, "seconds": 3.7}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_000", "kind": "meta", "raw": 485941286, "stored": 28721957, "blocks": 118639, "dict": 0, "train_s": 0.000, "compress_s": 1.907}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_001", "seconds": 1.20, "nonempty3": 898447, "q8_entries": 953715, "q8_s": 0.82}
+{"k": 24, "w": 24, "anchors": 703736655, "entries": 590304805, "bytes": 4199242585, "select_s": 16.3, "seconds": 37.1}
+{"ht_nodes": 34336210, "slots": 58223205, "bytes": 931571344, "left_out": 0, "enumerate_s": 17.9, "sort_parents_s": 2.0, "locate_hash_s": 9.5, "write_s": 58.9, "seconds": 88.2}
+{"stride": 32, "samples": 264389165, "marks_bytes": 396583817, "samples_bytes": 1057556660, "seconds": 3.9}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_001", "kind": "meta", "raw": 406672239, "stored": 25594529, "blocks": 99286, "dict": 0, "train_s": 0.000, "compress_s": 1.211}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_002", "seconds": 1.20, "nonempty3": 872820, "q8_entries": 840845, "q8_s": 0.81}
+{"k": 24, "w": 24, "anchors": 680080436, "entries": 507442975, "bytes": 3585655339, "select_s": 14.6, "seconds": 33.9}
+{"ht_nodes": 30358407, "slots": 49899660, "bytes": 798394624, "left_out": 0, "enumerate_s": 15.5, "sort_parents_s": 1.4, "locate_hash_s": 8.7, "write_s": 72.7, "seconds": 98.3}
+{"stride": 32, "samples": 261073207, "marks_bytes": 391609879, "samples_bytes": 1044292828, "seconds": 3.4}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_002", "kind": "meta", "raw": 862949577, "stored": 51437401, "blocks": 210682, "dict": 0, "train_s": 0.000, "compress_s": 2.795}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_003", "seconds": 1.04, "nonempty3": 891207, "q8_entries": 717880, "q8_s": 0.68}
+{"k": 24, "w": 24, "anchors": 698644974, "entries": 466398319, "bytes": 3298342747, "select_s": 13.3, "seconds": 32.3}
+{"ht_nodes": 29380728, "slots": 50008484, "bytes": 800135808, "left_out": 0, "enumerate_s": 11.9, "sort_parents_s": 1.5, "locate_hash_s": 7.4, "write_s": 72.6, "seconds": 93.4}
+{"stride": 32, "samples": 261241344, "marks_bytes": 391862084, "samples_bytes": 1044965376, "seconds": 3.8}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_003", "kind": "meta", "raw": 2369437703, "stored": 148727383, "blocks": 578477, "dict": 0, "train_s": 0.000, "compress_s": 6.769}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_004", "seconds": 1.11, "nonempty3": 799957, "q8_entries": 856428, "q8_s": 0.72}
+{"k": 24, "w": 24, "anchors": 699997960, "entries": 548182627, "bytes": 3904387335, "select_s": 14.1, "seconds": 35.0}
+{"ht_nodes": 36696422, "slots": 68060100, "bytes": 1088961664, "left_out": 0, "enumerate_s": 15.0, "sort_parents_s": 1.7, "locate_hash_s": 8.9, "write_s": 59.6, "seconds": 85.2}
+{"stride": 32, "samples": 261935883, "marks_bytes": 392903895, "samples_bytes": 1047743532, "seconds": 3.7}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_004", "kind": "meta", "raw": 770787202, "stored": 56874992, "blocks": 188181, "dict": 0, "train_s": 0.000, "compress_s": 2.539}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_005", "seconds": 1.05, "nonempty3": 690621, "q8_entries": 576586, "q8_s": 0.70}
+{"k": 24, "w": 24, "anchors": 635202682, "entries": 513866400, "bytes": 3630619312, "select_s": 12.4, "seconds": 31.4}
+{"ht_nodes": 24776817, "slots": 43473282, "bytes": 695572576, "left_out": 0, "enumerate_s": 10.3, "sort_parents_s": 1.4, "locate_hash_s": 6.8, "write_s": 58.8, "seconds": 77.3}
+{"stride": 32, "samples": 241557246, "marks_bytes": 362335938, "samples_bytes": 966228984, "seconds": 3.4}
+{"shard": "/scratch/chandan.singh/fast-search/runf2/fsx/index_f2_6/shard_005", "kind": "meta", "raw": 2142435843, "stored": 135818839, "blocks": 523056, "dict": 0, "train_s": 0.000, "compress_s": 6.653}

@@ -253,18 +253,28 @@ struct Index {
         s.locate_rows(rows, pos);
         return true;
     }
-    // (occurrences, distinct documents, newest k documents); documents = -1 when there are more than most occurrences in a shard
-    std::tuple<u64, long long, std::vector<u64>> events(const std::string& q, u64 most, size_t k) const {
-        u64 occ = 0; long long docs = 0; std::vector<u64> top, pos;
+    // (occurrences, distinct documents, newest k documents, distinct groups): of a common string from its node in the heavy-string tree (k <= 10), else from the
+    // positions of its at most most occurrences; documents = -1: not known (k > 10 or no ev.bin, and more than most occurrences in a shard). Groups of several
+    // shards are added, so a group cut by a shard border counts twice; -1 for strings that are not in the tree.
+    std::tuple<u64, long long, std::vector<u64>, long long> events(const std::string& q, u64 most, size_t k) const {
+        u64 occ = 0; long long docs = 0, groups = 0; std::vector<u64> top; static thread_local std::vector<u64> pos;
         for (size_t i = shards.size(); i-- > 0;) {
             const Shard& s = *shards[i];
-            if (!all_positions(s, q, most, pos)) { occ += count2(s, (const u8*)q.data(), q.size()); docs = -1; continue; }
+            const u8* p = (const u8*)q.data(); u64 c;
+            const bool rare = s.an_rare(p, q.size(), pos);
+            if (!rare && k <= 10) if (const EvRec* r = s.ht_events(p, q.size(), c)) {
+                occ += c; if (docs >= 0) docs += r->docs; if (groups >= 0) groups += r->groups;
+                for (int x = 0; x < 10 && r->top[x] != ~0u && top.size() < k; x++) top.push_back(doc_base[i] + r->top[x]);
+                continue;
+            }
+            groups = -1;
+            if (!rare && !all_positions(s, q, most, pos)) { occ += count2(s, p, q.size()); docs = -1; continue; }
             occ += pos.size(); for (u64& x : pos) x = s.doc_of(x);
             std::sort(pos.begin(), pos.end(), std::greater<u64>()); pos.erase(std::unique(pos.begin(), pos.end()), pos.end());
             if (docs >= 0) docs += (long long)pos.size();
             for (u64 x : pos) if (top.size() < k) top.push_back(doc_base[i] + x);
         }
-        return {occ, docs, top};
+        return {occ, docs, top, groups};
     }
     // occurrences ignoring ASCII case: backward search that follows both cases of a letter; steps = backward-search steps taken, at most limit
     std::pair<u64, u64> icount(const std::string& q, u64 limit) const {
@@ -295,6 +305,7 @@ struct Index {
             if (s->KH) f.push_back(s->dir + "/kg.bin");
             if (s->Q8H) f.push_back(s->dir + "/q8.bin");
             if (s->HT) f.push_back(s->dir + "/ht.bin");
+            if (s->EI) f.push_back(s->dir + "/ev.bin");
             if (s->AH) f.push_back(s->dir + "/an.bin");
             for (auto& p : s->text.paths) f.push_back(p);
             for (auto& p : s->meta.paths) f.push_back(p);
@@ -387,6 +398,7 @@ PYBIND11_MODULE(fsx, m) {
         .def("icount", [](const Index& x, py::bytes q, u64 limit) { std::string s = q; py::gil_scoped_release g; return x.icount(s, limit); })
         .def("files", &Index::files)
         .def("text_slice", &Index::text_slice)
+        .def("meta_line", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; const Shard& s = *x.shards[i]; d -= x.doc_base[i]; std::string m; s.meta.copy(s.M[d], s.M[d + 1] - s.M[d], m); return py::bytes(m); })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })
         .def_property_readonly("n", &Index::n)
         .def_property_readonly("num_shards", &Index::num_shards);

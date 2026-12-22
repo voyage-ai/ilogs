@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
         u64 lo = 0, hi = x.n; const size_t m = q.size(); if (m >= 3) { const u32 g = tri((const u8*)q.data()); lo = S3[g]; hi = S3[g + 1]; }
         auto cmp = [&](u64 i) { const u64 p = sa_at(i); const size_t l = std::min<u64>(m, x.n - p); const int v = memcmp(&x.t[p], q.data(), l); return v ? v : l < m ? -1 : 0; };
         u64 a = lo, b = hi; while (a < b) { const u64 c = a + (b - a) / 2; if (cmp(c) < 0) a = c + 1; else b = c; } const u64 L = a; b = hi; while (a < b) { const u64 c = a + (b - a) / 2; if (cmp(c) <= 0) a = c + 1; else b = c; }
-        r.occ = a - L; if (r.occ > 100000) { r.docs = ~0ULL; return r; }
+        r.occ = a - L; if (r.occ > 20000000) { r.docs = ~0ULL; return r; }
         std::vector<u64> d; d.reserve(r.occ); for (u64 i = L; i < a; i++) d.push_back(sa_at(i)); for (u64& v : d) v = x.of(v); std::sort(d.begin(), d.end(), std::greater<u64>()); d.erase(std::unique(d.begin(), d.end()), d.end()); r.docs = d.size(); for (u64 v : d) push(r.top, v); return r; };
     auto count = [&](const std::string& q) { u64 lo = 0, hi = x.n; const size_t m = q.size(); if (m >= 3) { const u32 g = tri((const u8*)q.data()); lo = S3[g]; hi = S3[g + 1]; }
         auto cmp = [&](u64 i) { const u64 p = sa_at(i); const size_t l = std::min<u64>(m, x.n - p); const int v = memcmp(&x.t[p], q.data(), l); return v ? v : l < m ? -1 : 0; };

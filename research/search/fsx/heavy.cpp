@@ -5,6 +5,7 @@
 // boundaries of its children (W followed by each byte); aW has the boundaries' ranks, and is a node when at least two
 // children survive. Every suffix of a heavy right-maximal string is one too, so left extension from the root reaches all.
 #include "fsx.hpp"
+#include "events.hpp"
 #include <parallel/algorithm>
 using namespace fsx;
 
@@ -110,9 +111,12 @@ int main(int argc, char** argv) {
     // parent = innermost enclosing interval. Every ancestor of a node is in v (same or more rows, smaller depth), so the
     // spans (pd, d] are those of the full suffix tree; nothing may be dropped before this step.
     std::vector<u64> stk;
+    std::vector<uint32_t> par(v.size(), ~0u);
+    if (v.size() >> 32) { fprintf(stderr, "over 2^32 nodes\n"); return 1; }
     for (u64 i = 0; i < v.size(); i++) {
         while (!stk.empty() && v[stk.back()].hi <= v[i].lo) stk.pop_back();
         v[i].pd = stk.empty() ? 0 : v[stk.back()].d;
+        if (!stk.empty()) par[i] = (uint32_t)stk.back();
         if (v[i].pd >= v[i].d || (!stk.empty() && v[i].hi > v[stk.back()].hi)) { fprintf(stderr, "intervals do not nest\n"); return 1; }
         stk.push_back(i);
     }
@@ -123,6 +127,9 @@ int main(int argc, char** argv) {
     const u64 ns = std::max<u64>(1024, keys + keys / 3);  // load 0.75
     HtHeader hd; hd.nslots = ns; hd.nnodes = v.size(); hd.T = T; hd.maxd = MD; hd.pad[0] = 1;
     HtSlot* HS = (HtSlot*)big_alloc(ns * sizeof(HtSlot));
+    const bool events = !getenv("FSX_NO_EVENTS");
+    std::vector<uint32_t> node_of(events ? ns : 0, 0);  // ev.bin: the node of every slot
+    unlink((std::string(argv[1]) + "/ev.bin").c_str());
     u64 bad = 0;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
     for (u64 c = 0; c < v.size(); c += 64) {
@@ -142,7 +149,7 @@ int main(int argc, char** argv) {
                 const HtSlot z{((h & ((1ULL << 30) - 1)) << 34) | ((u64)x.d << 21) | ((u64)x.pd << 8) | (cnt >> 28), ((cnt & ((1ULL << 28) - 1)) << 36) | p};
                 for (u64 y = reduce(h, ns);; y = y + 1 == ns ? 0 : y + 1) {
                     u64 zero = 0;
-                    if (!HS[y].a && __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { HS[y].b = z.b; break; }
+                    if (!HS[y].a && __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { HS[y].b = z.b; if (events) node_of[y] = (uint32_t)i; break; }
                 }
             }
         }
@@ -154,6 +161,17 @@ int main(int argc, char** argv) {
     ok = g && fclose(g) == 0 && ok;
     if (!ok) { fprintf(stderr, "write failed\n"); return 1; }
     rename((fn + ".tmp").c_str(), fn.c_str());
+    if (events) {
+        const double t4 = now();
+        const std::vector<EvRec> rec = node_events(s, v, par, threads, getenv("FSX_GROUP") ? getenv("FSX_GROUP") : "session");
+        EvHeader eh; eh.nslots = ns; eh.nnodes = v.size();
+        const std::string en = std::string(argv[1]) + "/ev.bin"; const uint32_t zero = 0;
+        FILE* e = fopen((en + ".tmp").c_str(), "wb");
+        bool good = e && fwrite(&eh, sizeof(eh), 1, e) == 1 && fwrite(node_of.data(), 4, ns, e) == ns && (ns % 2 == 0 || fwrite(&zero, 4, 1, e) == 1) && fwrite(rec.data(), sizeof(EvRec), rec.size(), e) == rec.size();
+        if (!e || fclose(e) || !good) { fprintf(stderr, "write ev.bin failed\n"); return 1; }
+        rename((en + ".tmp").c_str(), en.c_str());
+        printf("{\"events_bytes\": %llu, \"events_s\": %.1f}\n", (unsigned long long)(sizeof(eh) + (ns + 1) / 2 * 8 + rec.size() * sizeof(EvRec)), now() - t4);
+    }
     printf("{\"ht_nodes\": %llu, \"slots\": %llu, \"bytes\": %llu, \"left_out\": %llu, \"enumerate_s\": %.1f, \"sort_parents_s\": %.1f, \"locate_hash_s\": %.1f, \"write_s\": %.1f, \"seconds\": %.1f}\n",
            (unsigned long long)v.size(), (unsigned long long)ns, (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlot)), (unsigned long long)bad, t1 - t0, t2 - t1, t3 - t2, now() - t3, now() - t0);
 }

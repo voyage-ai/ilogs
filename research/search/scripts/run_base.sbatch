@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Baselines on 50 GB of agent logs, one node, data and indexes in memory: fsx, scan with memmem, trigram index, suffix array (fsx_base), ripgrep, DuckDB,
 # tantivy (words). The same 2,000 strings; 100 for the engines that read everything. Answers are compared at the end. CPU only.
+# fsx answers a string with more than 1,000,000 matches with "not answered" (events = -1), the suffix array over 20,000,000.
 # SMALL=1: a small run on the test index, for checking.
-#SBATCH -p P4
+#SBATCH -p P3
 #SBATCH --gres=gpu:0
 #SBATCH -c 128
 #SBATCH -t 3:30:00

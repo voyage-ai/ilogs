@@ -16,6 +16,12 @@ def save(out, meta, rows):
     print(meta["engine"], len(v), "queries, events + newest 10: median %.6f s p99 %.6f s" % (v[len(v) // 2], v[int(.99 * len(v))]), {k: v for k, v in meta.items() if k != "engine"}, flush=True)
 
 
+def lines_table(f):
+    import pyarrow as pa
+    L = [x.decode("utf-8", "replace") for x in open(f, "rb").read().split(b"\n")[:-1]]
+    return pa.table({"i": pa.array(range(len(L)), pa.int64()), "t": pa.array(L, pa.large_string())})
+
+
 def main():
     m = sys.argv[1]
     if m == "queries":
@@ -35,18 +41,26 @@ def main():
         sys.path.insert(0, os.path.join(H, "..", "fsx", os.environ["FSX_BUILD"])); import fsx
         ix = fsx.Index(sys.argv[2], True); rows = []
         for q in qs(sys.argv[3]):
-            q = q.encode(); t = T(); c = ix.count_il(q); a = T(); e = ix.events(q, 100000000, 10); b = T(); rows.append({"count_s": a - t, "events_s": b - a, "events": int(e[1]), "top": [int(x) for x in e[2]], "occ": int(c)})
+            q = q.encode(); t = T(); c = ix.count_il(q); a = T(); e = ix.events(q, 1000000, 10); b = T(); rows.append({"count_s": a - t, "events_s": b - a, "events": int(e[1]), "top": [int(x) for x in e[2]], "occ": int(c)})
         save(sys.argv[4], {"engine": "fsx", "bytes": sum(map(os.path.getsize, ix.files()))}, rows)
     elif m == "rg":
         rows = []
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:
             t = T(); r = subprocess.run(["rg", "-c", "-F", "-a", "--no-filename", "--no-config", "-j", "128", "--", q, sys.argv[2]], capture_output=True, text=True); rows.append({"events_s": T() - t, "events": sum(map(int, r.stdout.split()))})
         save(sys.argv[4], {"engine": "ripgrep", "build_s": 0, "bytes": sum(map(os.path.getsize, glob.glob(sys.argv[2] + "/*")))}, rows)
+    elif m == "grep":  # one process of GNU grep, as typed on a command line: matching events only (grep has no newest first)
+        rows, fs, env = [], sorted(glob.glob(sys.argv[2] + "/*")), {**os.environ, "LC_ALL": "C"}
+        for q in qs(sys.argv[3])[:int(sys.argv[5])]:
+            t = T(); r = subprocess.run(["grep", "-c", "-F", "-a", "-h", "--", q] + fs, capture_output=True, text=True, env=env); rows.append({"events_s": T() - t, "events": sum(map(int, r.stdout.split()))})
+        save(sys.argv[4], {"engine": "grep", "build_s": 0, "bytes": sum(map(os.path.getsize, fs))}, rows)
     elif m == "duckdb":
         import duckdb
         t = T(); c = duckdb.connect(); c.execute("set threads=128"); c.execute("set preserve_insertion_order=true")
-        fs = sorted(glob.glob(sys.argv[2] + "/*")); c.execute("create table e as select row_number() over () as id, content as t from (select unnest(string_split(content, chr(10))) as content from read_text(?)) where length(content) > 0", [fs]); b = T() - t
-        by = c.execute("select sum(estimated_size) from duckdb_tables()").fetchone(); rows = []
+        fs = sorted(glob.glob(sys.argv[2] + "/*")); c.execute("create table e (id bigint, t varchar)"); import pyarrow as pa; from concurrent.futures import ProcessPoolExecutor
+        off = 0
+        with ProcessPoolExecutor(32) as ex:  # lines split outside the engine, handed over as Arrow tables, in document order
+            for a in ex.map(lines_table, fs): c.register("a", a); c.execute("insert into e select i + ?, t from a", [off]); c.unregister("a"); off += a.num_rows; b = T() - t
+        rows = []
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:
             t = T(); n = c.execute("select count(*) from e where contains(t, ?)", [q]).fetchone()[0]; a = T(); c.execute("select id from e where contains(t, ?) order by id desc limit 10", [q]).fetchall(); rows.append({"count_s": a - t, "events_s": T() - t, "newest_s": T() - a, "events": n})
         save(sys.argv[4], {"engine": "duckdb", "build_s": b}, rows)

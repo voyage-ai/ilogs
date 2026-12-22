@@ -318,6 +318,14 @@ inline uint32_t g_q8 = getenv("FSX_Q8") ? (uint32_t)atoi(getenv("FSX_Q8")) : 1;
 constexpr u64 HT_MAGIC = 0x3165657274687366ULL;  // "fshtree1"
 struct HtHeader { u64 magic = HT_MAGIC, nslots = 0, nnodes = 0, T = 0, maxd = 0, pad[3] = {}; };
 struct HtSlot { u64 a, b; };
+static inline std::string da_name(const std::string& dir, const std::string& index) {  // see build2 save_docs
+    char* r = realpath(index.c_str(), nullptr); std::string x = r ? r : index; free(r);
+    for (char& c : x) if (c == '/') c = '_';
+    return dir + "/fsx_da" + x;
+}
+struct EvRec { uint32_t docs, groups, top[10]; };  // ev.bin: per node; top = newest documents, newest first (0xFFFFFFFF: fewer than 10)
+constexpr u64 EV_MAGIC = 0x31767365766e6573ULL;
+struct EvHeader { u64 magic = EV_MAGIC, nslots = 0, nnodes = 0, pad[5] = {}; };  // then u32 node of every slot of ht.bin, then the records
 constexpr uint32_t HT_MAXD = 4096;
 static inline u64 ht_mix(u64 h, u64 w) {
     const unsigned __int128 m = (unsigned __int128)(h ^ w) * 0x9E3779B97F4A7C15ULL;
@@ -1127,6 +1135,9 @@ struct Shard {
     inline u64 an_pos(u64 y) const { u64 v = 0; memcpy(&v, AP + 5 * y, 5); return v; }
     const HtHeader* HT = nullptr;
     const HtSlot* HS = nullptr;
+    Region evr;
+    const uint32_t* EI = nullptr;
+    const EvRec* ER = nullptr;
     const Q8Header* Q8H = nullptr;
     const Q8Slot* Q8S = nullptr;
     const KgHeader* KH = nullptr;  // kg.bin (fsx_kgram): K-byte blocks at every K-th text position, by hash
@@ -1205,6 +1216,12 @@ struct Shard {
             HT = (const HtHeader*)htr.p;
             if (HT->magic != HT_MAGIC) throw std::runtime_error("bad ht.bin " + d);
             HS = (const HtSlot*)(htr.p + sizeof(HtHeader));
+            if (access((d + "/ev.bin").c_str(), F_OK) == 0) {
+                evr.open_file(d + "/ev.bin", ram);
+                const EvHeader* eh = (const EvHeader*)evr.p;
+                if (eh->magic != EV_MAGIC || eh->nslots != HT->nslots || eh->nnodes != HT->nnodes) throw std::runtime_error("ev.bin does not belong to ht.bin " + d);
+                EI = (const uint32_t*)(evr.p + sizeof(EvHeader)); ER = (const EvRec*)(EI + (eh->nslots + 1) / 2 * 2);
+            }
         }
         if (access((d + "/q8.bin").c_str(), F_OK) == 0) {
             q8r.open_file(d + "/q8.bin", ram);
@@ -1572,8 +1589,8 @@ struct Shard {
     // Count of q if it has at least T occurrences, and one of them. Exact: the pattern equals the text at the node's position,
     // and its length lies in the node's span, both checked whatever the hashes say. false: not found (fewer than T
     // occurrences, too deep, or a hash collision), nothing known.
-    bool ht_count(const u8* q, size_t m, u64& cnt, u64& pos) const {
-        if (!HT || text.z || m < 2 || m > HT->maxd) return false;
+    const HtSlot* ht_find(const u8* q, size_t m, u64& cnt, u64& pos) const {
+        if (!HT || text.z || m < 1 || m > HT->maxd) return nullptr;
         u64 st[HT_MAXD / 8 + 1];  // hash states after every 8 bytes, extended as longer prefixes are asked for
         st[0] = 0x243F6A8885A308D3ULL;
         uint32_t have = 0;
@@ -1595,13 +1612,21 @@ struct Shard {
             const HtSlot* z = ht_probe(H(f));
             if (!z) { b = f - 1; continue; }
             const uint32_t d = (z->a >> 21) & 8191;
-            if (d >= m) return check(z);
-            if (d < f) return false;  // collision
+            if (d >= m) return check(z) ? z : nullptr;
+            if (d < f) return nullptr;  // collision
             a = d;
         }
-        if (a >= m) return false;
+        if (a >= m) return nullptr;
         const HtSlot* z = ht_probe(H(a + 1));  // the child of q[0, a) that q enters
-        return z && check(z);
+        return z && check(z) ? z : nullptr;
+    }
+    bool ht_count(const u8* q, size_t m, u64& cnt, u64& pos) const { return m >= 2 && ht_find(q, m, cnt, pos); }
+    // Events of a string with at least T occurrences, stored with its node: distinct documents, distinct groups (sessions), the newest 10 documents
+    const EvRec* ht_events(const u8* q, size_t m, u64& cnt) const {
+        u64 pos;
+        if (!EI) return nullptr;
+        const HtSlot* z = ht_find(q, m, cnt, pos);
+        return z ? ER + EI[z - HS] : nullptr;
     }
     // The rarest anchors of a pattern of at least K + W - 1 bytes. n = entries of the best one: 0: the pattern does not occur; more than the table's
     // limit: unusable. Every occurrence of the pattern has an entry of each of its anchors.

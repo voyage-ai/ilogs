@@ -111,7 +111,8 @@ def lfmt(y):
 AG = os.path.join(RES, "agent")
 AGENT_ROWS = [("report_old", "fsx v10 (as tuned on web text)"), ("report_new", "+ common blocks skipped by galloping"),
               ("report_ht", "+ cost model, heavy-string tree"), ("report_seg", "same, six segments built in parallel"),
-              ("report_f1_1", "+ BWT as runs, compact tables, anchor table"), ("report_f1_6", "same, six segments built in parallel")]
+              ("report_f1_1", "+ BWT as runs, compact tables, anchor table"), ("report_f1_6", "same, six segments built in parallel"),
+              ("report_f2_1", "+ events, sessions, newest 10 of common strings"), ("report_f2_6", "same, six segments built in parallel")]
 
 
 def qps_text():
@@ -143,7 +144,7 @@ def agent_section():
         d, cold = jl(f"{AG}/{e}_ram.json" if e == "igm" else f"{AG}/{e}.json"), jl(f"{AG}/{e}_cold.json")
         r = d["rows"]
         a = st([x["s"] for x in r])
-        ft = (jl(f"{AG}/igm_fit.json") or {}).get("igm_fit_s") if e == "igm" else sum((jl(f"{AG}/{e[7:]}_fit.json") or {})[k] for k in ("index_s", "tables_s")) if e.startswith("report_f1") else seg["index_s"] + seg["tables_s"] if e == "report_seg" else fit + (ht["seconds"] if e == "report_ht" else 0)
+        ft = (jl(f"{AG}/igm_fit.json") or {}).get("igm_fit_s") if e == "igm" else sum((jl(f"{AG}/{e[7:]}_fit.json") or {})[k] for k in ("index_s", "tables_s")) if e.startswith(("report_f1", "report_f2")) else seg["index_s"] + seg["tables_s"] if e == "report_seg" else fit + (ht["seconds"] if e == "report_ht" else 0)
         g = lambda k: st([x["s"] for x in r if k(x)])[1]
         cm = st([x["s"] for x in cold["rows"]]) if cold else None
         tr.append(f"<tr{' class=ref' if e == 'igm' else ''}><td class=l>{E(name)}</td><td>{d['index_bytes'] / c['bytes']:.2f}x</td><td>{fmt_t(ft)}</td>"
@@ -153,6 +154,10 @@ def agent_section():
     ratio_c = lambda e: sum(x["s"] for x in jl(f"{AG}/igm_cold.json")["rows"]) / sum(x["s"] for x in jl(f"{AG}/{e}_cold.json")["rows"])
     vs = (f" Against infini-gram mini on the same queries the one-segment index is {st([x['s'] for x in ig['rows']])[0] / st([x['s'] for x in jl(f'{AG}/report_ht.json')['rows']])[0]:.0f}x "
           f"faster in RAM and {ratio_c('report_ht'):.0f}x cold.") if ig else ""
+    bf, af, Qs = jl(f"{AG}/base/fsx.json"), jl(f"{AG}/base/fsx_f2_1.json") or jl(f"{AG}/base/fsx_ev.json"), jl(f"{AG}/base/sets.json")
+    pk = lambda d, p: sorted(x["events_s"] for x, y in zip(d["rows"], Qs) if y == "agent searches")[int(p * Qs.count("agent searches"))]
+    tx = lambda x: f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 1e-3 else f"{x * 1e3:.1f} ms"
+    evb, eva, evc = tx(pk(bf, .5)), tx(pk(af, .5)), tx(pk(af, .99))
     o, n = (st([x["s"] for x in jl(f"{AG}/{e}.json")["rows"]]) for e in ("report_old", "report_ht"))
     top = f"""<table id=tab-1><caption><b>Table 1.</b> {c['bytes'] / 1e9:.1f} GB of agent logs: size (x the text), fit time (one build), and latency of one count in &micro;s
 (cold in ms) on 6,000 queries used for no tuning: strings of 5-1000 bytes cut at random positions, paths, error lines, identifiers, and
@@ -180,6 +185,9 @@ tables, compact marks and compressed metadata save another 15 GB or so.</li>
 <li><b>Anchor table.</b> The 24-byte table stored every 24th position, so a string had to be looked up at 24 alignments. The new table stores positions that the text itself selects (minimizers: in every 24
 neighboring strings of 24 bytes, the one with the smallest hash). A string of 47 bytes or more selects the same positions wherever it occurs, so a few lookups find all its matches. On one node and the tuning
 queries this took the mean from 13 to 8.4 &micro;s, for 9.5 GB more. Searches that agents run are rarely that long (<a href="00_plan.html">report 00</a>).</li>
+<li><b>Events of common strings.</b> A search needs the matching events, newest first, and the matches of a string in an FM-index are not in order of time, so all of them had to be located: {evb} for the
+median of the searches that agents ran in these logs, seconds for common strings, and no answer beyond a million matches. Now every node of the common-string tree stores the number of events and of sessions that
+hold its string and its newest 10 events (10.9 GB). The median is {eva}, 99% take less than {evc}, and every string is answered exactly.</li>
 <li><b>Tried and dropped.</b> The text as 2-byte codes of a dictionary of 65,536 strings, with pointers for blocks that occur earlier, takes 16.5 GB instead of 49.7 and brought the index to 1.0x the text, but
 counts were 37% slower, and speed comes first.</li>
 </ul>
@@ -190,20 +198,25 @@ repository because they quote the logs.</p>
 """
 
 
-BASE = [("fsx", "fsx (this work)", "any string"), ("sa", "suffix array, 5 bytes per position *", "any string"), ("trigram", "trigram index *", "any string of 3+ bytes"), ("tantivy", "tantivy 0.27", "whole words, any case"),
-        ("scan", "scan with memmem, 128 threads *", "any string"), ("rg", "ripgrep 13, 128 threads", "any string"), ("duckdb", "DuckDB 2.0, 128 threads", "any string")]
+BASE = [("fsx", "fsx (this work), 1 thread", "any string"), ("sa", "suffix array *, 1 thread", "any string"), ("tantivy", "tantivy 0.27, 1 thread", "whole words, any case"), ("trigram", "trigram index *, 1 thread", "any string of 3+ bytes"),
+        ("scan", "scan with memmem *, 128 threads", "any string"), ("rg", "ripgrep 13, 128 threads", "any string"), ("grep", "grep, one process", "any string"), ("duckdb", "DuckDB 2.0, 128 threads", "any string")]
 
 
 def base_table():
     """Other engines on the same strings: matching events and the newest 10 (results/agent/base/, scripts/run_base.sbatch)."""
     B, c = f"{AG}/base", jl(f"{AG}/corpus.json")
     Q = jl(f"{B}/sets.json")
-    if not Q or not jl(f"{B}/fsx.json"):
+    me = next((x for x in ("fsx_f2_1", "fsx_ev") if jl(f"{B}/{x}.json")), None)
+    if not Q or not me:
         return ""
-    ref, t, tb = jl(f"{B}/fsx.json")["rows"], [], c["bytes"]
-    lt = lambda x: "&ndash;" if x is None else f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 1e-3 else f"{x * 1e3:,.1f} ms" if x < 1 else f"{x:.1f} s"
+    ref, t, tb = jl(f"{B}/{me}.json")["rows"], [], c["bytes"]
+    INF = float("inf")
+    no = {}
+    lt = lambda x: "&ndash;" if x is None else "not answered" if x == INF else f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 1e-3 else f"{x * 1e3:,.1f} ms" if x < 1 else f"{x:.1f} s"
     q = lambda v, p: sorted(v)[min(len(v) - 1, int(p * len(v)))] if v else None
     for e, name, what in BASE:
+        row = e
+        e = me if e == "fsx" else e
         if os.path.exists(f"{B}/{e}.jsonl"):
             r, m = [json.loads(l) for l in open(f"{B}/{e}.jsonl")], jl(f"{B}/{e}.build.json")
         elif jl(f"{B}/{e}.json"):
@@ -211,22 +224,27 @@ def base_table():
         else:
             continue
         fit = m.get("build_s")
-        if e == "fsx":
-            k = jl(f"{AG}/f1_1_fit.json"); fit = k["index_s"] + k["tables_s"]
+        if row == "fsx":
+            k = jl(f"{AG}/{'f2_1' if jl(f'{AG}/f2_1_fit.json') else 'f1_1'}_fit.json"); fit = k["index_s"] + k["tables_s"]
+        if e in ("sa", "trigram", "scan"):
+            m["bytes"] = m["bytes"]
         size = m.get("bytes")
         cells = []
         for st in ("agent searches", "test strings"):
-            v = [x["events_s"] for x, y in zip(r, Q) if y == st and x["events_s"] is not None and x["events"] is not None and x["events"] >= 0]
+            v = [x["events_s"] if x["events"] >= 0 else INF for x, y in zip(r, Q) if y == st and x["events_s"] is not None and x["events"] is not None]
             cells += [lt(q(v, .5)), lt(q(v, .99))]
+            no[e, st] = sum(x == INF for x in v) / max(1, len(v))
         nw = [x["newest_s"] for x, y in zip(r, Q) if y == "agent searches" and x.get("newest_s", -1) >= 0]
         both = [(a, b) for a, b in zip(ref, r) if b["events"] is not None and b["events"] >= 0 and a["events"] >= 0]
         same = sum(a["events"] == b["events"] for a, b in both) / len(both)
-        t.append(f"<tr{' class=ref' if e == 'fsx' else ''}><td class=l>{name}</td><td class=l>{what}</td><td>{'&ndash;' if not size else f'{size / tb:.2f}x'}</td><td>{'none' if not fit else fmt_t(fit)}</td>"
+        t.append(f"<tr{' class=ref' if row == 'fsx' else ''}><td class=l>{name}<div class=op>{what}</div></td><td>{'&ndash;' if not size else f'{size / tb:.2f}x'}</td><td>{'none' if not fit else fmt_t(fit)}</td>"
                  f"<td>{cells[0]}</td><td>{cells[1]}</td><td>{lt(q(nw, .5))}</td><td>{cells[2]}</td><td>{cells[3]}</td><td>{same * 100:.0f}%</td></tr>")
-    return ("<table id=tab-5><caption><b>Table 5.</b> Other engines on the same logs, one node, everything in memory: time to find all matching events and the newest 10. 1,000 plain searches that agents ran in these logs and 1,000 of our test "
-            "strings (100 in all for the engines that read the whole text). Size includes the text except for tantivy, which does not store it. &ldquo;Newest 10 only&rdquo;: stops at the tenth match, where the engine can. Same answer: share of strings with the number of events fsx finds. "
-            "* written for this comparison; the trigram index follows the published design of Google Code Search and zoekt, which turbopuffer's globs and expressions also use.</caption>"
-            "<tr><th class=l>engine</th><th class=l>finds</th><th>size</th><th>fit</th><th>agent searches, median</th><th>p99</th><th>newest 10 only, median</th><th>test strings, median</th><th>p99</th><th>same answer</th></tr>" + "".join(t) + "</table>")
+    return ("<table id=tab-5 class=base><caption><b>Table 5.</b> Other engines on the same logs, nodes of one type, everything in memory: time to find all matching events and the newest 10. 1,000 plain searches that agents ran in these logs and 1,000 of our test "
+            "strings (100 in all for the engines that read the whole text, 40 for grep). grep and ripgrep only count the matching events; their time to the newest 10 would be longer. Size includes the text except for tantivy, which does not store it. &ldquo;Newest 10 only&rdquo;: stops at the tenth match, where the engine can. Same answer: share of strings with the number of events fsx finds. "
+            "* written for this comparison; the trigram index follows the published design of Google Code Search and zoekt, which turbopuffer's globs and expressions also use. "
+            "fsx reads the answer for strings with 256 or more matches from its common-string tree and locates the matches of the others; it stores the newest 10 only, so a request for more is slower. Strings with over 20 million matches are left "
+            "unanswered by the suffix array.</caption>"
+            "<tr><th class=l>engine</th><th>size</th><th>fit</th><th>agent searches,<br>median</th><th>p99</th><th>newest 10 only,<br>median</th><th>test strings,<br>median</th><th>p99</th><th>same<br>answer</th></tr>" + "".join(t) + "</table>")
 
 
 def query_table():
