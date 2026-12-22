@@ -471,5 +471,82 @@
   "hours": 0.4880555555555556,
   "cpus": 128,
   "gpus": 0
+ },
+ {
+  "id": "2714526",
+  "name": "ilal02-agent",
+  "node": "voyage-gpu-8",
+  "state": "PREEMPTED",
+  "start": "2026-12-21T23:19:30",
+  "end": "2026-12-22T00:19:33",
+  "hours": 1.0008333333333332,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2714663",
+  "name": "ilal02-dev-run",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-22T00:01:02",
+  "end": "2026-12-22T00:22:40",
+  "hours": 0.3605555555555556,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2714679",
+  "name": "ilal02-heavy",
+  "node": "voyage-gpu-16",
+  "state": "COMPLETED",
+  "start": "2026-12-22T00:31:03",
+  "end": "2026-12-22T00:41:58",
+  "hours": 0.18194444444444444,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2714680",
+  "name": "ilal02-igm",
+  "node": "voyage-gpu-5",
+  "state": "RUNNING",
+  "start": "2026-12-22T00:30:35",
+  "end": "Unknown",
+  "hours": 0.6130555555555556,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2714682",
+  "name": "ilal02-dev-cost",
+  "node": "voyage-gpu-24",
+  "state": "CANCELLED",
+  "start": "2026-12-22T00:34:33",
+  "end": "2026-12-22T00:34:36",
+  "hours": 0.0008333333333333334,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2714684",
+  "name": "ilal02-dev-cost",
+  "node": "voyage-gpu-27",
+  "state": "COMPLETED",
+  "start": "2026-12-22T00:38:34",
+  "end": "2026-12-22T00:50:28",
+  "hours": 0.19833333333333333,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2714762",
+  "name": "ilal02-dev-ht",
+  "node": "voyage-gpu-16",
+  "state": "COMPLETED",
+  "start": "2026-12-22T00:54:04",
+  "end": "2026-12-22T01:06:19",
+  "hours": 0.20416666666666666,
+  "cpus": 128,
+  "gpus": 0
  }
 ]

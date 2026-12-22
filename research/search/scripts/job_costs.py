@@ -18,7 +18,7 @@ def main():
     jobs = []
     for line in out.splitlines():
         jid, name, node, state, start, end, el, tres = line.split("|")
-        if not name.startswith(("ilfs01", "ilfs02")) or int(el or 0) == 0:
+        if not name.startswith(("ilfs01", "ilfs02", "ilal02")) or int(el or 0) == 0:
             continue
         t = dict(kv.split("=", 1) for kv in tres.split(",") if "=" in kv)
         jobs.append(dict(id=jid, name=name, node=node, state=state.split()[0], start=start, end=end,

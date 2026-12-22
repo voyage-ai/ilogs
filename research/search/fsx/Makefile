@@ -31,3 +31,5 @@ $(B)/fsx_qtab: qtab.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) qtab.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_kgram: kgram.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) kgram.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_heavy: heavy.cpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) heavy.cpp $(ZSTD)/libzstd.a -o $@

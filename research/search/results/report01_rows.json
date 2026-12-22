@@ -86,6 +86,12 @@
   "Run on a machine with transparent huge pages enabled: fewer TLB misses on a 120 GB index."
  ],
  "jobs": [
+  "ilal02-agent",
+  "ilal02-dev-cost",
+  "ilal02-dev-ht",
+  "ilal02-dev-run",
+  "ilal02-heavy",
+  "ilal02-igm",
   "ilfs01-dev",
   "ilfs01-dev-cheap",
   "ilfs01-dev-chunk",

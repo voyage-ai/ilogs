@@ -206,6 +206,9 @@ static inline void hint2(const void* a, const void* b) {
 // whose candidates exceed kg_cap falls back to the FM-index
 inline uint32_t g_kg = getenv("FSX_KG") ? (uint32_t)atoi(getenv("FSX_KG")) : 1;
 // outcome of the last kg_search (diagnostics, single-threaded callers): 0 not applicable, 1 answered, 2 over the cap
+inline uint32_t g_kg_deep = getenv("FSX_KG_DEEP") ? (uint32_t)atoi(getenv("FSX_KG_DEEP")) : 1;  // probe past the 5th block
+inline uint64_t g_kg_cv = getenv("FSX_KG_CV") ? atoll(getenv("FSX_KG_CV")) : 12, g_kg_cf = getenv("FSX_KG_CF") ? atoll(getenv("FSX_KG_CF")) : 30,
+                g_kg_cp = getenv("FSX_KG_CP") ? atoll(getenv("FSX_KG_CP")) : 8;
 inline uint32_t g_kg_state = 0;
 inline uint64_t g_kg_cands = 0;
 inline uint64_t g_kg_cap = getenv("FSX_KG_CAP") ? (uint64_t)atoll(getenv("FSX_KG_CAP")) : 1024;
@@ -230,6 +233,33 @@ static inline u64 q8_hash(u64 kb, uint32_t len) {
     return h ^ (h >> 31);
 }
 inline uint32_t g_q8 = getenv("FSX_Q8") ? (uint32_t)atoi(getenv("FSX_Q8")) : 1;
+// Heavy-string tree (ht.bin, fsx_htree): every suffix-tree internal node with at least T rows (every string with >= T
+// occurrences has exactly one such node as its locus), found by hashing prefixes of the pattern. A node N spans the lengths
+// (pd, d]: strings of those lengths that are prefixes of N's string occur exactly cnt times. Two keys per node, both prefixes
+// in its span: length pd + 1 and the 2-fattest length (fat binary search of z-fast tries). 16-byte slots, linear probing:
+//   a = fingerprint 30 | d 13 | pd 13 | cnt >> 28 (8)     b = (cnt & (2^28 - 1)) << 36 | text position 36
+constexpr u64 HT_MAGIC = 0x3165657274687366ULL;  // "fshtree1"
+struct HtHeader { u64 magic = HT_MAGIC, nslots = 0, nnodes = 0, T = 0, maxd = 0, pad[3] = {}; };
+struct HtSlot { u64 a, b; };
+constexpr uint32_t HT_MAXD = 4096;
+static inline u64 ht_mix(u64 h, u64 w) {
+    const unsigned __int128 m = (unsigned __int128)(h ^ w) * 0x9E3779B97F4A7C15ULL;
+    return (u64)m ^ (u64)(m >> 64) ^ 0xD6E8FEB86659FD93ULL;
+}
+static inline u64 ht_tail(u64 h, const u8* p, uint32_t f) {  // h = state after the f / 8 full words of the prefix
+    u64 w = 0;
+    memcpy(&w, p + (f & ~7u), f & 7);
+    h = ht_mix(h, w ^ ((u64)f << 48) ^ ((u64)f << 3));
+    return h ^ (h >> 29);
+}
+static inline u64 ht_hash(const u8* p, uint32_t f) {
+    u64 h = 0x243F6A8885A308D3ULL;
+    for (uint32_t i = 0; i + 8 <= f; i += 8) { u64 w; memcpy(&w, p + i, 8); h = ht_mix(h, w); }
+    return ht_tail(h, p, f);
+}
+static inline uint32_t fattest(uint32_t a, uint32_t b) { return b & (~0u << (31 - __builtin_clz(a ^ b))); }  // in (a, b], a < b
+// 0 off; 1 looked up first; 2 only when the k-gram table gives up (cold index: its probes are dependent page reads)
+inline uint32_t g_ht = getenv("FSX_HT") ? (uint32_t)atoi(getenv("FSX_HT")) : 1;
 constexpr u64 KG_MAGIC = 0x326d6172676b7366ULL;  // "fskgram2": entries hold the 32 hash bits below the bucket bits, sorted
 constexpr u64 KG_MAGIC1 = 0x316d6172676b7366ULL;  // "fskgram1" (older layout: ignored, rebuild with fsx_kgram)
 struct KgHeader { u64 magic = KG_MAGIC, K = 32, b = 0, nent = 0, nblocks = 0; };
@@ -840,7 +870,9 @@ static inline void line_counts(Line* l, u64 nl, int threads) {
 // ---------------------------------------------------------------- query
 struct Shard {
     Header h;
-    Region wt, samp, doff, moff, marks, qt, kgr, q8r;
+    Region wt, samp, doff, moff, marks, qt, kgr, q8r, htr;
+    const HtHeader* HT = nullptr;
+    const HtSlot* HS = nullptr;
     const Q8Header* Q8H = nullptr;
     const Q8Slot* Q8S = nullptr;
     const KgHeader* KH = nullptr;  // kg.bin (fsx_kgram): K-byte blocks at every K-th text position, by hash
@@ -895,6 +927,12 @@ struct Shard {
                 KD = (const uint32_t*)(kgr.p + sizeof(KgHeader));
                 KE = (const u64*)(kgr.p + sizeof(KgHeader) + (((1ULL << KH->b) + 1) * 4 + 7) / 8 * 8);
             }
+        }
+        if (access((d + "/ht.bin").c_str(), F_OK) == 0) {
+            htr.open_file(d + "/ht.bin", ram);
+            HT = (const HtHeader*)htr.p;
+            if (HT->magic != HT_MAGIC) throw std::runtime_error("bad ht.bin " + d);
+            HS = (const HtSlot*)(htr.p + sizeof(HtHeader));
         }
         if (access((d + "/q8.bin").c_str(), F_OK) == 0) {
             q8r.open_file(d + "/q8.bin", ram);
@@ -1209,6 +1247,47 @@ struct Shard {
         locate_rows(rows, p);
         pos.insert(pos.end(), p.begin(), p.end());
     }
+    inline const HtSlot* ht_probe(u64 h) const {
+        const u64 mask = HT->nslots - 1, fp = h >> 34;
+        for (u64 x = h & mask;; x = (x + 1) & mask) {
+            if (!HS[x].a) return nullptr;
+            if (HS[x].a >> 34 == fp) return &HS[x];
+        }
+    }
+    // Count of q if it has at least T occurrences, and one of them. Exact: the pattern equals the text at the node's position,
+    // and its length lies in the node's span, both checked whatever the hashes say. false: not found (fewer than T
+    // occurrences, too deep, or a hash collision), nothing known.
+    bool ht_count(const u8* q, size_t m, u64& cnt, u64& pos) const {
+        if (!HT || text.z || m < 2 || m > HT->maxd) return false;
+        u64 st[HT_MAXD / 8 + 1];  // hash states after every 8 bytes, extended as longer prefixes are asked for
+        st[0] = 0x243F6A8885A308D3ULL;
+        uint32_t have = 0;
+        auto H = [&](uint32_t f) {
+            for (; have < f / 8; have++) { u64 w; memcpy(&w, q + 8 * have, 8); st[have + 1] = ht_mix(st[have], w); }
+            return ht_tail(st[f / 8], q, f);
+        };
+        auto check = [&](const HtSlot* z) {  // z is the locus of q?
+            const uint32_t d = (z->a >> 21) & 8191, pd = (z->a >> 8) & 8191;
+            if (!(pd < m && m <= d)) return false;
+            pos = z->b & ((1ULL << 36) - 1);
+            if (!text.eq(pos, q, m)) return false;
+            cnt = ((z->a & 255) << 28) | (z->b >> 36);
+            return true;
+        };
+        uint32_t a = 0, b = (uint32_t)m;  // q[0, a) is a node's string (or empty); no key found for the fattest lengths above b
+        while (a < b) {
+            const uint32_t f = fattest(a, b);
+            const HtSlot* z = ht_probe(H(f));
+            if (!z) { b = f - 1; continue; }
+            const uint32_t d = (z->a >> 21) & 8191;
+            if (d >= m) return check(z);
+            if (d < f) return false;  // collision
+            a = d;
+        }
+        if (a >= m) return false;
+        const HtSlot* z = ht_probe(H(a + 1));  // the child of q[0, a) that q enters
+        return z && check(z);
+    }
     // Exact count (and positions) of a pattern of m >= 2K-1 bytes from the k-gram table: an occurrence at t contains the
     // block at the next multiple a of K (phase o = a - t in [0, K)), so probe the K blocks q[o..o+K), keep entries whose
     // fingerprint matches, and compare the whole pattern with the text at a - o. Each occurrence is found once (by its phase).
@@ -1242,29 +1321,68 @@ struct Shard {
             }
             for (size_t x = a0; x < a1; x++) {  // run of entries with this fingerprint
                 Pr& r = pr[x];
-                uint32_t y = r.g;
-                while (y > r.a && (uint32_t)(KE[y - 1] >> 32) >= r.fp) y--;
-                while (y < r.e && (uint32_t)(KE[y] >> 32) < r.fp) y++;
-                uint32_t z = y;
-                while (z < r.e && (uint32_t)(KE[z] >> 32) == r.fp) z++;
-                r.y0 = y; r.y1 = z;
+                // gallop from the guess: a common block (a run of spaces in logs) has millions of entries, and it also skews
+                // the guess for its whole bucket, so stepping entry by entry took milliseconds
+                auto fpa = [&](uint32_t y) { return (uint32_t)(KE[y] >> 32); };
+                const uint32_t cp = (uint32_t)g_kg_cap + 1;
+                if (r.g < r.e && fpa(r.g) == r.fp && ((r.e - r.g > cp && fpa(r.g + cp) == r.fp) || (r.g - r.a >= cp && fpa(r.g - cp) == r.fp))) {
+                    r.y0 = r.g - r.a >= cp && fpa(r.g - cp) == r.fp ? r.g - cp : r.g;  // over the cap: its ends do not matter
+                    r.y1 = r.y0 + cp;
+                    continue;
+                }
+                uint32_t lo = r.a, hi = r.e;  // first entry >= fp is in [lo, hi]
+                if (r.g < r.e && fpa(r.g) < r.fp) {
+                    lo = r.g + 1;
+                    for (u64 st = 1; (u64)r.g + st < r.e; st <<= 1) {
+                        if (fpa((uint32_t)(r.g + st)) >= r.fp) { hi = (uint32_t)(r.g + st); break; }
+                        lo = (uint32_t)(r.g + st + 1);
+                    }
+                } else if (r.g < r.e) {
+                    hi = r.g;
+                    for (u64 st = 1; r.g >= r.a + st; st <<= 1) {
+                        if (fpa((uint32_t)(r.g - st)) < r.fp) { lo = (uint32_t)(r.g - st + 1); break; }
+                        hi = (uint32_t)(r.g - st);
+                    }
+                }
+                while (lo < hi) { const uint32_t md = lo + (hi - lo) / 2; if (fpa(md) < r.fp) lo = md + 1; else hi = md; }
+                // run length, not counted past the cap (such a block is unusable whatever its exact count)
+                const uint32_t lim = (uint32_t)std::min<u64>(r.e, (u64)lo + g_kg_cap + 1);
+                uint32_t z = lo;
+                if (lo < lim && lim - lo > g_kg_cap && fpa(lim - 1) == r.fp) z = lim;
+                else while (z < lim && fpa(z) == r.fp) z++;
+                r.y0 = lo; r.y1 = z;
             }
         };
         for (uint32_t o = 0; o < K; o++) issue(o, 0);
         fetch(0, K);
         Pr best[64];
-        const size_t first = np;
-        for (uint32_t o = 0; o < K; o++) {
-            best[o] = pr[o];
-            if (pr[o].y1 - pr[o].y0 <= 8) continue;
-            const uint32_t J = (uint32_t)((m - o) / K);  // aligned blocks of phase o inside the pattern
-            for (uint32_t j = 1; j < std::min<uint32_t>(J, 5); j++) issue(o, j);
-        }
-        if (np > first) {
-            fetch(first, np);
-            for (size_t x = first; x < np; x++)
+        for (uint32_t o = 0; o < K; o++) best[o] = pr[o];
+        // Cost model (units of 0.01 us): checking a candidate g_kg_cv, a backward-search step g_kg_cf, a probe g_kg_cp. Probe further
+        // aligned blocks only while the better of (check the candidates, search the FM-index) costs more than the probes, and
+        // leave to the FM-index the patterns it answers faster (all their blocks are common).
+        auto total = [&]() { u64 t = 0; for (uint32_t o = 0; o < K; o++) t += best[o].y1 - best[o].y0; return t; };
+        const u64 fm = (u64)m * g_kg_cf;
+        u64 sum = total();
+        const uint32_t step = g_kg_deep ? 2 : 4;
+        for (uint32_t j0 = 1; j0 < (g_kg_deep ? UINT32_MAX - 8 : 5); j0 += step) {
+            np = 0;
+            u64 want = 0;
+            for (uint32_t o = 0; o < K; o++) {
+                const uint32_t J = (uint32_t)((m - o) / K);
+                if (best[o].y1 - best[o].y0 > 8 && j0 < J) want += std::min<uint32_t>(J - j0, step);
+            }
+            if (!want || std::min(sum * g_kg_cv, fm) <= want * g_kg_cp) break;
+            for (uint32_t o = 0; o < K; o++)
+                if (best[o].y1 - best[o].y0 > 8)
+                    for (uint32_t j = j0; j < std::min<uint32_t>((uint32_t)((m - o) / K), j0 + step); j++) issue(o, j);
+            fetch(0, np);
+            for (size_t x = 0; x < np; x++)
                 if (pr[x].y1 - pr[x].y0 < best[pr[x].o].y1 - best[pr[x].o].y0) best[pr[x].o] = pr[x];
+            const u64 s2 = total();
+            if (s2 * 10 > sum * 9 && sum * g_kg_cv > fm) { sum = s2; break; }  // no progress on a pattern the FM-index wins
+            sum = s2;
         }
+        if (sum > g_kg_cap || sum * g_kg_cv > fm) { g_kg_state = 2; g_kg_cands = sum; return false; }
         std::vector<u64> cand;
         for (uint32_t o = 0; o < K; o++) {
             const Pr& r = best[o];
@@ -1430,6 +1548,19 @@ static inline bool chunk_search(const Shard& s, const u8* q, size_t m, std::vect
     for (u64 x : p) if (x >= o && s.text.eq(x - o, q, m)) pos.push_back(x - o);
     std::sort(pos.begin(), pos.end());
     return true;
+}
+// count: heavy-string tree (>= T occurrences), else k-gram table (long patterns), else FM-index
+static inline Shard::Hits search2(const Shard& s, const u8* q, size_t m);
+static inline u64 count2(const Shard& s, const u8* q, size_t m) {
+    u64 c, p;
+    if (g_ht == 1 && m > 8 && s.ht_count(q, m, c, p)) return c;
+    if (g_ht == 2 && s.HT) {
+        std::vector<u64> pos;
+        if (s.kg_search(q, m, pos)) return pos.size();
+        if (s.KH && m >= 2 * s.KH->K - 1 && s.ht_count(q, m, c, p)) return c;
+        return s.search(q, m).count();
+    }
+    return search2(s, q, m).count();
 }
 // Shard::search with chunked search first when it applies
 static inline Shard::Hits search2(const Shard& s, const u8* q, size_t m) {
