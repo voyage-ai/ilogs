@@ -269,6 +269,26 @@ class IV2CPU:
         if self._th is not None and torch.get_num_threads() != self._th:
             torch.set_num_threads(self._th)
 
+    @torch.no_grad()
+    def warm(self):
+        """the C kernels built, checked and in use (else False): what step_rows does at the first step"""
+        self._threads()
+        if self._fz == "untried" and not self._native_tried:
+            self._native_tried = True
+            self._fz = self._try_fused(native=True) or "untried"
+        return getattr(self._fz, "nat", None) is not None
+
+    def localize(self, home):
+        """the weights copied into the memory of this thread's team's socket (cpu_team), once per home (its CPUs)"""
+        nat, wp = self._fz.nat, getattr(self, "_Wp", None)
+        if getattr(nat, "home", None) != home:
+            nat.localize()
+            nat.home = home
+        h = getattr(self, "_Wp_home", (None, None))
+        if wp is not None and not (h[0] == home and h[1] is wp[1]):
+            self._Wp = (wp[0], wp[1].clone(), wp[2].clone(), wp[3].clone(), *wp[4:])
+            self._Wp_home = (home, self._Wp[1])
+
     # ------------------------------------------------------------ vocabulary
     def set_vpack(self, present):
         """metal.IV2Metal.set_vpack: the head and CDF over the present ids in id order (packed index i = id cols[i]); None:

@@ -190,16 +190,25 @@ class MacCoder(ZipFraming, vc.VllmCoder):
         self.progress = None
 
     # ------------------------------------------------------------ memory
-    def _slots(self, want, T, E, cap):
+    def _teams(self, e, lens, fn, kind):
+        """fn(k, segment indices) over all segments: k = 1 team, or (CPU, two sockets) k teams, each a share (cpu_team)"""
+        if self.device == "cpu":
+            from . import cpu_team
+            r = cpu_team.run(e, lens, fn, kind)
+            if r is not None:
+                return r
+        return fn(1, range(len(lens)))
+
+    def _slots(self, want, T, E, cap, teams=1):
         """Segments in flight: `want`, else as many as fit in ILOGS_MAC_KV_GB (default 40% of the GPU's recommended working
-        set) at this segment length, at most cap."""
+        set) at this segment length, at most cap. teams: processes that share the CPU's KV budget."""
         if want:
             return int(want)
         e = self.eng.engine()
         per = e.new_rcache(1, T, E).bytes_per_slot()
         if self.device == "cpu":
             from . import cpu
-            return max(1, min(cap, int(cpu.mem_gb() * 2**30 // per)))
+            return max(1, min(cap, int(cpu.mem_gb() / teams * 2**30 // per)))
         gb = float(os.environ.get("ILOGS_MAC_KV_GB") or 0.4 * torch.mps.recommended_max_memory() / 2**30)
         return max(8, min(cap, int(gb * 2**30 // per)))
 
@@ -212,7 +221,8 @@ class MacCoder(ZipFraming, vc.VllmCoder):
         rows = getattr(e, "zip_rows", ZIP_ROWS)
         T = max([len(s) for s in segs] + [1]) + rows + 1
         cap = getattr(e, "zip_slots_cap", 768)
-        lohi = teacher_bounds(e, segs, self.start, self._slots(self.zip_slots, T, rows, cap), rows)
+        lohi = self._teams(e, [len(s) for s in segs],
+                           lambda k, ix: teacher_bounds(e, [segs[i] for i in ix], self.start, self._slots(self.zip_slots, T, rows, cap, k), rows), "zip")
         self.stats["zip_metal_s"] = self.stats.get("zip_metal_s", 0.0) + time.time() - t0
         if self._nmix is not None:
             mixed = self._mixed(e, segs, lohi)
@@ -310,8 +320,9 @@ class MacCoder(ZipFraming, vc.VllmCoder):
         sp = getattr(e, "spec", SPEC)                           # drafts per step: the engine's (CPU: 2), else SPEC
         T = max(n + (len(mks[k]) if mks is not None else 0) for k, (n, _, _) in enumerate(segs)) + sp + 2
         log = []
-        parts = D.decode_spec(e, vc._native, segs, self.start, self._slots(self.unzip_slots, T, sp + 1, getattr(e, "unzip_slots_cap", 1024)), sp, log, True,
-                              mks, self.marker if mks is not None else None, None, None, nm)
+        parts = self._teams(e, [n for n, _, _ in segs], lambda k, ix: D.decode_spec(
+            e, vc._native, [segs[i] for i in ix], self.start, self._slots(self.unzip_slots, T, sp + 1, getattr(e, "unzip_slots_cap", 1024), k),
+            sp, log, True, [mks[i] for i in ix] if mks is not None else None, self.marker if mks is not None else None, None, None, nm), "unzip")
         for (i, *_r), p in zip(jobs, parts):
             out.setdefault(i, []).append(np.asarray(p, dtype=np.int64) if self._np_log else list(p))
         self.stats.update(unzip_gpu_s=time.time() - t0, unzip_log=log)

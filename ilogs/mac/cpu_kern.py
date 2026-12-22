@@ -305,6 +305,20 @@ class Native:
         self._Ls = (_Layer * len(self.L))(*self.L)
         self._ccache = (None, None)                     # (cache tensors' identity, lcache_t array)
 
+    def localize(self):
+        """the layers' weights and tables copied (first touched by this thread's team), the pointers moved to the copies"""
+        new = [v.clone() for v in self.keep]
+        mv = {a.data_ptr(): b.data_ptr() for a, b in zip(self.keep, new)}
+        for L in self.L:
+            for f in _PTRS:
+                p = getattr(L, f)
+                if p:
+                    setattr(L, f, mv[p])
+        ids = {id(a): b for a, b in zip(self.keep, new)}
+        self.cos, self.sin, self.sig = ids[id(self.cos)], ids[id(self.sin)], ids[id(self.sig)]
+        self.keep, self._Ls = new, (_Layer * len(self.L))(*self.L)
+        self._buf, self._cap, self._ccache = {}, 0, (None, None)
+
     def _scratch(self, R):
         import torch
         if R > self._cap:
