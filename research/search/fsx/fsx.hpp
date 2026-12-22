@@ -205,6 +205,9 @@ static inline void hint2(const void* a, const void* b) {
 // sampled k-gram table (kg.bin): on when the shard has one (FSX_KG=0 or set_param("kg", 0) turns it off); a pattern
 // whose candidates exceed kg_cap falls back to the FM-index
 inline uint32_t g_kg = getenv("FSX_KG") ? (uint32_t)atoi(getenv("FSX_KG")) : 1;
+// outcome of the last kg_search (diagnostics, single-threaded callers): 0 not applicable, 1 answered, 2 over the cap
+inline uint32_t g_kg_state = 0;
+inline uint64_t g_kg_cands = 0;
 inline uint64_t g_kg_cap = getenv("FSX_KG_CAP") ? (uint64_t)atoll(getenv("FSX_KG_CAP")) : 1024;
 static inline u64 kg_hash(const u8* p, uint32_t K) {  // same function at build and query time
     u64 h = 0;
@@ -1272,11 +1275,12 @@ struct Shard {
                 const u64 t = blk - off;
                 if (t + m > text.end()) continue;
                 cand.push_back(t);
-                if (cand.size() > g_kg_cap) return false;
+                if (cand.size() > g_kg_cap) { g_kg_state = 2; g_kg_cands = cand.size(); return false; }
                 hint(text.addr(t));
             }
         }
         pos.clear();
+        g_kg_state = 1; g_kg_cands = cand.size();
         for (u64 t : cand) if (text.eq(t, q, m)) pos.push_back(t);
         std::sort(pos.begin(), pos.end());
         return true;
