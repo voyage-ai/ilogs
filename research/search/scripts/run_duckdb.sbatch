@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT=/data20/chandan.singh/fast-search; FS=$HOME/misc/ilogs/research/search; PY=$ROOT/.venv/bin/python; W=/scratch/$USER/fast-search/duck; R=$FS/results/agent/base
 mkdir -p "$W/lines" "$R"; trap 'rm -rf "$W"' EXIT
-$PY "$FS/scripts/bench_base.py" queries "$W"; $PY "$FS/scripts/bench_base.py" lines "$ROOT/index/fsx_alog_f1/prep" "$W/lines" 256
+$PY "$FS/scripts/bench_base.py" queries "$W"; $PY "$FS/scripts/bench_base.py" lines "$ROOT/index/fsx_alog_f2/prep" "$W/lines" 256
 cat "$W"/lines/* > /dev/null; cat "$W"/lines/* > /dev/null; free -g | sed -n 2p
 timeout 7200 $ROOT/.venv_base/bin/python "$FS/scripts/bench_base.py" duckdb "$W/lines" "$W" "$R/duckdb.json" 100
 $PY -c "import json,sys; json.dump([x['set'] for x in json.load(open(sys.argv[1]))], open(sys.argv[2], 'w'))" "$W/q.json" "$R/sets.json"
