@@ -68,6 +68,11 @@ group = "Model"
 note = "Same as `--coder long`. Use it for archives you write once and keep; decompression picks the right model automatically."
 example = "ilogs --long app.log"
 
+[cli."--fast"]
+group = "Model"
+note = "For machines without a GPU. Scores fewer vocabulary entries per token, uses shorter segments and copies more repeats. On 16 cores it decompresses 17-48% faster and compresses up to 42% faster (inputs of 64 KB to 4 MB). The ratio is 2-6% lower from 1 MB on and up to 13% lower below. Any ilogs install reads the archive, with no flag."
+example = "ilogs --fast app.log"
+
 [cli."--coder"]
 group = "Model"
 note = "`default` or `long`, or their Hugging Face names (`imodels/ilogs-lm`, `imodels/ilogs-lm-long`). Only affects compression."
@@ -116,6 +121,7 @@ group = "Information"
 [python.compress.params]
 data = "`bytes` or `str` (a `str` is encoded as UTF-8). Any size; held in memory, so use `compress_file` for large files."
 coder = "`\"default\"` or `\"long\"` (or `\"imodels/ilogs-lm\"`, `\"imodels/ilogs-lm-long\"`). `long` gives a higher ratio at about 7x the time."
+fast = "Less model work per token, for CPUs: faster both ways; ratio 2-6% lower, up to 13% under 1 MB. `decompress` needs no setting."
 verify = "Decode the archive before returning it and raise if it does not round-trip. Costs one extra decode."
 progress = "Optional `callable(done_bytes, total_bytes)`, called as the input is coded."
 [python.compress]
@@ -134,6 +140,7 @@ example = '''data = ilogs.decompress(blob)'''
 src = "Path of the file to compress."
 dst = "Output path (default: `src + \".ilog\"`)."
 coder = "As in `compress`."
+fast = "As in `compress`."
 force = "Overwrite `dst` if it exists; otherwise `FileExistsError`."
 verify = "As in `compress`."
 progress = "As in `compress`."
@@ -232,7 +239,7 @@ note = "Mac only: cap, in GB, on the KV cache of the Metal backend. Default 40% 
 [env.ILOGS_MAC_CACHE]
 note = "Mac only: directory where the Metal backend caches its load-time check of the GPU kernels (default `~/.cache/ilogs/mac`)."
 [env.ILOGS_DEVICE]
-note = "Which engine runs the model: `auto` (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), `cuda`, `mps` or `cpu`. All give byte-identical archives; the CPU is exact but slower (about 1-2.5 min per MB to compress and 1.5-3.5 min per MB to decompress on 16 cores)."
+note = "Which engine runs the model: `auto` (default: an NVIDIA GPU, else an Apple-silicon Mac's GPU, else the CPU), `cuda`, `mps` or `cpu`. All give byte-identical archives; the CPU is exact but slower (about 0.3-0.9 min per MB to compress and 0.5-1.5 min per MB to decompress on 16 cores)."
 [env.ILOGS_CPU_RAM_GB]
 note = "CPU mode only: cap, in GB, on the RAM used for the KV cache. Archives are byte-identical; smaller values are slower."
 [env.ILOGS_CPU_FUSE]

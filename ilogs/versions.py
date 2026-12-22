@@ -85,3 +85,18 @@ VERSIONS = {'ilogs-gpu-v21.1': {'kind': 'engine',
                                'minify': True,
                                'bench_tag': 'merged@eng',
                                'bench_segment': 32768}}
+
+
+def fast_options(archive):
+    """The archive options of compress(fast=True): zip-side choices only, which every decoder of these coders reads from the
+    archive. They cut the model's work a token and the number of decode steps, which is what a CPU pays for (H100s hardly:
+    there the full vocabulary and long segments are nearly free, so the defaults buy ratio with them):
+      - head columns: a superset of the ids that occur that is cheap to list (gb.vocab_superset), not the full vocabulary the
+        defaults use up to 4 MiB (the head is 44% of a token's work);
+      - segments by input size, up to 4 MiB: more streams decode at once, in half the steps; above, the default;
+      - copies from 24 / 48 tokens (defaults 48 / 128): fewer tokens go through the model.
+    Xeon 8468V, 16 cores, code / agent logs / Wikipedia / multilingual, 64 KB to 4 MB: zip 0-42% faster, unzip 17-48%
+    faster, ratio 2-6% lower from 1 MB on, 2-13% lower below."""
+    o = dict(archive, m_far=24, m_near=48, vtime=0.3, vfull_max_tokens=0, vmask_min_tokens=0)
+    o["size_tiers"] = [(512 << 10, {"segment": 1024}), (1 << 20, {"segment": 2048}), (4 << 20, {"segment": 4096})]
+    return o

@@ -137,7 +137,7 @@ class CoderMismatch(RuntimeError):
 # --------------------------------------------------------------------------- the coder (one per process, loaded on first use)
 _lock = threading.RLock()
 _cur = None  # (coder name, EngineCoder, archive options, pid)
-CPU_SPEED = "about 1-2.5 min per MB to compress and 1.5-3.5 min per MB to decompress on 16 cores; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
+CPU_SPEED = "about 0.3-0.9 min per MB to compress and 0.5-1.5 min per MB to decompress on 16 cores, less with --fast; the first run checks this machine (about 2 min)"  # CPU mode (ilogs/mac cpu engine)
 _kv_scale = [1.0]  # halved after a CUDA out-of-memory error (KV slots do not change archive bytes)
 _orphans = []  # coders inherited through fork: kept alive, since collecting one would run the parent's cleanup
 
@@ -734,7 +734,7 @@ def _meta(f):
     return w, t, env.decode("ascii", "replace")
 
 
-def _encode(data, name, verify):
+def _encode(data, name, verify, fast=False):
     """(mode, payload) of one frame."""
     if not data:
         return _xz(data)
@@ -750,7 +750,7 @@ def _encode(data, name, verify):
         s = _xz_sample(data)
         jobs = (_XzJob(data), None if s is None else _XzJob(s), s)
     try:
-        return _encode_model(data, name, verify, text, mode, jobs)
+        return _encode_model(data, name, verify, text, mode, jobs, fast)
     finally:
         if jobs:
             jobs[0].stop()  # no-op when it finished; else abandons the whole-frame LZMA2 run
@@ -758,10 +758,11 @@ def _encode(data, name, verify):
                 jobs[1].stop()
 
 
-def _encode_model(data, name, verify, text, mode, jobs):
+def _encode_model(data, name, verify, text, mode, jobs, fast=False):
+    from ilogs.versions import fast_options
     from ilogs.archive import gb as gb_archive
     try:
-        arch = _model_call(name, lambda c, o: gb_archive.compress_archive(c, [text], **{k: v for k, v in o.items()
+        arch = _model_call(name, lambda c, o: gb_archive.compress_archive(c, [text], **{k: v for k, v in (fast_options(o) if fast else o).items()
                                                                                       if k not in API_OPTS}))
     except ValueError as e:
         if "does not survive tokenization" not in str(e):
@@ -813,14 +814,14 @@ def _frame(data, mode, payload):
     return bytes([mode]) + _varint(len(data)) + struct.pack("<I", zlib.crc32(data)) + _varint(len(payload)), payload
 
 
-def _write_frames(w, chunks, name, verify, prog=None):
+def _write_frames(w, chunks, name, verify, prog=None, fast=False):
     """header + every frame of chunks ((bytes, last) pairs, at least one); the header waits for the first frame, so a
     one-frame input coded without the model gets coder id 0 (no name). Returns the raw bytes written."""
     total = 0
     for i, (data, last) in enumerate(chunks):
         if prog:
             prog.frame(len(data))
-        mode, payload = _encode(data, name, verify)
+        mode, payload = _encode(data, name, verify, fast)
         if i == 0:
             w.write(_header(None if last and mode not in MODELS else name))
         for b in _frame(data, mode, payload):
@@ -966,16 +967,18 @@ def _header(name):
 
 
 # --------------------------------------------------------------------------- public API
-def compress(data, *, coder="default", verify=False, progress=None):
+def compress(data, *, coder="default", fast=False, verify=False, progress=None):
     """Compress bytes (or a str, taken as UTF-8) losslessly; returns the archive. verify=True decodes each frame before
     returning (it costs a decode), so a faulty engine raises instead of handing out an unreadable archive. progress: an
     optional callable(done_bytes, total_bytes), called as the input is coded (the CLI draws its progress bar with it).
-    coder: "default" (Hugging Face imodels/ilogs-lm) or "long" (imodels/ilogs-lm-long: higher ratio, about 7x slower)."""
+    coder: "default" (Hugging Face imodels/ilogs-lm) or "long" (imodels/ilogs-lm-long: higher ratio, about 7x slower).
+    fast: less model work per token, for CPUs (inputs up to 4 MiB gain most); the ratio is 2-6% lower,
+    up to 13% on inputs under 1 MB; decompress() as usual."""
     coder = coder_id(coder)
     data = data.encode("utf-8") if isinstance(data, str) else bytes(data)
     w = io.BytesIO()
     with _progress_on(progress, len(data)) as p:
-        _write_frames(w, _chunks_last(io.BytesIO(data)), coder, bool(verify), p)
+        _write_frames(w, _chunks_last(io.BytesIO(data)), coder, bool(verify), p, bool(fast))
     return w.getvalue()
 
 
@@ -1009,16 +1012,16 @@ def _out(src, dst, force, default):
     return dst
 
 
-def compress_file(src, dst=None, *, coder="default", force=False, verify=False, progress=None):
-    """Compress a file to dst (default src + ".ilog"), streaming frame by frame; returns dst. coder, verify and progress as
-    in compress()."""
+def compress_file(src, dst=None, *, coder="default", fast=False, force=False, verify=False, progress=None):
+    """Compress a file to dst (default src + ".ilog"), streaming frame by frame; returns dst. coder, fast, verify and
+    progress as in compress()."""
     coder = coder_id(coder)
     src = Path(src)
     dst = _out(src, dst, force, Path(str(src) + SUFFIX))
     tmp = dst.with_name(dst.name + ".part")
     try:
         with open(src, "rb") as r, open(tmp, "wb") as w, _progress_on(progress, _size(r)) as p:
-            _write_frames(w, _chunks_last(r), coder, bool(verify), p)
+            _write_frames(w, _chunks_last(r), coder, bool(verify), p, bool(fast))
             w.flush()
             os.fsync(w.fileno())
         _replace(tmp, dst, src)
