@@ -253,8 +253,35 @@ struct Index {
         s.locate_rows(rows, pos);
         return true;
     }
-    // (occurrences, distinct documents, newest k documents, distinct groups): of a common string from its node in the heavy-string tree (k <= 10), else from the
-    // positions of its at most most occurrences; documents = -1: not known (k > 10 or no ev.bin, and more than most occurrences in a shard). Groups of several
+    // newest documents of shard s that hold q, before document d0, appended to out until it has k: read back through the text, chunk by chunk. A document's
+    // text is searched on its own (matches across two documents do not count).
+    static void read_back(const Shard& s, const std::string& q, u64 d0, size_t k, std::vector<u64>& out, int T) {
+        const u64 CH = 1 << 20;  // text per piece
+        u64 e = d0;
+        while (e && out.size() < k) {
+            std::vector<u64> cut{e};
+            for (int i = 0; i < T && cut.back(); i++) { const u64 z = s.D[cut.back() - 1], a = z > CH ? z - CH : 0; cut.push_back(std::min(cut.back() - 1, a ? s.doc_of(a) : 0)); }
+            const int n = (int)cut.size() - 1; std::vector<std::vector<u64>> hit(n);
+#pragma omp parallel for schedule(static, 1) num_threads(T) if (T > 1)
+            for (int i = 0; i < n; i++) {
+                const u64 a = cut[i + 1], b = cut[i], pa = s.D[a], pb = b < s.h.ndocs ? s.D[b] : s.text.end();
+                std::string own; const u8* t;
+                const auto& B = s.text.base; const size_t j = B.empty() ? 0 : std::upper_bound(B.begin(), B.end(), pa) - B.begin() - 1;
+                if (!s.text.z && !s.text.tc && pb <= B[j + 1]) t = s.text.addr(pa); else { s.text.copy(pa, pb - pa, own); t = (const u8*)own.data(); }
+                for (u64 d = a; d < b;) {
+                    const u64 p = s.D[d] - pa; const void* m = memmem(t + p, pb - pa - p, q.data(), q.size()); if (!m) break;
+                    const u64 at = (const u8*)m - t + pa; d = s.doc_of(at);
+                    if (at + q.size() <= (d + 1 < s.h.ndocs ? s.D[d + 1] : s.h.n - 1)) hit[i].push_back(d);
+                    d++;
+                }
+            }
+            for (auto& h : hit) for (size_t i = h.size(); i-- > 0 && out.size() < k;) out.push_back(h[i]);
+            e = cut.back();
+        }
+    }
+    // (occurrences, distinct documents, newest k documents, distinct groups): of a common string from its node in the heavy-string tree (results after
+    // the 10th: by reading back from the newest text when the string is in many documents, else by locating its matches), else from the
+    // positions of its at most most occurrences; documents = -1: not known (no ev.bin, and more than most occurrences in a shard). Groups of several
     // shards are added, so a group cut by a shard border counts twice; -1 for strings that are not in the tree.
     std::tuple<u64, long long, std::vector<u64>, long long> events(const std::string& q, u64 most, size_t k) const {
         u64 occ = 0; long long docs = 0, groups = 0; std::vector<u64> top; static thread_local std::vector<u64> pos;
@@ -262,9 +289,29 @@ struct Index {
             const Shard& s = *shards[i];
             const u8* p = (const u8*)q.data(); u64 c;
             const bool rare = s.an_rare(p, q.size(), pos);
-            if (!rare && k <= 10) if (const EvRec* r = s.ht_events(p, q.size(), c)) {
+            if (!rare) if (const EvRec* r = s.ht_events(p, q.size(), c)) {
                 occ += c; if (docs >= 0) docs += r->docs; if (groups >= 0) groups += r->groups;
-                for (int x = 0; x < 10 && r->top[x] != ~0u && top.size() < k; x++) top.push_back(doc_base[i] + r->top[x]);
+                int have = 0;
+                for (; have < 10 && r->top[have] != ~0u && top.size() < k; have++) top.push_back(doc_base[i] + r->top[have]);
+                if (have < 10 || top.size() >= k || r->docs <= 10) continue;
+                // one byte of text read back costs about 1e-10 s, one match located 3e-6 s; documents per result from how dense the newest 10 are and the average
+                const u64 left = std::min<u64>(k - top.size(), r->docs - 10); const double per = std::max((double)s.h.ndocs / r->docs, (double)(s.h.ndocs - r->top[9]) / 10);
+                const double back = std::min((double)s.h.n, left * per * s.h.n / s.h.ndocs) * 1e-10, loc = c * 3e-6;
+                std::vector<u64> more; const int T = (int)std::max(1u, g_ev_threads);
+                if (g_ev_plan == 1 || (g_ev_plan == 0 && back < loc)) read_back(s, q, r->top[9], left, more, T);
+                else {
+                    const Shard::Hits H = s.search(p, q.size()); std::vector<u64> at(H.direct ? H.pos.size() : H.hi - H.lo);
+                    if (H.direct) at = H.pos;
+                    else {
+                        const u64 n = at.size(), G = 256;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(T) if (T > 1)
+                        for (u64 g = 0; g < n; g += G) { std::vector<u64> rows, ps; for (u64 x = g; x < std::min(n, g + G); x++) rows.push_back(H.lo + x); s.locate_rows(rows, ps); std::copy(ps.begin(), ps.end(), at.begin() + g); }
+                    }
+                    for (u64& x : at) x = s.doc_of(x);
+                    std::sort(at.begin(), at.end(), std::greater<u64>()); at.erase(std::unique(at.begin(), at.end()), at.end());
+                    for (u64 x : at) if (x < r->top[9] && more.size() < left) more.push_back(x);
+                }
+                for (u64 x : more) top.push_back(doc_base[i] + x);
                 continue;
             }
             groups = -1;
@@ -343,6 +390,8 @@ PYBIND11_MODULE(fsx, m) {
         else if (k == "ht") g_ht = (uint32_t)v;
         else if (k == "an_few") g_an_few = (uint32_t)v;
         else if (k == "seg_threads") g_seg_threads = (uint32_t)v;
+        else if (k == "ev_threads") g_ev_threads = (uint32_t)v;
+        else if (k == "ev_plan") g_ev_plan = (uint32_t)v;
         else if (k == "q8") g_q8 = (uint32_t)v;
         else if (k == "kg_cap") g_kg_cap = v;
         else if (k == "kg_deep") g_kg_deep = (uint32_t)v;

@@ -12,5 +12,9 @@ for _ in range(int(sys.argv[2]) if len(sys.argv) > 2 else 1500):
     if r.random() < .05: q += b"\x01"
     m = [i for i, x in enumerate(docs) if q in x]; occ, n, top, g = ix.events(q, 10**9, 10)
     assert n == len(m), (len(q), n, len(m)); assert list(top) == m[::-1][:10], (len(q), top, m[::-1][:10])
+    for k in (11, 50, 1000):  # further results, by both ways and by the planner's choice
+        for plan in (0, 1, 2):
+            fsx.set_param("ev_plan", plan); fsx.set_param("ev_threads", r.choice([1, 4])); o, n2, t2, _ = ix.events(q, 10**9, k); assert (n2, list(t2)) == (len(m), m[::-1][:k]), (len(q), k, plan, len(t2), len(m))
+    fsx.set_param("ev_plan", 0)
     if g >= 0: tree += 1; assert not one or g == len({ses[i] for i in m}), (len(q), g)
 print("ok", len(seen), "strings,", tree, "answered by the tree alone")

@@ -345,6 +345,8 @@ static inline u64 ht_hash(const u8* p, uint32_t f) {
 static inline uint32_t fattest(uint32_t a, uint32_t b) { return b & (~0u << (31 - __builtin_clz(a ^ b))); }  // in (a, b], a < b
 // 0 off; 1 looked up first; 2 only when the k-gram table gives up (cold index: its probes are dependent page reads)
 inline double g_last_s = 0;
+inline uint32_t g_ev_threads = getenv("FSX_EV_THREADS") ? (uint32_t)atoi(getenv("FSX_EV_THREADS")) : 1;  // threads for the results after the 10th
+inline uint32_t g_ev_plan = 0;  // tests: 1 always read back, 2 always locate
 inline uint32_t g_seg_threads = getenv("FSX_SEG_THREADS") ? (uint32_t)atoi(getenv("FSX_SEG_THREADS")) : 1;  // threads per query over segments
 inline uint32_t g_ht = getenv("FSX_HT") ? (uint32_t)atoi(getenv("FSX_HT")) : 1;
 constexpr u64 KG_MAGIC = 0x326d6172676b7366ULL;  // "fskgram2": entries hold the 32 hash bits below the bucket bits, sorted
