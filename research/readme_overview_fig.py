@@ -61,11 +61,14 @@ ILOGS = [  # main model (4K-32K-event segments), then the long-window model (--l
     "ratio 14.1x · zip 24 min · unzip 1.5 h", "ratio 14.6x · zip 26 min · unzip 1.9 h",
     "ratio 15.0x · zip 31 min · unzip 2.7 h"]
 
-# Classification post, Fig. 1: (label, style, score, seconds per GB on 12 CPU cores).
+# Classification post, Fig. 1: (label, style, score, seconds per GB on 1 CPU core, label offset and anchor).
 CLASSIFY = [
-    ("Luxical-Two", "dark", 76.8, 37), ("Qwen3-Embedding-0.6B", "dark", 77.8, 4 * 86400),
-    ("TF-IDF", "light", 76.6, 15), ("fastText", "light", 76.2, 7.6)]
-CLASSIFY_OURS = ("ilogs-classifier (ours)", 77.0, 0.9)
+    ("Qwen3-Embedding-0.6B", "dark", 77.8, 19 * 86400, (0, -11, "middle")), ("MiniLM-L6", "dark", 77.2, 22954, (9, 4, "start")),
+    ("Luxical-Two", "dark", 76.8, 270, (9, 4, "start")), ("Model2Vec", "dark", 75.4, 16.4, (9, 4, "start")),
+    ("TF-IDF", "light", 76.6, 137, (-9, 4, "end")), ("fastText", "light", 76.2, 63, (0, 19, "middle")),
+    ("XGBoost", "light", 76.2, 132, (9, 4, "start")), ("Vowpal Wabbit", "light", 75.0, 72, (9, 4, "start")),
+    ("Naive Bayes (68.5 \u2193)", "light", 74.65, 136, (9, 4, "start"))]  # below the axis: drawn at its foot
+CLASSIFY_OURS = ("ilogs-classify", 77.0, 5.3)
 
 UNIT = {"ms": 1e-3, "s": 1, "min": 60, "h": 3600, "d": 86400, "y": 365.25 * 86400}
 
@@ -115,7 +118,7 @@ def dot(x, y, r=6.5):
     return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{GREEN}" fill-opacity=".9" stroke="{GREEN_D}" stroke-width="1.5"/>'
 
 
-def frame(left, n, verb, ytitle, yticks, fy, gid):
+def frame(left, n, verb, ytitle, yticks, fy, gid, hw):
     """Grid, axes, heading and the BETTER corner of one panel."""
     o = [f'<defs><radialGradient id="{gid}" cx="{left}" cy="{TOP}" r="170" gradientUnits="userSpaceOnUse">'
          f'<stop offset="0" stop-color="{GREEN}" stop-opacity="0.10"/><stop offset="1" stop-color="{GREEN}" '
@@ -134,7 +137,7 @@ def frame(left, n, verb, ytitle, yticks, fy, gid):
     yc = TOP + PH / 2
     o.append(f'<text transform="translate({left - 52} {yc}) rotate(-90)" text-anchor="middle" font-size="16" '
              f'font-weight="700" fill="{GREEN}">{esc(ytitle)}</text>')
-    o.append(text(left + PW / 2, TOP + PH + 36, "Time per GB of text (log scale)", 12.5, INK_2,
+    o.append(text(left + PW / 2, TOP + PH + 36, f"Time per GB of text (log scale, {hw})", 12.5, INK_2,
                   "middle", halo=False))
     o.append(f'<text x="{left + PW / 2:.1f}" y="48" text-anchor="middle" font-size="19" font-weight="800" fill="{INK}">'
              f'{n}. {verb}</text>')
@@ -145,7 +148,7 @@ def frame(left, n, verb, ytitle, yticks, fy, gid):
 def compress_panel(left):
     lo, hi = 2, 20
     fy = lambda r: TOP + PH * (1 - (r - lo) / (hi - lo))
-    o = frame(left, 1, "Compress", "Compression ratio", [(v, f"{v}x") for v in (2, 5, 10, 15, 20)], fy, "bc")
+    o = frame(left, 1, "Compress", "Compression ratio", [(v, f"{v}x") for v in (2, 5, 10, 15, 20)], fy, "bc", "GPU")
     pts = [(c, st, lab, *parse(t)) for c, st, lab, t in COMPRESS]
     groups = {}
     for c, st, lab, r, s in pts:
@@ -167,20 +170,17 @@ def compress_panel(left):
              f'stroke="{GREEN}" stroke-width="2.6" stroke-linejoin="round"/>')
     for r, s in il:
         o.append(dot(fx(left, s), fy(r), 5))
-    o.append(text(fx(left, il[5][1]), fy(il[6][0]) - 16, "ilogs-compress (ours)", 13, GREEN, "middle", 700))
+    o.append(text(fx(left, il[5][1]), fy(il[6][0]) - 16, "ilogs-compress", 13, GREEN, "middle", 700))
     return o
 
 
 def classify_panel(left):
-    lo, hi = 75.5, 78.5
+    lo, hi = 74.5, 78.5
     fy = lambda v: TOP + PH * (1 - (v - lo) / (hi - lo))
-    o = frame(left, 2, "Classify", "Classification score", [(v, f"{v:g}") for v in (75.5, 76, 76.5, 77, 77.5, 78, 78.5)],
-              fy, "bk")
-    off = {"Luxical-Two": (9, 4, "start"), "Qwen3-Embedding-0.6B": (0, -11, "middle"), "TF-IDF": (9, 4, "start"),
-           "fastText": (9, 4, "start")}
-    for lab, st, v, s in CLASSIFY:
+    o = frame(left, 2, "Classify", "Classification score", [(v, f"{v:g}") for v in (74.5, 75, 75.5, 76, 76.5, 77, 77.5, 78, 78.5)],
+              fy, "bk", "CPU")
+    for lab, st, v, s, (dx, dy, a) in CLASSIFY:
         o.append(square(fx(left, s), fy(v), st, 11))
-        dx, dy, a = off[lab]
         o.append(text(fx(left, s) + dx, fy(v) + dy, lab, 12, INK_2 if st == "dark" else LIGHT_S, a))
     lab, v, s = CLASSIFY_OURS
     o.append(dot(fx(left, s), fy(v), 7.5))
