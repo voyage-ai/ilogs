@@ -13,6 +13,7 @@ What this file adds is plumbing with the same integers as the Metal kernels:
     w_j = exp_cdf[min(max - l_j, 17407)], P = prefix sums, k = max(0, bitlen(P_V) - 32), Cs = P_V >> k, Bq = 2^30 - 2V,
     cdf(j) = ((P_{j-1} >> k) Bq) // Cs + 2j, with the v20 n-gram mixture Q'(j) = A - ((A L) >> 16) + 2j + [j > d] ((Bq L) >> 16)
     (metal.py head_cdf / qmix_v20); mode 0 searches s = #{j >= 1 : cdf(j) <= b*}, mode 1 takes the key's interval."""
+import ctypes
 import itertools
 import os
 import time
@@ -25,7 +26,12 @@ from .iv2 import F32, HD, I64, OSH, QMAX, SAT, TQ
 
 FUSE_AFTER_S = float(os.environ.get("ILOGS_CPU_FUSE_AFTER") or 20)   # eager step seconds before the compiled layers
 ZIP_ROWS = 128          # teacher-forced rows per segment and step (the bytes do not depend on it)
+ENGINE_OFF = os.environ.get("ILOGS_CPU_ENGINE", "1").strip() == "0"   # 1: a step's bookkeeping in C too (engine_step / engine_head)
 ATT_ELEMS = 1 << 22     # attention score elements per chunk of rows (memory)
+
+
+def _np_ptr(a):
+    return a.__array_interface__["data"][0]
 
 
 def total_ram_gb():
@@ -254,6 +260,9 @@ class IV2CPU:
         self._W8 = self._mv = None
         self._hprep = None                              # cpu_kern head_prep of the current rows (M, block sums)
         self._lg = None
+        self._xh = self._hx = None                      # the head's current rows: the residuals, their int8 inputs (general path)
+        self._eng = self._ex = None                     # cpu_kern engine_t; the last engine_step's output
+        self._ehead = False                             # the head's current rows are in engine_t
         self._fz = None if os.environ.get("ILOGS_CPU_FUSE", "1").strip() == "0" else "untried"   # cpu_fused: compiled layers
         self._native_tried = False                      # cpu_kern (C kernels for every layer piece): tried at the first step
         self._eager_s = 0.0
@@ -447,6 +456,92 @@ class IV2CPU:
             lo = lo + torch.matmul(pl[..., k0:k0 + VC], vc).to(I64)
         return fz.fin(hi, lo, l_)
 
+    def _engine(self, c, R):
+        """cpu_kern's engine_t (as a ctypes struct) for steps of R rows on cache c, or None: no native kernels, or a model
+        outside its form. Rebuilt when the cache, the vocabulary, the weights' place or the capacity change."""
+        fz = self._fz
+        nat, kern = getattr(fz, "nat", None), getattr(fz, "kern", None)
+        m = self.m
+        if nat is None or ENGINE_OFF or not getattr(fz, "engine", True):
+            return None
+        from . import cpu_kern
+        cpu_kern.pin(kern, torch.get_num_threads())
+        if c.form != "i8":
+            c.to_i8(None if getattr(kern, "numa", None) is None or c.slots < 2 else (lambda t: kern_numa_slots(kern, t)))
+        wp = self._head_weights(kern)
+        nat._scratch(R)
+        nat._cache_ptrs(c, self._wins)
+        E = self._eng
+        if E is not None and E.key[0] == nat._ccache[0] and E.key[1] is wp and E.key[2] is nat._buf and E.key[3] is self._pk and E.key[4] is nat._Ls:
+            return E
+        ew, em = getattr(m, "emb_w8", None), getattr(m, "emb_m", None)
+        if (getattr(m, "E", None) is None or ew is None or em is None or ew.dtype != torch.int8 or not ew.is_contiguous()
+                or em.dtype != I64 or not em.is_contiguous()):
+            return None
+        from .iv2 import OSH, POLY
+        from .iv3 import FRES
+        cap, (_, Wp, Wcs, mv, Vc, VP) = nat._cap, wp
+        new = lambda *s, d=I64: torch.empty(*s, dtype=d)
+        lg = getattr(self, "_hlg", None)                            # kept: a fresh 40 MB buffer page-faults
+        if lg is None or lg.shape[1] != VP or lg.shape[0] < min(cap, self.HEAD_ROWS):
+            lg = self._hlg = new(self.HEAD_ROWS, VP, d=torch.int32)
+        t = dict({k: v for k, v in nat._buf.items()}, Ew=ew, Em=em, cosT=nat.cos, sinT=nat.sin, sig=nat.sig, U=new(cap), idx=new(cap * cpu_kern.TMAX),
+                 mark=torch.zeros(c.slots, dtype=I64), Gf=m.Gf.to(I64).reshape(-1).contiguous(), X8=new(cap, m.dm, d=torch.int8), hr=new(cap),
+                 sh=new(cap), Wp=Wp, Wcs=Wcs, mv=mv, exp_cdf=m.exp_cdf.contiguous(), lg=lg, M=new(cap), PB=new(cap, (Vc + 255) // 256 + 1),
+                 kp=new(cap), dd=new(cap), Lm=new(cap))
+        if self._pk is not None:
+            t.update(inv=self._pk["inv"].contiguous(), ok=self._pk["ok"].contiguous(), cols=self._pk["cols"].contiguous())
+        E = cpu_kern._Engine(**{k: v.data_ptr() for k, v in t.items()}, Ls=ctypes.addressof(nat._Ls), Cs=ctypes.addressof(nat._ccache[1]),
+                             nL=len(nat.L), dm=m.dm, slots=c.slots, cap=cap, Esh=-(FRES + int(m.E)), C1=POLY[0], C2=POLY[1], C3=POLY[2],
+                             OSH=OSH, tmax=cpu_kern.TMAX, stamp=0, mh=int(m.mh), shh=int(m.shh), Vc=Vc, VP=VP, hrows=self.HEAD_ROWS,
+                             balance=int("sme" not in str(getattr(kern, "isa", ""))), Vid=self._pk["Vid"] if self._pk is not None else 0,
+                             V=m.V, pbase=m.pbase if getattr(m, "pairs", None) else -1)
+        E.keep = (t, nat._Ls, nat._ccache)
+        E.key = (nat._ccache[0], wp, nat._buf, self._pk, nat._Ls)
+        self._eng, self._ehead = E, False
+        return E
+
+    def _engine_step(self, tok, rslot, rpos, cache):
+        """step_rows by cpu_kern.engine_step (int64 numpy in, tensor out), or None: the general path"""
+        E = self._engine(cache, tok.shape[0])
+        if E is None:
+            return None
+        x = torch.empty(tok.shape[0], self.m.dm, dtype=I64)
+        rc = self._fz.kern.engine_step(ctypes.addressof(E), tok.shape[0], _np_ptr(tok), _np_ptr(rslot), _np_ptr(rpos), x.data_ptr(),
+                                       torch.get_num_threads())
+        if rc < 0:
+            raise RuntimeError("cpu_kern.engine_step failed")
+        self._ex = x if rc == 0 else None                           # engine_head may take this step's rows
+        return self._ex
+
+    def _engine_head(self, Xh, key, mode, rows, dl):
+        """head_cdf_np by cpu_kern.engine_head for the rows of the last _engine_step, or None: the general path"""
+        E, n = self._eng, key.shape[0]
+        ok = (self._ehead if Xh is None else Xh is self._ex) and n <= E.cap and E.key[3] is self._pk and E.key[1][0] is self._W8
+        self._ehead = False
+        if not ok:
+            return None
+        R = self._ex.shape[0]
+        if Xh is not None:                                          # what a general call on these rows starts from
+            self._xh, self._hx, self._lg, self._hprep = Xh, None, None, None
+        out = np.empty((n, 3), np.int64)
+        rc = self._fz.kern.engine_head(ctypes.addressof(E), None if Xh is None else Xh.data_ptr(), R, n, _np_ptr(key), int(mode),
+                                       _np_ptr(rows), None if dl is None else _np_ptr(dl), _np_ptr(out), torch.get_num_threads())
+        self._ehead = rc == 0
+        if rc:
+            raise MemoryError("cpu_kern.engine_head failed")
+        return out
+
+    @torch.no_grad()
+    def step_rows_np(self, tok, rslot, rpos, cache):
+        """step_rows on contiguous int64 numpy arrays"""
+        self._threads()
+        if getattr(self._fz, "nat", None) is not None:
+            x = self._engine_step(tok, rslot, rpos, cache)
+            if x is not None:
+                return x
+        return self.step_rows(torch.from_numpy(tok), torch.from_numpy(rslot), torch.from_numpy(rpos), cache)
+
     @torch.no_grad()
     def step_rows(self, tok, rslot, rpos, cache):
         """tok, rslot, rpos int64 [R] -> the final residual int64 [R, dm] (head_cdf's input). A slot's rows of one step have
@@ -456,6 +551,10 @@ class IV2CPU:
         rewrites the same cache entries, so a rerun is exact)."""
         self._threads()
         tok, rslot, rpos = (torch.as_tensor(t, dtype=I64) for t in (tok, rslot, rpos))
+        if getattr(self._fz, "nat", None) is not None:
+            x = self._engine_step(*(t.contiguous().numpy() for t in (tok, rslot, rpos)), cache)
+            if x is not None:
+                return x
         if self._fz == "untried" and not self._native_tried:  # the C kernels need no compile: try them at once
             self._native_tried = True
             self._fz = self._try_fused(native=True) or "untried"
@@ -511,9 +610,26 @@ class IV2CPU:
                             self.head_cdf(None, bs, 0)]
                 finally:
                     self._fz = None
+            def run_engine(f):                          # the same through engine_step / engine_head
+                c = self.new_rcache(2, 16, 9)
+                self._fz = f
+                try:
+                    x = self._engine_step(tok.numpy(), rslot.numpy(), rpos.numpy(), c)
+                    if x is None:
+                        return None
+                    one = [x.clone(), self.head_cdf(x, key1, 1, dl=dl), self.head_cdf(None, bs, 0, dl=dl), self.head_cdf(None, bs, 0)]
+                    return [one[0], *_cache_tensors(c), *one[1:]] if self._ehead else None
+                finally:
+                    self._fz = self._eng = self._ex = None
+                    self._ehead = False
             ref = run(None)
             while True:
                 if all(torch.equal(a, b) for a, b in zip(ref, run(fz))):
+                    if fz.nat is not None:
+                        got = run_engine(fz)
+                        fz.engine = got is not None and all(torch.equal(a, b) for a, b in zip(ref, got))
+                        if got is not None and not fz.engine:
+                            _warn("CPU engine_step differs from the eager ops; not used")
                     return fz
                 if fz.kern is None or native:
                     break
@@ -659,9 +775,14 @@ class IV2CPU:
         draft column, -1 none, and weight L) -> int64 [n, 3] (symbol, cdf(s), cdf(s + 1))."""
         m = self.m
         self._threads()
+        if self._ehead if Xh is None else (Xh is self._ex and getattr(self._fz, "nat", None) is not None):
+            f = lambda v: v if v is None or isinstance(v, np.ndarray) else torch.as_tensor(v).to(I64).cpu().contiguous().numpy()
+            return torch.from_numpy(self.head_cdf_np(Xh, f(key), mode, f(rows), f(dl)))
         fz = self._fz if not isinstance(self._fz, str) else None
+        if Xh is None and self._hx is None and self._lg is None:    # engine_head had these rows
+            Xh = self._xh
         if Xh is not None:
-            self._xh = Xh
+            self._xh, self._ex = Xh, None
             if fz is not None:                          # rows' logits only per call, never stored (cpu_fused.head_tf)
                 kern = getattr(fz, "kern", None)
                 self._hx = self._head_in_kern(kern, Xh) if kern is not None else self._head_in(Xh)
@@ -728,9 +849,8 @@ class IV2CPU:
 
     HEAD_ROWS = 64          # rows per cpu_kern.head_prep call (its int32 logits scratch: 64 x Vc x 4 bytes)
 
-    def _head_kern(self, kern, X8, hr, sh, rows, kp, dd, Lm, mode):
-        """head_cdf's (s, cdf(s), cdf(s + 1)) from cpu_kern (the integers of cpu_fused.head_tf / head_math): head_prep
-        once per step's rows (the head weights stream once), then head_query for each call's rows"""
+    def _head_weights(self, kern):
+        """(W8, packed [VP / 32, 1024 / kg, 32, kg], column sums, mv, Vc, VP) of the current vocabulary"""
         W = self._W8                                                    # int8 [1024, Vc] (column-major)
         if getattr(self, "_Wp", None) is None or self._Wp[0] is not W:
             Vc = W.shape[1]
@@ -740,7 +860,13 @@ class IV2CPU:
             kg = int(getattr(kern, "kg", 4))                     # k per packed group (cpu_kern.kern_kg)
             Wp = Wz.view(VP // 32, 32, 1024 // kg, kg).permute(0, 2, 1, 3).contiguous()
             self._Wp = (W, Wp, Wz.sum(1, dtype=torch.int32), self._mv.reshape(-1).contiguous(), Vc, VP)
-        _, Wp, Wcs, mv, Vc, VP = self._Wp
+        return self._Wp
+
+    def _head_kern(self, kern, X8, hr, sh, rows, kp, dd, Lm, mode):
+        """head_cdf's (s, cdf(s), cdf(s + 1)) from cpu_kern (the integers of cpu_fused.head_tf / head_math): head_prep
+        once per step's rows (the head weights stream once), then head_query for each call's rows"""
+        W = self._W8
+        _, Wp, Wcs, mv, Vc, VP = self._head_weights(kern)
         nt = torch.get_num_threads()
         ec = self.m.exp_cdf.contiguous()
         if self._hprep is None or self._hprep[5] is not W:             # every row of the step, once
@@ -808,13 +934,20 @@ class IV2CPU:
         self._threads()
         m = self.m
         try:
+            key = np.ascontiguousarray(key, dtype=np.int64)
+            n = key.shape[0]
+            rows = np.arange(n, dtype=np.int64) if rows is None else np.ascontiguousarray(rows, dtype=np.int64)
+            if dl is not None:
+                dl = np.ascontiguousarray(dl, dtype=np.int64).reshape(n, 2)
+            out = self._engine_head(Xh, key, mode, rows, dl)
+            if out is not None:
+                return out
+            if Xh is None and self._hx is None:         # engine_head had these rows
+                Xh = self._xh
             if Xh is not None:
                 self._xh = Xh
                 self._hx = self._head_in_kern(kern, Xh)
                 self._lg, self._hprep = None, None
-            key = np.ascontiguousarray(key, dtype=np.int64)
-            n = key.shape[0]
-            rows = np.arange(n, dtype=np.int64) if rows is None else np.ascontiguousarray(rows, dtype=np.int64)
             pk = self._pk
             if pk is not None:
                 pn = getattr(self, "_pknp", None)
@@ -829,7 +962,6 @@ class IV2CPU:
             else:
                 kp = key
             if dl is not None:
-                dl = np.asarray(dl, dtype=np.int64).reshape(n, 2)
                 dd = np.ascontiguousarray(dl[:, 0])
                 Lm = np.where(dd >= 0, dl[:, 1], 0)
             else:

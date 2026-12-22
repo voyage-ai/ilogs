@@ -157,3 +157,50 @@ def test_native_cache_struct_follows_new_cache(monkeypatch):
     lc = fz.nat._ccache[1]
     for l in range(len(c2.K4)):
         assert (lc[l].V4, lc[l].KS, lc[l].kp8) == (c2.V4[l].data_ptr(), c2.KS[l].data_ptr(), c2.kp8[l].data_ptr()), l
+
+
+@pytest.mark.parametrize("pack", [True, False])
+def test_engine_step_equals_general_path(pack, monkeypatch):
+    """engine_step / engine_head (a step's bookkeeping in C) against the separate entry points: growing steps, several rows a
+    slot, both head modes, the mixture's drafts, a repeated query, and rows only the general path takes (a slot in two runs)"""
+    path = MODELS[0]
+    if not os.path.exists(path):
+        pytest.skip("model files not here")
+    from ilogs.mac import cpu, iv2
+    m = iv2.load_model(path, "cpu")
+    rng = np.random.default_rng(1)
+    present = np.zeros(getattr(m, "Vid", m.V), dtype=bool)
+    present[rng.choice(m.V, 5000, replace=False)] = True
+    if getattr(m, "pairs", None):
+        present[m.pbase:] = True
+    ids = np.flatnonzero(present)
+    outs = []
+    for off in (True, False):
+        monkeypatch.setattr(cpu, "ENGINE_OFF", off)
+        rng = np.random.default_rng(2)
+        e = cpu.IV2CPU(m)
+        if pack:
+            e.set_vpack(present)
+        if not e.warm():
+            pytest.skip("no C kernels here")
+        c, pos, res, took = e.new_rcache(6, 200, 8), np.zeros(6, np.int64), [], []
+        for step in range(14):
+            slots = rng.permutation(6)[:1 + step % 6]
+            n = rng.integers(1, 9 if step % 3 else 2, len(slots))
+            rsl = np.repeat(slots, n).astype(np.int64)
+            rp = np.concatenate([pos[s] + np.arange(k) for s, k in zip(slots, n)]).astype(np.int64)
+            pos[slots] += n
+            if step == 9 and len(rsl) > 2:                  # interleaved slots
+                o = np.argsort(np.arange(len(rsl)) % 2, kind="stable"); rsl, rp = rsl[o], rp[o]
+            tok = rng.choice(ids, len(rsl)).astype(np.int64)
+            x = e.step_rows_np(tok, rsl, rp, c)
+            took.append(x is e._ex)
+            key = rng.choice(ids, len(rsl)).astype(np.int64); key[0] = 7
+            dl = np.stack([rng.integers(-1, 4000, len(rsl)), rng.integers(0, 50000, len(rsl))], 1).astype(np.int64)
+            rows = rng.permutation(len(rsl))[:max(1, len(rsl) // 2)].astype(np.int64)
+            bs = rng.integers(0, 1 << 30, len(rows)).astype(np.int64)
+            res += [x.numpy().copy(), e.head_cdf_np(x, key, 1, None, dl).copy(), e.head_cdf_np(None, bs, 0, rows, dl[rows]).copy(),
+                    e.head_cdf_np(None, bs, 0, rows).copy(), e.head_cdf(None, torch.from_numpy(bs), 0, rows=torch.from_numpy(rows)).numpy().copy()]
+        outs.append(res)
+        assert any(took) != off
+    assert len(outs[0]) == len(outs[1]) and all(np.array_equal(a, b) for a, b in zip(*outs))
