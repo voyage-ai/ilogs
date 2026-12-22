@@ -162,6 +162,10 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
 #pragma omp critical
         for (int c = 0; c < 256; c++) freq[c] += f[c];
     }
+    u64 runs = 1;  // runs of equal symbols in the BWT: n / runs is what a run-length index could gain from repetition
+#pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : runs)
+    for (u64 i = 1; i < n; i++) runs += st.B[i] != st.B[i - 1];
+    printf("[stat] bwt_runs %llu n %llu\n", (unsigned long long)runs, (unsigned long long)n);
     for (int c = 0; c < 256; c++) h.C[c + 1] = h.C[c] + freq[c];
     const int ar = getenv("FSX_ARITY") ? atoi(getenv("FSX_ARITY")) : 2;  // 4- or 16-ary wavelet tree
     if (ar == 16) huffman_shape16(freq.data(), h); else if (ar == 4) huffman_shape4(freq.data(), h); else huffman_shape(freq.data(), h);

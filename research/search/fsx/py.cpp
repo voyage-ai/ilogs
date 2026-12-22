@@ -207,6 +207,7 @@ struct Index {
 };
 
 PYBIND11_MODULE(fsx, m) {
+    m.def("kg_last", []() { auto r = py::make_tuple(g_kg_state, g_kg_cands); g_kg_state = 0; g_kg_cands = 0; return r; });
     m.def("set_param", [](const std::string& k, uint64_t v) {
         if (k == "early_delay") g_early_delay = (uint32_t)v;
         else if (k == "chunk") g_chunk_w = (uint32_t)v;

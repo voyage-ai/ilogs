@@ -49,6 +49,9 @@ int main(int argc, char** argv) {
         const double t1 = now();
         __gnu_parallel::sort(v.begin(), v.end(), [](const E& x, const E& y) { return x.h < y.h; });
         const double t2 = now();
+        u64 distinct = nb ? 1 : 0;
+#pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : distinct)
+        for (u64 i = 1; i < nb; i++) distinct += v[i].h != v[i - 1].h;
         uint32_t b = 8;  // about 128 entries per bucket: the directory stays small (64 MB at 2e9 blocks)
         while ((1ULL << b) * 128 < nb && b < 31) b++;
         const u64 NB = 1ULL << b, sh = 64 - b;
@@ -74,8 +77,8 @@ int main(int argc, char** argv) {
         fwrite(ent.data(), 8, ent.size(), f);
         fclose(f);
         rename(tmp.c_str(), (dir + "/kg.bin").c_str());
-        printf("{\"shard\": \"%s\", \"seconds\": %.2f, \"hash_s\": %.2f, \"sort_s\": %.2f, \"blocks\": %llu, \"bits\": %u, \"bytes\": %llu}\n",
-               dir.c_str(), now() - t0, t1 - t0, t2 - t1, (unsigned long long)nb, b,
+        printf("{\"shard\": \"%s\", \"seconds\": %.2f, \"hash_s\": %.2f, \"sort_s\": %.2f, \"blocks\": %llu, \"distinct\": %llu, \"bits\": %u, \"bytes\": %llu}\n",
+               dir.c_str(), now() - t0, t1 - t0, t2 - t1, (unsigned long long)nb, (unsigned long long)distinct, b,
                (unsigned long long)(sizeof(hd) + D.size() * 4 + pad + ent.size() * 8));
         fflush(stdout);
     }
