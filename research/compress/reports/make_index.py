@@ -25,7 +25,7 @@ CARDS = {
     "../../congruent_decoding/reports/01_congruent_gpt2.html": "Congruent decoding at small scale: GPT-2-XL's nucleus with GPT-2 choosing the token, on SWE-bench "
         "Verified issue prompts and LAMBADA; compression under GPT-2 coding against degeneration and accuracy.",
     "../../classify/index.html": "Aug-Linear (a linear model on LLM embeddings of word n-grams, run as a dictionary of n-gram "
-        "scores) against Luxical 2.0 on its 8 classification tasks: accuracy, CPU throughput and fit time of every method (blog post).",
+        "scores) against Luxical 2.0 on its 8 classification tasks: accuracy, CPU throughput and fit time of every method; and safety classifiers for 9 categories, tested on agent logs and public datasets (blog post).",
     "../../search/reports/00_plan.html": "Plan for a search engine for agent logs with the features of turbopuffer (vector, full text, "
         "filters, aggregations, object storage) and exact substring search, and the design choices that make it much faster.",
     "../../search/reports/01_infinigram_mini_fsx.html": "Search a large text corpus for any byte string (count and surrounding "

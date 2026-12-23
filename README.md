@@ -48,8 +48,8 @@ assert ilogs.decompress(blob) == open("app.log", "rb").read()
 ilogs.compress_file("app.log")              # any size, streamed
 ```
 
-- **Models:** [imodels/ilogs-lm](https://huggingface.co/imodels/ilogs-lm) (default) and
-  [imodels/ilogs-lm-long](https://huggingface.co/imodels/ilogs-lm-long) (`--long`), downloaded on first use. Archives
+- **Models:** 🤗 [ilogs-lm](https://huggingface.co/imodels/ilogs-lm) (default) and
+  🤗 [ilogs-lm-long](https://huggingface.co/imodels/ilogs-lm-long) (`--long`), downloaded on first use. Archives
   record their model, so decompression needs no flags.
 - **Safe:** every frame is checked by length and CRC32. `--verify` (always on with `--rm`) decodes each archive before
   writing it, and `ilogs --doctor` checks that a machine reproduces archives exactly.
@@ -60,9 +60,9 @@ troubleshooting.
 
 # Step 2: Classification
 
-Flagging text (ex. phishing or prompt injection) needs a classifier cheap enough to run over every byte. ilogs makes that **way faster**
+Flagging text (ex. phishing or prompt injection) needs a classifier cheap enough to run over every byte. ilogs makes that faster
 ([blog post](https://voyage-ai.github.io/ilogs/research/classify/)) by using an LLM only during training: at run time, every word is just a
-dictionary lookup.
+dictionary lookup. The drawback is a one-time increased cost for fitting the classifier (or you can use one of our pre-fit classifiers).
 
 ## Quickstart
 
@@ -85,7 +85,7 @@ clf.save("mine.safetensors")                  # ilogs.load_classifier("mine.safe
 ```
 
 - **Pretrained categories:** prompt injection, jailbreaks, phishing, offensive cyber, toxicity, self-harm, high-stakes advice, personal data &
-  sexual content involving minors ([imodels/ilogs-classifiers](https://huggingface.co/imodels/ilogs-classifiers), about 30 MB each, downloaded on
+  sexual content involving minors (🤗 [ilogs-classifiers](https://huggingface.co/imodels/ilogs-classifiers), about 30 MB each, downloaded on
   first use).
 - **Fast:** one CPU core scores about 100 MB of text per second per category, & more cores scale it up. On the Luxical 2.0 benchmark (8 tasks),
   ilogs scores 77.0 at 51x the speed of [Luxical-Two](https://huggingface.co/DatologyAI/luxical-two) (76.8) & 3x that of
@@ -95,7 +95,6 @@ clf.save("mine.safetensors")                  # ilogs.load_classifier("mine.safe
   [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) list how much each category catches.
 
 The [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) cover every option, the Python API, training tips and offline installs.
-The experiments are in [`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/).
 
 <a id="step-3-search"></a>
 
@@ -117,9 +116,9 @@ The experiments are in [`research/classify/`](https://github.com/voyage-ai/ilogs
 
 # Acknowledgements
 
-- compression builds on [gptzip](https://github.com/jxmorris12/gptzip) (Apache-2.0)
-- classification builds on [aug-imodels](https://github.com/microsoft/augmented-interpretable-models) (MIT)
-- search builds on [infini-gram-mini](https://github.com/xuhaoxh/infini-gram-mini) (Apache-2.0)
+- Compression builds on [gptzip](https://github.com/jxmorris12/gptzip)
+- Classification builds on [aug-imodels](https://github.com/csinva/imodelsX)
+- Search builds on [infini-gram-mini](https://github.com/xuhaoxh/infini-gram-mini)
 
 Please cite ilogs if you use it in an academic work :)
 
