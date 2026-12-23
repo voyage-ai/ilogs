@@ -41,7 +41,7 @@ def cut(lo=1, hi=30):
     while True:
         d = r.choice(docs); L = r.randrange(lo, hi); p = r.randrange(max(1, len(d))); q = d[p:p + L]
         if q: return q
-RX = [r"error|failed|timeout", r"[A-Z][a-z]+Error", r'"role": ?"(user|tool)"', r"def \w+\(", r"\b(import|from) \w+", r"line \d+", r"(?:/\w+){3,}\.py", r"git (add|commit|push)", r"\d{4}-\d\d-\d\dT0[1-5]", r"File \\\"[^\"]+\\\", line", r"^\{", r"zzz\d", r"https?://[^ \"]+", r"(cat|ls) .*\.txt", r"error|^\{\"type\"", r"^\{\"role\": ?\"user|failed", r"\}$", r"\]\}$|timeout", r"^[a-z]", r"^\{\"type\":\"(user|system)\"", r"^$", r"(true|null)\}$", r"\bgit\b|^Error", r"foo|\bBash\b", r"^.{0,40}$", r"e^r", r"role$x|git", r"(^|\W)git"]
+RX = [r"error|failed|timeout", r"[A-Z][a-z]+Error", r'"role": ?"(user|tool)"', r"def \w+\(", r"\b(import|from) \w+", r"line \d+", r"(?:/\w+){3,}\.py", r"git (add|commit|push)", r"\d{4}-\d\d-\d\dT0[1-5]", r"File \\\"[^\"]+\\\", line", r"^\{", r"zzz\d", r"https?://[^ \"]+", r"(cat|ls) .*\.txt", r"error|^\{\"type\"", r"^\{\"role\": ?\"user|failed", r"\}$", r"\]\}$|timeout", r"^[a-z]", r"^\{\"type\":\"(user|system)\"", r"^$", r"(true|null)\}$", r"\bgit\b|^Error", r"foo|\bBash\b", r"^.{0,40}$", r"e^r", r"role$x|git", r"(^|\W)git", r"tool.use", r"[a-z]\.py", r"line \d+", r"v\d+\.\d+", r"(?i)ERROR", r"e.e|session.id", r"[A-Z]{3}", r"[[:digit:]]+ files?", r"^[[:space:]]*\{", r"in.ex|t.st", r"\d{4}-\d\d-\d\d", r"[^a]rror", r"\w+Error", r"fil(e|es).name", r"a.b.c", r"(?s)e.r", r"é|—", r"[é]", r"x+y+", r"user.*assistant", r"\"(a|b)+\""]
 plans = collections.Counter(); hits = 0
 def close(p, t, k):
     """an occurrence of p in t with at most k edits: the plain table of edit distances, one row of numpy per byte of p; only on events with one of k + 1 equal pieces"""
@@ -67,7 +67,7 @@ for n in range(N):
     if r.random() < .12 and (cl or rx) and not fz: ic = True; cl = [[c[:14] for c in y] for y in cl]
     if r.random() < .6: f = filt()
     by = r.choice(["", "", "", "source", "role", "tool", "session", "time"]); step = 3600 if by == "time" else 1
-    lo = (lambda b: b.lower()) if ic else (lambda b: b); R = re.compile(rx.encode(), re.M | (re.I if ic else 0)) if rx else None
+    lo = (lambda b: b.lower()) if ic else (lambda b: b); R = re.compile(rx.replace("[[:digit:]]", "[0-9]").replace("[[:space:]]", r"\s").encode(), re.M | (re.I if ic else 0)) if rx else None
     m = [i for i, d in enumerate(docs) if (f is None or ev(f, F[i])) and all(any(lo(c) in lo(d) for c in y) for y in cl) and not any(q in d for q in no) and (R is None or R.search(d)) and (not fz or close(fz, d, ty))]
     any_ = [y for y in cl if len(y) > 1]; one = [y[0] for y in cl if len(y) == 1]
     q = dict(any=any_[0] if any_ else (), none=no, regex=rx, fuzzy=fz, typos=ty, where=f, ignore_case=ic, by=by, step=step, **kw); a = S.raw(one, **q); w = m[::-1][:kw["limit"]]

@@ -3,7 +3,7 @@ prepared parts of other segments (paths without extension), which merges them. T
   python fsx/add.py OUT FILE..."""
 import glob, os, shutil, subprocess, sys, time
 
-H = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("ILOGS_BIN", "build_g10")
+H = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("ILOGS_BIN", "build_g11")
 
 
 def run(*a, **env):

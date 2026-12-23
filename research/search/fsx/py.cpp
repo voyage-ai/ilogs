@@ -8,6 +8,7 @@ namespace py = pybind11;
 using namespace pybind11::literals;
 using namespace fsx;
 
+#include <set>
 #include "query.hpp"
 struct Index {
     std::vector<Shard*> shards;
@@ -601,6 +602,8 @@ PYBIND11_MODULE(fsx, m) {
         .def("text_slice", &Index::text_slice)
         .def("doc_text", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; Runner r(*x.shards[i], *x.cols[i], Query()); Runner::Th t; u64 n; const u8* p = r.text(d - x.doc_base[i], n, t); return py::bytes((const char*)p, n); })
         .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
+        .def("expand", [](const Index& x, const Strs& sets, u64 most, size_t keep) -> py::object { std::set<std::string> u; bool ok = true; { py::gil_scoped_release g; for (auto* s : x.shards) { Strs o; if (!expand_sets(*s, sets, most, keep, o)) { ok = false; break; } u.insert(o.begin(), o.end()); } }
+            if (!ok || u.size() > keep) return py::none(); py::list l; for (auto& y : u) l.append(py::bytes(y)); return l; })
         .def("ndocs", [](const Index& x) { u64 n = 0; for (auto* s : x.shards) n += s->h.ndocs; return n; })
         .def("meta_line", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; const Shard& s = *x.shards[i]; d -= x.doc_base[i]; std::string m; s.meta.copy(s.M[d], s.M[d + 1] - s.M[d], m); return py::bytes(m); })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })

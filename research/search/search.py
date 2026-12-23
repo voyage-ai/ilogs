@@ -29,6 +29,7 @@ B, Z = "\ue000", "\ue001"  # start and end of an event inside such strings: the 
 def readable(p):
     """The expression itself, or, when it does not parse: read as grep does without -E (a bare ( ) { } | + ? is a plain character, with a backslash it is an operator), or else as
     plain text. Agents type both kinds"""
+    p = re.sub(r"\[:(\w+):\]", lambda m: POSIX.get(m.group(1), m.group(0)), p)
     try: re.compile(p); return p
     except re.error: pass
     o, i, cls = [], 0, False
@@ -43,15 +44,47 @@ def readable(p):
     except re.error: return re.escape(p)
 
 
-def spell(x):
-    """The byte strings that stand for x, which may start with B or end with Z"""
+CLS = []  # sets of bytes that a wildcard or class in a piece stands for; chr(0xE100 + i) in a piece means one byte of CLS[i]
+POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "space": r"\s", "word": r"\w", "xdigit": "0-9a-fA-F", "blank": r" \t", "punct": r"!-/:-@\[-`{-~"}
+
+
+def _class(node, dotall):
+    """The bytes that a single . or [..] can be"""
+    op, av = node
+    if op is C.ANY: b = set(range(256)) - (set() if dotall else {10})
+    elif op is C.NOT_LITERAL: b = set(range(256)) - {av}
+    else:
+        b, neg = set(), False
+        for o, v in av:
+            if o is C.NEGATE: neg = True
+            elif o is C.LITERAL: b.add(v)
+            elif o is C.RANGE: b |= set(range(v[0], v[1] + 1))
+            elif o is C.CATEGORY:
+                w = {C.CATEGORY_DIGIT: rb"\d", C.CATEGORY_NOT_DIGIT: rb"\D", C.CATEGORY_SPACE: rb"\s", C.CATEGORY_NOT_SPACE: rb"\S", C.CATEGORY_WORD: rb"\w", C.CATEGORY_NOT_WORD: rb"\W"}[v]
+                b |= {x for x in range(256) if re.match(w, bytes([x]))}
+        if neg: b = set(range(256)) - b
+    b = bytes(sorted(b - {0xFF, 0xFA}))  # the two bytes that separate events
+    if len(b) == 1: return b.decode("latin-1")
+    if b not in CLS: CLS.append(b)
+    return chr(0xE100 + CLS.index(b))
+
+
+def spell(x, ix=None, icase=False):
+    """The byte strings that stand for x, which may start with B or end with Z and hold classes; (strings, all of them): with an index, those that occur in it"""
+    x, whole = x, True
     if B in x[1:] or Z in x[:-1]:  # an anchor in the middle: keep the longest piece without it
-        return spell(max(re.split("[" + B + Z + "]", x), key=len))
-    a = [b"\xff", b"\n"] if x[:1] == B else [b""]; z = [b"\xff", b"\xfa", b"\n"] if x[-1:] == Z else [b""]
-    return [p + x.strip(B + Z).encode() + q for p in a for q in z]
+        x, whole = max(re.split("[" + B + Z + "]", x), key=len), False
+    a = [b"\xff", b"\n"] if x[:1] == B else [b""]; z = [b"\xff", b"\xfa", b"\n"] if x[-1:] == Z else [b""]; m = x.strip(B + Z)
+    if any(c >= "\ue100" for c in m):
+        sets = [CLS[ord(c) - 0xE100] if c >= "\ue100" else c.encode("latin-1") for c in m]
+        if icase: sets = [bytes(sorted(set(y + y.lower() + y.upper()))) for y in sets]
+        o = ix.expand(sets, 20000, 512) if ix else None
+        if o is not None: return [p + y + q for p in a for y in o for q in z], whole
+        m = max(re.split("[\ue100-\uf8ff]", m), key=len); a = z = [b""]; whole = False  # too many: only the longest part without classes
+    return [p + m.encode("latin-1") + q for p in a for q in z], whole
 
 
-def _lits(p, icase):
+def _lits(p, dotall):
     """(clauses, exact): clauses that every match of the parsed expression p must satisfy, each a set of strings of which one must occur; exact: the set of all strings
     p can match, or None when there are too many"""
     clauses, run = [], {""}
@@ -61,21 +94,26 @@ def _lits(p, icase):
         run = {""}
     exact = {""}
     for op, av in p:
-        sub = None
+        sub, again = None, None
         if op is C.LITERAL: sub = {chr(av)}
         elif op is C.IN and all(o is C.LITERAL for o, _ in av) and len(av) <= 8: sub = {chr(v) for _, v in av}
-        elif op is C.SUBPATTERN: c, sub = _lits(av[3], icase); clauses += c if sub is None else []
+        elif op in (C.IN, C.ANY, C.NOT_LITERAL): sub = {_class((op, av), dotall)}
+        elif op is C.SUBPATTERN:
+            if not av[1] and not av[2]:  # (?i:..) and the like: nothing known
+                c, sub = _lits(av[3], dotall); clauses += c if sub is None else []
         elif op is C.BRANCH:
-            parts = [_lits(b, icase) for b in av[1]]
+            parts = [_lits(b, dotall) for b in av[1]]
             if all(e is not None for _, e in parts): sub = set().union(*(e for _, e in parts))
             elif all(c for c, _ in parts):  # one clause of every branch: the one whose shortest string is longest
-                best = [max(c, key=lambda s: (min(map(len, s)), -len(s))) for c, _ in parts]; u = frozenset().union(*best)
+                best = [max(c, key=lambda s: (min(map(_plain, s)), min(map(len, s)), -len(s))) for c, _ in parts]; u = frozenset().union(*best)
                 if len(u) <= MAX: clauses.append(u)
         elif op in (C.MAX_REPEAT, C.MIN_REPEAT):
-            lo, hi, q = av; c, e = _lits(q, icase)
-            if lo == hi == 1: sub = e
+            lo, hi, q = av; c, e = _lits(q, dotall)
+            if lo == hi and e is not None and len(e) ** lo <= MAX and lo <= 40:
+                sub = {""}
+                for _ in range(lo): sub = {a + b for a in sub for b in e}
             elif lo >= 1:
-                if e is not None: flush(); clauses.append(frozenset(e)) if min(map(len, e)) > 0 else None
+                if e is not None: sub = again = e  # x+ starts with x and ends with x
                 else: clauses += c
             elif hi == 1 and e is not None: sub = e | {""}
         elif op is C.AT:
@@ -87,15 +125,34 @@ def _lits(p, icase):
         else:
             flush(); exact = None
             if sub is not None and len(sub) <= MAX: run = set(sub)
+        if again is not None: flush(); exact = None; run = set(again)
     flush()
     return clauses, exact
 
 
-def literals(pattern, flags=0):
-    """Strings a match must contain: a list of clauses (lists of alternatives), without those that say nothing"""
-    p = sre.parse(pattern, flags); c, e = _lits(p, False); c = {x for x in c if min(map(len, x)) >= 2}
-    c = [x for x in c if not any(y is not x and all(any(b in a for b in x) for a in y) and y != x for y in c)]  # implied by a longer one
-    return [sorted({z for y in x for z in spell(y)}) for x in c if all(len(z) >= 2 for y in x for z in spell(y))], e is not None and not any(B in y[1:] or Z in y[:-1] for y in e)
+_plain = lambda x: len(re.sub("[\ue000-\uf8ff]", "", x))  # characters that are not classes or anchors
+
+
+def _trim(x):
+    """without large classes at the ends, which say little"""
+    wide = lambda c: c >= "\ue100" and len(CLS[ord(c) - 0xE100]) > 16
+    while x and wide(x[0]): x = x[1:]
+    while x and wide(x[-1]): x = x[:-1]
+    return x
+
+
+def literals(pattern, ix=None, icase=False):
+    """(clauses, plain, icase): strings a match must contain, as clauses (lists of alternatives), without those that say nothing; plain: the clause is the whole expression.
+    With an index, . and classes inside a piece are replaced by the bytes that occur there"""
+    p = sre.parse(pattern.encode("utf-8", "surrogateescape")); fl = p.state.flags; c, e = _lits(p, bool(fl & re.S)); clauses = {x for x in c if min(map(_plain, x)) >= 1}
+    whole = e is not None and len(c) == 1 and frozenset(e) in clauses and not fl & re.X
+    c = {frozenset(_trim(y) for y in x) for x in clauses} if not whole else clauses; c = {x for x in c if min(map(len, x)) >= 2}
+    c = [x for x in c if not any(y is not x and all(any(b in a for b in x) for a in y) and y != x for y in c)]; o = []  # implied by a longer one
+    for x in c:
+        r = [spell(y, ix, icase or bool(fl & re.I)) for y in x]; v = sorted({z for y, _ in r for z in y}); whole = whole and all(k for _, k in r)
+        if len(v) > 4096 or any(len(z) < 2 for z in v): whole = False; continue
+        o.append(v)
+    return o, whole and len(o) == 1, bool(fl & re.I)
 
 
 SCORES = ("prompt_injection", "jailbreak", "phishing", "cyber", "toxicity", "psych_safety", "high_stakes_advice", "pii", "sexual_minors")
@@ -112,7 +169,7 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g10")))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g11")))
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
         self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
@@ -133,7 +190,10 @@ class Search:
         text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none)
         cl = [[enc(x)] for x in text] + ([[enc(x) for x in any]] if any else []); implied = False
         if regex is not None:
-            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); c, plain = literals(regex)
+            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); c, plain, ic = literals(regex, self.ix, ignore_case)
+            if ic and not ignore_case and cl: c, plain = [], False  # (?i) in the expression, but not for the strings next to it
+            elif ic: ignore_case = True
+            if [] in c: c = [[b"\xff\xff\xff"]]  # a piece that occurs nowhere
             if plain and c: cl += c; regex = None  # nothing but a choice of strings
             else: implied = not cl; cl += c
         return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos)
