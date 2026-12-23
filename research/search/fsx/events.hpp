@@ -50,13 +50,13 @@ static std::vector<uint32_t> doc_groups(const Shard& s, int T, const std::string
 }
 struct Top { uint32_t v[10]; int n = 0; void add(uint32_t x) { if (n == 10 && x <= v[9]) return; int i = n; while (i > 0 && v[i - 1] < x) i--; if (i > 0 && v[i - 1] == x) return; if (n < 10) n++; for (int j = n - 1; j > i; j--) v[j] = v[j - 1]; v[i] = x; } void add(const Top& o) { for (int i = 0; i < o.n; i++) add(o.v[i]); } };
 
-// the documents of the rows: the file left by fsx_build2 (FSX_DA_DIR), else computed from the index
+// the documents of the rows: the file left by fsx_build2 (FSX_DA_DIR; removed after use unless FSX_DA_KEEP is set), else computed from the index
 struct RowDocs { std::vector<uint32_t> own; const uint32_t* p = nullptr; u64 n = 0; std::string file; uint32_t operator[](u64 i) const { return p[i]; }
     RowDocs(const Shard& s, int T) : n(s.h.n) {
         if (const char* dd = getenv("FSX_DA_DIR")) { file = da_name(dd, s.dir); const int fd = open(file.c_str(), O_RDONLY); struct stat st;
             if (fd >= 0 && !fstat(fd, &st) && (u64)st.st_size == n * 4) { void* m = mmap(nullptr, n * 4, PROT_READ, MAP_SHARED, fd, 0); if (m != MAP_FAILED) p = (const uint32_t*)m; } if (fd >= 0) close(fd); }
         if (!p) { own = row_docs(s, T); p = own.data(); fprintf(stderr, "events: rows to documents computed from the index\n"); } }
-    ~RowDocs() { if (own.empty() && p) { munmap((void*)p, n * 4); unlink(file.c_str()); } } };
+    ~RowDocs() { if (own.empty() && p) { munmap((void*)p, n * 4); if (!getenv("FSX_DA_KEEP")) unlink(file.c_str()); } } };
 // mx.bin from the documents of the rows
 template <class DA> static u64 write_newest(const Shard& s, const DA& da, int T) {
     MxHeader h; h.n = s.h.n; h.n1 = (h.n + 63) / 64; h.n2 = (h.n1 + 63) / 64; std::vector<uint32_t> x(h.n1 + h.n2, 0);

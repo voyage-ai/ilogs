@@ -33,7 +33,7 @@ def readable(p):
     """The expression itself, or, when it does not parse: read as grep does without -E (a bare ( ) { } | + ? is a plain character, with a backslash it is an operator), or else as
     plain text. Agents type both kinds"""
     p = re.sub(r"\[:(\w+):\]", lambda m: POSIX.get(m.group(1), m.group(0)), p)
-    try: re.compile(p); return p
+    try: re.compile(p) if "(?<" in p else sre.parse(p); return p  # (lookbehinds: more errors than the parser finds)
     except re.error: pass
     o, i, cls = [], 0, False
     while i < len(p):
@@ -78,11 +78,11 @@ CLS = []  # sets of bytes that a wildcard or class in a piece stands for; chr(0x
 POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "space": r"\s", "word": r"\w", "xdigit": "0-9a-fA-F", "blank": r" \t", "punct": r"!-/:-@\[-`{-~"}
 
 
-def _class(node, dotall):
+def _class(node, dotall, icase):
     """The bytes that a single . or [..] can be"""
     op, av = node
     if op is C.ANY: b = set(range(256)) - (set() if dotall else {10})
-    elif op is C.NOT_LITERAL: b = set(range(256)) - {av}
+    elif op is C.NOT_LITERAL: b = set(range(256)) - ({av, *bytes([av]).swapcase()} if icase else {av})
     else:
         b, neg = set(), False
         for o, v in av:
@@ -92,6 +92,7 @@ def _class(node, dotall):
             elif o is C.CATEGORY:
                 w = {C.CATEGORY_DIGIT: rb"\d", C.CATEGORY_NOT_DIGIT: rb"\D", C.CATEGORY_SPACE: rb"\s", C.CATEGORY_NOT_SPACE: rb"\S", C.CATEGORY_WORD: rb"\w", C.CATEGORY_NOT_WORD: rb"\W"}[v]
                 b |= {x for x in range(256) if re.match(w, bytes([x]))}
+        if icase: b |= set(bytes(b).swapcase())  # before the complement
         if neg: b = set(range(256)) - b
     b = bytes(sorted(b - {0xFF, 0xFA}))  # the two bytes that separate events
     if len(b) == 1: return b.decode("latin-1")
@@ -114,7 +115,7 @@ def spell(x, ix=None, icase=False):
     return [p + m.encode("latin-1") + q for p in a for q in z], whole
 
 
-def _lits(p, dotall):
+def _lits(p, dotall, icase=False):
     """(clauses, exact): clauses that every match of the parsed expression p must satisfy, each a set of strings of which one must occur; exact: the set of all strings
     p can match, or None when there are too many"""
     clauses, run = [], {""}
@@ -127,18 +128,18 @@ def _lits(p, dotall):
         sub, again = None, None
         if op is C.LITERAL: sub = {chr(av)}
         elif op is C.IN and all(o is C.LITERAL for o, _ in av) and len(av) <= 8: sub = {chr(v) for _, v in av}
-        elif op in (C.IN, C.ANY, C.NOT_LITERAL): sub = {_class((op, av), dotall)}
+        elif op in (C.IN, C.ANY, C.NOT_LITERAL): sub = {_class((op, av), dotall, icase)}
         elif op is C.SUBPATTERN:
             if not av[1] and not av[2]:  # (?i:..) and the like: nothing known
-                c, sub = _lits(av[3], dotall); clauses += c if sub is None else []
+                c, sub = _lits(av[3], dotall, icase); clauses += c if sub is None else []
         elif op is C.BRANCH:
-            parts = [_lits(b, dotall) for b in av[1]]
+            parts = [_lits(b, dotall, icase) for b in av[1]]
             if all(e is not None for _, e in parts): sub = set().union(*(e for _, e in parts))
             elif all(c for c, _ in parts):  # one clause of every branch: the one whose shortest string is longest
                 best = [max(c, key=lambda s: (min(map(_plain, s)), min(map(len, s)), -len(s))) for c, _ in parts]; u = frozenset().union(*best)
                 if len(u) <= MAX: clauses.append(u)
         elif op in (C.MAX_REPEAT, C.MIN_REPEAT):
-            lo, hi, q = av; c, e = _lits(q, dotall)
+            lo, hi, q = av; c, e = _lits(q, dotall, icase)
             if lo == hi and e is not None and len(e) ** lo <= MAX and lo <= 40:
                 sub = {""}
                 for _ in range(lo): sub = {a + b for a in sub for b in e}
@@ -174,7 +175,7 @@ def _trim(x):
 def literals(pattern, ix=None, icase=False):
     """(clauses, plain, icase): strings a match must contain, as clauses (lists of alternatives), without those that say nothing; plain: the clause is the whole expression.
     With an index, . and classes inside a piece are replaced by the bytes that occur there"""
-    p = sre.parse(pattern.encode("utf-8", "surrogateescape")); fl = p.state.flags; c, e = _lits(p, bool(fl & re.S)); clauses = {x for x in c if min(map(_plain, x)) >= 1}
+    p = sre.parse(pattern.encode("utf-8", "surrogateescape")); fl = p.state.flags; c, e = _lits(p, bool(fl & re.S), icase or bool(fl & re.I)); clauses = {x for x in c if min(map(_plain, x)) >= 1}
     whole = e is not None and len(c) == 1 and frozenset(e) in clauses and not fl & re.X
     c = {frozenset(_trim(y) for y in x) for x in clauses} if not whole else clauses; c = {x for x in c if min(map(len, x)) >= 2}
     c = [x for x in c if not any(y is not x and all(any(b in a for b in x) for a in y) and y != x for y in c)]; o = []  # implied by a longer one
@@ -182,9 +183,60 @@ def literals(pattern, ix=None, icase=False):
         r = [spell(y, ix, icase or bool(fl & re.I)) for y in x]; v = sorted({z for y, _ in r for z in y}); whole = whole and all(k for _, k in r)
         if len(v) > 4096 or any(len(z) < 2 for z in v): whole = False; continue
         o.append(v)
+    if e is not None and len(e) == 1 and len(min(e)) == 1 and _plain(min(e)) and not icase and not fl & (re.X | re.I): return [[min(e).encode("latin-1")]], True, False  # a single byte
     return o, whole and len(o) == 1, bool(fl & re.I)
 
 
+def program(p, icase):
+    """The parsed expression for rx.hpp, which finds matches without PCRE2; b"" when it has something that is not regular or that Python and PCRE2 read differently"""
+    if re.search(rb"\\v|\{\s*,|\{[\d,]* [\d, ]*\}|\[:", p): return b""
+    t = sre.parse(p); fl = t.state.flags
+    if fl & ~(re.I | re.S | re.M): return b""
+    icase = icase or bool(fl & re.I); n2 = lambda x: x.to_bytes(2, "little"); out = []
+    def put(b):
+        m = 0
+        for c in b: m |= 1 << c
+        out.append(b"S" + m.to_bytes(32, "little"))
+    def bytes_of(op, av):
+        if op is C.ANY: return ALL if fl & re.S else ALL - {10}
+        b, neg = set(), op is C.NOT_LITERAL
+        for o, v in av if op is C.IN else [(C.LITERAL, av)]:
+            if o is C.NEGATE: neg = True
+            elif o is C.LITERAL: b.add(v)
+            elif o is C.RANGE: b |= set(range(v[0], v[1] + 1))
+            else: b |= CATS[v]
+        if icase: b |= {c ^ 32 for c in b if 65 <= c & ~32 <= 90}
+        return ALL - b if neg else b
+    def seq(q, last):
+        q = list(q); out.append(b"C" + n2(len(q)))
+        for i, (op, av) in enumerate(q):
+            end = last and i == len(q) - 1
+            if op in ONE: put(bytes_of(op, av))
+            elif op is C.SUBPATTERN:
+                if av[1] or av[2]: raise ValueError
+                seq(av[3], end)
+            elif op is C.BRANCH:
+                out.append(b"|" + n2(len(av[1])))
+                for x in av[1]: seq(x, end)
+            elif op in (C.MAX_REPEAT, C.MIN_REPEAT):
+                hi = 65535 if av[1] is C.MAXREPEAT else av[1]
+                if av[0] > 1000 or hi > 1000 and hi != 65535: raise ValueError
+                out.append(b"R" + n2(av[0]) + n2(hi)); seq(av[2], False)
+            elif op is C.AT and av in ATS: out.append(b"A" + ATS[av])
+            elif op is C.ASSERT: out.append(b">" if av[0] > 0 else b"<"); seq(av[1], False)
+            elif op is C.ASSERT_NOT and len(av[1]) == 1 and av[1][0][0] in ONE:  # another byte, or the end
+                out.append(b"|" + n2(2) + (b">" if av[0] > 0 else b"<")); put(ALL - bytes_of(*av[1][0])); out.append(b"AZ" if av[0] > 0 else b"AA")
+            elif op is POSS and av[1] is C.MAXREPEAT and len(av[2]) == 1 and av[2][0][0] in ONE and av[0] <= 1000:  # all of them: then another byte, or the end
+                b = bytes_of(*av[2][0]); out.append(b"C" + n2(2) + b"R" + n2(av[0]) + n2(65535)); put(b); out.append(b"|" + n2(2) + b">"); put(ALL - b); out.append(b"AZ")
+            else: raise ValueError
+    try: seq(t, True)
+    except (ValueError, OverflowError): return b""
+    return b"".join(out)
+
+
+ONE = (C.LITERAL, C.IN, C.ANY, C.NOT_LITERAL); POSS = getattr(C, "POSSESSIVE_REPEAT", None)
+ALL = set(range(256)); ATS = {C.AT_BEGINNING: b"^", C.AT_BEGINNING_STRING: b"A", C.AT_END: b"$", C.AT_BOUNDARY: b"b", C.AT_NON_BOUNDARY: b"B"}
+CATS = {k: {c for c in range(256) if re.match(w, bytes([c]))} for k, w in ((C.CATEGORY_DIGIT, rb"\d"), (C.CATEGORY_NOT_DIGIT, rb"\D"), (C.CATEGORY_SPACE, rb"\s"), (C.CATEGORY_NOT_SPACE, rb"\S"), (C.CATEGORY_WORD, rb"\w"), (C.CATEGORY_NOT_WORD, rb"\W"))}
 SCORES = ("prompt_injection", "jailbreak", "phishing", "cyber", "toxicity", "psych_safety", "high_stakes_advice", "pii", "sexual_minors")
 
 
@@ -199,7 +251,7 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g15")))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g16")))
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
         self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
@@ -239,19 +291,25 @@ class Search:
 
     def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1, typed=False):
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them escaped; otherwise exactly the stored bytes"""
+        if where is None and regex is None and not (any or none or by or ignore_case or rank or fuzzy) and (type(text) is str and (not typed or text.isascii() and text.isprintable() and '"' not in text and "\\" not in text) or type(text) is bytes and not typed):
+            r = self.ix.text(text.encode() if type(text) is str else text, limit, count)  # one string with one form
+            if r is not None: return r
         enc = lambda x: x.encode() if isinstance(x, str) else x
         text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none)
         if typed: cl = [forms(x) for x in text] + ([[y for x in any for y in forms(x)]] if any else []); none = [y for x in none for y in forms(x)]
         else: cl = [[enc(x)] for x in text] + ([[enc(x) for x in any]] if any else [])
-        implied = False
+        implied = False; prog = b""
         if regex is not None:
-            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); regex = typed_regex(regex) if typed else regex; c, plain, ic = literals(regex, self.ix, ignore_case)
-            if ic and not ignore_case and cl: c, plain = [], False  # (?i) in the expression, but not for the strings next to it
-            elif ic: ignore_case = True
-            if [] in c: c = [[b"\xff\xff\xff"]]  # a piece that occurs nowhere
-            if plain and c: cl += c; regex = None  # nothing but a choice of strings
-            else: implied = not cl; cl += c
-        return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos)
+            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); regex = typed_regex(regex) if typed else regex; prog = b"" if os.environ.get("ILOGS_RX") == "4" else program(regex.encode("utf-8", "surrogateescape"), ignore_case)
+            if prog: implied = not cl  # the index finds the pieces itself
+            else:
+                c, plain, ic = literals(regex, self.ix, ignore_case)
+                if ic and not ignore_case and cl: c, plain = [], False  # (?i) in the expression, but not for the strings next to it
+                elif ic: ignore_case = True
+                if [] in c: c = [[b"\xff\xff\xff"]]  # a piece that occurs nowhere
+                if plain and c: cl += c; regex = None  # nothing but a choice of strings
+                else: implied = not cl; cl += c
+        return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog)
 
     def search(self, text=(), typed=True, **kw):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}], newest first}"""
@@ -283,16 +341,7 @@ class Search:
     def terms(self, events, most=25, sample=50):
         """(string, is a pair, weight): the words and pairs of neighboring words that say most about one or several events: in many of them, frequent there, rare in
         the logs, and in at least one other event. Pairs with more than 20,000 matches are left out: their events are not stored and take long to look up"""
-        ev = [events] if isinstance(events, int) else list(dict.fromkeys(events))[:sample]; N = self.ix.ndocs(); tf = collections.Counter(); own = collections.Counter(); v = []
-        for d in ev:
-            t = re.sub(rb"\\[nrt]|\\u[0-9a-fA-F]{4}", lambda y: b"\\" * len(y.group(0)), self.ix.doc_text(d)[:200000]); m = list(re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,39}", t)); c = collections.Counter(x.group(0).lower() for x in m)
-            c.update({x: n for x, n in collections.Counter(t[a.start():b.end()] for a, b in zip(m, m[1:]) if 1 <= b.start() - a.end() <= 2 and b"\\" not in t[a.end():b.start()]).items()})
-            for x, n in c.items(): tf[x] += n / (n + 1.2); own[x] += 1
-        for x, w in sorted(tf.items(), key=lambda y: (-y[1], y[0]))[:600]:
-            if len(ev) > 2 and own[x] < 2: continue
-            two = re.search(rb"[^A-Za-z0-9_]", x) is not None; n = self.ix.count_il(x) if two else self.df(x)
-            if n > own[x] and n < (20000 if two else N / 50): v.append((math.log(N / n) * w / len(ev), x, two, own[x] / len(ev)))
-        return [x[1:] for x in sorted(v, reverse=True)[:most]]
+        return self.ix.terms([events] if isinstance(events, int) else list(dict.fromkeys(events))[:sample], most)  # terms.hpp
 
     def df(self, word):
         """events with this word, in any case"""

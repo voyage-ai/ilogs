@@ -17,7 +17,7 @@ $(B)/libsais64.o: $(LIBSAIS)/src/libsais64.c
 	mkdir -p $(B) && gcc -O3 -march=native -fopenmp -DLIBSAIS_OPENMP -I$(LIBSAIS)/include -c $< -o $@
 $(B)/fsx_build: build.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o
 	g++ $(CXXFLAGS) build.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@
-$(B)/fsx$(SUFFIX): py.cpp query.hpp regex.hpp fuzzy.hpp gate.hpp wrank.hpp words.hpp grams.hpp fsx.hpp events.hpp
+$(B)/fsx$(SUFFIX): py.cpp query.hpp regex.hpp rx.hpp fuzzy.hpp gate.hpp wrank.hpp terms.hpp words.hpp grams.hpp rows.hpp starts.hpp sets.hpp pool.hpp fsx.hpp events.hpp
 	g++ $(CXXFLAGS) -shared -fPIC $$($(PY) -m pybind11 --includes) py.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_build2: build2.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o
 	g++ $(CXXFLAGS) build2.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@ -lpthread
@@ -51,5 +51,11 @@ $(B)/fsx_words: words.cpp words.hpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) words.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_evunique: evunique.cpp events.hpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) evunique.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_sets: sets.cpp sets.hpp pool.hpp events.hpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) sets.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_grams: grams.cpp grams.hpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) grams.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_rows: rows.cpp rows.hpp events.hpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) rows.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_starts: starts.cpp starts.hpp rows.hpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) starts.cpp $(ZSTD)/libzstd.a -o $@

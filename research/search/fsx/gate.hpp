@@ -7,7 +7,7 @@ struct Gate {
     typedef std::array<u64, GW> Map;
     struct Str { std::vector<Grams::Cur> c; std::string x; Needle nd; bool exact = false, plain = true, seen = false; u64 rare = ~0ULL, got = 0; std::vector<u32> keys; Map m; };  // m: the parts of this zone that may hold it (valid if seen)
     struct Clause { int id; std::vector<Str> v; bool exact() const { for (auto& x : v) if (!x.exact) return false; return true; } };
-    const Grams* G = nullptr; std::vector<Clause> all; std::vector<Str> none; double strings = 0; bool on = false, proved = false, rest = false; const u64* st = nullptr;  // rest: a condition that is not in the lists; st: parts of this zone that start an event
+    const Grams* G = nullptr; std::vector<Clause> all; std::vector<Str> none; double strings = 0; bool on = false, proved = false, rest = false; const u64* st = nullptr; RxGate rx;  // rest: a condition that is not in the lists; st: parts of this zone that start an event
     static Str make(const Shard& s, const Grams& G, const std::string& x, size_t most) {
         Str o; o.x = x; std::string y = x; if (!y.empty() && (u8)y[0] == 0xFF) { y.erase(0, 1); o.plain = false; } if (!y.empty() && ((u8)y.back() == 0xFF || (u8)y.back() == 0xFA)) { y.pop_back(); o.plain = false; }
         if (o.plain) o.nd = Needle(x, s.h.C); std::vector<std::pair<u32, u32>> k; const auto keys = [&] { k.clear(); for (size_t i = 0; i + 3 <= y.size(); i++) { const u32 g = gkey((const u8*)y.data() + i); k.push_back({G.k[g].df, g}); } };
@@ -37,16 +37,24 @@ struct Gate {
     // 64 parts at a time. In a word, the parts of an event are a field that ends at a bit of H: adding ones to its lower bits carries into the last one if any is set
     void to_events(const u64* m, u64* e) const {
         int lw = 0, lb = 0; for (int w = 0; w < (int)GW; w++) { e[w] = 0; const u64 S = st[w], x = m[w]; if (x) { const u64 F = S | 1, H = (F >> 1) | (1ULL << 63); u64 r = _pext_u64((((x & ~H) + ~H) | x) & H, H); if (!(S & 1)) { if (r & 1) e[lw] |= 1ULL << lb; r &= ~1ULL; } e[w] |= _pdep_u64(r, F); } if (S) { lw = w; lb = 63 - __builtin_clzll(S); } } }
+    static u32 start(const u64* st, u64 i) { u32 w = 0; for (u32 c; i >= (c = __builtin_popcountll(st[w])); w++) i -= c; return 64 * w + __builtin_ctzll(_pdep_u64(1ULL << i, st[w])); }  // the first part of event i of a zone
+    // the same as zone() for one event, of at most 64 parts, that starts at part u; then its text can be checked
+    bool event(u64 z, u32 u) {
+        st = G->starts + z * GW; const u32 n = end(u) - u; if (n > 64) { Map m{}; m[u >> 6] = 1ULL << (u & 63); return zone(z, m.data()); }
+        const auto look = [&](Str& s) { u64 x = n >= 64 ? ~0ULL : (1ULL << n) - 1; for (auto& c : s.c) { u32 b; const u8* p = Grams::at(c, z, b); if (!b || !(x &= Grams::some(p, b, u, n))) { x = 0; break; } } s.seen = x; if (x) { const u32 w = u >> 6, k = u & 63; s.m[w] = x << k; if (w + 1 < GW) s.m[w + 1] = k ? x >> (64 - k) : 0; } return x != 0; };
+        for (auto& C : all) { bool any = false; for (auto& s : C.v) any |= look(s); if (!any) return false; }
+        for (auto& s : none) if (s.rare != ~0ULL) look(s); return true; }
     u32 end(u32 u) const { u32 w = ++u >> 6; if (w >= GW) return GZ; u64 a = st[w] & (~0ULL << (u & 63)); while (!a && ++w < GW) a = st[w]; return a ? 64 * w + __builtin_ctzll(a) : GZ; }  // one past the parts of the event that starts at part u
     void to_parts(const u64* e, u64* m) const {  // on for the parts after a start in e, off after another start: a running xor of the changes
         u64 on = 0; for (u32 w = 0; w < GW; w++) { const u64 S = st[w]; if (S == ~0ULL) { m[w] = e[w]; on = e[w] >> 63; continue; } const u64 F = S | 1; u64 v = _pext_u64(e[w] | (S & 1 ? 0 : on), F); v ^= v << 1; const u64 t = _pdep_u64(v, F);
             m[w] = (u64)_mm_cvtsi128_si64(_mm_clmulepi64_si128(_mm_set_epi64x(0, (long long)t), _mm_set1_epi8((char)0xFF), 0)); on = m[w] >> 63; } }
-    // m: events to look at (their first parts), then those left; false: none
-    bool zone(u64 z, u64* m, int skip = -1) {
-        st = G->starts + z * GW; for (auto& C : all) if (C.id != skip) { Map lim; to_parts(m, lim.data()); Map acc{}; const Str* prev = nullptr; bool any = false;
+    // m: events to look at (their first parts), then those left; false: none. parts: all parts of the events in m, when known; plus: events that match the expression in another way
+    bool zone(u64 z, u64* m, int skip = -1, const u64* parts = nullptr, const u64* plus = nullptr) {
+        st = G->starts + z * GW; for (auto& C : all) if (C.id != skip) { Map lim; if (parts) memcpy(lim.data(), parts, sizeof lim), parts = nullptr; else to_parts(m, lim.data()); Map acc{}; const Str* prev = nullptr; bool any = false;
             for (auto& s : C.v) { if (prev && prev->keys == s.keys) { s.seen = prev->seen; if (s.seen) s.m = prev->m; } else { s.m = lim; s.seen = one(s, z, s.m.data()); if (s.seen) { any = true; for (u32 i = 0; i < GW; i++) acc[i] |= s.m[i]; } } prev = &s; }
             if (!any) return false; to_events(acc.data(), m); }
         if (fz) { Map lim; to_parts(m, lim.data()); if (!shared(z, lim.data())) return false; to_events(fm.data(), m); }
+        if (rx.on && skip < 1 << 20) { Map lim, acc{}, e, one; to_parts(m, lim.data()); bool any = false; for (auto& x : rx.w) { x.on = false; bool all = true; for (size_t i = 0; i < x.g.size() && all; i++) { if (!RxGate::parts(x.g[i], z, lim)) { all = false; break; } to_events(x.g[i].m.data(), e.data()); if (!i) one = e; else { u64 a = 0; for (u32 k = 0; k < GW; k++) a |= one[k] &= e[k]; all = a; } } if (!all) continue; x.on = any = true; for (u32 k = 0; k < GW; k++) acc[k] |= one[k]; } if (plus) for (u32 k = 0; k < GW; k++) any |= (acc[k] |= plus[k] & m[k]) != 0; if (!any) return false; memcpy(m, acc.data(), sizeof acc); }  // plus: events that match in another way
         for (auto& s : none) if (s.rare != ~0ULL) { to_parts(m, s.m.data()); s.seen = s.rare && one(s, z, s.m.data()); if (s.seen && s.exact) { Map e; to_events(s.m.data(), e.data()); u64 any = 0; for (u32 i = 0; i < GW; i++) any |= m[i] &= ~e[i]; if (!any) return false; } }
         return true; }
     // is string s in the event at p with len bytes, whose first part is u and last part before z? Only the parts that can hold it are read
@@ -69,5 +77,22 @@ struct Gate {
     }
     bool sure(int skip = -1) const { for (auto& c : all) if (c.id != skip && !c.exact()) return false; for (auto& x : none) if (!x.exact) return false; return !rest; }  // no string needs the text
 };
+// Of every classifier, the parts of its 2^20 best events, as a bitmap per zone, and where in the lists each of the best (Cols::best) starts: zone << 12 | part. Made when the index is opened
+struct Levels { static constexpr u64 most = 1ULL << 20; struct Of { std::vector<u64> parts; std::vector<u32> at; }; std::map<std::string, Of> of;
+    void open(const Cols& C, const Grams& G, u64 n) {
+        if (!G.h) return; const u64 nz = G.h->nz; for (auto& [nm, best] : C.best) { Of& o = of[nm]; o.parts.assign(nz * GW, 0); o.at.assign(best.size(), 0); const u8* p = C.c.at(nm).p; u64 h[256] = {}, last = 0; int lo = 0;
+#pragma omp parallel num_threads(16)
+            { u64 own[256] = {}; Gate g; g.G = &G;
+#pragma omp for schedule(static)
+              for (u64 d = 0; d < n; d++) own[p[d]]++;
+#pragma omp critical
+              for (int i = 0; i < 256; i++) h[i] += own[i];
+#pragma omp barrier
+#pragma omp single
+              { u64 t = 0; lo = 255; while (lo > 0 && t + h[lo] < most) t += h[lo--]; last = n; for (u64 left = most - t; last > 0 && left > 0;) left -= p[--last] == lo; }  // the best: above score lo, and with it from event `last` on
+#pragma omp for schedule(static)
+              for (u64 z = 0; z < nz; z++) { g.st = G.starts + z * GW; Gate::Map e{}; u64 d = G.first[z]; for (u32 w = 0; w < GW; w++) for (u64 x = g.st[w]; x && d < n; x &= x - 1, d++) if (p[d] > lo || (p[d] == lo && d >= last)) e[w] |= x & -x; g.to_parts(e.data(), &o.parts[z * GW]); }
+#pragma omp for schedule(static)
+              for (size_t i = 0; i < best.size(); i++) { const u64 z = G.zone_of(best[i]); o.at[i] = (u32)(z << 12 | Gate::start(G.starts + z * GW, best[i] - G.first[z])); } } } } };
 struct Cand { u64 d; u32 u; };  // an event and its first part in the zone
 }  // namespace fsx

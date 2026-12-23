@@ -640,6 +640,15 @@ struct TextStore {
         if (base.empty()) base.push_back(b);
         base.push_back(b + r->n);
     }
+    // the parts in one piece of memory: a place in the text is then an address without a search for its part
+    void add_all(const std::vector<std::pair<u64, std::string>>& v, bool ram) {
+        u64 at = v.empty() ? 0 : v[0].first; bool next = ram && v.size() > 1; for (auto& x : v) { next = next && x.first == at; at = x.first + file_size(x.second); }
+        if (!next) { for (auto& x : v) add(x.second, x.first, ram); return; }
+        Region* r = new Region(); r->n = at - v[0].first; r->p = big_alloc(r->n); parts.push_back(r); base = {v[0].first, at};
+#pragma omp parallel for schedule(dynamic, 1) num_threads(32)
+        for (size_t i = 0; i < v.size(); i++) pread_all(v[i].second, r->p + (v[i].first - base[0]), file_size(v[i].second), 1);
+        for (auto& x : v) paths.push_back(x.second);
+    }
     void add_z(const std::string& name, bool ram) {
         z = new ZBlocks(); z->open(name, ram);
         paths = z->paths;
@@ -660,6 +669,7 @@ struct TextStore {
     }
     // address of byte pos (not for zstd text)
     const u8* addr(u64 pos) const {
+        if (parts.size() == 1) return parts[0]->p + (pos - base[0]);
         size_t j = std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
         return parts[j]->p + (pos - base[j]);
     }
@@ -675,6 +685,7 @@ struct TextStore {
         if (tc) return tc->eq(pos, q, k);
         if (pos + k > end()) return false;
         if (z) { std::string t; z->copy(pos, k, t); return memcmp(t.data(), q, k) == 0; }
+        if (parts.size() == 1) return memcmp(parts[0]->p + (pos - base[0]), q, k) == 0;
         size_t j = std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
         if (pos + k <= base[j + 1]) return memcmp(parts[j]->p + (pos - base[j]), q, k) == 0;
         std::string t;
@@ -1161,8 +1172,14 @@ static inline void line_counts(Line* l, u64 nl, int threads) {
 }
 
 // ---------------------------------------------------------------- query
+}  // namespace fsx
+#include "rows.hpp"
+#include "starts.hpp"
+namespace fsx {
 struct Shard {
     Header h;
+    RowTab RT;  // rows.bin (fsx_rows): the event of every row
+    Starts SB;  // starts.bin (fsx_starts): where backward searches start
     Region wt, samp, doff, moff, marks, qt, kgr, q8r, htr, anr;
     const AnHeader* AH = nullptr;
     const u32* AD = nullptr;
@@ -1216,11 +1233,12 @@ struct Shard {
         if ((zt || tcf) && zm) { if (pf) fclose(pf); pf = nullptr; }
         else if (pf) {  // text and metadata live in the prepare parts
             char path[4096];
-            unsigned long long tb, mb;
+            unsigned long long tb, mb; std::vector<std::pair<u64, std::string>> tx, me;
             while (fscanf(pf, "%llu %llu %4095s", &tb, &mb, path) == 3) {
-                if (!zt && !tcf) text.add(std::string(path) + ".text", tb, ram);
-                if (!zm) meta.add(std::string(path) + ".meta", mb, ram);
+                if (!zt && !tcf) tx.push_back({tb, std::string(path) + ".text"});
+                if (!zm) me.push_back({mb, std::string(path) + ".meta"});
             }
+            text.add_all(tx, ram); meta.add_all(me, ram);
             fclose(pf);
         } else {
             if (!zt && !tcf) text.add(d + "/text.bin", 0, ram);
@@ -1287,6 +1305,8 @@ struct Shard {
         DB.resize((h.n >> 20) + 2);
         for (u64 b = 0; b < DB.size(); b++) DB[b] = (uint32_t)(std::upper_bound(D, D + h.ndocs, b << 20) - D);
         M = (const u64*)moff.p;
+        if (!getenv("ILOGS_NOROWS")) RT.open(d + "/rows.bin", ram, h.n, h.ndocs);
+        if (!getenv("ILOGS_NOSTARTS")) SB.open(d + "/starts.bin", ram, h.n);
     }
 
     // one wavelet-tree level of a backward-search step for code digit/bit d: lo and hi walk together so their misses overlap
@@ -1341,6 +1361,10 @@ struct Shard {
     }
     // range of the last 3 (or 2, or 1) pattern bytes from q3.bin or C; returns the pattern bytes still to consume
     inline size_t start(const u8* q, size_t m, u64& lo, u64& hi) const {
+        if (SB && !text.z && m >= 4) {
+            u32 L; const SbSlot* z = SB.find(q, m, L);
+            if (z && text.eq(z->b & Starts::M36, q + m - L, L)) { lo = z->a & Starts::M36; hi = lo + (z->b >> 36); return m - L; }
+        }
         if (Q8H && g_q8 && m >= 4) {  // longest suffix of 8..4 bytes in q8.bin (all slots fetched at once)
             const uint32_t Lm = (uint32_t)std::min<size_t>(m, 8);
             u64 kb[9], sl[9];
@@ -1461,8 +1485,9 @@ struct Shard {
         const size_t k0 = start(q, m, lo, hi);
         if (lo >= hi) return H;
         if (k0 == 0) { H.lo = lo; H.hi = hi; return H; }
-        uint32_t run = 0;
+        uint32_t run = 0; u64 few = early && RT && !text.z && !text.tc && !memchr(q, 0xFF, m) && !memchr(q, 0xFA, m) ? FEW : 0;
         for (size_t k = k0; k-- > 0;) {
+            if (hi - lo <= few && 700 + (hi - lo) * 250 < (k + 1) * 500) { if (by_events(q, m, k + 1, lo, hi, H.pos)) { H.direct = true; return H; } few = (hi - lo) / 2; }
             const u8 c = q[k];
             const uint32_t len = h.code_len[c];
             if (!len) return H;
@@ -1477,7 +1502,7 @@ struct Shard {
             run = hi - lo <= 4 ? run + 1 : 0;
             // a locate is ~s LF steps (SA-order samples), so verify only a few rows and only when far more pattern is left;
             // an absent pattern usually ends within a few more steps, so a loose trigger would cost it locates for nothing
-            if (early && this->early(lo, hi, k, run)) {  // rows [lo, hi) match q[k..m); check q[0..k) in the text
+            if (early && !RT && this->early(lo, hi, k, run)) {  // rows [lo, hi) match q[k..m); check q[0..k) in the text
                 H.direct = true;
                 for (u64 r = lo; r < hi; r++) {
                     u64 p = locate(r);
@@ -1489,6 +1514,26 @@ struct Shard {
         }
         H.lo = lo; H.hi = hi;
         return H;
+    }
+    // rows [lo, hi) match q[k..m), and a step back costs about 500 ns: when it is faster, finds all occurrences of q in the text of the events of these rows. q must lie within an event
+    bool by_events(const u8* q, size_t m, size_t k, u64 lo, u64 hi, std::vector<u64>& pos) const {
+        const u64 r = hi - lo; const double most = k * 500. - 700; uint32_t d[FEW + 8]; RT.docs(lo, hi, d); std::sort(d, d + r); const size_t nd = std::unique(d, d + r) - d; double t = 0;
+        for (size_t i = 0; i < nd; i++) __builtin_prefetch(D + d[i]);
+        const auto end = [&](u64 x) { return x + 1 < h.ndocs ? D[x + 1] : h.n - 1; };
+        for (size_t i = 0; i < nd; i++) { t += 150 + (end(d[i]) - D[d[i]]) / 12.; if (t > most) return false; }
+        for (size_t i = 0; i < nd; i++) { const u8* p = text.addr(D[d[i]]); __builtin_prefetch(p); __builtin_prefetch(p + 64); }
+        const auto f = [&](size_t i) { return h.C[q[i] + 1] - h.C[q[i]]; }; size_t a = 0, b = m - 1; for (size_t i = 1; i < m; i++) if (f(i) < f(a)) a = i; if (a == b) b = 0; for (size_t i = 0; i < m; i++) if (i != a && f(i) < f(b)) b = i;  // the two rarest bytes
+        const __m512i A = _mm512_set1_epi8((char)q[a]), Z = _mm512_set1_epi8((char)q[b]); pos.clear(); std::string own;
+        for (size_t i = 0; i < nd; i++) { const u64 at = D[d[i]], n = end(d[i]) - at; if (n < m) continue; const u8* p = text.addr(at); if (text.parts.size() > 1 && std::upper_bound(text.base.begin(), text.base.end(), at) != std::upper_bound(text.base.begin(), text.base.end(), at + n - 1)) { own.clear(); text.copy(at, n, own); p = (const u8*)own.data(); }
+            for (u64 e = n - m + 1, x = 0; x < e; x += 64) { const u64 l = e - x; const __mmask64 in = l >= 64 ? ~0ULL : (1ULL << l) - 1; __mmask64 y = _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, p + x + a), A); if (!y) continue;
+                y = _mm512_mask_cmpeq_epi8_mask(y, _mm512_maskz_loadu_epi8(in, p + x + b), Z); for (; y; y &= y - 1) { const u64 w = x + (u64)__builtin_ctzll(y); if (!memcmp(p + w, q, m)) pos.push_back(at + w); } } }
+        return true;  // in order of place
+    }
+    static constexpr u64 FEW = 32;
+    // events of places in the text
+    void docs_at(std::vector<u64>& p) const {
+        const size_t n = p.size(); const auto b = [&](size_t i) { return D + DB[std::min<u64>(p[i] >> 20, DB.size() - 1)]; };
+        for (size_t i = 0; i < n; i++) { if (i + 16 < n) __builtin_prefetch(&DB[p[i + 16] >> 20]); if (i + 8 < n) { const u64* a = b(i + 8); __builtin_prefetch(a); const u64* e = D + DB[std::min<u64>((p[i + 8] >> 20) + 1, DB.size() - 1)]; __builtin_prefetch(a + (e - a) / 2); __builtin_prefetch(a + (e - a) / 4); __builtin_prefetch(a + (e - a) * 3 / 4); } p[i] = doc_of(p[i]); }
     }
     // full matches among rows [lo, hi) that match q[k..m): positions p - k with q[0..k) == T[p-k..p)
     u64 verify(const u8* q, size_t k, u64 lo, u64 hi, std::vector<u64>* pos = nullptr) const {
@@ -1756,6 +1801,7 @@ struct Shard {
     }
     bool ht_count(const u8* q, size_t m, u64& cnt, u64& pos) const { return m >= 2 && ht_find(q, m, cnt, pos); }
     // Events of a string with at least T occurrences, stored with its node: distinct documents, distinct groups (sessions), the newest 10 documents
+    const EvRec* record(const HtSlot* z) const { return z && EI ? ER + EI[z - HS] : nullptr; }
     const EvRec* ht_events(const u8* q, size_t m, u64& cnt) const {
         u64 pos;
         if (!EI) return nullptr;
@@ -1788,7 +1834,7 @@ struct Shard {
                 const u64 h = an_key(q + sel[x], K); p[np].a = h >> (64 - b); p[np].fp = (u32)(h >> (48 - b)) & 0xFFFF; p[np].off = sel[x]; hint(AD + p[np].a); np++;
             }
             done += np;
-            for (u32 i = 0; i < np; i++) { const u64 x = p[i].a; p[i].a = AD[x]; p[i].e = AD[x + 1]; p[i].g = p[i].a + ((p[i].e - p[i].a) * p[i].fp >> 16); if (p[i].e > p[i].a) hint(AF + p[i].g); }
+            for (u32 i = 0; i < np; i++) { const u64 x = p[i].a; p[i].a = AD[x]; p[i].e = AD[x + 1]; p[i].g = p[i].a + ((p[i].e - p[i].a) * p[i].fp >> 16); if (p[i].e > p[i].a) { hint(AF + p[i].g); __builtin_prefetch(AP + 5 * p[i].g); } }
             for (u32 i = 0; i < np; i++) {
                 AnRun r; r.off = p[i].off;
                 const u64 a = p[i].a, e = p[i].e, g = p[i].g; const uint16_t f = (uint16_t)p[i].fp;
@@ -1840,6 +1886,10 @@ struct Shard {
         }
         g_kg_cands = c.size();
         if (c.size() > most) { g_kg_state = 2; return false; }
+        if (!text.tc) {  // the lines of the next candidates are fetched while one is compared: about 8 KB ahead
+            const size_t len = std::min<size_t>(m, 2048), far = std::max<size_t>(1, 128 / (len / 64 + 2)); size_t x = 0; const auto more = [&](size_t e) { for (; x < std::min(c.size(), e); x++) { const u8* p = text.addr(c[x]); for (size_t y = 0; y < len; y += 64) __builtin_prefetch(p + y); __builtin_prefetch(p + len - 1); } };
+            for (size_t i = 0; i < c.size(); i++) { more(i + far); if (text.eq(c[i], q, m)) pos.push_back(c[i]); } return true;
+        }
         for (u64 t : c) text.pf1(t);
         if (text.tc) {
             for (u64 t : c) text.pf2(t);
@@ -2015,6 +2065,25 @@ struct Shard {
         return (u64)(std::upper_bound(D + DB[b], D + DB[b + 1], pos) - D) - 1;
     }
 
+    typedef std::pair<u64, u64> Span;
+    // events of the rows of n ranges, in the order of the rows
+    void docs_of(const Span* v, size_t n, std::vector<uint32_t>& o) const {
+        u64 t = 0; for (size_t i = 0; i < n; i++) t += v[i].second - v[i].first;
+        if (RT) { o.resize(t + 8); RT.docs(v, n, o.data()); o.resize(t); return; }
+        static thread_local std::vector<u64> r, p; r.clear(); for (size_t i = 0; i < n; i++) for (u64 x = v[i].first; x < v[i].second; x++) r.push_back(x);
+        locate_rows(r, p); o.resize(t); for (u64 i = 0; i < t; i++) o[i] = (uint32_t)doc_of(p[i]);
+    }
+    // the event of every row, in the order of the rows, repeated when an event has several: rows [lo, hi), or a list in any order; on T threads. Works without rows.bin too, through locate_rows
+    void docs_of(u64 lo, u64 hi, std::vector<uint32_t>& o, int T = 1) const { docs_split(hi > lo ? hi - lo : 0, o, T, [&](u64 a, u64 e, std::vector<Span>& v) { v.push_back({lo + a, lo + e}); }); }
+    void docs_of(const std::vector<u64>& rows, std::vector<uint32_t>& o, int T = 1) const { docs_split(rows.size(), o, T, [&](u64 a, u64 e, std::vector<Span>& v) { for (; a < e; a++) if (!v.empty() && v.back().second == rows[a]) v.back().second++; else v.push_back({rows[a], rows[a] + 1}); }); }
+    template <class F> void docs_split(u64 n, std::vector<uint32_t>& o, int T, F spans) const {
+        const u64 step = RT ? 16384 : 512; if (n <= step) { std::vector<Span> v; if (n) spans(0, n, v); docs_of(v.data(), v.size(), o); return; } o.resize(n);
+#pragma omp parallel num_threads(T) if (T > 1)
+        { static thread_local std::vector<Span> v; static thread_local std::vector<uint32_t> d;
+#pragma omp for schedule(dynamic, 1)
+          for (u64 a = 0; a < n; a += step) { const u64 e = std::min(n, a + step); v.clear(); spans(a, e, v); docs_of(v.data(), v.size(), d); std::copy(d.begin(), d.end(), o.begin() + a); } }
+    }
+
     struct Snip { u64 doc, pos, needle_off; std::string text, meta; };
     Snip snippet(u64 row, u64 qlen, u64 ctx) const { return snippet_at(locate(row), qlen, ctx); }
     Snip snippet_at(u64 pos, u64 qlen, u64 ctx) const {
@@ -2171,7 +2240,27 @@ static inline u64 count_anchor(const Shard& s, const u8* q, size_t m) {
     ST_END(6)
     return c;
 }
+// One string by the fastest way there is: anchors (long ones), the table of starts, the tree of common strings, backward search. rec: also the tree's slot of a common string
+struct One { u64 occ = 0; const HtSlot* z = nullptr; Shard::Hits H; };  // H: not set when only the tree answered
+static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One& o) {
+    u64 pos; o.occ = 0; o.z = nullptr; o.H.lo = o.H.hi = 0; o.H.direct = false; o.H.pos.clear();
+    if (g_ht != 1 || !m) { o.H = search2(s, q, m); o.occ = o.H.count(); if (rec && s.HT) o.z = s.ht_find(q, m, o.occ, pos); return; }
+    if (s.an_fits(m)) {
+        Shard::AnRun a, b; s.an_probe(q, m, a, b);
+        if (a.n > g_an_few && (o.z = s.ht_find(q, m, o.occ, pos))) return;
+        // a step back costs about 600 ns, a comparison 40 and 10 per line
+        if (s.an_check(q, m, a, b, o.H.pos, std::max<u64>(g_an_few, s.text.tc ? m * g_kg_cf / g_kg_cv : (m - 24) * 600 / (40 + m / 6)))) { o.H.direct = true; o.occ = o.H.pos.size(); return; }
+        o.H = s.search(q, m); o.occ = o.H.count(); return;
+    }
+    bool tree = s.HT && (rec || m >= 2); const u64 T = s.HT ? s.HT->T : 0;
+    if (s.SB && m >= 4 && !s.text.z) { u32 L; if (const SbSlot* x = s.SB.find(q, m, L)) { const u64 n = x->b >> 36, at = x->b & Starts::M36;
+        if (L == m && (n < T || !rec || !tree)) { if (s.text.eq(at, q, m)) { o.H.lo = x->a & Starts::M36; o.H.hi = o.H.lo + n; o.occ = n; return; } }
+        else if (tree && n < T && s.text.eq(at, q + m - L, L)) tree = false; } }
+    if (tree && (rec || m > 8) && (o.z = s.ht_find(q, m, o.occ, pos))) return;
+    o.H = s.search(q, m); o.occ = o.H.count();
+}
 static inline u64 count2(const Shard& s, const u8* q, size_t m) {
+    if (g_ht == 1) { static thread_local One o; find_one(s, q, m, false, o); return o.occ; }
     if (s.an_fits(m)) return count_anchor(s, q, m);
     u64 c, p;
     if (g_ht == 1 && m > 8 && s.ht_count(q, m, c, p)) return c;

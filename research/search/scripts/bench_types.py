@@ -32,13 +32,13 @@ for k, qs in K.items():
     for q in qs:
         x = {}
         try:
-            for name, kw in (("new1", dict(threads=1)), ("new16", dict(threads=16)), ("count16", dict(threads=16, limit=0, count=True)), ("tools16", dict(threads=16, limit=0, by="tool"))):
-                if name == "tools16" and k not in ("text", "regular expression", "filter only, tool = Bash") or name == "count16" and "rank" in q: continue
+            for name, kw in (("new1", dict(threads=1)), ("new16", dict(threads=16)), ("count16", dict(threads=16, limit=0, count=True)), ("tools16", dict(threads=16, limit=0, by="tool")), ("count1", dict(threads=1, limit=0, count=True)), ("tools1", dict(threads=1, limit=0, by="tool"))):
+                if name[:5] == "tools" and k not in ("text", "regular expression", "filter only, tool = Bash") or name[:5] == "count" and "rank" in q or name[-1] == "1" and name != "new1" and ("regex" in q or "fuzzy" in q or os.environ.get("ONE") == "0"): continue
                 t = T(); a = S.raw(**q, **kw); x[name] = T() - t; x["plan_" + name] = a["plan"]; x["events"] = max(x.get("events", -1), a["events"]); x["gave_up"] = a["regex_gave_up"]
         except Exception as e: x = {"error": type(e).__name__ + ": " + str(e)[:60]}
         R.append(x)
     out[k] = R; g = [x for x in R if "error" not in x]; f = lambda c: "%.3f / %.1f / %.0f" % tuple(q50([x[c] for x in g if c in x], p) for p in (.5, .9, .99)) if any(c in x for x in g) else "-"
-    print(f"{k:34s} n {len(g):4d} errors {len(R) - len(g):3d} | ms median / p90 / p99: newest 10, 1 thread {f('new1')} | 16 threads {f('new16')} | count, 16 threads {f('count16')} | per tool {f('tools16')}", flush=True)
+    print(f"{k:34s} n {len(g):4d} errors {len(R) - len(g):3d} | ms median / p90 / p99: newest 10, 1 thread {f('new1')} | 16 threads {f('new16')} | count, 16 threads {f('count16')} | per tool {f('tools16')} | 1 thread: count {f('count1')} | per tool {f('tools1')}", flush=True)
 long = [" ".join(x) for x in zip(*[iter([w for q in plain for w in __import__("re").findall(r"[A-Za-z]{3,}", q)])] * 3)][:n]
 for name, qs, f in () if os.environ.get("ONLY") else (("ranking by 3 words", long, lambda q, th: S.rank_raw(q.split(), threads=th)), ("events like one event", some, lambda d, th: S.like_raw(d, threads=th))):
     R = []

@@ -30,12 +30,25 @@ struct Grams {
     static const u8* at(Cur& c, u64 z, u32& bytes) {
         u32 i; if (!c.z) i = (u32)z; else { if (c.i < c.n && c.z[c.i] <= z) c.i = c.n; u32 t = 0; while (c.i && c.z[c.i - 1] > z) { if (++t > 8) { c.i = (u32)(std::upper_bound(c.z, c.z + c.i, (u16)z) - c.z); break; } c.i--; } if (!c.i || c.z[c.i - 1] != z) { bytes = 0; return nullptr; } i = c.i - 1; }
         bytes = (c.o[i + 1] - c.o[i]) * 2; return c.d + 2 * (u64)c.o[i]; }
+    static void ahead(const Cur& c, u64 z) { if (!c.z) { const u8* p = c.d + 2 * (u64)c.o[z]; __builtin_prefetch(p); __builtin_prefetch(p + 64); __builtin_prefetch(p + 128); } }  // of a dense key
     static void set(const u8* p, u32 b, u64* m) {  // adds the parts in a container to the bitmap m
         if (b <= 32) { const u16* v = (const u16*)p; for (u32 i = 0; i < b / 2; i++) m[v[i] >> 6] |= 1ULL << (v[i] & 63); }
         else if (b == 512) { const u64* v = (const u64*)p; for (u32 i = 0; i < GW; i++) m[i] |= v[i]; }
         else { const u8* q = p + 16; for (int g = 0; g < 16; g++) { u64* w = m + 4 * g; for (u32 n = p[g]; n; n--, q++) w[*q >> 6] |= 1ULL << (*q & 63); } } }
+    // which of the parts u .. u + n - 1 (at most 64) are in a container
+    static u64 some(const u8* p, u32 b, u32 u, u32 n) {
+        const u64 all = n >= 64 ? ~0ULL : (1ULL << n) - 1; if (b == 512) { const u64* v = (const u64*)p; const u32 k = u & 63; u64 x = v[u >> 6] >> k; if (k && (u >> 6) + 1 < GW) x |= v[(u >> 6) + 1] << (64 - k); return x & all; }
+        u64 r = 0; if (b <= 32) { const u16* v = (const u16*)p; for (u32 i = 0; i < b / 2; i++) { const u32 x = v[i] - u; if (x < n) r |= 1ULL << x; } return r; }
+        u32 at = 16, g = 0; for (; g < u >> 8; g++) at += p[g]; for (const u32 e = (u + n - 1) >> 8; g <= e; at += p[g++]) { const int d = (int)(g << 8) - (int)u; const u32 lo = d < 0 ? -d : 0, hi = std::min<u32>(255, u + n - 1 - (g << 8)); const __m512i L = _mm512_set1_epi8((char)lo), H = _mm512_set1_epi8((char)hi);
+            for (u32 j = 0; j < p[g]; j += 64) { const u32 left = p[g] - j; const __mmask64 k = left >= 64 ? ~0ULL : (1ULL << left) - 1; const __m512i V = _mm512_maskz_loadu_epi8(k, p + at + j); for (u64 q = _mm512_mask_cmpge_epu8_mask(_mm512_mask_cmple_epu8_mask(k, V, H), V, L); q; q &= q - 1) r |= 1ULL << (p[at + j + __builtin_ctzll(q)] + d); } }
+        return r; }
     static bool cut(const u8* p, u32 b, u64* m) {  // keeps in m only the parts in a container; false: none left
         if (b == 512) { u64 any = 0; const u64* v = (const u64*)p; for (u32 i = 0; i < GW; i++) any |= m[i] &= v[i]; return any; }
+        u32 n = 0; for (u32 i = 0; i < GW; i++) n += __builtin_popcountll(m[i]);
+        if (n <= 16 || n * 4 <= b) {  // few parts: each is looked up
+            u64 any = 0; if (b <= 32) { const __m512i v = _mm512_maskz_loadu_epi8((1ULL << b) - 1, p); const __mmask32 in = (__mmask32)((1ULL << (b / 2)) - 1); for (u32 i = 0; i < GW; i++) for (u64 x = m[i]; x; x &= x - 1) if (_mm512_mask_cmpeq_epi16_mask(in, v, _mm512_set1_epi16((short)(64 * i + __builtin_ctzll(x))))) any = 1; else m[i] &= ~(x & -x); return any; }
+            u32 at = 16, g = 0; for (u32 i = 0; i < GW; i++) for (u64 x = m[i]; x; x &= x - 1) { const u32 v = 64 * i + __builtin_ctzll(x); while (g < v >> 8) at += p[g++]; const __m512i V = _mm512_set1_epi8((char)v); bool in = false; for (u32 j = 0; j < p[g] && !in; j += 64) { const u32 left = p[g] - j; const __mmask64 k = left >= 64 ? ~0ULL : (1ULL << left) - 1; in = _mm512_mask_cmpeq_epi8_mask(k, _mm512_maskz_loadu_epi8(k, p + at + j), V); } if (in) any = 1; else m[i] &= ~(x & -x); }
+            return any; }
         u64 t[GW] = {}; set(p, b, t); u64 any = 0; for (u32 i = 0; i < GW; i++) any |= m[i] &= t[i]; return any; }
 };
 }  // namespace fsx

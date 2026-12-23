@@ -80,6 +80,8 @@ for n in range(N):
         assert list(b["top"]) == w2 and list(b["scores"]) == [key(i) for i in w2], ("rank", rk, n, q, one, b["plan"], list(b["top"])[:5], w2[:5])
     if kw["count"] or by: assert a["events"] == len(m), ("count", n, q, one, a["plan"], a["events"], len(m))
     elif a["events"] >= 0: assert a["events"] == len(m), ("count given", n, q, one, a["plan"], a["events"], len(m))
+    if n % 2: z = S.raw(one, **{**q, "limit": 0, "count": True, "by": ""}); assert z["events"] == len(m), ("only the number", n, q, one, z["plan"], z["events"], len(m))
+    f2, t2 = filt(), r.choice([1, 4]); w3 = sum(ev(f2, F[i]) for i in range(len(docs)) if i not in GONE); z = S.raw(where=f2, limit=0, count=True, threads=t2); assert z["events"] == w3, ("filter only", n, f2, z["plan"], z["events"], w3); plans[z["plan"].split(";")[0]] += 1
     if by:
         g = collections.Counter(F[i]["time"] // step * step if by == "time" else F[i][by] for i in m); assert a["groups"] == dict(g), ("groups", n, q, a["plan"])
     plans[a["plan"].split(";")[0]] += 1; hits += bool(m)

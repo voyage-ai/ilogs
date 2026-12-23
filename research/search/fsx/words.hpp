@@ -1,14 +1,22 @@
-// Lists of events for frequent words (words.bin, fsx_words), for ranking by words (BM25). A word: a run of letters, digits, _ and bytes >= 128, 2 to 64 bytes, ASCII letters in
-// lower case. Stored for words in at least MIN events; events of rarer words are found through the text index. Per event one byte: the BM25 factor
-// tf / (tf + K1 (1 - B + B bytes / mean bytes)), rounded to 1/255 (at least 1). Blocks of 128 events: difference coded, fixed width, with the largest factor of the block.
-//  header | dictionary (hash 64 bits, sorted; list start, events; word text start) | word texts | block table | data
+// Lists of events for words and pairs of neighboring words (words.bin, fsx_words), for ranking by words (BM25). A word: a run of letters, digits, _ and bytes >= 128, 2 to 64 bytes,
+// ASCII letters in lower case. A pair: two words of 3 to 40 ASCII letters, digits, _ that do not start with a digit, as they are written, with the 1 or 2 other bytes between them (no
+// backslash); the second one can also have a digit before it, after 1 other byte (parts of ids). Per event one byte: the BM25 factor tf / (tf + K1 (1 - B + B bytes / mean bytes)), rounded up to 1/255. 
+//  frequent (in at least MIN events; pairs up to MAXP): blocks of 128 events, difference coded, fixed width, with the largest factor of the block. Lists of at least one event per zone of
+//   4096 events on average also have the largest factor per zone and, for every 8th zone, the first block that reaches into it or beyond;
+//   lists of at least FINE events per zone also have the largest factor of every 512 events
+//  rare (2 to MIN - 1 events), in the order of the hash: 40 bits of the hash after the first rbits, number, first event, differences as varints, factors
+//  in one event: 8 bits of the hash after the first obits, and the event, which is read to be sure. What is found nowhere here is in no event, except pairs in MAXP events or more
 #pragma once
 #include "fsx.hpp"
 #include <cmath>
+#include <functional>
+#include <mutex>
 namespace fsx {
-constexpr u64 WD_MAGIC = 0x3164726f77736c69ULL; constexpr double WK1 = 1.2, WB = 0.3; constexpr u32 WBLK = 128;
-struct WdHeader { u64 magic = WD_MAGIC, nwords = 0, nblocks = 0, texts = 0, data = 0, min = 0, ndocs = 0, pad = 0; };
-struct WdWord { u64 h; u64 block; u32 df; u32 text; };                // block: index of its first block
+constexpr u64 WD_MAGIC = 0x3264726f77736c69ULL; constexpr double WK1 = 1.2, WB = 0.3; constexpr u32 WBLK = 128;
+constexpr u32 WZ = 4096, MAXP = 20000, FINE = 8;
+struct WdHeader { u64 magic = WD_MAGIC, nwords = 0, nblocks = 0, texts = 0, data = 0, min = 0, ndocs = 0, ntops = 0, nrare = 0, lists = 0, wbits = 0, rbits = 0, obits = 0, nones = 0, nfine = 0, pad = 0; };
+struct __attribute__((packed)) WdOne { u8 fp; u32 doc; };
+struct WdWord { u64 h; u64 block; u32 df; u32 text; u32 top; u32 fine; };  // block: index of its first block; top, fine: 1 + number of its factors per zone, per 512 events; 0: none
 struct WdBlock { u32 first, last; u64 at : 40, bits : 8, most : 8; };  // at: byte offset in data; n = 128 except in a word's last block
 static inline bool wchar(u8 c) { return isalnum(c) || c == '_' || c >= 128; }
 static inline u8 wfactor(double tf, double len, double mean) { return (u8)std::max(1.0, std::ceil(255.0 * tf / (tf + WK1 * (1 - WB + WB * len / mean)) - 1e-9)); }
@@ -22,12 +30,31 @@ static inline bool word_starts(const u8* p, u64 i, u64 n) {
     if (!i) return true; if (p[i - 1] == '\\') return escape_len(p + i - 1, n - i + 1) == 1; if (!wchar(p[i - 1]) || p[i - 1] == 0xFF) return true;
     return (i >= 2 && p[i - 2] == '\\' && escape_len(p + i - 2, 2) == 2) || (i >= 6 && p[i - 6] == '\\' && escape_len(p + i - 6, 6) == 6);
 }
+// a pair as stored: f(first word's offset, length in all) for the pairs of a text
+static inline bool pair_word(const u8* p, u32 n) { if (n < 3 || n > 40 || isdigit(p[0])) return false; for (u32 i = 0; i < n; i++) if (p[i] >= 128) return false; return true; }
+template <class F> static inline void each_word_pair(const u8* p, u64 n, F word, F pair) { u64 a = 0; u32 an = 0; bool have = false;
+    each_word(p, n, [&](u64 o, u32 m) { word(o, m); const u64 gap = o - (a + an); const bool good = pair_word(p + o, m); if (have && gap <= 2 && (good || (gap == 1 && isdigit(p[o]) && pair_word(p + o + 1, m - 1))) && p[a + an] != '\\' && p[o - 1] != '\\' && !wchar(p[a + an]) && !wchar(p[o - 1])) pair(a, (u32)(o + m - a)); have = good; a = o; an = m; }); }
+static inline bool is_pair(const std::string& x) { const u8* p = (const u8*)x.data(); u32 i = 0, n = (u32)x.size(), j; while (i < n && wchar(p[i])) i++; j = i; while (j < n && !wchar(p[j]) && p[j] != '\\') j++; if (j == i || j - i > 2 || j >= n || !pair_word(p, i) || !(pair_word(p + j, n - j) || (j == i + 1 && isdigit(p[j]) && pair_word(p + j + 1, n - j - 1)))) return false; for (u32 k = j; k < n; k++) if (!wchar(p[k])) return false; return true; }
 struct Words {
-    Region r; const WdHeader* h = nullptr; const WdWord* w = nullptr; const u8* tx = nullptr; const WdBlock* b = nullptr; const u8* d = nullptr;
-    void open(const std::string& dir, bool ram, u64 ndocs) { if (access((dir + "/words.bin").c_str(), F_OK)) return; r.open_file(dir + "/words.bin", ram); h = (const WdHeader*)r.p; if (h->magic != WD_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad words.bin " + dir);
-        w = (const WdWord*)(r.p + sizeof(WdHeader)); tx = (const u8*)(w + h->nwords); b = (const WdBlock*)(tx + (h->texts + 15) / 16 * 16); d = (const u8*)(b + h->nblocks); }
-    const WdWord* find(const std::string& x) const { if (!h) return nullptr; const u64 q = whash((const u8*)x.data(), (u32)x.size()); const WdWord* e = std::lower_bound(w, w + h->nwords, q, [](const WdWord& a, u64 v) { return a.h < v; });
-        for (; e < w + h->nwords && e->h == q; e++) { const u8* t = tx + e->text; if (t[0] == x.size() && !memcmp(t + 1, x.data(), x.size())) return e; } return nullptr; }
+    Region r; const WdHeader* h = nullptr; const WdWord* w = nullptr; const u8* tx = nullptr; const WdBlock* b = nullptr; const u8* d = nullptr; const u32* wf = nullptr; const u64* rf = nullptr; const u32* of = nullptr; const WdOne* one = nullptr; const u8 *ls = nullptr, *tops = nullptr, *fines = nullptr; u64 nz = 0, tsize = 0;
+    static u64 zones(u64 ndocs) { return ndocs / WZ + 1; }
+    static u64 top_bytes(u64 nz) { return (nz + 63) / 64 * 64 + (nz / 8 + 2 + 15) / 16 * 64; }  // factors per zone, then first blocks
+    static u64 fine_bytes(u64 nz) { return (nz + 7) / 8 * 64; }
+    void open(const std::string& dir, bool ram, u64 ndocs) { if (access((dir + "/words.bin").c_str(), F_OK)) return; r.open_file(dir + "/words.bin", ram); h = (const WdHeader*)r.p; if (h->magic != WD_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad words.bin " + dir); nz = zones(ndocs); tsize = top_bytes(nz);
+        const u8* p = r.p + sizeof(WdHeader); const auto part = [&](u64 n) { const u8* x = p; p += (n + 63) / 64 * 64; return x; };  // every part starts at 64 bytes
+        w = (const WdWord*)part(h->nwords * sizeof(WdWord)); wf = (const u32*)part(((1ULL << h->wbits) + 1) * 4); tx = part(h->texts); b = (const WdBlock*)part(h->nblocks * sizeof(WdBlock)); tops = part(h->ntops * tsize); fines = part(h->nfine * fine_bytes(nz)); rf = (const u64*)part(((1ULL << h->rbits) + 1) * 8); ls = part(h->lists + 8); of = (const u32*)part(((1ULL << h->obits) + 1) * 4); one = (const WdOne*)part(h->nones * sizeof(WdOne)); d = p; }
+    const WdWord* find(const std::string& x) const { if (!h || !h->nwords) return nullptr; const u64 q = whash((const u8*)x.data(), (u32)x.size()), g = q >> (64 - h->wbits); 
+        for (const WdWord *e = w + wf[g], *z = w + wf[g + 1]; e < z; e++) if (e->h == q) { const u8* t = tx + e->text; if (t[0] == x.size() && !memcmp(t + 1, x.data(), x.size())) return e; } return nullptr; }
+    // the stored list of a rare word or pair (its number of events, then what read_rare reads), or nullptr
+    const u8* find_rare(const std::string& x) const { if (!h || !h->nrare) return nullptr; const u64 q = whash((const u8*)x.data(), (u32)x.size()), g = q >> (64 - h->rbits), f = (q << h->rbits) >> 24;
+        for (const u8 *p = ls + rf[g], *e = ls + rf[g + 1]; p < e;) { u64 y; memcpy(&y, p, 8); p += 5; if ((y & 0xFFFFFFFFFFULL) == f) return p; const u32 n = *p; p += 5; for (u32 i = 1; i < n; i++) while (*p++ & 128) {} p += n; } return nullptr; }
+    // events that may be the only one with a word or pair that is in no list
+    void find_one(const std::string& x, std::vector<u64>& d) const { if (!h || !h->nones) return; const u64 q = whash((const u8*)x.data(), (u32)x.size()), g = q >> (64 - h->obits); const u8 f = (u8)((q << h->obits) >> 56); for (u32 i = of[g]; i < of[g + 1]; i++) if (one[i].fp == f) d.push_back(one[i].doc); }
+    static void read_rare(const u8* p, u32* doc, u8* fac) { const u32 n = *p++; u32 v; memcpy(&v, p, 4); p += 4; doc[0] = v; for (u32 i = 1; i < n; i++) { u32 x = 0, s = 0; do { x |= (u32)(*p & 127) << s; s += 7; } while (*p++ & 128); doc[i] = v += x + 1; } memcpy(fac, p, n); }
+    template <class A, class B> static void write_rare(std::vector<u8>& o, u64 fp, size_t n, A doc, B fac) { u32 v = doc(0); o.insert(o.end(), (const u8*)&fp, (const u8*)&fp + 5); o.push_back((u8)n); o.insert(o.end(), (const u8*)&v, (const u8*)&v + 4); for (size_t i = 1; i < n; i++) { u32 y = doc(i) - v - 1; v = doc(i); while (y > 127) { o.push_back((u8)(y | 128)); y >>= 7; } o.push_back((u8)y); } for (size_t i = 0; i < n; i++) o.push_back(fac(i)); }
+    const u8* top(const WdWord& x) const { return tops + (x.top - 1) * tsize; }
+    const u8* fine(const WdWord& x) const { return x.fine ? fines + (x.fine - 1) * fine_bytes(nz) : nullptr; }
+    const u32* top_first(const WdWord& x) const { return (const u32*)(top(x) + (nz + 63) / 64 * 64); }
     // events of block k of a list with n events in it; 64 bits are read at a time (the data ends with padding)
     struct Unpack { alignas(64) u8 at[26][64]; alignas(64) u32 by[26][16]; Unpack() { for (int z = 0; z < 26; z++) for (int i = 0; i < 16; i++) { by[z][i] = (i * z) & 7; for (int b = 0; b < 4; b++) at[z][4 * i + b] = (u8)std::min(63, (i * z >> 3) + b); } } };
     static const Unpack& unpack() { static const Unpack u; return u; }
