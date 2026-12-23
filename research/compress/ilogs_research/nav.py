@@ -1,5 +1,5 @@
-"""The navbar shared by the blog posts, the posts index and the docs (user, 2026-12-23): one row with the logo, Blog, Docs and GitHub, and a
-quieter second row with the pages of the current section (not on the posts index: user, 2026-12-23). Plain text links in the posts' theme; the current page is underlined in green.
+"""The navbar shared by the blog posts, the posts index and the docs (user, 2026-12-23): one row with the logo, Blog, Docs and GitHub.
+The docs also get a quieter second row with their pages; the blog has none (user). Plain text links in the posts' theme; the current page is underlined in green.
 
     bar("classify", root="../..")      the classify post; root: relative path from the page's folder to the repo root
     bar("blog", root="..")             the posts index
@@ -8,8 +8,6 @@ quieter second row with the pages of the current section (not on the posts index
 Used by report_00.py, classify/report_01.py, search/post.py, reports/make_index.py and docs/build.py (loaded by path outside this package).
 It carries its own <style>, so it looks the same whatever the page's CSS, and it sits outside <article>, so the WordPress port leaves it out.
 """
-POSTS = [("compress", "Compression"), ("classify", "Classification")]  # the published posts; a draft shows its own name only on itself
-DRAFTS = {"search": "Search (draft)"}
 DOCS = [("index", "Overview"), ("compress", "Compress"), ("classify", "Classify"), ("cli", "CLI"), ("python", "Python")]
 REPO = "https://github.com/voyage-ai/ilogs"
 MARK = ('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49'
@@ -51,15 +49,11 @@ def bar(page, root):
     docs = section == "docs"
     cur = ' aria-current="page"'
     here = ' aria-current="true"'
-    if docs:
-        pages = [(f"{k}.html", t, k == doc) for k, t in DOCS]
-    else:
-        posts = POSTS + [(k, t) for k, t in DRAFTS.items() if k == page]
-        pages = [(f"{root}/research/{k}/index.html", t, k == page) for k, t in posts]
-    links = "".join(f'<a href="{h}"{cur if on else ""}>{t}</a>' for h, t, on in pages)
+    links = "".join(f'<a href="{k}.html"{cur if k == doc else ""}>{t}</a>' for k, t in DOCS)
+    pages = f'<div class="pages"><div class="in">{links}</div></div>' if docs else ""
     return (f'<style>{CSS}{"" if docs else POST_CSS}</style>\n<nav class="site" aria-label="Site">'
             f'<div class="top"><div class="in"><a class="logo" href="{root}/docs/index.html"><img src="{root}/docs/assets/logo.svg" alt="ilogs"></a>'
             f'<a class="sec" href="{root}/research/index.html"{"" if docs else cur if page == "blog" else here}>Blog</a>'
             f'<a class="sec" href="{root}/docs/index.html"{here if docs else ""}>Docs</a>'
             f'<a class="code" href="{REPO}">{MARK}GitHub</a></div></div>'
-            + ("" if page == "blog" else f'<div class="pages"><div class="in">{links}</div></div>') + "</nav>")
+            f'{pages}</nav>')
