@@ -5,7 +5,7 @@ its own; every scan releases the GIL, so Python threads run it in parallel).
   keys     FNV-1a over a token's code points; a 64-bit mix gives the key of the token and of the pair with the next token.
            Dictionaries keep the low 48 bits, so files hold no text.
   table    open addressing; a slot is a uint32 tag (bits 16..47 of the key, 0 = empty) and C int16 scores
-  score    per window of W whitespace-separated words (W = 0: the whole text) and output o:
+  score    per window of W whitespace-separated words, at most 8 W tokens (W = 0: the whole text), and output o:
              const[o] + I[o] / sqrt(A) + M[o] / n
            (with `once`, each distinct n-gram of the window counts once)
            I = sum of the idf-weighted scores, A = sum of the idf weights, M = sum of the plain scores, n = n-grams found.
@@ -55,21 +55,23 @@ static int toks_room(Toks *t) {
   return 1;
 }
 
-/* Tokens of the next window from *pos: up to `window` whitespace-separated words (0: all). 0 = out of memory. One copy per
+/* Tokens of the next window from *pos: up to `window` whitespace-separated words (0: all) and 8 * window tokens, so that text
+   without spaces (compact JSON) is split too. 0 = out of memory. One copy per
    string width. The running hash restarts at each token; its last value is stored where the token ends. */
 #define SCANNER(NAME, CP)                                                                      \
   static int NAME(const Str *s, Py_ssize_t *pos, Py_ssize_t window, Toks *t) {                 \
     const CP *d = s->data;                                                                     \
     const Py_ssize_t len = s->len;                                                             \
     Py_ssize_t i = *pos, words = 0;                                                            \
+    const size_t most = window ? 8 * (size_t)window : SIZE_MAX;                                \
     t->n = 0;                                                                                  \
     while (i < len) {                                                                          \
       while (i < len && CLS[d[i]] == SPACE) i++;                                               \
-      if (i == len || (window && words == window)) break;                                      \
+      if (i == len || (window && words == window) || t->n >= most) break;                      \
       words++;                                                                                 \
       while (i < len) {                                                                        \
         int c = CLS[d[i]];                                                                     \
-        if (c == SPACE) break;                                                                 \
+        if (c == SPACE || t->n >= most) break;                                                 \
         if (!toks_room(t)) return 0;                                                           \
         uint64_t h = (FNV0 ^ d[i]) * FNVP;                                                     \
         t->start[t->n] = i++;                                                                  \

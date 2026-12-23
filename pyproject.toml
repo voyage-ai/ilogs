@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ilogs"
-version = "0.1.2"
+version = "0.2.0"
 description = "Compress and classify text and logs: lossless compression with a language model, and fast CPU classifiers"
 requires-python = ">=3.11"
 readme = "README.md"

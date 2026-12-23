@@ -6,7 +6,7 @@
 </p>
 <p align="center">
   <a href="https://voyage-ai.github.io/ilogs/research/">📝 blog posts</a> •
-  <a href="https://voyage-ai.github.io/ilogs/docs/">📖 docs</a> •
+  <a href="https://voyage-ai.github.io/ilogs/docs/">📖 docs</a>
 </p>
 <p align="center">
   <a href="https://pypi.org/project/ilogs/"><img src="https://img.shields.io/pypi/v/ilogs?color=blue"></a>
@@ -26,7 +26,7 @@ We will soon be swamped with agent logs, like agent traces recording how swarms 
 # Step 1: Compression
 <!-- user-written:end -->
 
-LLMs are great at compressing text but slow. ilogs makes that **way faster** ([blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/)) & makes it work across machines.
+Don't throw your old logs away, the might be useful for security later! It would be great if we could compress them with LLMs + [arithmetic coding](https://en.wikipedia.org/wiki/Arithmetic_coding), but that's generally slow. ilogs makes that **way faster** ([blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/)) & makes it work across machines.
 
 
 ## Quickstart
@@ -77,7 +77,7 @@ ilogs classify messages.txt --top 20          # the 20 highest-scoring lines per
 
 ```python
 import ilogs
-ilogs.classify("Verify your card details at the link below.", "phishing")   # {"phishing": 0.94}
+ilogs.classify("Verify your card details at the link below.", "phishing")   # {"phishing": 0.95}
 
 clf = ilogs.train_classifier(texts, labels)   # your own categories, from a list of texts and labels
 clf.predict("a new text")
@@ -85,20 +85,16 @@ clf.save("mine.safetensors")                  # ilogs.load_classifier("mine.safe
 ```
 
 - **Pretrained categories:** prompt injection, jailbreaks, phishing, offensive cyber, toxicity, self-harm, high-stakes advice, personal data &
-  sexual content involving minors (🤗 [ilogs-classifiers](https://huggingface.co/imodels/ilogs-classifiers), about 30 MB each, downloaded on
-  first use).
-- **Fast:** one CPU core scores about 100 MB of text per second per category, & more cores scale it up. On the Luxical 2.0 benchmark (8 tasks),
-  ilogs scores 77.0 at 51x the speed of [Luxical-Two](https://huggingface.co/DatologyAI/luxical-two) (76.8) & 3x that of
-  [Model2Vec](https://github.com/MinishLab/model2vec) (75.4).
-- **A first pass, not a verdict:** scores rank text well, but the default cutoff catches only the clearest cases, & prompt injection & jailbreaks are
-  for messages rather than raw agent logs, where they flag too much. The
-  [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) list how much each category catches.
+  sexual content involving minors (🤗 [ilogs-classifiers](https://huggingface.co/imodels/ilogs-classifiers), about 45 MB each, downloaded on
+  first use). They are tuned for agent logs.
+- **Fast:** one CPU core scores about 100 MB of text per second per category, & more cores scale it up.
+- **Use as a first pass:** these models are often not perfect and are better used more like retrieval, to surface things for a bigger model or a person.
 
 The [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) cover every option, the Python API, training tips and offline installs.
 
 <a id="step-3-search"></a>
 
-# ⏳ Step 3: Search (coming soon!)
+# Step 3: Search
 
 This is still very rough, but if you want to look at it, [here is an early write-up of our results on the search](https://voyage-ai.github.io/ilogs/research/search/).
 
@@ -106,15 +102,15 @@ This is still very rough, but if you want to look at it, [here is an early write
 
 - **Further compression speedups** ([`research/compress/`](https://github.com/voyage-ai/ilogs/tree/main/research/compress/)): the finetuning, benchmarks and reports behind ilogs
   (see the [blog post](https://blog.voyageai.com/2026/12/15/way-faster-lossless-compression-with-llms/)).
-- **Congruent decoding** ([`research/congruent_decoding/`](https://github.com/voyage-ai/ilogs/tree/main/research/congruent_decoding)): steering an agent's
-  generation so its logs come out cheaper to compress.
-- **Hutter Prize** ([`research/hutter_prize/`](https://github.com/voyage-ai/ilogs/tree/main/research/hutter_prize/)): ongoing attempt to improve the current best solutions on the hutter prize.
-- **Ultra-fast classifiers** ([`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/)): the
+- **Fast CPU classifiers** ([`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/)): the
   benchmarks and safety classifiers behind [Step 2](#step-2-classification).
-- **Fast corpus search** ([`research/search/`](https://github.com/voyage-ai/ilogs/tree/main/research/search/)): groundwork for
+- **Fast CPU corpus search** ([`research/search/`](https://github.com/voyage-ai/ilogs/tree/main/research/search/)): groundwork for
   [Step 3](#step-3-search). fsx, an FM-index with GPU suffix-array builds, indexes FineWeb text 9x (CPU) to 38x (GPU)
   faster than [infini-gram mini](https://infini-gram-mini.io/) and 1 TB in 24 min on one node; counts are 6x faster and
   snippets 27x faster, at 3.9x the index size.
+- **Congruent decoding** ([`research/congruent_decoding/`](https://github.com/voyage-ai/ilogs/tree/main/research/congruent_decoding)): steering an agent's
+  generation so its logs come out cheaper to compress.
+- **Hutter Prize** ([`research/hutter_prize/`](https://github.com/voyage-ai/ilogs/tree/main/research/hutter_prize/)): ongoing attempt to improve the current best solutions on the hutter prize.
 
 # Acknowledgements
 

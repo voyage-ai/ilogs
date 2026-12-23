@@ -5,7 +5,7 @@
     assert ilogs.decompress(blob) == b"..."
     ilogs.classify("some text")   # {"prompt_injection": 0.02, ...}
 """
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 
 import os as _os
 

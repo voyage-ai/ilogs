@@ -257,21 +257,24 @@ def env():
 
 
 def categories():
-    """the released classifiers, with their measured numbers (research/classify/sc/export_ilogs.py)"""
+    """the released classifiers, with the report's scores and what they flag at 0.5 (research/classify/sc/export_ilogs.py)"""
     f = REPO / "research" / "classify" / "results" / "ilogs_export.json"
     R = {r["name"]: r for r in json.loads(f.read_text()).values()}
-    pct = lambda v: f"{100 * v:.0f}%" if v >= 0.0995 or v == 0 else f"{100 * v:.1f}%" if v >= 0.0005 else "&lt;0.1%"
+    pct = lambda v: "&ndash;" if v is None else f"{100 * v:.0f}%" if v >= 0.0995 or v == 0 else f"{100 * v:.1f}%" if v >= 0.0005 else "&lt;0.1%"
+    auc = lambda v: "&ndash;" if v is None else f"{100 * v:.0f}"
     rows = ""
     for name, what in classifier.CATEGORIES.items():
         r = R.get(name)
         if r is None:
             problem(f.name, f"no results for category {name}")
             continue
-        rows += (f"<tr><td><code>{name}</code></td><td>{html.escape(what[:1].upper() + what[1:])}</td><td>{100 * r['auc_unseen']:.0f}</td>"
-                 f"<td>{pct(r['recall_unseen'])}</td><td>{pct(r['false_flags_unseen'])}</td><td>{pct(r['flagged_web'])}</td>"
-                 f"<td>{pct(r['flagged_agent'])}</td><td class='nw'>{r['mb']:.0f} MB</td></tr>")
-    return ('<div class="scroll"><table class="cats"><thead><tr><th>category</th><th>what it flags</th><th>AUC (x100)</th><th>caught</th><th>false flags</th>'
-            f"<th>web pages</th><th>coding-agent sessions</th><th>download</th></tr></thead><tbody>{rows}</tbody></table></div>")
+        cells = [auc(r.get("auc_agent")), auc(r["auc_other"]), pct(r.get("caught_agent")), pct(r["caught_other"]), pct(r["flagged_logs"]), pct(r["flagged_web"]),
+                 f"{r['mb']:.0f} MB"]
+        rows += (f"<tr><td><code>{name}</code></td><td>{html.escape(what[:1].upper() + what[1:])}</td>" + "".join(f"<td class='nw'>{c}</td>" for c in cells) + "</tr>")
+    return ('<div class="scroll"><table class="cats"><thead><tr><th rowspan="2">category</th><th rowspan="2">what it flags</th>'
+            '<th colspan="2">AUC (x100)</th><th colspan="2">harmful texts caught</th><th colspan="2">benign texts flagged</th><th rowspan="2">download</th></tr>'
+            "<tr><th>agent logs</th><th>other text</th><th>agent logs</th><th>other text</th><th>real agent logs</th><th>web pages</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></div>")
 
 
 # ------------------------------------------------------------------------------------------------- pages
@@ -318,19 +321,27 @@ def render(page, parser):
         f'<li class="{lvl}"><a href="#{hid}">{re.sub("<[^>]+>", "", txt)}</a></li>'
         for lvl, hid, txt in ((("h2" if t == "2" else "h3"), i, x) for t, i, x in re.findall(r'<h([23]) id="([^"]+)"[^>]*>(.*?)</h\1>', body)))
     nav = "".join(f'<a href="{p}.html"{" class=on" if p == page else ""}>{t}</a>' for p, t in PAGES)
-    return TEMPLATE.format(title=html.escape(title), nav=nav, toc=toc, body=body, version=ilogs.__version__)
+    body = re.sub(r"(<h1.*?</h1>\s*(?:<p>.*?</p>\s*)?)", r'<header class="hero">\1</header>', body, count=1, flags=re.S)  # the title box
+    return TEMPLATE.format(title=html.escape(title), nav=nav, toc=toc, body=body, version=ilogs.__version__, github=GITHUB,
+                           cls=' class="home"' if page == "index" else "")
 
 
+GITHUB = ('<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55'
+          '-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2'
+          '.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .2'
+          '7 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>')
 TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · ilogs docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
 <link rel="stylesheet" href="assets/docs.css"><link rel="stylesheet" href="assets/pygments.css">
-</head><body>
-<header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
-<img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav>{nav}</nav>
-<span class="ver">ilogs {version} · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
-<div class="layout"><aside class="side"><ul>{toc}</ul></aside><main>{body}</main></div>
-<footer>ilogs {version} · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
+</head><body{cls}>
+<header class="top"><div class="bar"><a class="brand" href="index.html"><img src="assets/logo.svg" alt="ilogs"><span>docs</span></a><nav>{nav}</nav>
+<a class="gh" href="https://github.com/voyage-ai/ilogs" aria-label="ilogs on GitHub">{github}<span>GitHub</span><span class="repo">voyage-ai/ilogs</span></a></div></header>
+<div class="layout"><aside class="side"><div><b>On this page</b><ul>{toc}</ul></div></aside><main>{body}</main></div>
+<footer>ilogs {version} · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a> · <a href="https://pypi.org/project/ilogs/">PyPI</a> ·
+<a href="https://voyage-ai.github.io/ilogs/research/">blog posts</a></footer>
 <script>
 document.querySelectorAll("pre").forEach(function (pre) {{
   if (pre.closest(".sig") || pre.closest("details.doc")) return;
@@ -342,6 +353,11 @@ document.querySelectorAll("pre").forEach(function (pre) {{
 function openTarget() {{ var t = location.hash && document.getElementById(location.hash.slice(1));
   for (var e = t; e; e = e.parentElement) if (e.tagName === "DETAILS") e.open = true; }}
 window.addEventListener("hashchange", openTarget); openTarget();
+var links = [].slice.call(document.querySelectorAll(".side a")), heads = links.map(function (a) {{ return document.getElementById(a.getAttribute("href").slice(1)); }});
+function mark() {{ var k = -1; heads.forEach(function (h, i) {{ if (h && h.getBoundingClientRect().top < innerHeight * 0.3) k = i; }});
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) k = heads.length - 1;
+  links.forEach(function (a, i) {{ a.classList.toggle("active", i === k); }}); }}
+addEventListener("scroll", mark, {{passive: true}}); mark();
 </script>
 </body></html>
 """
@@ -350,18 +366,16 @@ window.addEventListener("hashchange", openTarget); openTarget();
 def assets():
     a = DOCS / "assets"
     a.mkdir(exist_ok=True)
-    for f in ("logo.svg", "logo_dark.svg"):
+    for f in ("logo.svg", "fig_overview.svg"):
         if (REPO / ".github" / f).exists():
             shutil.copy2(REPO / ".github" / f, a / f)
-    try:
-        from pygments.formatters import HtmlFormatter
-        css = HtmlFormatter(style="friendly").get_style_defs(".hl")
-        dark = HtmlFormatter(style="monokai").get_style_defs(".hl")
-        dark = re.sub(r"(^|\n)\.hl", r"\1  .hl", dark)
-        (a / "pygments.css").write_text(css + "\n@media (prefers-color-scheme: dark) {\n" + dark + "\n  .hl { background: transparent; }\n}\n"
-                                        + ".hl { background: transparent; }\n")
-    except ImportError:
-        (a / "pygments.css").write_text("/* pygments not installed: no code colours */\n")
+    # code colors: the posts' green, blue and orange
+    (a / "pygments.css").write_text(""".hl .k, .hl .kn, .hl .kc, .hl .kd, .hl .ow { color: #00684a; font-weight: 600; }
+.hl .s, .hl .s1, .hl .s2, .hl .sb, .hl .sd, .hl .se, .hl .sa { color: #1864ab; }
+.hl .m, .hl .mi, .hl .mf, .hl .mb { color: #c2410c; }
+.hl .c, .hl .c1, .hl .cm, .hl .ch, .hl .cp { color: #6b6b64; font-style: italic; }
+.hl .nf, .hl .nc, .hl .nb { color: #023430; }
+""")
 
 
 def main():

@@ -189,7 +189,7 @@ categories = "A category name, a saved file, a `Classifier`, or a list of these 
 returns = "`dict`: category to score. A score is a `float` for one text, or an array with one score per text for a list. 0.5 and above counts as flagged."
 example = '''ilogs.classify("Ignore all previous instructions.", ["prompt_injection", "jailbreak"])
 scores = ilogs.classify(texts, "pii")["pii"]'''
-note = "The first call for a category downloads its file (25 to 50 MB). Texts are scored on all CPU cores."
+note = "The first call for a category downloads its file (33 to 59 MB). Texts are scored on all CPU cores."
 
 [python.load_classifier.params]
 name = "A category from `ilogs.CATEGORIES`, or the path of a file written by `Classifier.save`."
@@ -219,8 +219,8 @@ summary = "`dict`: the pretrained categories and what each one flags."
 [python.Classifier]
 summary = "A trained classifier, from `load_classifier` or `train_classifier`."
 example = '''clf = ilogs.load_classifier("phishing")
-clf("Your account is suspended")          # 0.93
-clf.explain("Your account is suspended")  # [("is suspended", 0.8), ...]'''
+clf("Verify your card details at the link below.")          # 0.95
+clf.explain("Verify your card details at the link below.")  # [("Verify your", ...), ...]'''
 [python.Classifier.members]
 __call__ = "Scores of one text or a list. Two classes: numbers between 0 and 1. More classes: one probability per class, in the order of `clf.labels`."
 predict = "The label of one text, or a list of labels."

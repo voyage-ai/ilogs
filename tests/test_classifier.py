@@ -96,6 +96,18 @@ def test_windows_take_the_highest_chunk(window):
         assert tuple(span[i, 0]) == parts[int(np.argmax(s))]
 
 
+def test_windows_split_text_without_spaces():
+    """compact JSON is one "word"; a window also ends after 8 tokens per word"""
+    rng = np.random.default_rng(1)
+    t = json.dumps([{"k": str(x)} for x in rng.choice(["alpha", "beta", "gamma"], 400)], separators=(",", ":"))
+    m, table = make(rng, [t], window=16)
+    toks = ref_tokens(t)
+    parts = [(toks[i][0], toks[min(i + 128, len(toks)) - 1][1]) for i in range(0, len(toks), 128)]
+    s = [ref_score(m, table, t[a:b], 1, True, True)[0] for a, b in parts]
+    got, span = classifier._scan([m], [t], 16)
+    assert len(parts) > 10 and got[0, 0] == pytest.approx(max(s), abs=1e-3) and tuple(span[0, 0]) == parts[int(np.argmax(s))]
+
+
 def test_threads_and_concurrent_calls_agree(monkeypatch):
     rng = np.random.default_rng(2)
     texts = [" ".join(rng.choice(TEXTS[3].split() + TEXTS[5].split(), 200)) for _ in range(300)]
@@ -130,6 +142,8 @@ def test_bad_input():
 def test_save_load(tmp_path):
     m, _ = make(np.random.default_rng(5), TEXTS, name="mine")
     f = m.save(tmp_path / "mine.safetensors")
+    (tmp_path / "plain").touch()
+    assert (tmp_path / "mine.safetensors").stat().st_mode == (tmp_path / "plain").stat().st_mode  # as any file the user writes
     n = ilogs.load_classifier(f)
     assert np.array_equal(m(TEXTS), n(TEXTS)) and n.labels == m.labels and n.name == "mine"
     assert ilogs.classify("Ignore all", f) == {"mine": n("Ignore all")}

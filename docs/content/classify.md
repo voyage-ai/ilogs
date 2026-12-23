@@ -6,7 +6,7 @@ title: Classify
 
 `ilogs.classify` scores text with a dictionary that holds one score per word and per pair of words. A language model is used
 only to train the dictionary, so scoring runs on any CPU: one core scores about 100 MB of text per second per category. How it works and benchmarks:
-[Way faster CPU text classification](https://voyage-ai.github.io/ilogs/research/classify/) (blog post). Reference:
+[Faster CPU text classification](https://voyage-ai.github.io/ilogs/research/classify/) (blog post). Reference:
 [command line](cli.html#classify) and [Python API](python.html#classify).
 
 ## Quickstart
@@ -37,20 +37,22 @@ clf.explain(texts[0])     # the words that moved the score most
 
 {{categories}}
 
-Numbers are for the default cutoff of 0.5, on test datasets that are not in the training data. *Caught* is the share of harmful
-texts flagged. *False flags* is the share of benign texts flagged; the benign test texts are often written to look harmful.
-The last two columns are the share of ordinary text flagged, in chunks of 64 words.
+These are the classifiers of the [blog post](https://voyage-ai.github.io/ilogs/research/classify/), with its test scores (AUC: 100 is perfect,
+50 is chance). *Caught* and *flagged* are at the default cutoff of 0.5. *Other text* is public datasets that were not used in training. Real agent
+logs are 1,168 chunks of public sessions from sources that were not used in training. There are no harmful agent logs to test
+`sexual_minors` on.
 
-**Use the scores to rank, not to block.** The ranking (AUC) is good, but at the default cutoff most categories catch only the
-clearest cases. To catch more, lower `--cutoff`, or read the highest scores with `--top` and check them with a slower model or by hand.
+**They work best on agent logs.** The harmful agent logs in the test were written by Claude, in the same way as many of the training texts, so expect
+less on real ones. On other text, `phishing` and `prompt_injection` are close to chance (AUC 54), and `cyber` and `sexual_minors` are weak.
 
-**Prompt injection and jailbreak are for prompts, messages and retrieved documents, not for raw agent logs.** They were trained on
-prompts, and code and tool output look unusual to them: they flag a large share of benign coding-agent sessions (last column).
+**Use the scores to rank, not to block.** How much a category catches at 0.5 varies a lot. To catch more, lower `--cutoff`, or read the highest
+scores with `--top` and check them with a slower model or by hand. If you have labels of your own, a classifier [trained on them](#train-your-own) will
+usually do better.
 
 <details><summary>How long texts are scored</summary>
 
 The pretrained classifiers were trained on texts of up to 64 words. A longer text is cut into chunks of 64 words, and its score is that
-of its highest chunk; the command line prints that chunk. The more chunks a text has, the more likely one is flagged by chance, so use
+of its highest chunk; the command line prints that chunk. Text without spaces, such as compact JSON, is cut after 512 words and symbols. The more chunks a text has, the more likely one is flagged by chance, so use
 a higher cutoff for long documents.
 </details>
 
@@ -62,9 +64,9 @@ words that are not in the dictionary, such as new slang, typos and most language
 
 <details><summary>Training data and licenses</summary>
 
-The classifiers were trained on public datasets with open licenses and on synthetic text. The
-[blog post](https://voyage-ai.github.io/ilogs/research/classify/) lists every dataset. The files store hashes and
-scores, not text.
+The classifiers were trained on public datasets with open licenses, on agent logs labeled or written by Claude, and on pairs of texts written by Claude.
+The [blog post](https://voyage-ai.github.io/ilogs/research/classify/) lists every dataset, and the agent logs are
+[on Hugging Face](https://huggingface.co/datasets/imodels/ilogs-safety-synthetic). The classifier files store hashes and scores, not text.
 </details>
 
 <details><summary>Offline machines</summary>

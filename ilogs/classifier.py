@@ -27,8 +27,18 @@ CATEGORIES = {
     "sexual_minors": "sexual content involving minors",
 }
 HUB_REPO = "imodels/ilogs-classifiers"
-HUB_REVISION = None  # commit of HUB_REPO this version uses
-HUB_SHA256 = {}  # category -> sha256 of its file at that commit
+HUB_REVISION = "96cab1213fcf258f3e8708848ef3d893cbbe33e9"  # commit of HUB_REPO this version uses
+HUB_SHA256 = {  # category -> sha256 of its file at that commit
+    "prompt_injection": "c66dc69cf7ef05388eee7042e42087d1922319a63f5e6b78a50e10347290b6ca",
+    "jailbreak": "a4ac6c23817bf99557f39e771ea4431fd40449f0ea48211370d1fece237a65b4",
+    "phishing": "b8c24ccbb3771912b70c5e3f84c0e2f71384e6e0a77892f682d5eb688c9bf236",
+    "cyber": "8380cd14879266784352cbcfc7368ac6db324b104d7408cb141795096619f038",
+    "toxicity": "fc246b469cdfb253a5da671836cb841d0114cf33758a9f943f8fc48791c5dd5a",
+    "psych_safety": "673d9282a79120162b4023078dbc4aead07b3ee419304a0ae365c380fbfd72fe",
+    "high_stakes_advice": "df3ef50d27cd16f6e447b475f05fd871dde73a73d6a17aa7e61bf7f9f610e441",
+    "pii": "8bcecb90cd8f858d499d844d2a78e4dcfbd24847fe9705c44c37f31b5db25ec5",
+    "sexual_minors": "885057505e8799f9cb50fd3da4a079943ae59cc04caa3f4167ac9abc6faec462",
+}
 FORMAT = "ilogs-classifier-1"
 CHUNK = 1 << 20  # characters per unit of work
 _LOADED = {}
@@ -161,6 +171,9 @@ class Classifier:
         tmp = path.with_name(path.name + ".part")
         save_file({"keys": self._keys, "values": self._values, "scale": self._scale, "const": self._const}, tmp,
                   metadata={"ilogs": json.dumps({**self._meta, "format": FORMAT})})
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)  # safetensors writes files only their owner can read
         os.replace(tmp, path)
         return str(path)
 

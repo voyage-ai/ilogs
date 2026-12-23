@@ -106,7 +106,7 @@ shorter repeats. Default and `--fast` on 16 CPU cores (Xeon 8468V, default model
 - **What it costs:** the ratio is 2-6% lower for inputs of 1 MB and more, and 2-13% lower for smaller ones.
 - **When to use it:** on a CPU, for inputs up to a few MB, when time matters more than the last few percent of size. Keep
   the default for archives you write once and store.
-- **Compatibility:** ilogs 0.1.2 and later decompress these archives, on any engine. Writing them needs a version after 0.1.2.
+- **Compatibility:** ilogs 0.1.2 and later decompress these archives, on any engine. Writing them needs 0.2.0 or later.
 
 ## Input types
 

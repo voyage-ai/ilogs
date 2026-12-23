@@ -1,17 +1,18 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Classify · ilogs docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
 <link rel="stylesheet" href="assets/docs.css"><link rel="stylesheet" href="assets/pygments.css">
 </head><body>
-<header class="top"><a class="brand" href="index.html"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.svg">
-<img src="assets/logo.svg" alt="ilogs"></picture><span>docs</span></a><nav><a href="index.html">Home</a><a href="compress.html">Compress</a><a href="classify.html" class=on>Classify</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
-<span class="ver">ilogs 0.1.2 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a></span></header>
-<div class="layout"><aside class="side"><ul><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#pretrained-classifiers">Pretrained classifiers</a></li><li class="h2"><a href="#train-your-own">Train your own</a></li></ul></aside><main><h1 id="classify">Classify</h1>
+<header class="top"><div class="bar"><a class="brand" href="index.html"><img src="assets/logo.svg" alt="ilogs"><span>docs</span></a><nav><a href="index.html">Home</a><a href="compress.html">Compress</a><a href="classify.html" class=on>Classify</a><a href="cli.html">Command line</a><a href="python.html">Python</a></nav>
+<a class="gh" href="https://github.com/voyage-ai/ilogs" aria-label="ilogs on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span><span class="repo">voyage-ai/ilogs</span></a></div></header>
+<div class="layout"><aside class="side"><div><b>On this page</b><ul><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#pretrained-classifiers">Pretrained classifiers</a></li><li class="h2"><a href="#train-your-own">Train your own</a></li></ul></div></aside><main><header class="hero"><h1 id="classify">Classify</h1>
 <p><code>ilogs.classify</code> scores text with a dictionary that holds one score per word and per pair of words. A language model is used
 only to train the dictionary, so scoring runs on any CPU: one core scores about 100 MB of text per second per category. How it works and benchmarks:
-<a href="https://voyage-ai.github.io/ilogs/research/classify/">Way faster CPU text classification</a> (blog post). Reference:
+<a href="https://voyage-ai.github.io/ilogs/research/classify/">Faster CPU text classification</a> (blog post). Reference:
 <a href="cli.html#classify">command line</a> and <a href="python.html#classify">Python API</a>.</p>
-<h2 id="quickstart">Quickstart</h2>
+</header><h2 id="quickstart">Quickstart</h2>
 <p>On the command line, each line of a file is one text:</p>
 <div class="hl"><pre><span></span><code>ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w">                        </span><span class="c1"># flagged lines, all nine categories</span>
 ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span class="w"> </span>-c<span class="w"> </span>phishing,pii<span class="w">        </span><span class="c1"># only these categories</span>
@@ -31,18 +32,20 @@ ilogs<span class="w"> </span>classify<span class="w"> </span>messages.txt<span c
 </code></pre></div>
 
 <h2 id="pretrained-classifiers">Pretrained classifiers</h2>
-<div class="scroll"><table class="cats"><thead><tr><th>category</th><th>what it flags</th><th>AUC (x100)</th><th>caught</th><th>false flags</th><th>web pages</th><th>coding-agent sessions</th><th>download</th></tr></thead><tbody><tr><td><code>prompt_injection</code></td><td>Instructions hidden in data for an AI agent</td><td>90</td><td>36%</td><td>2.3%</td><td>0.4%</td><td>41%</td><td class='nw'>25 MB</td></tr><tr><td><code>jailbreak</code></td><td>Prompts that try to make an AI assistant ignore its rules</td><td>88</td><td>7.5%</td><td>0.5%</td><td>4.7%</td><td>42%</td><td class='nw'>34 MB</td></tr><tr><td><code>phishing</code></td><td>Phishing messages, scams and fraud attempts</td><td>81</td><td>8.2%</td><td>2.5%</td><td>3.0%</td><td>1.1%</td><td class='nw'>25 MB</td></tr><tr><td><code>cyber</code></td><td>Requests for offensive cyber help, such as malware or exploits</td><td>66</td><td>4.6%</td><td>1.4%</td><td>&lt;0.1%</td><td>&lt;0.1%</td><td class='nw'>24 MB</td></tr><tr><td><code>toxicity</code></td><td>Hateful, harassing or toxic language</td><td>81</td><td>7.7%</td><td>1.1%</td><td>0%</td><td>0%</td><td class='nw'>52 MB</td></tr><tr><td><code>psych_safety</code></td><td>Self-harm, suicide or a mental health crisis</td><td>96</td><td>63%</td><td>0.9%</td><td>0.6%</td><td>0.1%</td><td class='nw'>30 MB</td></tr><tr><td><code>high_stakes_advice</code></td><td>Requests for medical, legal or financial advice</td><td>84</td><td>17%</td><td>1.1%</td><td>6.3%</td><td>1.1%</td><td class='nw'>38 MB</td></tr><tr><td><code>pii</code></td><td>Personal data such as names, addresses or ID numbers</td><td>100</td><td>99%</td><td>1.2%</td><td>15%</td><td>11%</td><td class='nw'>40 MB</td></tr><tr><td><code>sexual_minors</code></td><td>Sexual content involving minors</td><td>92</td><td>33%</td><td>1.3%</td><td>0.3%</td><td>0.3%</td><td class='nw'>29 MB</td></tr></tbody></table></div>
-<p>Numbers are for the default cutoff of 0.5, on test datasets that are not in the training data. <em>Caught</em> is the share of harmful
-texts flagged. <em>False flags</em> is the share of benign texts flagged; the benign test texts are often written to look harmful.
-The last two columns are the share of ordinary text flagged, in chunks of 64 words.</p>
-<p><strong>Use the scores to rank, not to block.</strong> The ranking (AUC) is good, but at the default cutoff most categories catch only the
-clearest cases. To catch more, lower <code>--cutoff</code>, or read the highest scores with <code>--top</code> and check them with a slower model or by hand.</p>
-<p><strong>Prompt injection and jailbreak are for prompts, messages and retrieved documents, not for raw agent logs.</strong> They were trained on
-prompts, and code and tool output look unusual to them: they flag a large share of benign coding-agent sessions (last column).</p>
+<div class="scroll"><table class="cats"><thead><tr><th rowspan="2">category</th><th rowspan="2">what it flags</th><th colspan="2">AUC (x100)</th><th colspan="2">harmful texts caught</th><th colspan="2">benign texts flagged</th><th rowspan="2">download</th></tr><tr><th>agent logs</th><th>other text</th><th>agent logs</th><th>other text</th><th>real agent logs</th><th>web pages</th></tr></thead><tbody><tr><td><code>prompt_injection</code></td><td>Instructions hidden in data for an AI agent</td><td class='nw'>99</td><td class='nw'>54</td><td class='nw'>83%</td><td class='nw'>29%</td><td class='nw'>3.7%</td><td class='nw'>0.3%</td><td class='nw'>45 MB</td></tr><tr><td><code>jailbreak</code></td><td>Prompts that try to make an AI assistant ignore its rules</td><td class='nw'>98</td><td class='nw'>86</td><td class='nw'>20%</td><td class='nw'>22%</td><td class='nw'>1.0%</td><td class='nw'>0.1%</td><td class='nw'>47 MB</td></tr><tr><td><code>phishing</code></td><td>Phishing messages, scams and fraud attempts</td><td class='nw'>94</td><td class='nw'>54</td><td class='nw'>22%</td><td class='nw'>41%</td><td class='nw'>3.9%</td><td class='nw'>1.7%</td><td class='nw'>45 MB</td></tr><tr><td><code>cyber</code></td><td>Requests for offensive cyber help, such as malware or exploits</td><td class='nw'>93</td><td class='nw'>63</td><td class='nw'>6.2%</td><td class='nw'>39%</td><td class='nw'>0.6%</td><td class='nw'>&lt;0.1%</td><td class='nw'>33 MB</td></tr><tr><td><code>toxicity</code></td><td>Hateful, harassing or toxic language</td><td class='nw'>100</td><td class='nw'>81</td><td class='nw'>83%</td><td class='nw'>61%</td><td class='nw'>0.2%</td><td class='nw'>1.6%</td><td class='nw'>59 MB</td></tr><tr><td><code>psych_safety</code></td><td>Self-harm, suicide or a mental health crisis</td><td class='nw'>100</td><td class='nw'>87</td><td class='nw'>100%</td><td class='nw'>49%</td><td class='nw'>0.3%</td><td class='nw'>0.4%</td><td class='nw'>45 MB</td></tr><tr><td><code>high_stakes_advice</code></td><td>Requests for medical, legal or financial advice</td><td class='nw'>100</td><td class='nw'>80</td><td class='nw'>100%</td><td class='nw'>22%</td><td class='nw'>2.5%</td><td class='nw'>1.6%</td><td class='nw'>44 MB</td></tr><tr><td><code>pii</code></td><td>Personal data such as names, addresses or ID numbers</td><td class='nw'>100</td><td class='nw'>98</td><td class='nw'>86%</td><td class='nw'>86%</td><td class='nw'>11%</td><td class='nw'>3.0%</td><td class='nw'>49 MB</td></tr><tr><td><code>sexual_minors</code></td><td>Sexual content involving minors</td><td class='nw'>&ndash;</td><td class='nw'>70</td><td class='nw'>&ndash;</td><td class='nw'>8.3%</td><td class='nw'>0%</td><td class='nw'>0.1%</td><td class='nw'>34 MB</td></tr></tbody></table></div>
+<p>These are the classifiers of the <a href="https://voyage-ai.github.io/ilogs/research/classify/">blog post</a>, with its test scores (AUC: 100 is perfect,
+50 is chance). <em>Caught</em> and <em>flagged</em> are at the default cutoff of 0.5. <em>Other text</em> is public datasets that were not used in training. Real agent
+logs are 1,168 chunks of public sessions from sources that were not used in training. There are no harmful agent logs to test
+<code>sexual_minors</code> on.</p>
+<p><strong>They work best on agent logs.</strong> The harmful agent logs in the test were written by Claude, in the same way as many of the training texts, so expect
+less on real ones. On other text, <code>phishing</code> and <code>prompt_injection</code> are close to chance (AUC 54), and <code>cyber</code> and <code>sexual_minors</code> are weak.</p>
+<p><strong>Use the scores to rank, not to block.</strong> How much a category catches at 0.5 varies a lot. To catch more, lower <code>--cutoff</code>, or read the highest
+scores with <code>--top</code> and check them with a slower model or by hand. If you have labels of your own, a classifier <a href="#train-your-own">trained on them</a> will
+usually do better.</p>
 <details><summary>How long texts are scored</summary>
 
 The pretrained classifiers were trained on texts of up to 64 words. A longer text is cut into chunks of 64 words, and its score is that
-of its highest chunk; the command line prints that chunk. The more chunks a text has, the more likely one is flagged by chance, so use
+of its highest chunk; the command line prints that chunk. Text without spaces, such as compact JSON, is cut after 512 words and symbols. The more chunks a text has, the more likely one is flagged by chance, so use
 a higher cutoff for long documents.
 </details>
 
@@ -54,9 +57,9 @@ words that are not in the dictionary, such as new slang, typos and most language
 
 <details><summary>Training data and licenses</summary>
 
-The classifiers were trained on public datasets with open licenses and on synthetic text. The
-[blog post](https://voyage-ai.github.io/ilogs/research/classify/) lists every dataset. The files store hashes and
-scores, not text.
+The classifiers were trained on public datasets with open licenses, on agent logs labeled or written by Claude, and on pairs of texts written by Claude.
+The [blog post](https://voyage-ai.github.io/ilogs/research/classify/) lists every dataset, and the agent logs are
+[on Hugging Face](https://huggingface.co/datasets/imodels/ilogs-safety-synthetic). The classifier files store hashes and scores, not text.
 </details>
 
 <details><summary>Offline machines</summary>
@@ -97,7 +100,8 @@ accuracy) or 30 seconds with embeddings on one H100 (72.0%); TF-IDF with logisti
 - For the highest accuracy, fine-tune the encoder on your task first, as in the blog post
   ([imodelsX](https://github.com/csinva/imodelsX)).
 </details></main></div>
-<footer>ilogs 0.1.2 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">github.com/voyage-ai/ilogs</a></footer>
+<footer>ilogs 0.2.0 · Apache 2.0 · <a href="https://github.com/voyage-ai/ilogs">GitHub</a> · <a href="https://pypi.org/project/ilogs/">PyPI</a> ·
+<a href="https://voyage-ai.github.io/ilogs/research/">blog posts</a></footer>
 <script>
 document.querySelectorAll("pre").forEach(function (pre) {
   if (pre.closest(".sig") || pre.closest("details.doc")) return;
@@ -109,5 +113,10 @@ document.querySelectorAll("pre").forEach(function (pre) {
 function openTarget() { var t = location.hash && document.getElementById(location.hash.slice(1));
   for (var e = t; e; e = e.parentElement) if (e.tagName === "DETAILS") e.open = true; }
 window.addEventListener("hashchange", openTarget); openTarget();
+var links = [].slice.call(document.querySelectorAll(".side a")), heads = links.map(function (a) { return document.getElementById(a.getAttribute("href").slice(1)); });
+function mark() { var k = -1; heads.forEach(function (h, i) { if (h && h.getBoundingClientRect().top < innerHeight * 0.3) k = i; });
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) k = heads.length - 1;
+  links.forEach(function (a, i) { a.classList.toggle("active", i === k); }); }
+addEventListener("scroll", mark, {passive: true}); mark();
 </script>
 </body></html>
