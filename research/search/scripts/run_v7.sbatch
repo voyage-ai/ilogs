@@ -15,6 +15,7 @@ find "$I" "$W/prep" -type f \( -path "*index_f3_1*" -o -name "*.text" \) -printf
 cat "$W"/prep/* "$I"/* > /dev/null; mkdir "$W/kept"; cp "$I"/words.bin "$I"/cols.* "$I"/scores.* "$W/kept/"; sec() { date +%s.%N; }
 t0=$(sec); $PY "$C/fsx/fields.py" "$I" --procs 128 > /dev/null; t1=$(sec); numactl --interleave=all "$C/fsx/$B/fsx_words" "$I" 128; t2=$(sec); ILOGS_HOME=$ROOT/ilogs_home $HOME/misc/ilogs/.venv/bin/python "$C/fsx/scores.py" "$I" --procs 128 > /dev/null; t3=$(sec)
 echo "{\"fields_s\": $(echo "$t1-$t0"|bc), \"words_s\": $(echo "$t2-$t1"|bc), \"scores_s\": $(echo "$t3-$t2"|bc)}" | tee "$R/v7/fit_added.json"; for f in words.bin cols.bin scores.bin; do cmp "$I/$f" "$W/kept/$f" && echo "$f same as kept"; done
+if [ "${FIT:-0}" = 1 ]; then exit 0; fi  # only the build steps
 b() { env "${@:3}" numactl --cpunodebind=0 --membind=0 $PY "$C/scripts/bench_agent.py" --engine fsx --index "$I" --queries "$D/queries_report.json" --mode $1 --out "$R/v7/$2.json" $([ $1 = cold ] && echo --per 50) | tail -n 2; }
 b ram report FSX_SEG_THREADS=1; b cold report_cold FSX_HT=2 FSX_WILLNEED=1 FSX_SEG_THREADS=1
 $PY "$C/scripts/bench_base.py" queries "$W"; numactl --cpunodebind=0 --membind=0 $PY "$C/scripts/bench_base.py" fsx "$I" "$W" "$R/v7/agents.json" | tail -n 1

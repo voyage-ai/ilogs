@@ -9,7 +9,6 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from query_types import Q as QUERIES, times  # noqa: E402
-from report_01 import green, number_links, renumber  # noqa: E402
 
 AG, OUT, E = os.path.join(HERE, "results", "agent"), os.path.join(HERE, "reports", "00_plan.html"), html.escape
 jl = lambda p: json.load(open(os.path.join(AG, p))) if os.path.exists(os.path.join(AG, p)) else None
@@ -42,13 +41,12 @@ def concept():
 NEXT = [
     ("Common string, rare filter", "the slowest 1% of strings with a filter", "store the newest event per tool and result, not only per string, for the most common strings", "2"),
     ("Groups of common strings", "counts per tool or day for strings with millions of matches", "store counts per tool with the most common strings; sample the rest and state the error", "3"),
-    ("Text as typed", "quotes and line breaks are stored escaped, so a pasted error message can miss", "search the typed and the escaped form together; measure how often it matters", "1"),
     ("Logs on disk", "today everything is in memory", "keep the newest segments in memory and the rest on local disk; compress the text of old segments with ilogs compress", "5"),
     ("Deletes, crash safety", "needed for real use", "a list of deleted events per segment; a log file that is written before a batch is confirmed", "4"),
-    ("Better labels", "the reference labels of Table 2 come from a model", "people or an LLM judge 1,000 results; compare with vectors on the same events", "2"),
+    ("Better labels", "the reference labels of Sec. 2 come from a model", "people or an LLM judge 1,000 results; compare with vectors on the same events", "2"),
 ]
 NOT = [
-    ("Vectors for every event", "computing them costs more than all else at indexing, and the index of vectors would be as large as the text; classifiers and examples cover the cases we could name"),
+    ("Vectors for every event", "a guess: on CPU, computing them would take longer than all other steps, and they would take about as much space as the text; classifiers and examples cover the cases we could name"),
     ("A second index for ignoring case", "looking up the spellings that occur is fast enough"),
     ("Lists for word pairs", "larger than the word lists; the text index already finds pairs"),
     ("Text compressed by a language model in memory", "too slow to read back during a search; right for logs that are kept and rarely read"),
@@ -57,8 +55,8 @@ NOT = [
 
 
 def render():
-    now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M"); c, ty, g, W = jl("corpus.json"), jl("types/types.json"), jl("greps.json"), jl("words.json"); gb = c["bytes"]
-    p = lambda name, key, q=.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(sorted(x[key] for x in ty[name] if key in x)); con, best = concept(); sh = g["share"]
+    now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M"); c, ty, g = jl("corpus.json"), jl("types/types.json"), jl("greps.json"); gb = c["bytes"]
+    p = lambda name, key, q=.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(sorted(x[key] for x in ty[name] if key in x)); con, best = concept(); sh = g["share"]; import ast; typed = ast.literal_eval(open(os.path.join(AG, "types", "typed.txt")).read())
     wl, fl = jl("types/words.json"), jl("types/fields.json"); sc = jl("types/scores.json"); rg = jl("types/regex_rg.json"); same = sum(x["events"] == x["rg_events"] for x in rg); st = lambda s: {"yes": "works", "partly": "partly", "no": "not yet"}[s]
     n_yes = sum(q[3] == "yes" for q in QUERIES); ex = best.get("events like 10 examples"); ds = best.get("words of a description")
     qt = table("tab-1", "<b>Table 1.</b> Query types of turbopuffer (its operators in small print) and how ilogs answers them. Times: median / slowest 1% for the first 10 results on one thread; counts on 16 threads; "
@@ -66,9 +64,9 @@ def render():
     parts = [("Columns of fields", f"source, session, role, tool, error, model, time, size", fl["bytes"], "filters, groups"), ("Word lists", f"events of the {wl['words'] / 1e6:.1f} million words that occur in 64 events or more", wl["bytes"], "best match, events like this one"),
              ("Classifier scores", "9 classifiers, one byte each", sc["bytes"], "events of a kind")]
     summary = (f"The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. {n_yes} of the {len(QUERIES)} query types in <a href=\"#tab-1\">Table 1</a> work now, all on one index. "
-               f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
-               f"The parts added for this take {(fl['bytes'] + wl['bytes'] + sc['bytes']) / gb:.2f}x the text. Instead of vectors, ilogs ranks by classifier scores or by the words that example events share"
-               + (f": with 10 examples, {ex[0] * 100:.0f}% of the first 10 results are of the kind asked for, against {ds[0] * 100:.0f}% for a description in words (<a href=\"#sec-2\">Sec. 2</a>)" if ex else "") + f". Generated {now} ET.")
+               f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression as typed', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
+               f"The parts added for this take {(fl['bytes'] + wl['bytes'] + sc['bytes']) / gb:.2f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
+               + (f". For kinds without a classifier, a description works best: {ds[0] * 100:.0f}% of its first 10 results are right, against {ex[0] * 100:.0f}% with 10 examples (<a href=\"#sec-2\">Sec. 2</a>)" if ex else "") + f". Generated {now} ET.")
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>table.plan td{{white-space:normal;vertical-align:top;font-size:.8rem}} table.plan td:first-child{{font-weight:600;min-width:110px}} td.l,th.l{{text-align:left}} pre{{white-space:pre-wrap}} .op{{font-weight:400;font-size:.7rem;color:var(--text-2);margin-top:3px;overflow-wrap:anywhere}}
@@ -88,22 +86,24 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 <div class=wide>{qt}</div>
 <p>One idea carries most of the table: the text index gives the exact number of matches of any string in microseconds. So a search knows the size of each of its conditions before it starts, begins with the rarest one, and checks the rest on the few events left.
 When all conditions are common, it reads events from the newest back, or opens the matches in order of time, whichever ends first.</p>
-<p>Answers were compared with a plain scan on 15,000 events for thousands of random queries of every type, all equal. On the full logs, {same} of {len(rg)} expressions that agents typed gave the same number of events as ripgrep{{RG}}.</p>
+<p>Answers were compared with a plain scan on 15,000 events for thousands of random queries of every type, all equal. On the full logs, {same} of {len(rg)} expressions that agents typed gave the same number of events as ripgrep, in {us(sorted(x["s"] for x in rg)[len(rg) // 2])} against {us(sorted(x["rg_s"] for x in rg)[len(rg) // 2])} (medians; ripgrep on 128 threads).</p>
+<p>Events are stored as JSON, which escapes quotes and line breaks. Of 3,000 pieces of 15 to 60 characters, cut from messages as a person reads them, {typed["found as typed"] * 100:.0f}% were found as typed and all of them once the escaped forms are looked up as well, which is now the default.</p>
 {table("tab-4", f"<b>Table 4.</b> Parts added for these queries. The text index, common strings and long strings are described in report 01.", ["part", "holds", "size", "used for"], [(a, b, f"{n / 1e9:.1f} GB ({n / gb:.3f}x)", u) for a, b, n, u in parts])}
 
 <h2 id=sec-2>2. Instead of vectors</h2>
 <p>Vector search finds events by meaning. It needs a model run and a vector for every event. We use two cheaper ways that work with words:</p>
 <ul>
 <li><b>Classifiers.</b> The <a href="../../classify/index.html">ilogs classifiers</a> read short pieces of words and are fast enough to score all logs while they are indexed ({sc['seconds']:.0f} s for {gb / 1e9:.0f} GB on 120 threads). &quot;The most phishing-like Bash calls&quot; is then a lookup.</li>
-<li><b>Examples.</b> For anything without a classifier, give one or more example events. The words and word pairs that they share, and that are rare elsewhere, become a weighted search. A description in words can find the first examples.</li>
+<li><b>Words.</b> For anything without a classifier, describe it in a few words, or give example events: the words and word pairs that they share, and that are rare elsewhere, become a weighted search.</li>
 </ul>
 {con}
-<p>Both find wording, not meaning: an event that says the same in other words is missed. Whether that matters in logs needs labels from people and a comparison with vectors, which we have not made.</p>
+<p>A short description beats examples for most kinds, probably because an example event is long and mostly about something else. It fails where there are no typical words: none of the first 10 results for jailbreaks were right, and 30% for personal data, where examples do better.
+The numbers favor words, because the classifiers that serve as reference read pieces of words too, and we wrote one description per kind. All of this finds wording, not meaning. Labels from people and a comparison with vectors are still missing.</p>
 
 <h2 id=sec-3>3. Size</h2>
 <ul>
 <li><b>Newest events of common strings.</b> Of 199 million records, 87 million are different, because many strings always occur together. Storing each once saves 5.4 GB (0.11x the text) and changes no search.</li>
-{{DIET}}
+<li><b>Table for long strings</b> (22 GB, 0.44x). Without it, counting a string of the benchmark takes 15 &micro;s instead of 3 (median). Thinner tables of 4 to 15 GB take 4.5 to 6.3 &micro;s. The searches of agents hardly use it. It stays, since speed comes first; the thinnest one would make the index 0.35x smaller.</li>
 <li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. It is an option for old segments.</li>
 </ul>
 
@@ -122,12 +122,12 @@ REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer t
 2. fsx/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), fsx/add.py adds and merges new logs.
 3. scripts/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).
    scripts/dev_diet.sbatch: table for long strings with wider windows.
-4. Tests against a plain scan: tests/test_query.py, test_words.py, test_add.py. Then .venv/bin/python report_00.py."""
+4. Tests against a plain scan: tests/test_query.py, test_words.py, test_regex.py, test_typed.py, test_add.py. Then .venv/bin/python report_00.py."""
 
 
 def main():
-    rg = jl("types/regex_rg.json"); d = [x for x in rg if x["events"] != x["rg_events"]]
-    page = render().replace("{RG}", "" if not d else jl("types/notes.json")["regex"] if jl("types/notes.json") else "").replace("{DIET}", (jl("types/notes.json") or {}).get("diet", ""))
+    page = render()
+    from report_01 import green, number_links, renumber
     page = green(number_links(renumber(page)))  # before the file is opened: an error must not leave an empty page
     open(OUT, "w").write(page); print("wrote", OUT)
     subprocess.run([sys.executable, os.path.join(HERE, "..", "compress", "reports", "make_index.py")], check=True)

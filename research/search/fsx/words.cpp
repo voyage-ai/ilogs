@@ -3,7 +3,10 @@
 #include <parallel/algorithm>
 using namespace fsx;
 int main(int argc, char** argv) {
-    if (argc < 3) return 1; setenv("FSX_RAW_TEXT", "1", 1); const std::string dir = argv[1]; const int T = atoi(argv[2]); const u32 MIN = argc > 3 ? atoi(argv[3]) : 64; omp_set_num_threads(T); const double t0 = now();
+    if (argc < 3) return 1;
+    if (!getenv("MALLOC_ARENA_MAX")) {  // the lists grow in half a million small arrays: keep freed memory instead of returning it page by page (129 s -> 28 s on 50 GB). Read by malloc at start
+        setenv("MALLOC_ARENA_MAX", "512", 1); setenv("MALLOC_MMAP_THRESHOLD_", "17179869184", 1); setenv("MALLOC_TRIM_THRESHOLD_", "17179869184", 1); setenv("MALLOC_TOP_PAD_", "67108864", 1); execv("/proc/self/exe", argv); }
+    setenv("FSX_RAW_TEXT", "1", 1); const std::string dir = argv[1]; const int T = atoi(argv[2]); const u32 MIN = argc > 3 ? atoi(argv[3]) : 64; omp_set_num_threads(T); const double t0 = now();
     Shard s; s.open(dir, false); const u64 N = s.h.ndocs; const double mean = (double)s.h.n / N; constexpr int B = 4096;  // buckets by the high bits of the hash
     struct P { u64 h; u32 doc; u8 fac; }; struct Q { u64 h; u32 doc; u32 fac; };
     std::vector<std::vector<std::vector<Q>>> part(T, std::vector<std::vector<Q>>(B)); std::atomic<u64> nx{0};

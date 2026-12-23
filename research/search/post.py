@@ -22,7 +22,7 @@ def mod(name, path):
 
 
 # id in report_01 -> name here, note in the table, key, link, hover text; label place in Fig. 1 (dx, dy, anchor)
-M = {"report_f3_1": ("ilogs-search", "1 thread", "ilogs", "https://github.com/voyage-ai/ilogs", ["Text index, table of common strings, anchors & stored positions", "1 thread"], (0, -14, "middle")),
+M = {"v7/report": ("ilogs-search", "1 thread", "ilogs", "https://github.com/voyage-ai/ilogs", ["Text index, table of common strings, anchors & stored positions", "1 thread"], (0, -14, "middle")),
      "igm": ("infini-gram mini", "FM-index, 1 thread", "igm", "https://infini-gram-mini.io/", ["FM-index; the logs can be rebuilt from it", "Stopped after 20 s per search, which more than half of them reached"], (-12, 4.5, "end")),
      "grep": ("grep", "no index, 1 process", "grep", "https://www.gnu.org/software/grep/", ["Reads all logs for every search"], (12, 4.5, "start")),
      "rg": ("ripgrep", "no index, 128 threads", "rg", "https://github.com/BurntSushi/ripgrep", ["Reads all logs for every search", "128 threads"], (-12, 4.5, "end")),
@@ -30,7 +30,7 @@ M = {"report_f3_1": ("ilogs-search", "1 thread", "ilogs", "https://github.com/vo
      "trigram": ("Trigram index", "our version, 1 thread", "trigram", "https://swtch.com/~rsc/regexp/regexp4.html", ["For every 3 characters, the list of events that contain them", "Our own simple version, 1 thread"], (-12, -4, "end")),
      "sa": ("Suffix array", "our version, 1 thread", "sa", "https://en.wikipedia.org/wiki/Suffix_array", ["All positions of the text in alphabetical order", "Our own simple version, 1 thread"], (12, 4.5, "start")),
      "tantivy": ("tantivy", "whole words only, 1 thread", "tantivy", "https://github.com/quickwit-oss/tantivy", ["Index of words; finds whole words in any case", "1 thread"], (0, 22, "middle"))}
-ORDER = ["grep", "rg", "duckdb", "igm", "trigram", "sa", "tantivy", "report_f3_1"]
+ORDER = ["grep", "rg", "duckdb", "igm", "trigram", "sa", "tantivy", "v7/report"]
 DARK = ("infini-gram mini", "ripgrep", "grep", "tantivy")
 
 
@@ -65,7 +65,7 @@ def fig(P, R, small=False):
     o.append(f'<text x="{(L + W - Rt) / 2:.0f}" y="{H - 8}" text-anchor="middle" font-size="{afs}" fill="var(--text-2)"><tspan font-weight="700" fill="var(--text-1)">Search time</tspan> (median)</text>'
              f'<text transform="translate({10 if small else 14} {(Tp + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" fill="var(--text-2)">Size relative to the logs</text>')
     for n, y, t, k in P:
-        mine, cx, cy, r = k == "report_f3_1", X(t), Y(y), 5 if small else 6
+        mine, cx, cy, r = k == "v7/report", X(t), Y(y), 5 if small else 6
         num = f"{n} \u00b7 {T(R[k]['events'][0])} per search \u00b7 {y:.2f}x the size of the logs"
         c = "#495057" if n in DARK else "#b4b9be"
         mk = (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r + 1}" fill="#1864ab" fill-opacity="0.55" stroke="#1864ab" stroke-width="1.5"/>' if mine else
@@ -101,7 +101,7 @@ def table(R):
         return f' <span class="dd pos">({f"{x / 1e6:.0f}M" if x >= 1e7 else f"{x / 1e6:.1f}M" if x >= 1e6 else f"{x:,.0f}" if x >= 10 else f"{x:.1f}"}x)</span>'
     rows = []
     for k in ORDER:
-        r, mine = R[k], k == "report_f3_1"
+        r, mine = R[k], k == "v7/report"
         lim = lambda c, i: ("over 20 s" if k == "igm" else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
         fit = "none" if not r["fit"] else f"{r['fit'] / 60:.0f} min"
         rows.append(f"<tr{' class=ref' if k == 'grep' else ''}><td>{'<strong>ilogs</strong>' if mine else E(M[k][0])}<span class=pick>{M[k][1]}</span></td><td class=num>{size(R, k):.2f}x</td><td class=num>{fit}</td>"
@@ -114,18 +114,21 @@ def cards(tmpl):  # compress's hover cards with this post's text
     m = re.search(r'<div id="bcard".*?</script>', tmpl, re.S).group(0)
     i = m.index("const C=") + len("const C=")
     _, end = json.JSONDecoder().raw_decode(m[i:])
-    return m[:i] + json.dumps({v[2]: [v[0] + (" (ours)" if k == "report_f3_1" else ""), v[3], v[4]] for k, v in M.items()}, ensure_ascii=False) + m[i + end:]
+    return m[:i] + json.dumps({v[2]: [v[0] + (" (ours)" if k == "v7/report" else ""), v[3], v[4]] for k, v in M.items()}, ensure_ascii=False) + m[i + end:]
 
 
 def main():
     R, jl, AG = r01.load(), r01.jl, r01.AG
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
-    me, P = R["report_f3_1"], points(R)
-    fr = jl(f"{AG}/base/fsx_f3_1.json")["rows"]
+    me, P = R["v7/report"], points(R)
+    fr = jl(f"{AG}/v7/agents.json")["rows"]
     ig = [(a, b) for a, b in zip(jl(f"{AG}/base/igm.json")["rows"], fr) if a["events"] is not None and a["events"] >= 0]
-    nums = dict(gb=c["bytes"] / 1e9, size=me["size"], fit_min=me["fit"] / 60, seg_fit_min=R["report_f3_6"]["fit"] / 60, ev=T(me["events"][0]), ev99=T(me["events"][1]), cnt=T(me["count"][0]), g_ev=T(R["grep"]["events"][0]), rg_ev=T(R["rg"]["events"][0]),
+    nums = dict(gb=c["bytes"] / 1e9, size=me["size"], fit_min=me["fit"] / 60, seg_fit_min=(R["report_f3_6"]["fit"] + sum(jl(f"{AG}/v7/fit_added.json").values())) / 60, ev=T(me["events"][0]), ev99=T(me["events"][1]), cnt=T(me["count"][0]), g_ev=T(R["grep"]["events"][0]), rg_ev=T(R["rg"]["events"][0]),
                 cold=T(me["cold"]), events_m=c["docs"] / 1e6, sources=len(c["per_source"]), n_searches=g["patterns"], med_len=g["median_length"], alt_pct=100 * g["share"]["alternation"], word_pct=100 * w["pieces"]["one whole word"], n_test=1000,
                 p100=T(r01.q([x["k100_t1"] for x in jl(f"{AG}/pages3/pages.json")], .5)), nodes_m=jl(f"{AG}/htree_256.json")["ht_nodes"] / 1e6, igd0=sum(a["events"] != b["events"] for a, b in ig), igd1=len(ig))
+    ty = {**jl(f"{AG}/types/types.json"), **jl(f"{AG}/types/types_part.json")}; m1 = lambda k, x="new1", p=.5: T(r01.q([y[x] for y in ty[k] if x in y], p)); rg = jl(f"{AG}/types/regex_rg.json"); con = jl(f"{AG}/types/concept.json"); av = lambda v: sum(v) / len(v)
+    nums.update(q_tool=m1("text, tool = Bash"), q_tool99=m1("text, tool = Bash", p=.99), q_rx=m1("regular expression as typed"), q_rx99=m1("regular expression as typed", p=.99), q_typo=m1("one typo"), q_bm=m1("ranking by 3 words"), q_kind=m1("highest classifier score"),
+                rx_n=len(rg), rx_c=T(r01.q([x["s"] for x in rg], .5)), rx_rg=T(r01.q([x["rg_s"] for x in rg], .5)), con=100 * av([x["words of a description"][0]["p10"] for x in con.values()]), con_n=len(con))
     tmpl = (COMPRESS / "index.html").read_text()
     css = re.search(r"<style>(.*?)</style>", tmpl, re.S).group(1)
     js = "".join(f"<script>{x}</script>" for x in re.findall(r"<script>(.*?)</script>", tmpl, re.S) if "side-toc" in x or "revealFigure" in x)

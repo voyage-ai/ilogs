@@ -15,6 +15,7 @@ Finding every place a string occurs is a basic step in auditing agent logs, but 
 To remedy this, we are building search into `ilogs`: an index that finds the events containing any string, newest first, in microseconds on a CPU.
 
 - {{ev}} for a typical search over {{gb:.0f}} GB of agent logs, against {{g_ev}} for `grep` & {{rg_ev}} for [ripgrep](https://github.com/BurntSushi/ripgrep) on 128 threads
+- Filters, regular expressions, typos, ranking by words & search by [classifier](../classify/) score run on the same index, typically in {{q_tool}} to {{q_bm}}
 - Results are exact & cover any string, not only whole words. The drawback is size: the index takes {{size:.1f}}x the space of the logs & has to fit in memory to be this fast
 
 ::: figure fig-1 speed
@@ -48,6 +49,12 @@ With no logs in memory, counting a string takes {{cold}} from a local disk.
 
 **What agents search for.** The searches are short, with a median of {{med_len}} characters. {{alt_pct:.0f}}% ask for one of several strings at once, like `error|failed|timeout`, & {{word_pct:.0f}}% of the strings are a single whole word. Most of these searches look through code rather than logs, so searches by people who audit logs may differ.
 
+**More than strings.** The same index answers other kinds of queries. The index knows how often any string occurs before it looks at a single event, so a query starts with its rarest part & checks the rest on the few events left.
+The newest events with a string inside a `Bash` call take {{q_tool}}, a regular expression that an agent typed takes {{q_rx}}, a string with a typo {{q_typo}} & the best matches for three words {{q_bm}} (medians, 1 thread).
+Some queries are far slower: 1% of the regular expressions take over {{q_rx99}}, mostly those without any fixed text to look up. Counting the events that match {{rx_n}} of the expressions gave the same numbers as ripgrep, in {{rx_c}} instead of {{rx_rg}}.
+
+**Finding a kind of event.** Our [classifiers](../classify/) score every event while the logs are indexed, so the most phishing-like events are found in {{q_kind}}. For other kinds, a few descriptive words work reasonably well: over {{con_n}} kinds, {{con:.0f}}% of the first 10 results were right, judged by the classifiers rather than by people. This matches wording & not meaning, so we do not expect it to replace vector search everywhere.
+
 ::: details More on the measurements
 - *Same answers.* Six other engines for exact strings (the trigram index, the suffix array, a plain scan, ripgrep, grep & DuckDB) found the same number of events for every search they finished. infini-gram mini agreed on all counts of matches, but reported slightly fewer events for {{igd0}} of the {{igd1}} strings it finished. tantivy searches for whole words in any case, so it answers a different question.
 - *Strings.* Finding events uses {{n_test:,}} plain searches that agents ran. Counting uses {{n_test:,}} other strings that we did not use for tuning: random pieces of 5 to 1,000 characters, paths, error lines & identifiers.
@@ -59,19 +66,20 @@ All versions & settings are in the [internal report](reports/01_exact_search.htm
 
 ## 3. Methods {#sec-3}
 
-`ilogs` keeps the logs as they are & adds four structures.
+`ilogs` keeps the logs as they are & adds five structures.
 
 - *A text index.* An FM-index finds how often any string occurs, one character at a time. Logs repeat a lot, so we store it as runs of equal characters, which makes it 3x smaller.
 - *A table of common strings.* Every string with at least 256 matches belongs to one of {{nodes_m:.0f}} million entries, found with a few lookups. Each entry holds the number of events & sessions with that string & its 10 newest events, so searching for `error` takes a few microseconds however often it occurs.
 - *Anchors for long strings.* We pick positions in the text by its content ([minimizers](https://en.wikipedia.org/wiki/Minimizer_(bioinformatics))). A long string always contains the same picks wherever it occurs, so a few lookups lead to all of its matches.
 - *Positions for rare strings.* The index stores every 16th position in the text. The rest are found by walking back a few steps.
+- *Fields, words & scores.* Each event has its tool, role, session, time, error status & classifier scores in small columns. Common words have a list of the events that contain them, which is used for ranking.
 
-Building the index takes {{fit_min:.0f}} minutes for {{gb:.0f}} GB, or {{seg_fit_min:.0f}} minutes when it is split into six parts that are built side by side. Searches over the parts are slower, but new logs can be added as a new part.
+Building the index takes {{fit_min:.0f}} minutes for {{gb:.0f}} GB, or about {{seg_fit_min:.0f}} minutes when it is split into six parts that are built side by side. Searches over the parts are slower, but new logs can be added as a new part.
 
 ## 4. Conclusion {#sec-4}
 
 An index that spends space on the answers people need makes exact search over agent logs close to instant. This is early work, & much is missing.
-First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, there are no filters yet (e.g. by tool, session or time) & no regular expressions. Third, search is not in the `ilogs` package yet.
+First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, events cannot be deleted yet, & some queries over very common strings still take a second or more. Third, search is not in the `ilogs` package yet.
 We plan to work on these next.
 
 ::: insert cite

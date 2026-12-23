@@ -65,7 +65,10 @@ BASELINES = [("igm", "infini-gram mini", "FM-index, 1 thread"), ("grep", "grep",
 # count results, events results, fit, name, note
 VERSIONS = [("report_old", None, None, "v1: first version on logs", "tuned on web text"), ("report_new", None, None, "v2: + common blocks skipped", "in long searches"), ("report_ht", None, None, "v3: + common-string tree", "strings with 256+ matches"),
             ("report_f1_1", "fsx", "f1_1", "v4: + runs, anchor table", "text index 3x smaller"), ("report_f2_1", "fsx_f2_1", "f2_1", "v5: + stored events", "number and newest 10"),
-            ("report_f3_1", "fsx_f3_1", "f3_1", "v6: + faster rare strings", "newest version"), ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads")]
+            ("report_f3_1", "fsx_f3_1", "f3_1", "v6: + faster rare strings", "positions every 16 bytes"), ("v7/report", "../v7/agents", "f3_1", "v7: + fields, words, classifiers", "newest version; Table 2"), ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads")]
+
+
+NEW = "v7/report"
 
 
 def q(v, p):
@@ -107,10 +110,12 @@ def load():
     seg = lambda f: (lambda k: k["index_s"] + k["tables_s"])(jl(f"{AG}/{f}_fit.json"))
     first = jl(f"{AG}/fsx_fit.json")["fsx_fit_s"]
     fits = {"report_old": first, "report_new": first, "report_ht": first + jl(f"{AG}/htree_256.json")["seconds"]}
+    added = jl(f"{AG}/v7/fit_added.json"); fits["v7/report"] = seg("f3_1") + sum(added.values())
     for c, e, f, name, note in VERSIONS:
         d, b = jl(f"{AG}/{c}.json"), jl(f"{B}/{e}.json") if e else None
         rows[c] = dict(size=d["index_bytes"] / tb, fit=fits.get(c) or seg(f), count=med([d["rows"][i]["s"] for i in idx]), cold=q([x["s"] for x in jl(f"{AG}/{c}_cold.json")["rows"]], .5),
                        events=ev(b["rows"]) if b else (None, None), name=name, note=note)
+    rows["v7/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/v7/files.txt")) / tb
     return rows
 
 
@@ -128,22 +133,23 @@ def the_table(R):
     sec = lambda x: f"<tr class=sec><td class=l colspan=8>{x}</td></tr>"
     return ("<tr><th class=l rowspan=2>engine</th><th rowspan=2>size</th><th rowspan=2>fit time</th><th colspan=3 class=c>count the matches of a string</th><th colspan=2 class=c>find the events, newest 10 first</th></tr>"
             "<tr><th>median</th><th>slowest 1%</th><th>cold disk</th><th>median</th><th>slowest 1%</th></tr>" + sec("Baselines") + "".join(row(k, " class=ref" if k in ("igm", "grep") else "") for k, *_ in BASELINES)
-            + sec("ilogs (this work), one row per version") + "".join(row(v[0], " class=best" if v[0] == "report_f3_1" else "") for v in VERSIONS))
+            + sec("ilogs (this work), one row per version") + "".join(row(v[0], " class=best" if v[0] == NEW else "") for v in VERSIONS))
 
 
 def query_table():
-    from query_types import Q
+    from query_types import Q, times
+    from report_00 import us
     st = {"yes": "works", "partly": "partly", "no": "not yet"}
-    rows = "".join(f"<tr><td class=l><b>{a}</b><div class=op>{b}</div></td><td class=l>{ex}</td><td class=l>{st[s]}</td><td class=l>{out}</td></tr>" for a, b, ex, s, out, *_ in Q)
-    return ("<table id=tab-2 class=q><caption><b>Table 2.</b> Query types to support, after turbopuffer (its operators in small print), most useful for agent logs first. Expectations are estimates unless marked as measured; the plan is in "
-            f"<a href=\"00_plan.html\">report 00</a>.</caption><tr><th class=l>query</th><th class=l>example on agent logs</th><th class=l>today</th><th class=l>what to expect</th></tr>{rows}</table>")
+    rows = "".join(f"<tr><td class=l><b>{a}</b><div class=op>{b}</div></td><td class=l>{ex}</td><td class=l>{st[s]}</td><td class=l>{times(tr, us)}</td><td class=l>{lim}</td></tr>" for a, b, ex, s, tr, how, lim in Q)
+    return ("<table id=tab-2 class=q><caption><b>Table 2.</b> Query types to support, after turbopuffer (its operators in small print). Time: median / slowest 1% for the first 10 results on one thread, or for exact counts on 16 threads. How each works is in "
+            f"<a href=\"00_plan.html\">report 00</a>.</caption><tr><th class=l>query</th><th class=l>example on agent logs</th><th class=l>today</th><th class=l>time</th><th class=l>what limits it</th></tr>{rows}</table>")
 
 
 def render():
     R, now = load(), datetime.now(ET).strftime("%Y-%m-%d %H:%M")
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
     jobs = [j for j in jl(f"{RES}/jobs.json") if j["name"].startswith("ilal02")]
-    b, gm, first = R["report_f3_1"], R["igm"], R["report_old"]
+    b, gm, first = R[NEW], R["igm"], R["report_old"]
     seg, pg = R["report_f3_6"], jl(f"{AG}/pages3/pages.json")
     pk = lambda k, p: t(q([x[k] for x in pg], p))
     x = lambda a, z: f"{a / z:,.0f}x"
@@ -153,8 +159,8 @@ def render():
     summary = (f"ilogs search is an index for exact search in agent logs, on CPU. In {c['bytes'] / 1e9:.0f} GB of logs it finds the events of a typical search that agents ran, newest first, in {t(b['events'][0])}; 99% take less than {t(b['events'][1])}. "
                f"grep needs {t(R['grep']['events'][0])}, ripgrep on 128 threads {t(R['rg']['events'][0])}, and infini-gram mini {'more than 20 s' if gm['events'][0] == INF else t(gm['events'][0])}. Counting a string takes {t(b['count'][0])}, {x(gm['count'][0], b['count'][0])} faster than infini-gram mini. "
                f"It pays with size: {b['size']:.2f}x the text against {gm['size']:.2f}x. Six other engines for exact strings confirm the answers (<a href=\"#tab-1\">Table 1</a>). Generated {now} ET.")
-    tree = jl(f"{AG}/htree_256.json")
-    fr = jl(f"{AG}/base/fsx_f3_1.json")["rows"]
+    tree = jl(f"{AG}/htree_256.json"); ci = jl(f"{AG}/base/count_index.json"); ab = [(lambda v: f"{min(v) * 1e6:.1f} to {max(v) * 1e6:.1f} &micro;s")([q([jl_[j]["s"] for j in ci], .5) for jl_ in (jl(f"{AG}/v7/ab/{b_}.{i}.json")["rows"] for i in (1, 2, 3))]) for b_ in ("build_r6", "build_g13")]
+    fr = jl(f"{AG}/v7/agents.json")["rows"]
     done = lambda e: [(y, z) for y, z in zip(jl(f"{AG}/base/{e}.json")["rows"], fr) if y["events"] is not None and y["events"] >= 0]
     igd = (sum(y["events"] != z["events"] for y, z in done("igm")), len(done("igm")))
     tag = 100 * sum(y["events"] == z["events"] for y, z in done("tantivy")) / len(done("tantivy"))
@@ -162,7 +168,7 @@ def render():
 <title>Fast exact search in agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}} .op{{font-size:.7rem;color:var(--text-2);font-weight:400}}
 #tab-1{{font-size:.755rem;width:100%}} #tab-1 td, #tab-1 th{{padding-left:5px;padding-right:5px}} #tab-1 .dd{{font-size:.63rem}} #tab-1 .op{{font-size:.63rem}} table td, table th{{white-space:nowrap}} td.l, th.l{{text-align:left}} th.c{{text-align:center;border-bottom:1px solid var(--border)}} tr.sec td{{font-weight:600;padding-top:12px;border-bottom:2px solid var(--border);background:none}}
-tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.q{{font-size:.755rem}} table.q td{{white-space:normal;vertical-align:top;padding:3px 7px}} table.q td:nth-child(3){{white-space:nowrap}} pre{{white-space:pre-wrap}}</style>
+tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.q{{font-size:.755rem}} table.q td{{white-space:normal;vertical-align:top;padding:3px 7px}} table.q td:nth-child(3), table.q td:nth-child(4){{white-space:nowrap}} pre{{white-space:pre-wrap}}</style>
 <script>function openTo(h){{const el=h&&document.getElementById(h.slice(1));if(!el)return;for(let d=el.closest("details");d;d=d.parentElement.closest("details"))d.open=true;el.scrollIntoView();}}
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
@@ -203,7 +209,9 @@ but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finis
 <li><b>v5, stored events.</b> The matches of a string are not in order of time in the index, so finding the newest meant locating all of them. Every node of the tree now holds the number of events and sessions with its string and its newest 10 events.</li>
 <li><b>v6, faster lookups of rare strings.</b> Their matches, up to 255, are still located one by one. Positions are stored every 16 bytes instead of 32, next to the data that is read anyway, and matches with the same text before them are followed together. More than ten results: the newest event of every
 64 entries is stored, so the newest 100 events of a common string take {pk('k100_t1', .5)} (median) and {pk('k100_t1', .99)} (slowest 1%) on one thread, {pk('k100_t16', .5)} and {pk('k100_t16', .99)} on 16.</li>
-<li><b>Six segments</b> are built side by side in {fmt_t(seg['fit'])} instead of {fmt_t(b['fit'])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
+<li><b>v7, more kinds of queries.</b> Fields of the events, lists of events for frequent words, and one byte per classifier add {fmt_t(b['fit'] - R['report_f3_1']['fit'])} of fit time and 0.12x of size. In return, records of newest events that are equal are stored once (56% of them were copies), which saves 0.11x.
+Counts and plain searches take as long as before: in three rounds in turns on one node, the median count took {ab[0]} with v6 and {ab[1]} with v7.</li>
+<li><b>Six segments</b> are built side by side in {fmt_t(seg['fit'])} instead of {fmt_t(R['report_f3_1']['fit'])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
 <details><summary>Tried and dropped</summary><ul>
@@ -212,7 +220,7 @@ but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finis
 <li>Earlier versions were developed on web text (46 GB of FineWeb-Edu), where v1 counted 138 times faster than infini-gram mini; those runs are in the history of this file.</li></ul></details>
 
 <h2 id=sec-4>4. Next steps</h2>
-<ul><li>Filters on fields such as tool, session and time, and regular expressions that start from their rarest plain piece.</li><li>Many segments: skip those that cannot hold a string.</li><li>Part of the index on disk, for logs larger than memory. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
+<ul><li>Common strings with a filter that few of their events pass, the slowest kind of query now.</li><li>Many segments: skip those that cannot hold a string.</li><li>Part of the index on disk, for logs larger than memory. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
 
 <details id=sec-cost><summary>Computational cost</summary>
 <p>{len(jobs)} Slurm jobs for the agent logs, {sum(j['hours'] for j in jobs):.1f} node-hours, one node each, no GPU.</p></details>
@@ -223,12 +231,14 @@ but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finis
 
 REPRO = """In ~/misc/ilogs/research/search (data_root -> /data20/chandan.singh/fast-search, .venv -> data_root/.venv), compare engines for exact search on 50 GB of agent logs, CPU only.
 1. Corpus and strings: scripts/run_agent.sbatch (scripts/agent_corpus.py, agent_queries.py --seed 2); searches of agents: scripts/agent_greps.py --queries.
-2. fsx: make -C fsx B=build_r6 (and build_r7 for results after the 10th); scripts/run_f3.sbatch builds v6 from scratch as six segments and one index and times counts, events, cold counts and throughput;
+2. ilogs (folder fsx): make -C fsx B=build_r6 (and build_r7 for results after the 10th); scripts/run_f3.sbatch builds v6 from scratch as six segments and one index and times counts, events, cold counts and throughput;
    scripts/dev_pages3.sbatch times the newest 100 and 1,000. Earlier versions: run_agent, dev_run, dev_htree, run_f1, run_f2 (.sbatch).
 3. Baselines: scripts/run_agent_igm.sbatch (infini-gram mini build), run_base.sbatch (trigram index, scan, suffix array: fsx/base.cpp), run_grep.sbatch, run_rg.sbatch, run_duckdb.sbatch, run_base2.sbatch (infini-gram mini events,
    cold runs, tantivy, size of DuckDB). All use the 2,000 strings of scripts/bench_base.py queries.
 4. scripts/job_costs.py, scripts/bench_base.py index, then .venv/bin/python report_01.py.
-Tests against brute force: tests/test_fsx.py, test_events.py, test_anchor.py, test_batch.py."""
+v7: fsx/fields.py, fsx/words.cpp, fsx/scores.py, fsx/evunique.cpp on the index of v6, times in scripts/run_v7.sbatch; query types: scripts/dev_types.sbatch, search.py.
+v6 and v7 in turns: scripts/dev_ab.sbatch.
+Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_fsx.py, test_events.py, test_anchor.py, test_batch.py."""
 
 
 def main():
