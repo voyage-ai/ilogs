@@ -1,0 +1,1 @@
+{'pieces': 3000, 'with a quote, line break or backslash': 0.486, 'found as typed': 0.827, 'found with stored forms': 1.0}

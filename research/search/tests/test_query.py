@@ -58,9 +58,9 @@ for n in range(N):
     elif x < .75: cl = [[cut(2, 12) for _ in range(r.randrange(2, 6))]]
     elif x < .92: rx = r.choice(RX); cl = [[cut(1, 6)]] if r.random() < .2 else []
     fz, ty = b"", 1
-    if not rx and r.random() < .15:
+    if not rx and r.random() < float(os.environ.get("TYPOS", .15)):
         ty = r.choice([1, 1, 2]); fz = bytearray(cut(3 * ty + 5, 40))
-        for _ in range(r.randrange(ty + 2)): i = r.randrange(len(fz)); fz[i:i + r.randrange(2)] = r.choice([b"", b"x", b"e"])
+        for _ in range(r.randrange(ty + 2)): i = r.randrange(max(1, len(fz))); fz[i:i + r.randrange(2)] = r.choice([b"", b"x", b"e"])
         fz = bytes(fz)[:60]; cl = cl[:1] if r.random() < .3 else []
         if len(fz) < 3 * ty + 3: fz = b""
     if r.random() < .15: no = [cut(1, 8)]

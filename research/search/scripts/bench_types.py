@@ -25,6 +25,7 @@ K["text, by classifier score"] = [dict(text=q, rank=r.choice(SCORES)) for q in p
 typo = [q for q in plain if 9 <= len(q.encode()) <= 60][:n]; swap = lambda q: (lambda i: q[:i] + q[i + 1:])(r.randrange(1, len(q) - 1))
 K["one typo"] = [dict(fuzzy=swap(q), typos=1) for q in typo]; K["two typos"] = [dict(fuzzy=swap(swap(q)), typos=2) for q in typo if len(q.encode()) > 12]
 K["text as typed"] = [dict(text=q, typed=True) for q in plain[:n]]; K["regular expression as typed"] = [dict(regex=x["q"], ignore_case=x["ic"], typed=True) for x in rx[:n]] if rx and isinstance(rx[0], dict) else []
+if os.environ.get("ONLY"): K = collections.OrderedDict((k, v) for k, v in K.items() if os.environ["ONLY"] in k)  # part of the rows
 q50 = lambda v, p: sorted(v)[min(len(v) - 1, int(p * len(v)))] * 1e3; out = {}
 for k, qs in K.items():
     R = []
@@ -39,7 +40,7 @@ for k, qs in K.items():
     out[k] = R; g = [x for x in R if "error" not in x]; f = lambda c: "%.3f / %.1f / %.0f" % tuple(q50([x[c] for x in g if c in x], p) for p in (.5, .9, .99)) if any(c in x for x in g) else "-"
     print(f"{k:34s} n {len(g):4d} errors {len(R) - len(g):3d} | ms median / p90 / p99: newest 10, 1 thread {f('new1')} | 16 threads {f('new16')} | count, 16 threads {f('count16')} | per tool {f('tools16')}", flush=True)
 long = [" ".join(x) for x in zip(*[iter([w for q in plain for w in __import__("re").findall(r"[A-Za-z]{3,}", q)])] * 3)][:n]
-for name, qs, f in (("ranking by 3 words", long, lambda q, th: S.rank_raw(q.split(), threads=th)), ("events like one event", some, lambda d, th: S.like_raw(d, threads=th))):
+for name, qs, f in () if os.environ.get("ONLY") else (("ranking by 3 words", long, lambda q, th: S.rank_raw(q.split(), threads=th)), ("events like one event", some, lambda d, th: S.like_raw(d, threads=th))):
     R = []
     for q in qs:
         x = {}

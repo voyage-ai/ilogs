@@ -118,7 +118,7 @@ When all conditions are common, it reads events from the newest back, or opens t
 
 
 REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (fsx/, search.py), CPU only.
-1. make -C fsx B=build_g12; fsx/fields.py (columns), fsx/words.cpp (word lists), fsx/scores.py (classifier scores), fsx/evunique.cpp (each record of newest events once) on the index of report 01.
+1. make -C fsx B=build_g13; fsx/fields.py (columns), fsx/words.cpp (word lists), fsx/scores.py (classifier scores), fsx/evunique.cpp (each record of newest events once) on the index of report 01.
 2. fsx/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), fsx/add.py adds and merges new logs.
 3. scripts/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).
    scripts/dev_diet.sbatch: table for long strings with wider windows.
