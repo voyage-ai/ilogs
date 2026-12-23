@@ -28,7 +28,7 @@ CARDS = {
         "scores) against Luxical 2.0 on its 8 classification tasks: accuracy, CPU throughput and fit time of every method; and safety classifiers for 9 categories, tested on agent logs and public datasets (blog post).",
     "../../search/reports/00_plan.html": "Plan for a search engine for agent logs with the features of turbopuffer (vector, full text, "
         "filters, aggregations, object storage) and exact substring search, and the design choices that make it much faster.",
-    "../../search/reports/01_infinigram_mini_fsx.html": "Search a large text corpus for any byte string (count and surrounding "
+    "../../search/reports/01_exact_search.html": "Search a large text corpus for any byte string (count and surrounding "
         "text), CPU only: infini-gram mini against fsx, an FM-index, on 46 GB of FineWeb-Edu; index size, fit time and query "
         "latency, and the iterations that made fsx faster.",
 }

@@ -229,7 +229,7 @@ def render():
                [(f"{a}<div class=op>{b}</div>", ex, st, how, l50.format(**k), l1, d, risk) for a, b, ex, st, out, how, l50, l1, d, risk in QUERIES])
     bs, st = jl("base/fsx_f3_1.json"), jl("base/sets.json")
     evs = us(q50([x["events_s"] for x, y in zip(bs["rows"], st) if y == "agent searches"])) if bs else "&ndash;"
-    summary = (f"The goal is one search engine for agent logs that answers what turbopuffer answers, with exact search of any string as its strength and speed first. Today fsx counts any string in "
+    summary = (f"The goal is one search engine for agent logs that answers what turbopuffer answers, with exact search of any string as its strength and speed first. Today ilogs counts any string in "
                f"{c['bytes'] / 1e9:.0f} GB of agent logs in {mean * 1e6:.0f} &micro;s on average ({size:.1f}x the text, CPU only), and finds and shows matching events, but little else: no filters, no regular expressions, no ranking, no writes. "
                f"Three findings set the plan. (1) {g['patterns']:,} searches that agents ran inside these logs have a median length of {g['median_length']} bytes, {pc(sh['alternation'])} are alternatives (a|b|c), and only "
                f"{pc(sh['literal >= 47'])} have a piece of 47 bytes or more, the length our newest table needs; {pc(jl('words.json')['pieces']['one whole word'])} of the pieces are one whole word. So the work moved to short strings and to answers: the newest matching events of those searches now take {evs} (median), from 30 ms (<a href=\"#sec-4\">Sec. 4</a>). "
@@ -253,14 +253,14 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 <h1>00. Plan: search for agent logs</h1>
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
-<li><b>Rules:</b> one index, not two; query speed first, size second; CPU only; every version reports size, fit time and search time (<a href="01_infinigram_mini_fsx.html">report 01</a>).</li>
+<li><b>Rules:</b> one index, not two; query speed first, size second; CPU only; every version reports size, fit time and search time (<a href="01_exact_search.html">report 01</a>).</li>
 <li><b>Data:</b> {c['bytes'] / 1e9:.1f} GB of logs from {len(c['per_source'])} agent sources, {c['docs'] / 1e6:.0f} million events in {c['sessions']:,} sessions.</li>
 <li><b>Contents:</b> query types (<a href="#sec-1">Sec. 1</a>), what agents search for and how logs are built (<a href="#sec-2">Sec. 2</a>), design (<a href="#sec-3">Sec. 3</a>), short strings (<a href="#sec-4">Sec. 4</a>), scale (<a href="#sec-5">Sec. 5</a>), experiments (<a href="#sec-6">Sec. 6</a>), what we may have tuned too narrowly (<a href="#sec-7">Sec. 7</a>), open questions (<a href="#sec-8">Sec. 8</a>).</li>
 </ul>
 
 <h2 id=sec-1>1. Queries to support</h2>
 <p>turbopuffer answers filters, regular expressions and globs from an index of three-letter pieces and checks the candidates; its docs call a search for *term* in the middle of a value its most expensive kind. That is
-what an agent does with every grep, and what fsx is built for. The rest of <a href="#tab-1">Table 1</a> is work to do.</p>
+what an agent does with every grep, and what ilogs is built for. The rest of <a href="#tab-1">Table 1</a> is work to do.</p>
 <div class=wide>{qt}</div>
 <p>Four uses of what we have are easy to miss. An exact count costs microseconds, so a planner knows the size of each part of a query before it starts. Phrases can be checked in the text, so a word index needs no word
 positions, usually its largest part. The matches of a string are a contiguous range of rows, so a random sample of them is cheap and gives group counts with an error bar. And event counts stored for frequent strings are
@@ -323,7 +323,7 @@ not occur are the worst case for a search and common for agents, which look for 
 </details>
 <details id=sec-cost><summary>Computational cost</summary><p>The plan reuses the runs of report 01, which lists its Slurm jobs. The two measurements made for it (<a href="#tab-2">Table 2</a>, <a href="#tab-4">Table 4</a>) took under 0.2 node-hours, CPU only.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary>
-<pre>{E('''In ~/misc/ilogs/research/search: read turbopuffer's docs (query, filtering, fts, vector, limits, tradeoffs, write) and list every query type in query_types.py with an example on agent logs, how fsx would
+<pre>{E('''In ~/misc/ilogs/research/search: read turbopuffer's docs (query, filtering, fts, vector, limits, tradeoffs, write) and list every query type in query_types.py with an example on agent logs, how ilogs would
 answer it, expected time on 50 GB and 1 TB, days and risk. Measure what can be measured on the agent-log index: scripts/agent_greps.py (shape of the searches agents ran in the logs; aggregates only, searches stay on
 /data20), scripts/bench_greps.py (those searches replayed), scripts/bench_kinds.py (count, events and newest 10, count ignoring case, by class and number of matches; --check compares with brute force). Have a second model
 review scale (1, 10, 100 TB) and query coverage. Write the plan with report_00.py: queries, agent logs, design, short strings, scale, experiments with stopping rules, narrow tuning, open questions.''')}</pre></details>

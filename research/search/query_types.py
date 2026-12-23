@@ -1,4 +1,4 @@
-"""Query types to support, from turbopuffer's docs (query, filtering, fts, vector, limits; read December 2026), and how the fsx design answers them on
+"""Query types to support, from turbopuffer's docs (query, filtering, fts, vector, limits; read December 2026), and how the ilogs design answers them on
 agent logs. Read by report_00.py (all fields) and report_01.py (short list). Latencies are guesses unless they name a measurement.
 Fields: name, turbopuffer operators, example on agent logs, state today (yes / partly / no), outlook (short), how, 50 GB in RAM, 1 TB in RAM, days, risk"""
 Q = [

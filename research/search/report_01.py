@@ -1,4 +1,4 @@
-"""Render research/search/reports/01_infinigram_mini_fsx.html: exact search in agent logs, all engines and all fsx versions in one table. Everything is read from
+"""Render research/search/reports/01_exact_search.html: exact search in agent logs, all engines and all ilogs versions in one table. Everything is read from
 results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch, run_grep/rg/duckdb.sbatch). Rebuilds the reports index.
   .venv/bin/python report_01.py
 """
@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = os.path.join(HERE, "results")
 AG = os.path.join(RES, "agent")
-OUT = os.path.join(HERE, "reports", "01_infinigram_mini_fsx.html")
+OUT = os.path.join(HERE, "reports", "01_exact_search.html")
 ET = ZoneInfo("America/New_York")
 E = html.escape
 INF = float("inf")
@@ -128,14 +128,15 @@ def the_table(R):
     sec = lambda x: f"<tr class=sec><td class=l colspan=8>{x}</td></tr>"
     return ("<tr><th class=l rowspan=2>engine</th><th rowspan=2>size</th><th rowspan=2>fit time</th><th colspan=3 class=c>count the matches of a string</th><th colspan=2 class=c>find the events, newest 10 first</th></tr>"
             "<tr><th>median</th><th>slowest 1%</th><th>cold disk</th><th>median</th><th>slowest 1%</th></tr>" + sec("Baselines") + "".join(row(k, " class=ref" if k in ("igm", "grep") else "") for k, *_ in BASELINES)
-            + sec("fsx (this work), one row per version") + "".join(row(v[0], " class=best" if v[0] == "report_f3_1" else "") for v in VERSIONS))
+            + sec("ilogs (this work), one row per version") + "".join(row(v[0], " class=best" if v[0] == "report_f3_1" else "") for v in VERSIONS))
 
 
-def query_list():
+def query_table():
     from query_types import Q
-    st = {"yes": "Works", "partly": "Partly works", "no": "Not built"}
-    end = lambda x: x if x.endswith("?") else x + "."
-    return "<ul class=ql>" + "".join(f"<li><b>{a}</b> <span class=op>({b})</span>: {end(ex)} <i>{st[s]}.</i> {out}.</li>" for a, b, ex, s, out, *_ in Q) + "</ul>"
+    st = {"yes": "works", "partly": "partly", "no": "not yet"}
+    rows = "".join(f"<tr><td class=l><b>{a}</b><div class=op>{b}</div></td><td class=l>{ex}</td><td class=l>{st[s]}</td><td class=l>{out}</td></tr>" for a, b, ex, s, out, *_ in Q)
+    return ("<table id=tab-2 class=q><caption><b>Table 2.</b> Query types to support, after turbopuffer (its operators in small print), most useful for agent logs first. Expectations are estimates unless marked as measured; the plan is in "
+            f"<a href=\"00_plan.html\">report 00</a>.</caption><tr><th class=l>query</th><th class=l>example on agent logs</th><th class=l>today</th><th class=l>what to expect</th></tr>{rows}</table>")
 
 
 def render():
@@ -149,7 +150,7 @@ def render():
     slow = ">20 s" if gm["events"][0] == INF else t(gm["events"][0])
     qs = jl(f"{AG}/f3_qps_interleave.json")
     qps = (f"<li><b>Many searches at once.</b> One thread answers {qs['qps']['one_1'] / 1e3:.0f},000 counts per second and 64 threads {qs['qps']['one_64'] / 1e6:.1f} million (460,000 distinct strings; runs of about 0.1 s, so approximate).</li>" if qs else "")
-    summary = (f"fsx is an index for exact search in agent logs, on CPU. In {c['bytes'] / 1e9:.0f} GB of logs it finds the events of a typical search that agents ran, newest first, in {t(b['events'][0])}; 99% take less than {t(b['events'][1])}. "
+    summary = (f"ilogs search is an index for exact search in agent logs, on CPU. In {c['bytes'] / 1e9:.0f} GB of logs it finds the events of a typical search that agents ran, newest first, in {t(b['events'][0])}; 99% take less than {t(b['events'][1])}. "
                f"grep needs {t(R['grep']['events'][0])}, ripgrep on 128 threads {t(R['rg']['events'][0])}, and infini-gram mini {'more than 20 s' if gm['events'][0] == INF else t(gm['events'][0])}. Counting a string takes {t(b['count'][0])}, {x(gm['count'][0], b['count'][0])} faster than infini-gram mini. "
                f"It pays with size: {b['size']:.2f}x the text against {gm['size']:.2f}x. Six other engines for exact strings confirm the answers (<a href=\"#tab-1\">Table 1</a>). Generated {now} ET.")
     tree = jl(f"{AG}/htree_256.json")
@@ -161,7 +162,7 @@ def render():
 <title>Fast exact search in agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}} .op{{font-size:.7rem;color:var(--text-2);font-weight:400}}
 #tab-1{{font-size:.755rem;width:100%}} #tab-1 td, #tab-1 th{{padding-left:5px;padding-right:5px}} #tab-1 .dd{{font-size:.63rem}} #tab-1 .op{{font-size:.63rem}} table td, table th{{white-space:nowrap}} td.l, th.l{{text-align:left}} th.c{{text-align:center;border-bottom:1px solid var(--border)}} tr.sec td{{font-weight:600;padding-top:12px;border-bottom:2px solid var(--border);background:none}}
-tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} .ql li{{margin:3px 0}} pre{{white-space:pre-wrap}}</style>
+tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.q{{font-size:.755rem}} table.q td{{white-space:normal;vertical-align:top;padding:3px 7px}} table.q td:nth-child(3){{white-space:nowrap}} pre{{white-space:pre-wrap}}</style>
 <script>function openTo(h){{const el=h&&document.getElementById(h.slice(1));if(!el)return;for(let d=el.closest("details");d;d=d.parentElement.closest("details"))d.open=true;el.scrollIntoView();}}
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
@@ -169,9 +170,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 <table id=tab-1><caption><b>Table 1.</b> {c['bytes'] / 1e9:.1f} GB of agent logs: index size (x the text, text included except for tantivy), fit time, and time per search. In parentheses: how many times better (blue) or worse (red) than infini-gram mini, and in the two columns on the right than grep, because infini-gram mini did not finish half of those searches in 20 s.
 Counts: 1,000 test strings; events: 1,000 searches that agents ran (100 of both kinds for engines that read the whole text or stop at 20 s, 40 for grep). Everything in memory except the column for a cold disk. * written for this comparison. Details in <a href="#sec-2">Sec. 2</a>.</caption>
 {the_table(R)}</table>
-<h2 id=sec-0>Queries to support</h2>
-<p>Query types of turbopuffer, most useful for agent logs first, with an example, the state today and what we expect. The plan is in <a href="00_plan.html">report 00</a>.</p>
-{query_list()}
+{query_table()}
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
 <li><b>Goal:</b> one index that finds any string in agent logs as fast as possible, on CPU. Speed comes first, size second.</li>
@@ -187,12 +186,12 @@ the agents ran grep, rg and search tools {g['patterns']:,} times in a 12 GB samp
 <ul>
 <li><b>Count.</b> Matches of 1,000 strings that were not used for tuning: 5 to 1,000 bytes cut at random places, paths, error lines and identifiers. grep, ripgrep, the scan, the trigram index and tantivy count matching events instead of matches, which is the same work.</li>
 <li><b>Find the events.</b> The number of matching events and the newest 10, for 1,000 plain searches of agents. grep and ripgrep only count the events; the newest 10 would take them longer. infini-gram mini returns matches one at a time and in no order of time, so all of them are fetched, for at most
-20 s per string. fsx v1 to v3 only counted; v4 gave up on strings with more than a million matches, and the suffix array on more than 20 million; they count as slower than all others.</li>
-<li><b>Cold disk.</b> Files dropped from memory before every search, local NVMe: 600 strings for infini-gram mini and fsx, 100 for tantivy, 20 for ripgrep, 5 for grep. The other engines only work in memory.</li>
+20 s per string. ilogs v1 to v3 only counted; v4 gave up on strings with more than a million matches, and the suffix array on more than 20 million; they count as slower than all others.</li>
+<li><b>Cold disk.</b> Files dropped from memory before every search, local NVMe: 600 strings for infini-gram mini and ilogs, 100 for tantivy, 20 for ripgrep, 5 for grep. The other engines only work in memory.</li>
 <li><b>Fit time.</b> From the log files to a usable index on 128 threads, one build each. The same step can take 1.5 times as long on another node, so small differences mean nothing. Times of searches vary by about 10%.</li>
 <li><b>Written here.</b> The trigram index follows the published design of Google Code Search and zoekt, on which turbopuffer's globs and regular expressions also rest; it stops at the tenth match in {t(q([y['newest_s'] for y, s in zip([json.loads(l) for l in open(f'{AG}/base/trigram.jsonl')], jl(f'{AG}/base/sets.json')) if s == 'agent searches'], .5))} (median) when only the
-newest 10 are wanted. The suffix array takes 5 bytes per byte of text. Neither is as refined as a product would be. The suffix array and trigram index are timed inside C++, the others from Python or as a command, which adds about 1 &micro;s to fsx and infini-gram mini.</li>
-<li><b>Same answers.</b> fsx, the trigram index, the suffix array, the scan, ripgrep, grep and DuckDB found the same number of events for every string they finished. infini-gram mini counted the matches of all 2,000 strings alike,
+newest 10 are wanted. The suffix array takes 5 bytes per byte of text. Neither is as refined as a product would be. The suffix array and trigram index are timed inside C++, the others from Python or as a command, which adds about 1 &micro;s to ilogs and infini-gram mini.</li>
+<li><b>Same answers.</b> ilogs, the trigram index, the suffix array, the scan, ripgrep, grep and DuckDB found the same number of events for every string they finished. infini-gram mini counted the matches of all 2,000 strings alike,
 but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finished; in the one we traced it placed two matches in the same event that lie in two (cause not found). tantivy matches whole words in any case, and agreed on {tag:.0f}% of the strings. infini-gram mini also cannot find the smallest byte of its text, here the space, so one document with a newline was added for all.</li>
 </ul>
 

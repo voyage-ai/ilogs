@@ -54,7 +54,7 @@ With no logs in memory, counting a string takes {{cold}} from a local disk.
 - *Hardware.* One machine with two Intel Xeon 8468V processors & 944 GB of memory, no GPU. Each index was built once on 128 threads.
 - *Data.* Sessions with a detected credential were left out. We do not release the searches because they quote the logs.
 
-All versions & settings are in the [internal report](reports/01_infinigram_mini_fsx.html).
+All versions & settings are in the [internal report](reports/01_exact_search.html).
 :::
 
 ## 3. Methods {#sec-3}

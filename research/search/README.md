@@ -4,7 +4,7 @@ Search a large text corpus for any byte string and return its count and the text
 [infini-gram mini](https://infini-gram-mini.io/) does. This folder runs infini-gram mini from its code on FineWeb text
 (1 GB to 1 TB) and compares it with fsx, an FM-index written here for faster builds (GPU suffix arrays) and faster
 queries (cache-line rank, raw text for snippets, early verification, interleaved searches).
-Results: `reports/01_infinigram_mini_fsx.html` (rendered by `report_01.py`).
+Results: `reports/01_exact_search.html` (rendered by `report_01.py`).
 
 ## Layout
 - `fsx/`: the engine. `fsx.hpp` (index format, search, locate, snippets), `build.cpp` (v1 builder, libsais),
