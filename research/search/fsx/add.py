@@ -3,7 +3,7 @@ prepared parts of other segments (paths without extension), which merges them. T
   python fsx/add.py OUT FILE..."""
 import glob, os, shutil, subprocess, sys, time
 
-H = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("ILOGS_BIN", "build_g14")
+H = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("ILOGS_BIN", "build_g15")
 
 
 def run(*a, **env):
@@ -25,7 +25,7 @@ def build(files, out, threads=16):
     step("index", X + "/fsx_build2", "cpu", threads, 32, 1, out + ".plan", 1, FSX_DA_DIR="/dev/shm"); os.remove(out + ".plan")
     if not small: step("tables", X + "/fsx_qtab", out, threads)  # 270 MB whatever the size of the segment; saves the first steps of a search
     step("anchors", X + "/fsx_anchor", out, threads, 24, 24); step("tree", X + "/fsx_heavy", out, threads, 256, 4096, "write"); step("compact", X + "/fsx_compact", out, threads, 32)
-    step("embed", X + "/fsx_embed", out, threads, 16); step("metadata", X + "/fsx_ztext", out, 9, 4096, 0, threads, "meta"); step("fields", sys.executable, H + "/fields.py", out, "--procs", threads); step("words", X + "/fsx_words", out, threads)
+    step("embed", X + "/fsx_embed", out, threads, 16); step("metadata", X + "/fsx_ztext", out, 9, 4096, 0, threads, "meta"); step("fields", sys.executable, H + "/fields.py", out, "--procs", threads); step("words", X + "/fsx_words", out, threads); step("pieces", X + "/fsx_grams", out, threads)
     took["all"] = round(time.time() - t0, 2); return parts, took
 
 

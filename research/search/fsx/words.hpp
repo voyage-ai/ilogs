@@ -29,7 +29,15 @@ struct Words {
     const WdWord* find(const std::string& x) const { if (!h) return nullptr; const u64 q = whash((const u8*)x.data(), (u32)x.size()); const WdWord* e = std::lower_bound(w, w + h->nwords, q, [](const WdWord& a, u64 v) { return a.h < v; });
         for (; e < w + h->nwords && e->h == q; e++) { const u8* t = tx + e->text; if (t[0] == x.size() && !memcmp(t + 1, x.data(), x.size())) return e; } return nullptr; }
     // events of block k of a list with n events in it; 64 bits are read at a time (the data ends with padding)
-    static u32 decode(const WdBlock& k, const u8* data, u32 n, u32* doc, const u8*& fac) { const u8* p = data + k.at; const u32 z = k.bits; u32 v = k.first; doc[0] = v; const u64 mask = z >= 32 ? 0xFFFFFFFFULL : (1ULL << z) - 1;
+    struct Unpack { alignas(64) u8 at[26][64]; alignas(64) u32 by[26][16]; Unpack() { for (int z = 0; z < 26; z++) for (int i = 0; i < 16; i++) { by[z][i] = (i * z) & 7; for (int b = 0; b < 4; b++) at[z][4 * i + b] = (u8)std::min(63, (i * z >> 3) + b); } } };
+    static const Unpack& unpack() { static const Unpack u; return u; }
+    // doc has room for WBLK + 16
+    static u32 decode(const WdBlock& k, const u8* data, u32 n, u32* doc, const u8*& fac) { const u8* p = data + k.at; const u32 z = k.bits; u32 v = k.first; doc[0] = v; const u64 mask = z >= 32 ? 0xFFFFFFFFULL : (1ULL << z) - 1; fac = p + ((u64)(n - 1) * z + 7) / 8;
+        if (n == WBLK && z <= 25) {  // 16 at a time: their bits start at a whole byte (2 z bytes for 16 numbers)
+            const Unpack& U = unpack(); const __m512i P = _mm512_load_si512(U.at[z]), S = _mm512_load_si512(U.by[z]), M = _mm512_set1_epi32((int)mask), I = _mm512_set1_epi32(1), O = _mm512_setzero_si512(); __m512i last = _mm512_set1_epi32((int)v);
+            for (u32 i = 1; i < n; i += 16, p += 2 * z) { __m512i x = _mm512_permutexvar_epi8(P, _mm512_loadu_si512(p)); x = _mm512_add_epi32(_mm512_and_si512(_mm512_srlv_epi32(x, S), M), I);
+                x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, O, 15)); x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, O, 14)); x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, O, 12)); x = _mm512_add_epi32(x, _mm512_alignr_epi32(x, O, 8)); x = _mm512_add_epi32(x, last); _mm512_storeu_si512(doc + i, x); last = _mm512_permutexvar_epi32(_mm512_set1_epi32(15), x); }
+            return n; }
         for (u32 i = 1; i < n; i++) { const u64 bit = (u64)(i - 1) * z; u64 x; memcpy(&x, p + (bit >> 3), 8); v += (u32)((x >> (bit & 7)) & mask) + 1; doc[i] = v; } fac = p + ((u64)(n - 1) * z + 7) / 8; return n; }
 };
 }  // namespace fsx

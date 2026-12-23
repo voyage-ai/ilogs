@@ -1,0 +1,41 @@
+// Which events hold which 3 bytes, in the order of events (grams.bin, optional): tells which events can meet all conditions on the text before any text is read.
+// Events longer than PART + OVER bytes are cut into parts that share OVER bytes, so a string of at most OVER bytes lies in one part, and only that part has to be read to check it.
+// Bytes are mapped to 64 classes (case is ignored, rare bytes share one), so there are 2^18 keys. Per key and zone of 4096 parts
+// (all parts of an event are in one zone; unused parts at the end of a zone):
+//   up to 16 parts: u16 each | 16 counts (parts per 256) and one byte per part, padded to 2 | 512 bytes: a bitmap. The size tells which (<= 32, < 512, 512).
+// A key's zones: dense: u32 offsets[nz + 1]; else u32 offsets[zones + 1], u16 zone numbers (padded to 4 bytes). Offsets count 2 bytes from the end of this directory.
+#pragma once
+#include "fsx.hpp"
+namespace fsx {
+typedef uint32_t u32; typedef uint16_t u16;
+constexpr u64 GR_MAGIC = 0x326d617267736c69ULL;  // "ilsgram2"
+constexpr u32 GKEYS = 1u << 18, GZ = 4096, GW = GZ / 64;
+struct GrHeader { u64 magic, ndocs, nz, bytes, part, first, start, x; };  // then GKEYS x GrKey, u32 first event of each zone (nz + 1, at byte first), a bitmap per zone of the parts that start an event (at byte start), the keys' directories and data
+struct GrKey { u64 at; u32 df; u32 zones; };  // at: byte in the file; zones: listed ones, DENSE: all; df 0: no event has it
+constexpr u32 DENSE = 0xFFFFFFFF;
+constexpr u32 OVER = 64;
+// parts of an event with len bytes, and the bytes from one part to the next
+static inline void gparts(u64 len, u64 part, u32& n, u64& step) { step = part; if (len <= part + OVER) { n = 1; return; } u64 k = (len - OVER + step - 1) / step; if (k > GZ) { step = (len - OVER + GZ - 1) / GZ; k = (len - OVER + step - 1) / step; } n = (u32)k; }
+struct GrMap { u8 c[256]; constexpr GrMap() : c() { for (int i = 0; i < 256; i++) c[i] = 63; for (int i = 0; i < 26; i++) c['a' + i] = c['A' + i] = (u8)i; for (int i = 0; i < 10; i++) c['0' + i] = (u8)(26 + i);
+    const char o[] = " \n\"\\/_-.:,()={}[]'<>;*|#$@+&"; for (int i = 0; o[i]; i++) c[(u8)o[i]] = (u8)(36 + (i < 27 ? i : 26)); } };
+inline constexpr GrMap GMAP;
+static inline u32 gkey(const u8* p) { return (u32)GMAP.c[p[0]] << 12 | (u32)GMAP.c[p[1]] << 6 | GMAP.c[p[2]]; }
+struct Grams {
+    Region r; const GrHeader* h = nullptr; const GrKey* k = nullptr; const u32* first = nullptr; const u64* starts = nullptr;
+    void open(const std::string& dir, bool ram, u64 ndocs) { if (access((dir + "/grams.bin").c_str(), F_OK)) return; r.open_file(dir + "/grams.bin", ram); h = (const GrHeader*)r.p; if (h->magic != GR_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad grams.bin " + dir); k = (const GrKey*)(h + 1); first = (const u32*)(r.p + h->first); starts = (const u64*)(r.p + h->start); }
+    u64 zone_of(u64 d) const { return std::upper_bound(first, first + h->nz + 1, (u32)d) - first - 1; }
+    struct Cur { const u32* o; const u16* z; const u8* d; u32 n, i, df; };  // one key, read from the last zone to the first: i zones are left (sparse)
+    Cur cur(u32 key) const { const GrKey& x = k[key]; Cur c; c.o = (const u32*)(r.p + x.at); c.df = x.df; if (x.zones == DENSE) { c.z = nullptr; c.n = c.i = 0; c.d = (const u8*)(c.o + h->nz + 1); } else { c.n = c.i = x.zones; c.z = (const u16*)(c.o + c.n + 1); c.d = (const u8*)(c.z + (c.n + 1) / 2 * 2); } return c; }
+    // the container of zone z, or 0 bytes. Sparse keys: any order works, descending is fast
+    static const u8* at(Cur& c, u64 z, u32& bytes) {
+        u32 i; if (!c.z) i = (u32)z; else { if (c.i < c.n && c.z[c.i] <= z) c.i = c.n; u32 t = 0; while (c.i && c.z[c.i - 1] > z) { if (++t > 8) { c.i = (u32)(std::upper_bound(c.z, c.z + c.i, (u16)z) - c.z); break; } c.i--; } if (!c.i || c.z[c.i - 1] != z) { bytes = 0; return nullptr; } i = c.i - 1; }
+        bytes = (c.o[i + 1] - c.o[i]) * 2; return c.d + 2 * (u64)c.o[i]; }
+    static void set(const u8* p, u32 b, u64* m) {  // adds the parts in a container to the bitmap m
+        if (b <= 32) { const u16* v = (const u16*)p; for (u32 i = 0; i < b / 2; i++) m[v[i] >> 6] |= 1ULL << (v[i] & 63); }
+        else if (b == 512) { const u64* v = (const u64*)p; for (u32 i = 0; i < GW; i++) m[i] |= v[i]; }
+        else { const u8* q = p + 16; for (int g = 0; g < 16; g++) { u64* w = m + 4 * g; for (u32 n = p[g]; n; n--, q++) w[*q >> 6] |= 1ULL << (*q & 63); } } }
+    static bool cut(const u8* p, u32 b, u64* m) {  // keeps in m only the parts in a container; false: none left
+        if (b == 512) { u64 any = 0; const u64* v = (const u64*)p; for (u32 i = 0; i < GW; i++) any |= m[i] &= v[i]; return any; }
+        u64 t[GW] = {}; set(p, b, t); u64 any = 0; for (u32 i = 0; i < GW; i++) any |= m[i] &= t[i]; return any; }
+};
+}  // namespace fsx
