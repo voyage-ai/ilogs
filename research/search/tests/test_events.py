@@ -13,8 +13,14 @@ for _ in range(int(sys.argv[2]) if len(sys.argv) > 2 else 1500):
     m = [i for i, x in enumerate(docs) if q in x]; occ, n, top, g = ix.events(q, 10**9, 10)
     assert n == len(m), (len(q), n, len(m)); assert list(top) == m[::-1][:10], (len(q), top, m[::-1][:10])
     for k in (11, 50, 1000):  # further results, by both ways and by the planner's choice
-        for plan in (0, 1, 2):
+        for plan in (0, 1, 2, 3):
             fsx.set_param("ev_plan", plan); fsx.set_param("ev_threads", r.choice([1, 4])); o, n2, t2, _ = ix.events(q, 10**9, k); assert (n2, list(t2)) == (len(m), m[::-1][:k]), (len(q), k, plan, len(t2), len(m))
     fsx.set_param("ev_plan", 0)
     if g >= 0: tree += 1; assert not one or g == len({ses[i] for i in m}), (len(q), g)
+for _ in range(300):  # alternatives, one thread and several
+    qs = [q for q in (d[p:p + L] for d, p, L in ((r.choice(docs), r.randrange(30), r.choice([2, 4, 7, 12, 30])) for _ in range(r.randrange(1, 5)))) if q]
+    if not qs: continue
+    fsx.set_param("seg_threads", r.choice([1, 4])); n, top = ix.events_any(qs, 10**9, 10); m = [i for i, x in enumerate(docs) if any(q in x for q in qs)]
+    assert list(top) == m[::-1][:10] and [c for _, c in n] == [sum(q in x for x in docs) for q in qs]
+fsx.set_param("seg_threads", 1)
 print("ok", len(seen), "strings,", tree, "answered by the tree alone")

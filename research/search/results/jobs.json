@@ -801,5 +801,104 @@
   "hours": 0.23555555555555555,
   "cpus": 128,
   "gpus": 0
+ },
+ {
+  "id": "2716387",
+  "name": "ilal02-locate",
+  "node": "voyage-gpu-28",
+  "state": "COMPLETED",
+  "start": "2026-12-22T20:03:30",
+  "end": "2026-12-22T20:25:24",
+  "hours": 0.365,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716388",
+  "name": "ilal02-par",
+  "node": "voyage-gpu-6",
+  "state": "COMPLETED",
+  "start": "2026-12-22T20:09:00",
+  "end": "2026-12-22T20:35:36",
+  "hours": 0.44333333333333336,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716404",
+  "name": "ilal02-loc2",
+  "node": "voyage-gpu-13",
+  "state": "COMPLETED",
+  "start": "2026-12-22T20:33:02",
+  "end": "2026-12-22T20:51:58",
+  "hours": 0.31555555555555553,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716462",
+  "name": "ilal02-loc3",
+  "node": "voyage-gpu-6",
+  "state": "COMPLETED",
+  "start": "2026-12-22T21:00:21",
+  "end": "2026-12-22T21:21:49",
+  "hours": 0.35777777777777775,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716516",
+  "name": "ilal02-pages2",
+  "node": "voyage-gpu-6",
+  "state": "COMPLETED",
+  "start": "2026-12-22T21:25:34",
+  "end": "2026-12-22T21:52:17",
+  "hours": 0.4452777777777778,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716517",
+  "name": "ilal02-f3",
+  "node": "voyage-gpu-13",
+  "state": "COMPLETED",
+  "start": "2026-12-22T21:26:04",
+  "end": "2026-12-22T22:26:00",
+  "hours": 0.9988888888888889,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716539",
+  "name": "ilal02-pages3",
+  "node": "voyage-gpu-6",
+  "state": "COMPLETED",
+  "start": "2026-12-22T21:54:40",
+  "end": "2026-12-22T22:01:39",
+  "hours": 0.11638888888888889,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716553",
+  "name": "ilal02-base2",
+  "node": "voyage-gpu-10",
+  "state": "RUNNING",
+  "start": "2026-12-22T21:56:43",
+  "end": "Unknown",
+  "hours": 0.4988888888888889,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2716565",
+  "name": "ilal02-pages3",
+  "node": "voyage-gpu-19",
+  "state": "COMPLETED",
+  "start": "2026-12-22T22:03:38",
+  "end": "2026-12-22T22:11:24",
+  "hours": 0.12944444444444445,
+  "cpus": 128,
+  "gpus": 0
  }
 ]

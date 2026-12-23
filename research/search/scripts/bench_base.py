@@ -13,7 +13,14 @@ def qs(d):
 
 def save(out, meta, rows):
     json.dump({**meta, "rows": rows}, open(out, "w")); v = sorted(r["events_s"] for r in rows if r.get("events_s") is not None)
-    print(meta["engine"], len(v), "queries, events + newest 10: median %.6f s p99 %.6f s" % (v[len(v) // 2], v[int(.99 * len(v))]), {k: v for k, v in meta.items() if k != "engine"}, flush=True)
+    print(meta["engine"], len(v), "queries, events + newest 10: median %.6f s p99 %.6f s" % (v[len(v) // 2], v[int(.99 * len(v))]), {k: v for k, v in meta.items() if k not in ("engine", "cold_s")}, flush=True)
+
+
+def cold(files, run, qs, n=20):  # seconds per query with the files dropped from memory before each
+    sys.path.insert(0, H); from bench_query import evict
+    v = []
+    for q in qs[:n]: evict(files); t = T(); run(q); v.append(T() - t)
+    return v
 
 
 def lines_table(f):
@@ -30,6 +37,10 @@ def main():
         json.dump(o, open(sys.argv[2] + "/q.json", "w"))
         with open(sys.argv[2] + "/q.bin", "wb") as f:
             for x in o: b = x["q"].encode(); f.write(struct.pack("<I", len(b)) + b)
+    elif m == "index":  # DIR OUT: place of every test string in queries_report.json, in order (no text), so that counts of all engines are over the same strings
+        at = {}
+        for i, x in enumerate(json.load(open(D + "queries_report.json"))): at.setdefault(x["q"], i) if x["cls"] != "miss" else None
+        json.dump([at[x["q"]] for x in json.load(open(sys.argv[2] + "/q.json")) if x["set"] == "test strings"], open(sys.argv[3], "w"))
     elif m == "lines":
         fs = sorted(glob.glob(sys.argv[2] + "/*.text")); n = int(sys.argv[4]); tot = sum(map(os.path.getsize, fs)); per = tot // n + 1; k = 0; o = open(f"{sys.argv[3]}/l{k:03d}.txt", "wb"); w = 0
         for f in fs:
@@ -43,6 +54,25 @@ def main():
         for q in qs(sys.argv[3]):
             q = q.encode(); t = T(); c = ix.count_il(q); a = T(); e = ix.events(q, 1000000, 10); b = T(); rows.append({"count_s": a - t, "events_s": b - a, "events": int(e[1]), "top": [int(x) for x in e[2]], "occ": int(c)})
         save(sys.argv[4], {"engine": "fsx", "bytes": sum(map(os.path.getsize, ix.files()))}, rows)
+    elif m == "igm":  # INDEX OUTDIR OUT NQ: count; then every match fetched to learn its event (the engine has no other way), at most 20 s per string
+        sys.path.insert(0, H); from bench_query import IGM
+        e = IGM(sys.argv[2], "ram"); rows = []
+        for i, q in enumerate(qs(sys.argv[3])):
+            t = T(); c = e.count(q); a = T() - t; r = {"count_s": a, "events_s": None, "events": None, "occ": int(c)}
+            if i < int(sys.argv[5]):
+                t = T(); d, done, L = set(), True, len(q.encode())
+                for s, (lo, hi) in enumerate(e.find(q)):
+                    for k in range(lo, hi):
+                        d.add(e.snippet(s, k, L, 0)[0])
+                        if T() - t > 20: done = False; break
+                top = sorted(d, reverse=True)[:10]; r.update(events_s=T() - t, events=len(d) if done else -1)
+            rows.append(r)
+        save(sys.argv[4], {"engine": "igm", "bytes": sum(map(os.path.getsize, e.files))}, rows)
+    elif m == "cold":  # LINES OUTDIR OUT: rg and grep on files dropped from memory before each search, the first 20 and 5 test strings
+        fs = sorted(glob.glob(sys.argv[2] + "/*")); st = [x["q"] for x in json.load(open(sys.argv[3] + "/q.json")) if x["set"] == "test strings"]; os.sync(); env = {**os.environ, "LC_ALL": "C"}
+        r = {"rg": cold(fs, lambda q: subprocess.run(["rg", "-c", "-F", "-a", "--no-filename", "--no-config", "-j", "128", "--", q, sys.argv[2]], capture_output=True), st),
+             "grep": cold(fs, lambda q: subprocess.run(["grep", "-c", "-F", "-a", "-h", "--", q] + fs, capture_output=True, env=env), st, 5)}
+        json.dump(r, open(sys.argv[4], "w")); print({k: sorted(v)[len(v) // 2] for k, v in r.items()})
     elif m == "rg":
         rows = []
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:
@@ -63,7 +93,7 @@ def main():
         rows = []
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:
             t = T(); n = c.execute("select count(*) from e where contains(t, ?)", [q]).fetchone()[0]; a = T(); c.execute("select id from e where contains(t, ?) order by id desc limit 10", [q]).fetchall(); rows.append({"count_s": a - t, "events_s": T() - t, "newest_s": T() - a, "events": n})
-        save(sys.argv[4], {"engine": "duckdb", "build_s": b}, rows)
+        save(sys.argv[4], {"engine": "duckdb", "build_s": b, "bytes": int(c.execute("select sum(memory_usage_bytes) from duckdb_memory()").fetchone()[0])}, rows)
     elif m == "tantivy":
         import tantivy, re
         os.makedirs(sys.argv[5], exist_ok=True); sb = tantivy.SchemaBuilder(); sb.add_text_field("t", stored=False, index_option="position"); sb.add_integer_field("id", stored=True, fast=True, indexed=False); ix = tantivy.Index(sb.build(), path=sys.argv[5])
@@ -76,7 +106,12 @@ def main():
             k = " ".join(re.findall(r"[^\W_]+", q))
             if not k: rows.append({"events_s": None, "events": None}); continue
             p = ix.parse_query('"' + k + '"', ["t"]); t = T(); r = s.search(p, 10, count=True, order_by_field="id"); top = [s.doc(a)["id"][0] for _, a in r.hits]; rows.append({"events_s": T() - t, "events": r.count, "top": top})
-        save(sys.argv[4], {"engine": "tantivy", "build_s": b, "bytes": sz, "segments": s.num_segments}, rows)
+        os.sync(); fl = [os.path.join(p, f) for p, _, fs in os.walk(sys.argv[5]) for f in fs]
+        def one(q):
+            k = " ".join(re.findall(r"[^\W_]+", q))
+            if k: s.search(ix.parse_query('"' + k + '"', ["t"]), 10, count=True, order_by_field="id")
+        cs = cold(fl, one, [x["q"] for x in json.load(open(sys.argv[3] + "/q.json")) if x["set"] == "test strings"], 100)
+        save(sys.argv[4], {"engine": "tantivy", "build_s": b, "bytes": sz, "segments": s.num_segments, "cold_s": cs}, rows)
 
 
 main()

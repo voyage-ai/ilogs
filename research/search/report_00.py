@@ -33,7 +33,7 @@ def us(x):
 
 def kinds():
     """Measured medians and p99 of the prototypes (scripts/bench_kinds.py), filled into the query list; dashes while missing."""
-    r, bs, st = jl("kinds.json"), jl("base/fsx_f2_1.json"), jl("base/sets.json")
+    r, bs, st = jl("kinds.json"), jl("base/fsx_f3_1.json"), jl("base/sets.json")
     if not r or not bs:
         return {k: "to be measured" for k in ("sub", "ev", "nw", "ic")}
     f = lambda k, sel: (lambda v: f"measured: median {us(q50(v))}, p99 {us(q50(v, .99))}")([x[k] for x in r if x[k] is not None and sel(x)])
@@ -132,10 +132,8 @@ SCALE = [
 
 SHORT = [
     ("Events stored with common strings", "every node of the common-string tree (256 matches or more) holds the number of events and sessions of its string and its newest 10 events", "every search for a common string, of any length",
-     "measured: median of the searches of agents from 676 to 2.4 &micro;s, p99 from 2.6 s to 1.0 ms; +0.22x", "&ndash;", "done"),
-    ("More than ten results", "today: read back through the newest text, or locate all matches, whichever the stored counts say is cheaper (no space). Next: a node&rsquo;s children in the tree hold their own newest 10, so further results "
-     "come from opening only the children that can still hold a newer event", "the second page of results", "measured, newest 100 of a common string: median {p1} on one thread and {p16} on 16, but p99 {p99} on 16; slow for strings that fill a few old "
-     "events. The tree walk needs row ranges per node, about 0.04x", "3", "first"),
+     "measured: median of the searches of agents from 30 ms (unanswered ones counted as slowest) to 2.4 &micro;s; +0.22x", "&ndash;", "done"),
+("More than ten results", "the newest event of every 64 index entries is stored, so only entries that can hold a newer event are opened; in turns with reading back through the newest text", "the second page of results", "measured, newest 100 of a common string: median {p1} on one thread, {p16} on 16; slowest 1% {p99} on 16; +0.06x", "&ndash;", "done"),
     ("Word index", "for each distinct word the list of events that hold it. {oneword} of the pieces agents search for are one whole word", "ranking, sets of words, typo tolerance; no longer needed for plain searches",
      "lists {lists}x and dictionary {dic}x the text, measured on {wgb} GB", "4", "with ranking"),
     ("Several words, or words with punctuation", "take the shortest lists, intersect, compare the text of the events left", "{several} of the pieces have several words", "2-50 &micro;s (guess)", "2", "with the word index"),
@@ -148,7 +146,7 @@ SHORT = [
 
 EXP = [
     ("1", "Events instead of counts", "Finding the events costs far more than the count", "Done: 180 times the count before, now {evs} (median of plain searches of agents). Left: fetching text and fields", "met; events are now stored with common strings", "done"),
-    ("2", "Results 11 and on", "Opening tree nodes by their stored newest events gives the next page of any common string in under 1 ms", "Count the nodes and rows opened for 1,000 common strings, before writing the index format", "p99 under 5 ms for 100 results at under 0.1x: build", "3"),
+    ("2", "Results 11 and on", "The next page of a common string costs under 1 ms", "Done: newest event stored for every 64 entries, and reading back through the text, in turns with growing budgets", "newest 100: median {p1} on one thread; slowest 1% {p99} on 16. Good enough for now", "done"),
     ("3", "Alternations together, and the start after the frequent part", "Short strings under 6 &micro;s; three alternatives for 1.5x the time of one", "count_batch on the 807 real alternations; tree keyed by endings on a small index", "either goal missed: keep the current search", "3"),
     ("4", "RAM for a quarter of the index", "Median under 1 ms, p99 under 10 ms with the rest on NVMe", "Memory limit on the six segments, searches skewed to new data", "missed: page-sized blocks and parallel reads before any work at 10 TB", "2"),
     ("5", "Word index", "Ranking and sets of words in 1 to 10 ms; under 0.15x the text at full size", "Lists and dictionary on one 8 GB segment against tantivy", "at least as fast as tantivy at the same size: build; else use tantivy", "4"),
@@ -165,7 +163,9 @@ DONE = [
     ("Runs instead of a plain BWT", "index 3.15x to 2.07x the text", "no measurable slowdown", "kept"),
     ("Anchor table for 47+ bytes", "13 to 8.5 &micro;s mean on our benchmark, +0.19x", "serves 0.4% of real searches", "kept for now; must be extended to short strings or shrunk"),
     ("Common-string tree", "common strings from 110 to 2 &micro;s", "0.11x", "kept"),
-    ("Events, sessions and newest 10 in the tree", "newest events of agents&rsquo; searches from 676 to 2.4 &micro;s", "0.22x, 6 min of fit time (3 with six segments)", "kept"),
+    ("Events, sessions and newest 10 in the tree", "newest events of agents&rsquo; searches from 30 ms to 2.4 &micro;s", "0.22x, 6 min of fit time (3 with six segments)", "kept"),
+    ("Faster lookups of rare strings", "slowest 1% of agents&rsquo; searches from 0.9 to 0.2 ms; positions every 16 bytes, next to the data read anyway, neighbors followed together", "0.16x", "kept"),
+    ("Newest event of every 64 entries", "newest 100 events of a common string, slowest 1% on one thread: from 1.3 s to 28 ms", "0.06x", "kept"),
     ("Parallel segments", "fit 19.5 to 6.8 min", "one thread per segment and query", "kept"),
     ("Text as codes of a 65,536-string dictionary with pointers to earlier copies", "text 3.0x smaller", "37% slower counts", "not used in RAM; candidate for old segments"),
     ("Smaller tree (from 1,024 matches)", "-4 GB", "10% slower", "dropped"),
@@ -188,7 +188,7 @@ OPEN = [
 def render():
     now = datetime.now(ET).strftime("%Y-%m-%d %H:%M")
     k, g, gb, kd = kinds(), jl("greps.json"), jl("greps_bench_ev.json") or jl("greps_bench.json"), jl("kinds.json")
-    rep, c = jl("report_f2_1.json") or jl("report_f1_1.json") or jl("report_ht.json"), jl("corpus.json")
+    rep, c = jl("report_f3_1.json") or jl("report_f2_1.json") or jl("report_f1_1.json") or jl("report_ht.json"), jl("corpus.json")
     size = rep["index_bytes"] / c["bytes"]
     mean = sum(r["s"] for r in rep["rows"]) / len(rep["rows"])
     sh = g["share"]
@@ -227,12 +227,12 @@ def render():
     qt = table("tab-1", "<b>Table 1.</b> Query types of turbopuffer (operator names from its docs, December 2026) and how each would work here, most useful for agent logs first. Times are "
                "for an index in RAM and are guesses unless marked as measured (one thread).", ["query", "example on agent logs", "today", "how it would work here", "50 GB", "1 TB", "days", "main risk"],
                [(f"{a}<div class=op>{b}</div>", ex, st, how, l50.format(**k), l1, d, risk) for a, b, ex, st, out, how, l50, l1, d, risk in QUERIES])
-    bs, st = jl("base/fsx_f2_1.json"), jl("base/sets.json")
+    bs, st = jl("base/fsx_f3_1.json"), jl("base/sets.json")
     evs = us(q50([x["events_s"] for x, y in zip(bs["rows"], st) if y == "agent searches"])) if bs else "&ndash;"
     summary = (f"The goal is one search engine for agent logs that answers what turbopuffer answers, with exact search of any string as its strength and speed first. Today fsx counts any string in "
                f"{c['bytes'] / 1e9:.0f} GB of agent logs in {mean * 1e6:.0f} &micro;s on average ({size:.1f}x the text, CPU only), and finds and shows matching events, but little else: no filters, no regular expressions, no ranking, no writes. "
                f"Three findings set the plan. (1) {g['patterns']:,} searches that agents ran inside these logs have a median length of {g['median_length']} bytes, {pc(sh['alternation'])} are alternatives (a|b|c), and only "
-               f"{pc(sh['literal >= 47'])} have a piece of 47 bytes or more, the length our newest table needs; {pc(jl('words.json')['pieces']['one whole word'])} of the pieces are one whole word. So the work moved to short strings and to answers: the newest matching events of those searches now take {evs} (median), from 0.7 ms (<a href=\"#sec-4\">Sec. 4</a>). "
+               f"{pc(sh['literal >= 47'])} have a piece of 47 bytes or more, the length our newest table needs; {pc(jl('words.json')['pieces']['one whole word'])} of the pieces are one whole word. So the work moved to short strings and to answers: the newest matching events of those searches now take {evs} (median), from 30 ms (<a href=\"#sec-4\">Sec. 4</a>). "
                f"(2) The design holds to about 1 TB in RAM, needs older data on NVMe at 10 TB, and needs a coarser index on object storage at 100 TB (<a href=\"#sec-5\">Sec. 5</a>). (3) Most of turbopuffer's query types are "
                f"standard parts next to an index that makes exact counts almost free, which also tells a planner what to do first (<a href=\"#tab-1\">Table 1</a>). This plan was reviewed by a Fable agent; "
                f"questions for the next reviewer are in <a href=\"#sec-8\">Sec. 8</a>. Generated {now} ET.")
@@ -240,7 +240,7 @@ def render():
     fill.update(oneword=pc(w["pieces"]["one whole word"]), several=pc(w["pieces"]["several words"]), lists=f"{w['list_bytes_per_text_byte']:.2f}", dic=f"{w['dictionary_bytes_per_text_byte']:.2f}", wgb=f"{w['sample_gb']:.0f}", alt=pc(sh["alternation"]))
     pl = [r for r in gb or [] if r["cls"] == "plain"]
     fill.update(evs=evs)
-    pg = jl("pages.json")
+    pg = jl("pages3/pages.json")
     fill.update(p1=us(q50([r["k100_t1"] for r in pg])), p16=us(q50([r["k100_t16"] for r in pg])), p99=us(q50([r["k100_t16"] for r in pg], .99)))
     F = lambda rows: [tuple(x.format(**fill, grepres=grepres) if "{" in x else x for x in r) for r in rows]
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
@@ -290,7 +290,7 @@ are alternatives, {pc(sh['has .*'])} contain .*, {cls} a character class, and {p
 
 <h2 id=sec-4>4. Next: short strings and alternatives</h2>
 <p>A person or agent who searches wants the newest matching events, not a number. The matches of a string in an FM-index are sorted by what follows the string, not by time, so all of them had to be located. Storing the
-answer with every common string removed that: report 01, Table 3 compares it with a trigram index, a word index, a suffix array and grep. Strings of 47 bytes or more use the anchor table, and strings with 256 matches or more the tree. What is left, 9 to 46 bytes with few matches, is searched one byte at a time (<a href="#tab-4">Table 4</a>), and it is the most common real search.</p>
+answer with every common string removed that: report 01 compares it with a trigram index, a word index, a suffix array and grep. Strings of 47 bytes or more use the anchor table, and strings with 256 matches or more the tree. What is left, 9 to 46 bytes with few matches, is searched one byte at a time (<a href="#tab-4">Table 4</a>), and it is the most common real search.</p>
 {grid}
 <div class=wide>{table("tab-5", "<b>Table 5.</b> Ideas for short strings and alternatives. Gains are guesses unless marked as measured.", ["idea", "how", "helps", "gain and cost", "days", "order"], F(SHORT))}</div>
 

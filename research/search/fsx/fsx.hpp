@@ -160,52 +160,82 @@ struct RlView {
     const u8* bk = nullptr;
     u64 RBL = 1024; uint32_t sh = 10;
     void init(const u8* p, u64 n, u64 rows) { RBL = rows ? rows : 1024; sh = 63 - __builtin_clzll(RBL); st = (const u64*)p; bp = (const uint32_t*)(st + 256 * rl_supers(n)); bk = (const u8*)bp + (rl_blocks(n, RBL) * 4 + 15) / 16 * 16; }
-    inline const u8* block(u64 i) const { return bk + (u64)bp[(i >> sh)] * 16; }
+    // with marks: a block starts with u32 samples before the block, 4 x u16 samples up to the end of each quarter, one byte per sample (row within its
+    // quarter; a quarter has 256 rows), padded to 2 bytes; the content follows. One place in memory then gives both the marks and the bytes of a row.
+    bool marks = false;
+    struct Mk { uint32_t base; uint16_t q[4]; u8 lo[1]; };
+    inline const u8* start(u64 i) const { return bk + (u64)bp[(i >> sh)] * 16; }
+    inline const u8* block(u64 i) const { const u8* p = start(i); return marks ? p + 12 + ((((const Mk*)p)->q[3] + 1) & ~1) : p; }
+    // the run of a block that holds row o (o = rows of the block: one past the last run), and the rows before that run
+    static inline uint32_t find_run(const u8* l, uint32_t nr, uint32_t o, uint32_t& at) {
+        uint32_t k = 0; at = 0;
+        const __m512i Z = _mm512_setzero_si512();
+        for (; k < nr; k += 64) {
+            const uint32_t left = nr - k; const __mmask64 in = left >= 64 ? ~0ULL : (1ULL << left) - 1;
+            alignas(64) u64 g[8];
+            const __m512i sum = _mm512_sad_epu8(_mm512_maskz_loadu_epi8(in, l + k), Z);  // rows - runs of every 8 runs
+            const uint32_t t = std::min(left, 64u) + (uint32_t)_mm512_reduce_add_epi64(sum);
+            if (at + t <= o) { at += t; continue; }
+            _mm512_store_si512(g, sum);
+            for (int j = 0;; j++) { const uint32_t w = (uint32_t)g[j] + 8; if (j == 7 || at + w > o) { k += 8 * j; break; } at += w; }  // (a group cut by the end of the block holds row o or is not reached)
+            while (at + l[k] + 1u <= o) at += l[k++] + 1u;
+            return k;
+        }
+        return nr;
+    }
+    // rows of runs [0, k) whose byte is c
+    static inline u64 count_runs(const u8* h, const u8* l, uint32_t k, u8 c) {
+        u64 r = 0;
+        const __m512i C = _mm512_set1_epi8((char)c), Z = _mm512_setzero_si512();
+        for (uint32_t x = 0; x < k; x += 64) {
+            const uint32_t left = k - x; const __mmask64 in = left >= 64 ? ~0ULL : (1ULL << left) - 1;
+            const __mmask64 m = _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, h + x), C);
+            if (m) r += (u64)__builtin_popcountll(m) + (u64)_mm512_reduce_add_epi64(_mm512_sad_epu8(_mm512_maskz_loadu_epi8(m, l + x), Z));
+        }
+        return r;
+    }
+    static inline u64 count_raw(const u8* h, uint32_t o, u8 c) {
+        u64 r = 0; uint32_t k = 0;
+        const __m512i C = _mm512_set1_epi8((char)c);
+        for (; k + 64 <= o; k += 64) r += (u64)__builtin_popcountll(_mm512_cmpeq_epi8_mask(_mm512_loadu_si512(h + k), C));
+        if (k < o) { const __mmask64 in = (1ULL << (o - k)) - 1; r += (u64)__builtin_popcountll(_mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, h + k), C)); }
+        return r;
+    }
     // occurrences of c among the first o rows of the block's content
     static inline u64 scan(const u8* b, uint32_t o, u8 c) {
         const uint32_t nr = ((const uint16_t*)b)[0], ns = ((const uint16_t*)b)[1];
         const u8* h = b + 4 + 2 * ns;
-        if (nr == 0xFFFF) {
-            u64 r = 0; uint32_t k = 0;
-            const __m512i C = _mm512_set1_epi8((char)c);
-            for (; k + 64 <= o; k += 64) r += __builtin_popcountll(_mm512_cmpeq_epi8_mask(_mm512_loadu_si512(h + k), C));
-            if (k < o) r += __builtin_popcountll(_mm512_mask_cmpeq_epi8_mask((1ULL << (o - k)) - 1, _mm512_maskz_loadu_epi8((1ULL << (o - k)) - 1, h + k), C));
-            return r;
-        }
+        if (nr == 0xFFFF) return count_raw(h, o, c);
         const u8* l = h + nr;
-        u64 r = 0; uint32_t at = 0, k = 0;
-        const __m512i C = _mm512_set1_epi8((char)c), Z = _mm512_setzero_si512();
-        for (; k + 64 <= nr; k += 64) {  // whole groups of 64 runs that end before o
-            const __m512i L = _mm512_loadu_si512(l + k);
-            const uint32_t t = 64 + (uint32_t)_mm512_reduce_add_epi64(_mm512_sad_epu8(L, Z));
-            if (at + t > o) break;
-            const __mmask64 m = _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(h + k), C);
-            r += __builtin_popcountll(m) + (u64)_mm512_reduce_add_epi64(_mm512_sad_epu8(_mm512_maskz_mov_epi8(m, L), Z));
-            at += t;
-        }
-        for (; k < nr && at < o; k++) {
-            const uint32_t t = std::min<uint32_t>(l[k] + 1u, o - at);
-            r += h[k] == c ? t : 0;
-            at += t;
-        }
-        return r;
+        uint32_t at; const uint32_t k = find_run(l, nr, o, at);
+        return count_runs(h, l, k, c) + (k < nr && h[k] == c ? o - at : 0);
     }
     inline u64 rank(u8 c, u64 i) const {  // occurrences of c in rows [0, i)
         const u64 e = st[(i / RSB) * 256 + c];
         const uint32_t x = e & 255;
         if (x == 255) return e >> 8;
         const u8* b = block(i);
-        return (e >> 8) + ((const uint16_t*)b)[2 + x] + scan(b, (i & (RBL - 1)), c);
+        return (e >> 8) + ((const uint16_t*)b)[2 + x] + scan(b, (uint32_t)(i & (RBL - 1)), c);
     }
+    // byte of row i and its occurrences in the block before i; the rest of the rank is head(c, i), which reads another line
+    inline u8 sym_in(u64 i, u64& in) const {
+        const u8* b = block(i); const uint32_t nr = ((const uint16_t*)b)[0], o = (uint32_t)(i & (RBL - 1));
+        const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
+        if (nr == 0xFFFF) { const u8 c = h[o]; in = count_raw(h, o, c); return c; }
+        const u8* l = h + nr;
+        uint32_t at; const uint32_t k = find_run(l, nr, o, at); const u8 c = h[k];
+        in = count_runs(h, l, k, c) + (o - at);
+        return c;
+    }
+    inline u64 head(u8 c, u64 i) const { const u64 e = st[(i / RSB) * 256 + c]; return (e >> 8) + ((const uint16_t*)block(i))[2 + (e & 255)]; }  // c occurs near i
     inline u8 sym(u64 i) const {
-        const u8* b = block(i); const uint32_t nr = ((const uint16_t*)b)[0], o = (i & (RBL - 1));
+        const u8* b = block(i); const uint32_t nr = ((const uint16_t*)b)[0], o = (uint32_t)(i & (RBL - 1));
         const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
         if (nr == 0xFFFF) return h[o];
-        const u8* l = h + nr;
-        for (uint32_t k = 0, at = 0;; k++) { at += l[k] + 1u; if (at > o) return h[k]; }
+        uint32_t at; return h[find_run(h + nr, nr, o, at)];
     }
     inline void pf1(u8 c, u64 i) const { __builtin_prefetch(st + (i / RSB) * 256 + c); __builtin_prefetch(bp + (i >> sh)); }
-    inline void pf2(u64 i) const { const char* b = (const char*)block(i); for (int k = 0; k < (RBL > 1024 ? 9 : 5); k++) __builtin_prefetch(b + 64 * k); }
+    inline void pf2(u64 i) const { const char* b = (const char*)start(i); for (int k = 0; k < (RBL > 1024 ? 9 : marks ? 6 : 5); k++) __builtin_prefetch(b + 64 * k); }
 };
 struct Node {
     u64 off;        // first line of this node in wt.bin
@@ -233,6 +263,7 @@ struct Header {
     int32_t child4[256][4] = {};
     int32_t child16[256][16] = {};  // appended in v5: 16-ary tree (arity 16), code = 4 bits per digit
     uint32_t samp_unit = 1;  // appended in v6: samp.bin holds position / samp_unit (text-order samples are multiples of s)
+    uint32_t rl_marks = 0;  // appended in v7: 1 = every run-length block starts with the sampled rows of its rows (RlView::Marks), no mk8.bin
 };
 
 // ---------------------------------------------------------------- file helpers
@@ -323,6 +354,8 @@ static inline std::string da_name(const std::string& dir, const std::string& ind
     for (char& c : x) if (c == '/') c = '_';
     return dir + "/fsx_da" + x;
 }
+constexpr u64 MX_MAGIC = 0x31786d636f647366ULL;
+struct MxHeader { u64 magic = MX_MAGIC, n = 0, n1 = 0, n2 = 0; };  // mx.bin: newest document of every 64 rows (n1 x u32), then of every 4096 rows (n2 x u32)
 struct EvRec { uint32_t docs, groups, top[10]; };  // ev.bin: per node; top = newest documents, newest first (0xFFFFFFFF: fewer than 10)
 constexpr u64 EV_MAGIC = 0x31767365766e6573ULL;
 struct EvHeader { u64 magic = EV_MAGIC, nslots = 0, nnodes = 0, pad[5] = {}; };  // then u32 node of every slot of ht.bin, then the records
@@ -345,6 +378,7 @@ static inline u64 ht_hash(const u8* p, uint32_t f) {
 static inline uint32_t fattest(uint32_t a, uint32_t b) { return b & (~0u << (31 - __builtin_clz(a ^ b))); }  // in (a, b], a < b
 // 0 off; 1 looked up first; 2 only when the k-gram table gives up (cold index: its probes are dependent page reads)
 inline double g_last_s = 0;
+inline uint32_t g_loc_groups = getenv("FSX_LOC_G") ? (uint32_t)atoi(getenv("FSX_LOC_G")) : 32;  // groups of rows located together
 inline uint32_t g_ev_threads = getenv("FSX_EV_THREADS") ? (uint32_t)atoi(getenv("FSX_EV_THREADS")) : 1;  // threads for the results after the 10th
 inline uint32_t g_ev_plan = 0;  // tests: 1 always read back, 2 always locate
 inline uint32_t g_seg_threads = getenv("FSX_SEG_THREADS") ? (uint32_t)atoi(getenv("FSX_SEG_THREADS")) : 1;  // threads per query over segments
@@ -1140,6 +1174,8 @@ struct Shard {
     Region evr;
     const uint32_t* EI = nullptr;
     const EvRec* ER = nullptr;
+    Region mxr;
+    const uint32_t *X1 = nullptr, *X2 = nullptr;
     const Q8Header* Q8H = nullptr;
     const Q8Slot* Q8S = nullptr;
     const KgHeader* KH = nullptr;  // kg.bin (fsx_kgram): K-byte blocks at every K-th text position, by hash
@@ -1192,7 +1228,8 @@ struct Shard {
         }
         doff.open_file(d + "/doff.bin", ram);
         moff.open_file(d + "/moff.bin", ram);
-        if (h.samp_mode == 1 && access((d + "/mk8.bin").c_str(), F_OK) == 0) {
+        if (h.samp_mode == 1 && h.rl_marks) {
+        } else if (h.samp_mode == 1 && access((d + "/mk8.bin").c_str(), F_OK) == 0) {
             marks.open_file(d + "/mk8.bin", ram);
             MB = (const uint32_t*)marks.p; MO = marks.p + ((h.n >> 8) + 2) * 4;
         } else if (h.samp_mode == 1) { marks.open_file(d + "/marks.bin", ram); MK = (const Line*)marks.p; }
@@ -1212,6 +1249,12 @@ struct Shard {
             AH = (const AnHeader*)anr.p;
             if (AH->magic != AN_MAGIC) throw std::runtime_error("bad an.bin " + d);
             AD = (const u32*)(anr.p + sizeof(AnHeader)); AF = (const uint16_t*)(AD + (1ULL << AH->b) + 2); AP = (const u8*)(AF + (AH->nent + 3) / 4 * 4);
+        }
+        if (access((d + "/mx.bin").c_str(), F_OK) == 0) {
+            mxr.open_file(d + "/mx.bin", ram);
+            const MxHeader* m = (const MxHeader*)mxr.p;
+            if (m->magic != MX_MAGIC || m->n != h.n) throw std::runtime_error("bad mx.bin " + d);
+            X1 = (const uint32_t*)(mxr.p + sizeof(MxHeader)); X2 = X1 + m->n1;
         }
         if (access((d + "/ht.bin").c_str(), F_OK) == 0) {
             htr.open_file(d + "/ht.bin", ram);
@@ -1238,7 +1281,7 @@ struct Shard {
         L = (const Line*)wt.p;
         L4 = (const Line4*)wt.p;
         L16 = (const Line16*)wt.p;
-        if (h.arity == 1) R.init(wt.p, h.n, h.nlines);
+        if (h.arity == 1) { R.init(wt.p, h.n, h.nlines); R.marks = h.rl_marks == 1; if (R.marks && R.RBL != 1024) throw std::runtime_error("marks need blocks of 1024 rows " + d); }
         else if (h.arity != 4 && h.arity != 16) h.arity = 2;
         D = (const u64*)doff.p;
         DB.resize((h.n >> 20) + 2);
@@ -1350,7 +1393,7 @@ struct Shard {
     }
 
     inline u64 lf(u64 i) const {
-        if (h.arity == 1) { const u8 c = R.sym(i); return h.C[c] + R.rank(c, i); }
+        if (h.arity == 1) { u64 in; const u8 c = R.sym_in(i, in); return h.C[c] + R.head(c, i) + in; }
         int nd = 0;
         if (h.arity == 16) {
             for (;;) {
@@ -1384,9 +1427,9 @@ struct Shard {
     // text position of row i
     inline u64 locate(u64 i) const {
         u64 k = 0;
-        if (MB) {
+        if (MB || R.marks) {
             u64 sl;
-            while (!sampled(i, sl)) { i = lf(i); k++; __builtin_prefetch(MB + (i >> 8)); }
+            while (!sampled(i, sl)) { i = lf(i); k++; }
             return (get_sample(samp.p + sl * h.sb, h.sb) * h.samp_unit + k) % h.n;
         }
         if (h.samp_mode == 1) {
@@ -1460,13 +1503,20 @@ struct Shard {
     // bytes consumed since the range got small: a pattern absent from the shard usually empties within a few more bytes
     // (median 2-4 on FineWeb-Edu), far cheaper than the locates, so the check waits early_delay() bytes.
     // row i sampled? slot = its sample index
+    inline const u8* marks_of(u64 i, uint32_t& a, uint32_t& n) const {  // low bytes of the sampled rows of the 256 rows around i; a = slot of the first (0: relative)
+        if (R.marks) {
+            const RlView::Mk* m = (const RlView::Mk*)R.start(i); const uint32_t q = (uint32_t)(i & (R.RBL - 1)) >> 8, f = q ? m->q[q - 1] : 0;
+            a = m->base + f; n = m->q[q] - f; return m->lo + f;
+        }
+        a = MB[i >> 8]; n = MB[(i >> 8) + 1] - a; return MO + a;
+    }
     inline bool sampled(u64 i, u64& slot) const {
-        if (MB) {
-            const uint32_t a = MB[i >> 8], n = MB[(i >> 8) + 1] - a;
+        if (MB || R.marks) {
+            uint32_t a, n; const u8* MO = marks_of(i, a, n);
             const __m512i v = _mm512_set1_epi8((char)(i & 255));
             for (uint32_t j = 0; j < n; j += 64) {
                 const __mmask64 in = n - j >= 64 ? ~0ULL : (1ULL << (n - j)) - 1;
-                const __mmask64 m = _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, MO + a + j), v);
+                const __mmask64 m = _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, MO + j), v);
                 if (m) { slot = a + j + (u64)__builtin_ctzll(m); return true; }
             }
             return false;
@@ -1482,8 +1532,88 @@ struct Shard {
         for (u64 r = lo; r < hi; r++) rows.push_back(r);
         locate_rows(rows, out);
     }
+    // locate_rows for the run-length index with compact marks. Neighboring rows with the same byte before them stay neighbors after an LF step, and in repetitive
+    // text most do so for many steps: a group of up to 64 rows (mask: those still to locate) takes one step with the reads of one row, and splits where the
+    // bytes differ. Up to G groups advance together, each step in three waits (mark counts and block pointer; marks and block; counts of the byte).
+    void locate_runs(const u64* rows, size_t n, u64* out) const {
+        struct Gr { u64 row, mask; uint32_t base, k; };      // row + j is slot base + j of out
+        struct Ch { u64 row, mask, in; uint32_t base, k; u8 c; };  // a part of a group before its step
+        const size_t G = g_loc_groups;
+        static thread_local std::vector<Gr> wait, act; static thread_local std::vector<Ch> ch;
+        wait.clear(); act.clear();
+        for (size_t e = n; e > 0;) {  // groups of consecutive rows, first ones on top
+            size_t a = e - 1;
+            while (a > 0 && rows[a - 1] + 1 == rows[a] && e - a < 64) a--;
+            wait.push_back({rows[a], e - a == 64 ? ~0ULL : (1ULL << (e - a)) - 1, (uint32_t)a, 0});
+            e = a;
+        }
+        auto take = [&](const Gr& g) { act.push_back(g); if (MB) hint(MB + (g.row >> 8)); hint(R.bp + (g.row >> R.sh)); };
+        while (!act.empty() || !wait.empty()) {
+            while (act.size() < G && !wait.empty()) { const Gr g = wait.back(); wait.pop_back(); take(g); }
+            for (size_t x = 0; x < act.size(); x++) {
+                Gr& g = act[x];
+                const uint32_t top = 63 - __builtin_clzll(g.mask), o = (uint32_t)(g.row & 255);
+                if (o + top > 255) {  // within one 256-row block of the marks (and so one block of runs)
+                    const uint32_t w = 256 - o; const u64 hi = g.mask >> w, lo = g.mask & ((1ULL << w) - 1);
+                    wait.push_back({g.row + w, hi, g.base + w, g.k}); g.mask = lo;
+                }
+                if (MB) hint(MO + MB[g.row >> 8]);
+                R.pf2(g.row); if (g_willneed) hint(R.start(g.row));
+            }
+            ch.clear();
+            for (Gr& g : act) {
+                if (!g.mask) continue;
+                uint32_t a, e; const u8* lo8 = marks_of(g.row, a, e);
+                const uint32_t o = (uint32_t)(g.row & 255);
+                for (uint32_t y = 0; y < e; y += 64) {  // sampled rows of the group
+                    const uint32_t left = e - y; const __mmask64 in = left >= 64 ? ~0ULL : (1ULL << left) - 1;
+                    const __m512i v = _mm512_sub_epi8(_mm512_maskz_loadu_epi8(in, lo8 + y), _mm512_set1_epi8((char)o));  // offset in the group, wraps for rows before it
+                    __mmask64 m = _mm512_mask_cmplt_epu8_mask(in, v, _mm512_set1_epi8(64));
+                    if (!m) continue;
+                    for (; m; m &= m - 1) {
+                        const uint32_t t = (uint32_t)__builtin_ctzll(m); const int j = (int)lo8[y + t] - (int)o;
+                        if (j < 0 || !(g.mask >> j & 1)) continue;
+                        g.mask &= ~(1ULL << j);
+                        const u64 sl = (u64)a + y + t; __builtin_prefetch(samp.p + sl * h.sb);
+                        out[g.base + j] = sl << 16 | g.k;
+                    }
+                }
+                if (!g.mask) continue;
+                const u8* b = R.block(g.row); const uint32_t nr = ((const uint16_t*)b)[0]; const u8* H = b + 4 + 2 * ((const uint16_t*)b)[1];
+                const uint32_t bo = (uint32_t)(g.row & (R.RBL - 1));
+                auto put = [&](uint32_t f, u64 part, u8 c, u64 in) { ch.push_back({g.row + f, part, in, g.base + f, g.k, c}); hint(R.st + ((g.row + f) / RSB) * 256 + c); };
+                if (nr == 0xFFFF) {
+                    while (g.mask) {
+                        const uint32_t f = (uint32_t)__builtin_ctzll(g.mask); const u8 c = H[bo + f]; uint32_t t = f + 1;
+                        while (t < 64 && (g.mask >> t & 1) && H[bo + t] == c) t++;
+                        const u64 part = (g.mask >> f) & (t - f == 64 ? ~0ULL : (1ULL << (t - f)) - 1);
+                        put(f, part, c, RlView::count_raw(H, bo + f, c));
+                        g.mask &= ~(part << f);
+                    }
+                } else {
+                    const u8* L = H + nr; uint32_t at, f = (uint32_t)__builtin_ctzll(g.mask), k = RlView::find_run(L, nr, bo + f, at);
+                    while (true) {
+                        const uint32_t end = at + L[k] + 1u - bo;  // the run holds rows [f, end) of the group
+                        const u64 part = (g.mask >> f) & (end - f >= 64 ? ~0ULL : (1ULL << (end - f)) - 1);
+                        put(f, part, H[k], RlView::count_runs(H, L, k, H[k]) + (bo + f - at));
+                        g.mask &= ~(part << f);
+                        if (!g.mask) break;
+                        f = (uint32_t)__builtin_ctzll(g.mask);
+                        while (at + L[k] + 1u <= bo + f) at += L[k++] + 1u;
+                    }
+                }
+            }
+            act.clear();
+            for (const Ch& c : ch) {
+                const Gr g{h.C[c.c] + R.head(c.c, c.row) + c.in, c.mask, c.base, c.k + 1};
+                if (act.size() < 2 * G) take(g); else wait.push_back(g);
+            }
+        }
+        for (size_t x = 0; x < n; x++) { if (x + 16 < n) hint(samp.p + (out[x + 16] >> 16) * h.sb); out[x] = (get_sample(samp.p + (out[x] >> 16) * h.sb, h.sb) * h.samp_unit + (out[x] & 0xFFFF)) % h.n; }
+    }
     void locate_rows(const std::vector<u64>& rows, std::vector<u64>& out) const {
-        struct St { u64 i, k, slot; int nd; };
+        if (h.arity == 1 && (MB || R.marks) && h.s < 65536) { out.resize(rows.size()); locate_runs(rows.data(), rows.size(), out.data()); return; }
+        struct St { u64 i, k, slot; int nd; u8 c = 0; u64 in = 0; };
         std::vector<St> act;
         out.assign(rows.size(), 0);
         for (size_t x = 0; x < rows.size(); x++) {
@@ -1509,8 +1639,8 @@ struct Shard {
                 int ch;
                 if (h.arity == 1) {
                     if (a.nd == 0) { R.pf2(a.i); a.nd = 1; j++; continue; }
-                    const u8 c = R.sym(a.i);
-                    a.i = R.rank(c, a.i); ch = -(int)c - 1;
+                    if (a.nd == 1) { a.c = R.sym_in(a.i, a.in); __builtin_prefetch(R.st + (a.i / RSB) * 256 + a.c); a.nd = 2; j++; continue; }
+                    a.i = R.head(a.c, a.i) + a.in; ch = -(int)a.c - 1;
                 } else if (h.arity == 16) {
                     u64 g;
                     a.i = digit_rank16(L16 + h.nodes[a.nd].off, a.i, g);
@@ -1542,12 +1672,14 @@ struct Shard {
     void positions(u64 lo, u64 hi, size_t k, std::vector<u64>& pos) const {
         pos.clear();
         const u64 e = std::min(hi, lo + g_snip_scan);
-        if (MB) {
-            for (u64 b = lo >> 8; b << 8 < e && pos.size() < k; b++)
-                for (uint32_t x = MB[b]; x < MB[b + 1] && pos.size() < k; x++) {
-                    const u64 r = b << 8 | MO[x];
-                    if (r >= lo && r < e) pos.push_back(get_sample(samp.p + (u64)x * h.sb, h.sb) * h.samp_unit % h.n);
+        if (MB || R.marks) {
+            for (u64 b = lo >> 8; b << 8 < e && pos.size() < k; b++) {
+                uint32_t a, n; const u8* m = marks_of(b << 8, a, n);
+                for (uint32_t x = 0; x < n && pos.size() < k; x++) {
+                    const u64 r = b << 8 | m[x];
+                    if (r >= lo && r < e) pos.push_back(get_sample(samp.p + (u64)(a + x) * h.sb, h.sb) * h.samp_unit % h.n);
                 }
+            }
         } else if (h.samp_mode == 1) {
             for (u64 i = lo; i < e && pos.size() < k;) {  // marks words, set bits in [i, e)
                 const Line& l = MK[i / LB];

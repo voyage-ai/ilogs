@@ -57,9 +57,21 @@ struct RowDocs { std::vector<uint32_t> own; const uint32_t* p = nullptr; u64 n =
             if (fd >= 0 && !fstat(fd, &st) && (u64)st.st_size == n * 4) { void* m = mmap(nullptr, n * 4, PROT_READ, MAP_SHARED, fd, 0); if (m != MAP_FAILED) p = (const uint32_t*)m; } if (fd >= 0) close(fd); }
         if (!p) { own = row_docs(s, T); p = own.data(); fprintf(stderr, "events: rows to documents computed from the index\n"); } }
     ~RowDocs() { if (own.empty() && p) { munmap((void*)p, n * 4); unlink(file.c_str()); } } };
+// mx.bin from the documents of the rows
+template <class DA> static u64 write_newest(const Shard& s, const DA& da, int T) {
+    MxHeader h; h.n = s.h.n; h.n1 = (h.n + 63) / 64; h.n2 = (h.n1 + 63) / 64; std::vector<uint32_t> x(h.n1 + h.n2, 0);
+#pragma omp parallel for schedule(static) num_threads(T)
+    for (u64 b = 0; b < h.n1; b++) { uint32_t m = 0; for (u64 r = b * 64; r < std::min<u64>(h.n, b * 64 + 64); r++) m = std::max(m, da[r]); x[b] = m; }
+    for (u64 b = 0; b < h.n1; b++) { uint32_t& m = x[h.n1 + b / 64]; m = std::max(m, x[b]); }
+    const std::string fn = s.dir + "/mx.bin"; FILE* f = fopen((fn + ".tmp").c_str(), "wb");
+    const bool ok = f && fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(x.data(), 4, x.size(), f) == x.size();
+    if (!f || fclose(f) || !ok) throw std::runtime_error("write mx.bin failed");
+    rename((fn + ".tmp").c_str(), fn.c_str());
+    return sizeof(h) + x.size() * 4;
+}
 template <class Node> static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N, const std::vector<uint32_t>& par, int T, const std::string& key) {
     const u64 n = s.h.n, m = N.size(); const double t0 = now(); const uint32_t NO = ~0u;
-    const RowDocs da(s, T); const double t1 = now();
+    const RowDocs da(s, T); write_newest(s, da, T); const double t1 = now();
     u64 ng; const std::vector<uint32_t> gr = doc_groups(s, T, key, ng);
     const int C = std::min<int>(T, 64); std::vector<EvRec> rec(m); std::vector<uint32_t> dup[2] = {std::vector<uint32_t>(m, 0), std::vector<uint32_t>(m, 0)};
     const u64 nv[2] = {s.h.ndocs, ng}; std::vector<std::vector<std::pair<uint32_t, Top>>> part(C); std::vector<std::vector<u64>> fst[2], lst[2]; for (int k = 0; k < 2; k++) { fst[k].resize(C); lst[k].resize(C); }
