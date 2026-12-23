@@ -100,6 +100,8 @@ The [docs](https://voyage-ai.github.io/ilogs/docs/classify.html) cover every opt
 
 # ⏳ Step 3: Search (coming soon!)
 
+This is still very rough, but if you want to look at it, [here is an early write-up of our results on the search](https://voyage-ai.github.io/ilogs/research/search/).
+
 # Research mini projects
 
 - **Further compression speedups** ([`research/compress/`](https://github.com/voyage-ai/ilogs/tree/main/research/compress/)): the finetuning, benchmarks and reports behind ilogs

@@ -1,0 +1,338 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>DRAFT: Way faster exact search over agent logs</title>
+<meta name="description" content="Finding every place a string occurs is a basic step in auditing agent logs, but scanning the logs again for each search is slow. To remedy this, we are building search into ilogs: an index that finds the events containing any string, newest first, in microseconds on a CPU.">
+<meta property="og:type" content="article"><meta property="og:url" content="https://voyage-ai.github.io/ilogs/research/search/"><meta property="og:title" content="DRAFT: Way faster exact search over agent logs"><meta property="og:description" content="Finding every place a string occurs is a basic step in auditing agent logs, but scanning the logs again for each search is slow. To remedy this, we are building search into ilogs: an index that finds the events containing any string, newest first, in microseconds on a CPU.">
+<link rel=stylesheet href="../compress/reports/theme.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
+<style>
+body {padding-block:1.25rem 3rem}
+article {max-width:82ch; margin-inline:auto; line-height:1.5}
+article p, article p.lead {max-width:none; margin-block:.65rem}
+article p, article li {text-align:justify; hyphens:auto; -webkit-hyphens:auto}  /* justified, not ragged right (user) */
+article > h2 {margin-block:1.2rem .45rem}
+article > h3 {margin-block:1rem .35rem}
+article details.more {margin-block:.7rem}
+.abstract { --inset:clamp(.7rem, 2.5vw, 1.8rem); margin-inline:calc(-1 * var(--inset));
+  padding:clamp(.9rem, 2vw, 1.25rem) calc(var(--inset) - 1px) 0; border:1px solid #c4dccf;
+  border-radius:10px; background:#f1f7f3; }
+.byline {display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .9rem; margin:.5rem 0 .2rem; font-size:.92rem; color:var(--text-2)}
+.byline .authors {color:#023430; font-weight:600}
+.byline .authors a {color:inherit}
+.byline .affil {display:inline-flex; align-items:center; gap:4px; color:#023430; text-decoration:none; line-height:1}
+.byline .affil svg {height:17px; width:auto}
+.byline .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
+.byline .affil .leaf {color:#00a35c}
+.byline > * + * {padding-left:.9rem; border-left:1px solid #c4dccf}
+.byline > .gh {margin-left:0; border-left:0; padding:.3rem .7rem; font-size:.82rem; gap:.45rem}
+.byline > .gh svg {width:15px; height:15px}
+.byline > .gh .repo {font-size:.74rem; padding-left:.45rem}
+html.toc-side .abstract .cta-row {display:none}
+.abstract .cta-row {display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.6rem; margin:.6rem 0 0; padding:.65rem 0 .75rem; border-top:1px solid #c4dccf}
+.abstract .cta-row .contents {border-top:0; padding:0; margin:0}
+.gh {display:inline-flex; align-items:center; gap:.55rem; padding:.45rem .85rem; border-radius:7px; background:#023430; color:#fff;
+  font-size:.9rem; font-weight:600; text-decoration:none; transition:background .15s}
+.gh:hover {background:#00684a; color:#fff}
+.gh:focus-visible {outline:2px solid #00684a; outline-offset:2px}
+.gh svg {width:18px; height:18px; fill:currentColor}
+.gh .repo {padding-left:.6rem; border-left:1px solid rgba(255,255,255,.28); color:#b5d3c3; font-weight:500;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.8rem}
+@media (max-width:620px) {.byline > * + * {padding-left:0; border-left:0} .byline > .gh {margin-left:0}}
+.abstract h1 {font-size:clamp(1.5rem,3.2vw,1.85rem); line-height:1.12; letter-spacing:-.035em;
+  text-wrap:balance; color:#023430}
+.abstract .box {margin:.65rem 0 .4rem}
+.abstract ul {padding-left:1.2em; margin:.4em 0 .7em}
+.abstract li::marker {color:#00684a}
+.abstract ul li + li {margin-top:.3em}
+.abstract #fig-1 {background:white; border-color:#d3e5da}
+.abstract .contents {border-top:1px solid #c4dccf; padding:.5rem 0; margin:.6rem 0 0}
+@media (max-width:850px) {.abstract {--inset:.7rem}}
+.contents {display:flex; flex-wrap:wrap; align-items:baseline; gap:.35em 1.1em; margin:1em 0; font-size:.9em}
+.contents ol {display:flex; flex-wrap:wrap; gap:.4em 1.25em; list-style:none; padding:0; margin:0}
+.benchmark-hero, .benchmark-panels {text-align:center}
+.benchmark-panels {display:grid; gap:.75rem}
+.benchmark-panels h3 {margin:.75rem 0 0; font-size:.85rem; text-align:left}
+article figure > figcaption {margin-top:.5rem}
+article figcaption .sub {font-weight:normal}
+.view-toggle {text-align:center}
+.view-toggle input {position:absolute; opacity:0; pointer-events:none}
+.view-toggle .segmented {display:inline-flex; flex-wrap:wrap; justify-content:center; border:1px solid #a6d8bd; border-radius:6px; margin:.5rem 0 .2rem; font-size:.82rem}
+.view-toggle .segmented label {position:relative; padding:.28rem .85rem; cursor:pointer; color:#00684a; user-select:none; transition:background .15s, color .15s}
+.view-toggle .segmented label:first-child {border-radius:5px 0 0 5px}
+.view-toggle .segmented label:last-child {border-radius:0 5px 5px 0}
+.view-toggle .segmented label:hover {background:#e6f4ec}
+@keyframes seg-pulse {0%, 100% {opacity:.55; transform:scale(1)} 50% {opacity:.15; transform:scale(1.03, 1.1)}}
+@media (prefers-reduced-motion:reduce) {.view-toggle .segmented label::after {animation:none !important; opacity:.55}}
+.view-toggle .segmented label + label {border-left:1px solid #a6d8bd}
+.view-toggle .view {display:none}
+figcaption .vsub {display:none}
+.chart-mobile {display:none}
+.benchmark-legend {display:flex; flex-wrap:wrap; justify-content:center; gap:.25rem 1rem; margin:.7rem 0 .1rem; font-size:.8rem}
+.benchmark-legend span {display:inline-flex; align-items:center; gap:.32rem}
+#fig-2 {padding:1rem}
+.coding-flow {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; margin-top:.85rem}
+.flow-lane {background:var(--surface-0); border:1px solid var(--border); border-radius:var(--radius);
+  padding:.85rem; --flow-color:var(--accent); --model-fill:var(--callout)}
+.flow-lane.decode {--flow-color:#176657; --model-fill:#eef7f3}
+.flow-lane h3 {margin:0; font-size:1.05rem; color:var(--flow-color)}
+.flow-lane > p {margin:.1rem 0 .75rem; font-size:.85rem}
+.flow-endpoint {display:inline-block; padding:.16rem .55rem; border:1px solid var(--border);
+  border-radius:1rem; font-size:.77rem; font-weight:650}
+.flow-steps {list-style:none; padding:0; margin:0}
+.flow-steps li {position:relative; margin-top:1.1rem; padding:.5rem .7rem; border-radius:6px;
+  background:var(--surface-1); font-size:.85rem}
+.flow-steps li::before, .flow-out::before {content:""; position:absolute; top:-.98rem; left:1rem;
+  height:.55rem; border-left:1px solid var(--flow-color)}
+.flow-steps li::after, .flow-out::after {content:""; position:absolute; top:-.5rem; left:.86rem;
+  width:.28rem; height:.28rem; border:solid var(--flow-color); border-width:0 1px 1px 0; transform:rotate(45deg)}
+.flow-steps strong {display:block; margin-bottom:.05rem; font-weight:650}
+.flow-steps span {color:var(--text-2)}
+.flow-steps .flow-model {background:var(--model-fill); box-shadow:inset 3px 0 var(--flow-color)}
+.flow-out {position:relative; margin-top:1.1rem}
+.flow-repeat {position:relative; padding-right:1.25rem}
+.flow-repeat::before {content:""; position:absolute; top:1.18rem; right:.12rem; bottom:0;
+  width:1.02rem; border:1px solid var(--flow-color); border-left:0; border-radius:0 7px 7px 0}
+.flow-repeat::after {content:""; position:absolute; top:1.02rem; right:1.02rem;
+  width:.3rem; height:.3rem; border:solid var(--flow-color); border-width:0 0 1px 1px; transform:rotate(45deg)}
+.flow-repeat-label {position:relative; top:.52rem; display:table; margin:0 0 .55rem auto;
+  padding:0 .38rem; background:var(--surface-0); color:var(--flow-color); font-size:.75rem; font-weight:650}
+@media(max-width:520px) {.chart-desktop {display:none} .chart-mobile {display:block}}
+@media(max-width:620px) {.coding-flow {grid-template-columns:1fr} #fig-2 {padding:.75rem}}
+body, button, input, svg text {font-family:Lato, system-ui, sans-serif} code, .gh .repo {font-family:ui-monospace,SFMono-Regular,Menlo,monospace}:not(pre) > code{background:none;border:0;padding:0;border-radius:0;color:inherit;font-family:'Courier New',Courier,monospace;font-size:1em}  /* inline code as LaTeX \texttt: typewriter face only (user, 2026-12-13) */
+:root{--accent:#00684a}  /* one blue across the page: links, buttons, the ilogs-v1 line (user, 2026-12-13) */
+#cite ~ pre code{background:none;border:0;padding:0;font-size:inherit}
+#cite + p + pre{font-size:12.5px;background:#f3f5f7;border:1px solid #e1e5ea;border-radius:6px;padding:10px 12px;overflow-x:auto}
+sup.fn{font-size:.72em;line-height:0;margin-left:1px}sup.fn a{font-weight:700}
+.footnotes{font-size:.78em;line-height:1.45;color:var(--text-2)}.footnotes h2{font-size:1.15rem}.footnotes ol{padding-left:20px}.footnotes li{margin:6px 0}.fn-back{margin-left:2px}
+a, a:hover, a:visited {text-decoration:none}  /* this page: links are not underlined (user, 2026-12-13) */
+#bcard{position:fixed;z-index:50;max-width:330px;background:#fff;border:1px solid #d5dbe0;border-radius:8px;
+box-shadow:0 6px 22px rgba(20,40,60,.16);padding:9px 12px 8px;font-size:13px;line-height:1.4;color:var(--text-2,#333)}
+#bcard .bc-name{font-weight:700;color:#00684a;text-decoration:none}
+#bcard .bc-num{color:var(--text-3,#666);font-size:12px;margin:2px 0 4px}#bcard ul{margin:0;padding-left:16px}#bcard li{margin:1px 0}
+#bcard a{color:#00684a}
+svg [data-lk]{cursor:pointer !important}
+pre.bib{background:#f1f7f3;color:#24292f;border-left:3px solid #00875a;tab-size:4;font-size:.82rem;line-height:1.6}
+pre.bib .bt-type{color:#cf222e;font-weight:600} pre.bib .bt-key{color:#8250df;font-weight:600} pre.bib .bt-field{color:#00684a}
+pre.bib .bt-val{color:#023430} pre.bib .bt-url{color:#023430;text-decoration:underline;text-decoration-color:#02343066}
+pre.bib .bt-p{color:#6e7781}span.math{white-space:nowrap} sup.m,sub.m{font-size:.72em;line-height:0;position:relative;vertical-align:baseline}
+sup.m{top:-.5em} sub.m{top:.25em}
+table.abl {margin:1rem auto; font-size:.82rem; width:auto}
+table.abl .cr {background:rgba(0,135,90,.05)} table.abl tr.ref .cr {background:rgba(0,135,90,.09)}
+table.abl .t0 {border-left:1px solid var(--border)}
+table.abl tr.cg th {text-align:center; padding-bottom:0; border-bottom:0; font-weight:600}
+table.abl tr.cg th span {display:block; border-bottom:1px solid currentColor; padding-bottom:.15rem; margin:0 .2rem}
+table.abl tr.cg th[rowspan] {vertical-align:bottom; text-align:left}
+table.abl .dd {font-size:.9em} table.abl .dd.pos {color:#00875a} table.abl .dd.neg {color:#e03131}
+table.abl caption {caption-side:top; text-align:left; font-size:.85rem; padding-bottom:.5rem; color:var(--text-2)}
+table.abl th, table.abl td {padding:.25rem .6rem; text-align:right; white-space:nowrap}
+table.abl th:first-child, table.abl td:first-child, table.abl th:nth-child(2), table.abl td:nth-child(2) {text-align:left}
+table.abl tr.ref td {color:var(--text-2); font-style:italic}
+table.abl td.note {text-align:left; color:var(--text-2); white-space:normal}
+table.abl td.grp {font-weight:600}
+table.abl tr.gstart td {border-top:1px solid var(--border, #ddd)}
+/* wide screens: a left column (authors, affiliation, date; then the Code button & contents, sticky while scrolling), as on
+   the published post; narrow screens keep the byline & contents in the abstract */
+.side-col {display:none}
+.side-toc {font-size:.82rem; line-height:1.35; margin-top:1.4rem}
+@media (min-width:1000px) {
+  body {max-width:1400px; padding-inline:1.5rem}
+  .layout {display:grid; grid-template-columns:minmax(190px, 1fr) minmax(0, 82ch) minmax(0, 1fr); column-gap:clamp(24px, 3vw, 44px)}
+  .layout > article {max-width:none; margin:0; min-width:0}
+  .side-col {display:block; padding-top:1.2rem}
+  .side-sticky {position:sticky; top:1.5rem; max-height:calc(100vh - 3rem); overflow-y:auto; padding-right:.5rem}
+  .abstract .byline, .abstract .cta-row {display:none}
+}
+.side-col .side-byline {display:flex; flex-direction:column; align-items:flex-start; gap:.35rem; font-size:.9rem; color:var(--text-2)}
+.side-col .side-byline .authors {color:#023430; font-weight:600} .side-col .side-byline .authors a {color:inherit}
+.side-col .affil {display:inline-flex; align-items:center; gap:4px; color:#023430; text-decoration:none; line-height:1}
+.side-col .affil svg {height:17px; width:auto}
+.side-col .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
+.side-col .affil .leaf {color:#00a35c}
+.side-sticky .gh {margin-top:1rem; padding:.35rem .75rem; font-size:.82rem; gap:.45rem; white-space:nowrap}
+.side-sticky .gh svg {width:15px; height:15px} .side-sticky .gh .repo {font-size:.74rem; padding-left:.45rem}
+.side-toc-title {font-weight:700; color:#023430; text-transform:uppercase; letter-spacing:.06em; font-size:.72rem; margin:0 0 .5rem .8rem}
+.side-toc ol {list-style:none; margin:0; padding:0; border-left:2px solid #dbe4e8}
+.side-toc li {margin:0}
+.side-toc a {display:block; padding:.28rem .4rem .28rem .8rem; margin-left:-2px; border-left:2px solid transparent; color:var(--text-2);
+  text-decoration:none; transition:color .15s, border-color .15s}
+.side-toc li.sub a {padding-left:1.6rem; font-size:.95em}
+.side-toc a:hover {color:#00684a}
+.side-toc a.active {color:#00684a; border-left-color:#00684a; font-weight:600}
+
+
+.wide{overflow-x:auto} table.abl{font-size:.82rem} table.abl caption{white-space:normal} table.abl .pick{display:block;font-size:.72em;color:var(--text-3);white-space:nowrap;font-weight:400;font-style:normal}
+table.main td:first-child{white-space:normal} table.main tr:last-child td{background:rgba(0,135,90,.07);font-weight:700} table.main tr:last-child .dd{font-weight:400} td.num,th.num{text-align:right} figure.speed svg{display:block;margin:0 auto} article code{overflow-wrap:anywhere} details.more ul{padding-left:1.3rem}
+</style><style>article a:not(.gh) {color:#1864ab} article a:not(.gh):hover {color:#145591}
+.dd.pos, table.abl .dd.pos {color:#00875a} .dd.neg, table.abl .dd.neg {color:#c2410c}
+pre.bib {border-left-color:#00684a} pre.bib .bt-type {color:#c2410c} pre.bib .bt-key {color:#1864ab} pre.bib .bt-field {color:#00684a}
+pre.bib .bt-url {color:#1864ab; text-decoration-color:#1864ab66}</style></head><body>
+<nav class=topnav><a href="../index.html">&larr; All posts</a></nav>
+<div class="layout">
+<aside class="side-col"><div class="side-byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span><time datetime="2026-12-22">Dec 22, 2026</time></div>
+<div class="side-sticky"><a class="gh" href="https://github.com/voyage-ai/ilogs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code</span><span class="repo">voyage-ai/ilogs</span></a>
+<nav class="side-toc" aria-label="Table of contents"><div class="side-toc-title">Contents</div><ol><li><a href="#sec-1">1. Introduction</a></li><li><a href="#sec-2">2. Results</a></li><li><a href="#sec-3">3. Methods</a></li><li><a href="#sec-4">4. Conclusion</a></li></ol></nav></div></aside>
+<article>
+<!-- Generated by research/search/post.py from post.md and results/: edit post.md, not this file. -->
+<header class="abstract" aria-label="Abstract">
+<h1>DRAFT: Way faster exact search over agent logs</h1>
+<p class="byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span><time datetime="2026-12-22">Dec 22, 2026</time><a class="gh" href="https://github.com/voyage-ai/ilogs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code</span><span class="repo">voyage-ai/ilogs</span></a></p>
+<p class="box">Finding every place a string occurs is a basic step in auditing agent logs, but scanning the logs again for each search is slow.
+To remedy this, we are building search into <code>ilogs</code>: an index that finds the events containing any string, newest first, in microseconds on a CPU.</p>
+<ul>
+<li>1.9 µs for a typical search over 50 GB of agent logs, against 26.8 s for <code>grep</code> &amp; 568 ms for <a href="https://github.com/BurntSushi/ripgrep">ripgrep</a> on 128 threads</li>
+<li>Results are exact &amp; cover any string, not only whole words. The drawback is size: the index takes 2.6x the space of the logs &amp; has to fit in memory to be this fast</li>
+</ul>
+<figure id=fig-1 class=speed><div class=chart-desktop><svg viewBox="0 0 760 330" width="100%" role="img" aria-label="Size of the index against time per search" style="max-width:760px;font-size:12.5px"><defs><radialGradient id="better0" cx="52" cy="280" r="150" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00684a" stop-opacity="0.10"/><stop offset="1" stop-color="#00684a" stop-opacity="0"/></radialGradient></defs><rect x="52" y="120" width="210" height="160" fill="url(#better0)"/><line x1="76.7" y1="16" x2="76.7" y2="280" stroke="var(--track)"/><text x="76.7" y="297" text-anchor="middle" fill="var(--text-3)">1 µs</text><line x1="159.1" y1="16" x2="159.1" y2="280" stroke="var(--track)"/><text x="159.1" y="297" text-anchor="middle" fill="var(--text-3)">10 µs</text><line x1="241.5" y1="16" x2="241.5" y2="280" stroke="var(--track)"/><text x="241.5" y="297" text-anchor="middle" fill="var(--text-3)">0.1 ms</text><line x1="324.0" y1="16" x2="324.0" y2="280" stroke="var(--track)"/><text x="324.0" y="297" text-anchor="middle" fill="var(--text-3)">1 ms</text><line x1="406.4" y1="16" x2="406.4" y2="280" stroke="var(--track)"/><text x="406.4" y="297" text-anchor="middle" fill="var(--text-3)">10 ms</text><line x1="488.8" y1="16" x2="488.8" y2="280" stroke="var(--track)"/><text x="488.8" y="297" text-anchor="middle" fill="var(--text-3)">0.1 s</text><line x1="571.2" y1="16" x2="571.2" y2="280" stroke="var(--track)"/><text x="571.2" y="297" text-anchor="middle" fill="var(--text-3)">1 s</text><line x1="653.6" y1="16" x2="653.6" y2="280" stroke="var(--track)"/><text x="653.6" y="297" text-anchor="middle" fill="var(--text-3)">10 s</text><line x1="736.0" y1="16" x2="736.0" y2="280" stroke="var(--track)"/><text x="736.0" y="297" text-anchor="middle" fill="var(--text-3)">100 s</text><line x1="52" y1="280.0" x2="736" y2="280.0" stroke="var(--track)"/><text x="46" y="284.0" text-anchor="end" fill="var(--text-3)">0x</text><line x1="52" y1="242.3" x2="736" y2="242.3" stroke="var(--track)"/><text x="46" y="246.3" text-anchor="end" fill="var(--text-3)">1x</text><line x1="52" y1="204.6" x2="736" y2="204.6" stroke="var(--track)"/><text x="46" y="208.6" text-anchor="end" fill="var(--text-3)">2x</text><line x1="52" y1="166.9" x2="736" y2="166.9" stroke="var(--track)"/><text x="46" y="170.9" text-anchor="end" fill="var(--text-3)">3x</text><line x1="52" y1="129.1" x2="736" y2="129.1" stroke="var(--track)"/><text x="46" y="133.1" text-anchor="end" fill="var(--text-3)">4x</text><line x1="52" y1="91.4" x2="736" y2="91.4" stroke="var(--track)"/><text x="46" y="95.4" text-anchor="end" fill="var(--text-3)">5x</text><line x1="52" y1="53.7" x2="736" y2="53.7" stroke="var(--track)"/><text x="46" y="57.7" text-anchor="end" fill="var(--text-3)">6x</text><line x1="52" y1="16.0" x2="736" y2="16.0" stroke="var(--track)"/><text x="46" y="20.0" text-anchor="end" fill="var(--text-3)">7x</text><text x="394" y="322" text-anchor="middle" font-size="15" fill="var(--text-2)"><tspan font-weight="700" fill="var(--text-1)">Search time</tspan> (median)</text><text transform="translate(14 148) rotate(-90)" text-anchor="middle" font-size="15" fill="var(--text-2)">Size relative to the logs</text><g data-k="grep" data-card="grep" data-num="grep · 26.8 s per search · 1.00x the size of the logs" style="cursor:pointer"><circle cx="688.8" cy="242.3" r="11" fill="transparent"/><rect x="682.8" y="236.3" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="grep" x="700.8" y="246.8" text-anchor="start" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">grep</text><g data-k="rg" data-card="rg" data-num="ripgrep · 568 ms per search · 1.00x the size of the logs" style="cursor:pointer"><circle cx="550.9" cy="242.3" r="11" fill="transparent"/><rect x="544.9" y="236.3" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="rg" x="538.9" y="246.8" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">ripgrep</text><g data-k="duckdb" data-card="duckdb" data-num="DuckDB · 967 ms per search · 1.29x the size of the logs" style="cursor:pointer"><circle cx="570.0" cy="231.3" r="11" fill="transparent"/><rect x="564.0" y="225.3" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="duckdb" x="582.0" y="235.8" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">DuckDB</text><g data-k="igm" data-card="igm" data-num="infini-gram mini · over 20 s per search · 0.48x the size of the logs" style="cursor:pointer"><circle cx="678.4" cy="262.0" r="11" fill="transparent"/><rect x="672.4" y="256.0" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="igm" x="666.4" y="266.5" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">infini-gram mini (over 20 s)</text><g data-k="trigram" data-card="trigram" data-num="Trigram index · 214 ms per search · 1.45x the size of the logs" style="cursor:pointer"><circle cx="516.1" cy="225.5" r="11" fill="transparent"/><rect x="510.1" y="219.5" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="trigram" x="504.1" y="221.5" text-anchor="end" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Trigram index</text><g data-k="sa" data-card="sa" data-num="Suffix array · 2.1 ms per search · 6.01x the size of the logs" style="cursor:pointer"><circle cx="350.5" cy="53.2" r="11" fill="transparent"/><rect x="344.5" y="47.2" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="sa" x="362.5" y="57.7" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Suffix array</text><g data-k="tantivy" data-card="tantivy" data-num="tantivy · 4.2 ms per search · 1.34x the size of the logs" style="cursor:pointer"><circle cx="375.2" cy="229.6" r="11" fill="transparent"/><rect x="369.2" y="223.6" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="tantivy" x="375.2" y="251.6" text-anchor="middle" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">tantivy</text><g data-k="ilogs" data-card="ilogs" data-num="ilogs-search · 1.9 µs per search · 2.57x the size of the logs" style="cursor:pointer"><circle cx="99.1" cy="183.1" r="11" fill="transparent"/><circle cx="99.1" cy="183.1" r="7" fill="#00684a" fill-opacity="0.55" stroke="#00684a" stroke-width="1.5"/></g><text data-lk="ilogs" x="114.0" y="169.1" text-anchor="middle" fill="#00684a" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="700">ilogs-search (ours)</text><g pointer-events="none"><rect x="60" y="254" width="66" height="19" rx="9.5" fill="#e6f4ec" stroke="#a6d8bd"/><path d="M75 259.5 L68 266.5 M68 262 L68 266.5 L72.5 266.5" fill="none" stroke="#00684a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><text x="80" y="267.3" fill="#00684a" font-size="10" font-weight="700" letter-spacing="1.2">BETTER</text></g></svg></div><div class=chart-mobile><svg viewBox="0 0 335 290" width="100%" role="img" aria-label="Size of the index against time per search" style="max-width:335px;font-size:11px"><line x1="50.1" y1="16" x2="50.1" y2="244" stroke="var(--track)"/><text x="50.1" y="258" text-anchor="middle" fill="var(--text-3)">1 µs</text><line x1="117.3" y1="16" x2="117.3" y2="244" stroke="var(--track)"/><text x="117.3" y="258" text-anchor="middle" fill="var(--text-3)">0.1 ms</text><line x1="184.5" y1="16" x2="184.5" y2="244" stroke="var(--track)"/><text x="184.5" y="258" text-anchor="middle" fill="var(--text-3)">10 ms</text><line x1="251.8" y1="16" x2="251.8" y2="244" stroke="var(--track)"/><text x="251.8" y="258" text-anchor="middle" fill="var(--text-3)">1 s</text><line x1="319.0" y1="16" x2="319.0" y2="244" stroke="var(--track)"/><text x="319.0" y="258" text-anchor="middle" fill="var(--text-3)">100 s</text><line x1="40" y1="244.0" x2="319" y2="244.0" stroke="var(--track)"/><text x="34" y="248.0" text-anchor="end" fill="var(--text-3)">0x</text><line x1="40" y1="211.4" x2="319" y2="211.4" stroke="var(--track)"/><text x="34" y="215.4" text-anchor="end" fill="var(--text-3)">1x</text><line x1="40" y1="178.9" x2="319" y2="178.9" stroke="var(--track)"/><text x="34" y="182.9" text-anchor="end" fill="var(--text-3)">2x</text><line x1="40" y1="146.3" x2="319" y2="146.3" stroke="var(--track)"/><text x="34" y="150.3" text-anchor="end" fill="var(--text-3)">3x</text><line x1="40" y1="113.7" x2="319" y2="113.7" stroke="var(--track)"/><text x="34" y="117.7" text-anchor="end" fill="var(--text-3)">4x</text><line x1="40" y1="81.1" x2="319" y2="81.1" stroke="var(--track)"/><text x="34" y="85.1" text-anchor="end" fill="var(--text-3)">5x</text><line x1="40" y1="48.6" x2="319" y2="48.6" stroke="var(--track)"/><text x="34" y="52.6" text-anchor="end" fill="var(--text-3)">6x</text><line x1="40" y1="16.0" x2="319" y2="16.0" stroke="var(--track)"/><text x="34" y="20.0" text-anchor="end" fill="var(--text-3)">7x</text><text x="180" y="282" text-anchor="middle" font-size="11" fill="var(--text-2)"><tspan font-weight="700" fill="var(--text-1)">Search time</tspan> (median)</text><text transform="translate(10 130) rotate(-90)" text-anchor="middle" font-size="11" fill="var(--text-2)">Size relative to the logs</text><g data-k="grep" data-card="grep" data-num="grep · 26.8 s per search · 1.00x the size of the logs" style="cursor:pointer"><circle cx="299.8" cy="211.4" r="11" fill="transparent"/><rect x="294.8" y="206.4" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="grep" x="299.8" y="200.4" text-anchor="middle" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">grep</text><g data-k="rg" data-card="rg" data-num="ripgrep · 568 ms per search · 1.00x the size of the logs" style="cursor:pointer"><circle cx="243.5" cy="211.4" r="11" fill="transparent"/><rect x="238.5" y="206.4" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="rg" x="231.5" y="215.9" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">ripgrep</text><g data-k="duckdb" data-card="duckdb" data-num="DuckDB · 967 ms per search · 1.29x the size of the logs" style="cursor:pointer"><circle cx="251.3" cy="202.0" r="11" fill="transparent"/><rect x="246.3" y="197.0" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="duckdb" x="251.3" y="191.0" text-anchor="middle" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">DuckDB</text><g data-k="igm" data-card="igm" data-num="infini-gram mini · over 20 s per search · 0.48x the size of the logs" style="cursor:pointer"><circle cx="295.5" cy="228.4" r="11" fill="transparent"/><rect x="290.5" y="223.4" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="igm" x="283.5" y="232.9" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">infini-gram mini</text><g data-k="trigram" data-card="trigram" data-num="Trigram index · 214 ms per search · 1.45x the size of the logs" style="cursor:pointer"><circle cx="229.3" cy="196.9" r="11" fill="transparent"/><rect x="224.3" y="191.9" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="trigram" x="217.3" y="192.9" text-anchor="end" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Trigram index</text><g data-k="sa" data-card="sa" data-num="Suffix array · 2.1 ms per search · 6.01x the size of the logs" style="cursor:pointer"><circle cx="161.7" cy="48.1" r="11" fill="transparent"/><rect x="156.7" y="43.1" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="sa" x="173.7" y="52.6" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Suffix array</text><g data-k="tantivy" data-card="tantivy" data-num="tantivy · 4.2 ms per search · 1.34x the size of the logs" style="cursor:pointer"><circle cx="171.8" cy="200.5" r="11" fill="transparent"/><rect x="166.8" y="195.5" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="tantivy" x="171.8" y="222.5" text-anchor="middle" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">tantivy</text><g data-k="ilogs" data-card="ilogs" data-num="ilogs-search · 1.9 µs per search · 2.57x the size of the logs" style="cursor:pointer"><circle cx="59.2" cy="160.3" r="11" fill="transparent"/><circle cx="59.2" cy="160.3" r="6" fill="#00684a" fill-opacity="0.55" stroke="#00684a" stroke-width="1.5"/></g><text data-lk="ilogs" x="76.0" y="146.3" text-anchor="middle" fill="#00684a" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="700">ilogs-search</text></svg></div><script>(function(){
+const cfg = {"top": "ilogs-search", "targets": [["tantivy", "2,200x faster"], ["ripgrep", "300,000x faster"], ["grep ·", "14Mx faster"]], "offsets": [[0, 40, "middle", "pt"], [-6, -10, "end", "line"], [8, -10, "end", "line"]], "pink": "#c2410c", "ring": 0.125, "sweep": 0.95, "step": 0.14}, NS = 'http://www.w3.org/2000/svg';
+const fig = document.getElementById('fig-1'); if (!fig) return;
+let A = null;
+function setup(){
+  const svg = fig.querySelector('.chart-desktop svg'); if (!svg || !svg.getBoundingClientRect().width) return null;
+  const center = g => { const r = g.getBoundingClientRect(), m = svg.getScreenCTM().inverse();
+    const p = new DOMPoint(r.x + r.width / 2, r.y + r.height / 2).matrixTransform(m); return [p.x, p.y]; };
+  const find = s => [...svg.querySelectorAll('g[data-num]')].find(e => e.getAttribute('data-num').includes(s));
+  const topG = find(cfg.top); if (!topG) return null;
+  const tg = cfg.targets.map(([s, lab]) => ({g: find(s), lab})).filter(t => t.g);
+  const top = center(topG);
+  const layer = document.createElementNS(NS, 'g'); layer.setAttribute('pointer-events', 'none'); layer.setAttribute('class', 'f1anim');
+  const mk = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || layer).appendChild(e); return e; };
+  const marks = g => [...g.children].filter(e => e.getAttribute('stroke') && e.getAttribute('fill') !== 'transparent');
+  const pinkable = g => marks(g).map(e => ({e, s: e.getAttribute('stroke'), w: e.getAttribute('stroke-width')}));
+  const setPink = (m, on) => m.forEach(({e, s, w}) => { e.setAttribute('stroke', on ? cfg.pink : s); e.setAttribute('stroke-width', on ? 3 : w); });
+  const dash = mk('line', {x1: top[0], y1: top[1], x2: top[0], y2: top[1], stroke: cfg.pink, 'stroke-width': 2.2, 'stroke-dasharray': '6 4', opacity: 0});
+  const parts = tg.map((t, i) => {
+    const [x, y] = center(t.g), [dx, dy, anchor, rel] = cfg.offsets[i];
+    const v = mk('line', {x1: x, y1: top[1], x2: x, y2: top[1], stroke: cfg.pink, 'stroke-width': 1.8, opacity: 0});
+    return {x, y, v, c: pinkable(t.g), lab: t.lab, pos: [x + dx, (rel === 'line' ? top[1] : y) + dy, anchor]};
+  });
+  svg.appendChild(layer); svg.appendChild(topG); tg.forEach(t => svg.appendChild(t.g));  // the points above the pink lines
+  const labels = document.createElementNS(NS, 'g'); labels.setAttribute('pointer-events', 'none'); svg.appendChild(labels);
+  parts.forEach(p => { p.txt = mk('text', {x: p.pos[0], y: p.pos[1], 'text-anchor': p.pos[2], fill: cfg.pink, 'font-size': 15, 'font-weight': 800,
+    'font-family': 'Lato, sans-serif', opacity: 0, 'paint-order': 'stroke', stroke: '#ffffff', 'stroke-width': 4}, labels); p.txt.textContent = p.lab; });
+  const topMark = pinkable(topG), x1 = Math.max(...parts.map(p => p.x)) + 14, clamp = z => Math.max(0, Math.min(1, z)), K = cfg.step;
+  const render = t => {
+    setPink(topMark, t > 0);
+    const s0 = cfg.ring, u = clamp((t - s0) / cfg.sweep), tip = top[0] + (x1 - top[0]) * u;
+    dash.setAttribute('opacity', t > s0 ? 1 : 0); dash.setAttribute('x2', tip);
+    parts.forEach(p => {
+      const hit = t > s0 && tip >= p.x, ts = s0 + cfg.sweep * (p.x - top[0]) / (x1 - top[0]), k = hit ? clamp((t - ts) / (0.35 * K)) : 0;
+      p.v.setAttribute('y2', top[1] + (p.y - top[1]) * k); p.v.setAttribute('opacity', hit ? 1 : 0);
+      setPink(p.c, hit && t >= ts + 0.35 * K);
+      p.txt.setAttribute('opacity', hit ? clamp((t - ts - 0.3 * K) / (0.25 * K)) : 0);
+    });
+  };
+  return {render, total: cfg.ring + cfg.sweep + 0.6 * K};
+}
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let t = 0, goal = 0, raf = 0, last = 0;
+function tick(now){
+  const dt = last ? (now - last) / 1000 : 0; last = now;
+  t = goal > t ? Math.min(goal, t + dt) : Math.max(goal, t - 2 * dt);  // backwards at twice the speed
+  A.render(t); raf = t !== goal ? requestAnimationFrame(tick) : 0; if (!raf) last = 0;
+}
+function go(to){
+  if (!A && !(A = setup())) return;
+  goal = to * A.total;
+  if (still.matches) { t = goal; A.render(t); return; }
+  if (!raf && t !== goal) raf = requestAnimationFrame(tick);
+}
+// play once the reader scrolls down with the figure in view; play back when they scroll back up to the top or the figure
+// drops below the lower part of the window
+function check(){
+  const r = fig.getBoundingClientRect(), h = innerHeight;
+  if (scrollY > 30 && r.top < 0.7 * h) go(1); else if (scrollY <= 30 || r.top > 0.85 * h) go(0);
+}
+addEventListener('scroll', check, {passive: true}); addEventListener('resize', check);
+if (document.readyState === 'complete') check(); else addEventListener('load', check);
+})();</script><figcaption><strong>Fig. 1.</strong> Time to find the events that contain a string, newest first, against the size of the index (log scale for time).<div class="sub">Median over searches that agents ran, in 50 GB of agent logs held in memory. Sizes include the logs themselves. Hover over a point for details.</div></figcaption></figure>
+
+<div class="cta-row"><nav class="contents" aria-label="Table of contents"><strong>Contents</strong><ol><li><a href="#sec-1">1. Introduction</a></li><li><a href="#sec-2">2. Results</a></li><li><a href="#sec-3">3. Methods</a></li><li><a href="#sec-4">4. Conclusion</a></li></ol></nav></div>
+</header>
+
+<h2 id="sec-1">1. Introduction</h2>
+<p>Auditing agent logs often starts with a simple question: where else did this happen? The answer is a search for an error message, a file path, a commit hash or a command.
+Agents search all the time too: we found 383,057 calls to <code>grep</code> &amp; similar tools inside a sample of the logs we study here.</p>
+<p>The usual tools either read everything each time, as <code>grep</code> does, or build an index of words, as <a href="https://github.com/quickwit-oss/tantivy">tantivy</a> does. Word indexes are small &amp; fast, but they miss strings that cut through words, such as part of a path or an id.
+<a href="https://infini-gram-mini.io/">infini-gram mini</a> shows another way: an <a href="https://en.wikipedia.org/wiki/FM-index">FM-index</a>, which counts any string without reading the text. It is very compact, but a search over logs needs more than a count.
+It needs the matching events, starting with the newest. We build on the same idea &amp; trade space for speed.</p>
+<h2 id="sec-2">2. Results</h2>
+<p>We index 50 GB of logs from 17 agent sources (39 million events) &amp; replay 1,000 searches that agents ran in them.
+Table <a href="#tab-1">1</a> compares <code>ilogs</code> with common tools &amp; indexes. The typical search takes 1.9 µs, &amp; 99% take less than 204 µs.
+Searches with few matches are the slowest, since each match is looked up one by one.</p>
+<div class=wide><table id=tab-1 class="abl main"><caption><strong>Table 1.</strong> Search over 50 GB of agent logs. Parentheses: speedup over grep (green better). Size: index &amp; logs, relative to the logs. Find events: count the events that contain a string &amp; return the newest 10; grep &amp; ripgrep only count them, &amp; infini-gram mini was stopped after 20 s per search. Count: number of matches of a string. Everything is held in memory. ilogs &amp; the indexes use 1 thread.</caption><tr><th>method</th><th class=num>size</th><th class=num>build time</th><th class=num>find events,<br>median</th><th class=num>find events,<br>slowest 1%</th><th class=num>count,<br>median</th></tr><tr class=ref><td>grep<span class=pick>no index, 1 process</span></td><td class=num>1.00x</td><td class=num>none</td><td class=num>26.8 s</td><td class=num>39.6 s</td><td class=num>17.7 s</td></tr><tr><td>ripgrep<span class=pick>no index, 128 threads</span></td><td class=num>1.00x</td><td class=num>none</td><td class=num>568 ms <span class="dd pos">(47x)</span></td><td class=num>638 ms <span class="dd pos">(62x)</span></td><td class=num>550 ms <span class="dd pos">(32x)</span></td></tr><tr><td>DuckDB<span class=pick>table, 128 threads</span></td><td class=num>1.29x</td><td class=num>2 min</td><td class=num>967 ms <span class="dd pos">(28x)</span></td><td class=num>2.3 s <span class="dd pos">(17x)</span></td><td class=num>746 ms <span class="dd pos">(24x)</span></td></tr><tr><td>infini-gram mini<span class=pick>FM-index, 1 thread</span></td><td class=num>0.48x</td><td class=num>95 min</td><td class=num>over 20 s</td><td class=num>over 20 s</td><td class=num>202 &micro;s <span class="dd pos">(88,000x)</span></td></tr><tr><td>Trigram index<span class=pick>our version, 1 thread</span></td><td class=num>1.45x</td><td class=num>2 min</td><td class=num>214 ms <span class="dd pos">(120x)</span></td><td class=num>7.2 s <span class="dd pos">(5.5x)</span></td><td class=num>41 ms <span class="dd pos">(430x)</span></td></tr><tr><td>Suffix array<span class=pick>our version, 1 thread</span></td><td class=num>6.01x</td><td class=num>28 min</td><td class=num>2.1 ms <span class="dd pos">(13,000x)</span></td><td class=num>not finished</td><td class=num>1.1 &micro;s <span class="dd pos">(16Mx)</span></td></tr><tr><td>tantivy<span class=pick>whole words only, 1 thread</span></td><td class=num>1.34x</td><td class=num>16 min</td><td class=num>4.2 ms <span class="dd pos">(6,400x)</span></td><td class=num>104 ms <span class="dd pos">(380x)</span></td><td class=num>3.5 ms <span class="dd pos">(5,100x)</span></td></tr><tr><td><strong>ilogs</strong><span class=pick>1 thread</span></td><td class=num>2.57x</td><td class=num>28 min</td><td class=num>1.9 &micro;s <span class="dd pos">(14Mx)</span></td><td class=num>204 &micro;s <span class="dd pos">(190,000x)</span></td><td class=num>3.3 &micro;s <span class="dd pos">(5.3Mx)</span></td></tr></table></div>
+<p>These numbers come with caveats. The trigram index &amp; the suffix array are our own simple versions, so a polished product would do better. The slow tools ran fewer searches (100, &amp; 40 for grep). <code>ilogs</code> stores the newest 10 events of common strings in advance, &amp; asking for the newest 100 takes about 1.9 ms instead.
+With no logs in memory, counting a string takes 661 µs from a local disk.</p>
+<p><strong>What agents search for.</strong> The searches are short, with a median of 19 characters. 46% ask for one of several strings at once, like <code>error|failed|timeout</code>, &amp; 59% of the strings are a single whole word. Most of these searches look through code rather than logs, so searches by people who audit logs may differ.</p>
+<details class="more"><summary>More on the measurements</summary>
+<ul>
+<li><em>Same answers.</em> Six other engines for exact strings (the trigram index, the suffix array, a plain scan, ripgrep, grep &amp; DuckDB) found the same number of events for every search they finished. infini-gram mini agreed on all counts of matches, but reported slightly fewer events for 4 of the 69 strings it finished. tantivy searches for whole words in any case, so it answers a different question.</li>
+<li><em>Strings.</em> Finding events uses 1,000 plain searches that agents ran. Counting uses 1,000 other strings that we did not use for tuning: random pieces of 5 to 1,000 characters, paths, error lines &amp; identifiers.</li>
+<li><em>Hardware.</em> One machine with two Intel Xeon 8468V processors &amp; 944 GB of memory, no GPU. Each index was built once on 128 threads.</li>
+<li><em>Data.</em> Sessions with a detected credential were left out. We do not release the searches because they quote the logs.</li>
+</ul>
+<p>All versions &amp; settings are in the <a href="reports/01_infinigram_mini_fsx.html">internal report</a>.</p>
+</details>
+<h2 id="sec-3">3. Methods</h2>
+<p><code>ilogs</code> keeps the logs as they are &amp; adds four structures.</p>
+<ul>
+<li><em>A text index.</em> An FM-index finds how often any string occurs, one character at a time. Logs repeat a lot, so we store it as runs of equal characters, which makes it 3x smaller.</li>
+<li><em>A table of common strings.</em> Every string with at least 256 matches belongs to one of 199 million entries, found with a few lookups. Each entry holds the number of events &amp; sessions with that string &amp; its 10 newest events, so searching for <code>error</code> takes a few microseconds however often it occurs.</li>
+<li><em>Anchors for long strings.</em> We pick positions in the text by its content (<a href="https://en.wikipedia.org/wiki/Minimizer_(bioinformatics)">minimizers</a>). A long string always contains the same picks wherever it occurs, so a few lookups lead to all of its matches.</li>
+<li><em>Positions for rare strings.</em> The index stores every 16th position in the text. The rest are found by walking back a few steps.</li>
+</ul>
+<p>Building the index takes 28 minutes for 50 GB, or 10 minutes when it is split into six parts that are built side by side. Searches over the parts are slower, but new logs can be added as a new part.</p>
+<h2 id="sec-4">4. Conclusion</h2>
+<p>An index that spends space on the answers people need makes exact search over agent logs close to instant. This is early work, &amp; much is missing.
+First, everything has to fit in memory, &amp; we have only tested 50 GB. Second, there are no filters yet (e.g. by tool, session or time) &amp; no regular expressions. Third, search is not in the <code>ilogs</code> package yet.
+We plan to work on these next.</p>
+<h2 id="cite">Citation</h2>
+<p>Please cite <code>ilogs</code> if you use it in an academic work :)</p>
+<pre class="bib"><code class="language-bibtex"><span class="bt-type">@software</span><span class="bt-p">{</span>
+	<span class="bt-key">voyage2026ilogs</span><span class="bt-p">,
+</span>	<span class="bt-field">title</span><span class="bt-p">        = </span><span class="bt-p">{</span><span class="bt-val">ilogs: A package for interpreting enormous AI logs</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">year</span><span class="bt-p">         = </span><span class="bt-p">{</span><span class="bt-val">2026</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">author</span><span class="bt-p">       = </span><span class="bt-p">{</span><span class="bt-val">{Voyage AI team}</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">organization</span><span class="bt-p"> = </span><span class="bt-p">{</span><span class="bt-val">Voyage AI</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">url</span><span class="bt-p">          = </span><span class="bt-p">{</span><span class="bt-val"><span class="bt-url">https://github.com/voyage-ai/ilogs</span></span><span class="bt-p">}</span><span class="bt-p">,
+</span><span class="bt-p">}</span>
+</code></pre>
+
+</article>
+<div></div></div>
+<script>(function(){
+const nav=document.querySelector('.side-toc'); if(!nav) return;
+const links=[...nav.querySelectorAll('a')], heads=links.map(a=>document.getElementById(a.getAttribute('href').slice(1)));
+const wide=matchMedia('(min-width:1000px)');
+function place(){document.documentElement.classList.toggle('toc-side',wide.matches);}
+function mark(){let k=-1; const y=innerHeight*0.3; heads.forEach((h,i)=>{if(h&&h.getBoundingClientRect().top<y) k=i;});
+  if(innerHeight+scrollY>=document.documentElement.scrollHeight-2) k=heads.length-1;
+  links.forEach((a,i)=>a.classList.toggle('active',i===k));}
+addEventListener('resize',()=>{place();mark();}); addEventListener('scroll',mark,{passive:true}); place(); mark();
+})();</script><script>
+function revealFigure() {
+  const target = document.getElementById(location.hash.slice(1));
+  const details = target?.closest("details");
+  if (details && !details.open) {
+    details.open = true;
+    target.scrollIntoView();
+  }
+}
+addEventListener("hashchange", revealFigure);
+revealFigure();
+</script>
+<div id="bcard" role="tooltip" hidden></div><script>(()=>{const C={"ilogs": ["ilogs-search (ours)", "https://github.com/voyage-ai/ilogs", ["Text index, table of common strings, anchors & stored positions", "1 thread"]], "igm": ["infini-gram mini", "https://infini-gram-mini.io/", ["FM-index; the logs can be rebuilt from it", "Stopped after 20 s per search, which more than half of them reached"]], "grep": ["grep", "https://www.gnu.org/software/grep/", ["Reads all logs for every search"]], "rg": ["ripgrep", "https://github.com/BurntSushi/ripgrep", ["Reads all logs for every search", "128 threads"]], "duckdb": ["DuckDB", "https://duckdb.org", ["Table with one row per event", "128 threads"]], "trigram": ["Trigram index", "https://swtch.com/~rsc/regexp/regexp4.html", ["For every 3 characters, the list of events that contain them", "Our own simple version, 1 thread"]], "sa": ["Suffix array", "https://en.wikipedia.org/wiki/Suffix_array", ["All positions of the text in alphabetical order", "Our own simple version, 1 thread"]], "tantivy": ["tantivy", "https://github.com/quickwit-oss/tantivy", ["Index of words; finds whole words in any case", "1 thread"]]},c=document.getElementById("bcard");let t=null,cur=null;
+const hide=()=>{t=setTimeout(()=>{c.hidden=true;cur=null},250)},keep=()=>clearTimeout(t);
+// the point under the pointer, or the point that a name label (data-lk) belongs to: same series, same name if several share it, nearest
+function pt(e){const q=s=>e.target.closest&&e.target.closest(s),g=q("[data-card]");if(g)return[g,g];const l=q("svg [data-lk]");if(!l)return[null];
+const t=l.textContent.trim()+" ",m=e=>{const r=e.getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2]},[x,y]=m(l);
+let c=[...l.closest("svg").querySelectorAll("g[data-card]")].filter(p=>(p.dataset.k||"").split(" ").includes(l.dataset.lk));
+const n=c.filter(p=>p.dataset.num.startsWith(t));if(n.length)c=n;const d=p=>{const[a,b]=m(p);return(a-x)**2+(b-y)**2};
+return[c.sort((a,b)=>d(a)-d(b))[0]||null,l]}
+function show(g,a){keep();if(cur===g&&!c.hidden)return;cur=g;const d=C[g.dataset.card];if(!d)return;
+c.innerHTML=`<a class="bc-name" href="${d[1]}" target="_blank" rel="noopener">${d[0]} &#8599;</a><div class="bc-num">${g.dataset.num}</div><ul>${d[2].map(b=>`<li>${b}</li>`).join("")}</ul>`;
+c.hidden=false;const r=a.getBoundingClientRect(),w=c.offsetWidth,h=c.offsetHeight;let x=r.right+8,y=r.top-8;
+if(x+w>innerWidth-8)x=r.left-w-8;if(x<8)x=8;if(y+h>innerHeight-8)y=innerHeight-h-8;if(y<8)y=8;c.style.left=x+"px";c.style.top=y+"px"}
+document.addEventListener("pointerover",e=>{const[g,a]=pt(e);if(g)show(g,a);else if(c.contains(e.target))keep()});
+document.addEventListener("pointerout",e=>{const[g]=pt(e);if(g||c.contains(e.target))hide()});
+document.addEventListener("click",e=>{const[g,a]=pt(e);if(g){show(g,a);e.stopPropagation()}else if(!c.contains(e.target)){c.hidden=true;cur=null}});
+})()</script>
+</body></html>
