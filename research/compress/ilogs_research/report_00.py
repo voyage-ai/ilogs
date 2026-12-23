@@ -1373,7 +1373,7 @@ def page(series=None, segment_k=8):
 <style>
 {CSS}{FONT_CSS}{CARD_CSS}{BIB_CSS}{MATH_CSS}{SIDE_TOC_CSS}
 </style></head><body>
-<nav class="topnav"><a href="../index.html">&larr; All posts</a></nav>
+{__import__("ilogs_research.nav", fromlist=["bar"]).bar("compress", "../..")}
 <div class="layout">
 <aside class="side-col">{side_b[0]}<div class="side-sticky">{side_b[1]}{side_contents(body)}</div></aside>
 <article>

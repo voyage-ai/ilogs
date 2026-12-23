@@ -150,7 +150,7 @@ def main():
 .wide{{overflow-x:auto}} table.abl{{font-size:.82rem}} table.abl caption{{white-space:normal}} table.abl .pick{{display:block;font-size:.72em;color:var(--text-3);white-space:nowrap;font-weight:400;font-style:normal}}
 table.main td:first-child{{white-space:normal}} table.main tr:last-child td{{background:rgba(28,126,214,.07);font-weight:700}} table.main tr:last-child .dd{{font-weight:400}} td.num,th.num{{text-align:right}} figure.speed svg{{display:block;margin:0 auto}} article code{{overflow-wrap:anywhere}} details.more ul{{padding-left:1.3rem}} .subtitle{{color:#c2410c;font-weight:700;font-size:1rem;margin:.1rem 0 .7rem}}
 </style></head><body>
-<nav class=topnav><a href="../index.html">&larr; All posts</a></nav>
+{mod("site_nav", COMPRESS / "ilogs_research" / "nav.py").bar("search", "../..")}
 <div class="layout">
 <aside class="side-col"><div class="side-byline">{by}</div>
 <div class="side-sticky">{badge}

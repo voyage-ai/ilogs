@@ -7,40 +7,24 @@
   color-scheme: light;
 }
 * { box-sizing: border-box; }
-html { scroll-padding-top: 84px; }
+html { scroll-padding-top: 20px; }
 body { margin: 0; background: #fff; color: var(--text); font: 15px/1.6 Lato, system-ui, sans-serif; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 4px; }
 b, strong { color: var(--ink); }
 
-/* header */
-header.top { position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid var(--line); }
-.bar { display: flex; align-items: center; gap: 28px; max-width: 1180px; margin: 0 auto; padding: 12px 28px; }
-.brand { display: flex; align-items: center; }
-.brand:hover { text-decoration: none; }
-.brand img { height: 30px; display: block; }
-.brand span { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--line); color: var(--muted); font-size: 14px; }
-.bar nav { display: flex; gap: 6px; }
-.bar nav a { color: var(--text); padding: 6px 11px; border-radius: 7px; white-space: nowrap; }
-.bar nav a:hover { background: var(--mint); text-decoration: none; }
-.bar nav a.on { background: var(--mint); color: var(--green); font-weight: 700; }
-a.gh { margin-left: auto; display: inline-flex; align-items: center; gap: 9px; padding: 10px 18px; border-radius: 8px; background: var(--deep); color: #fff;
-       font-size: 15.5px; font-weight: 700; white-space: nowrap; }
-a.gh:hover { background: var(--green); text-decoration: none; }
-a.gh svg { width: 21px; height: 21px; fill: currentColor; }
-a.gh .repo { font: 400 13.5px var(--mono); color: #b5d3c3; padding-left: 10px; border-left: 1px solid rgba(255, 255, 255, .25); }
-
 /* layout and contents list */
-.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 44px; max-width: 1180px; margin: 0 auto; padding: 30px 28px 60px; }
-.side > div { position: sticky; top: 92px; max-height: calc(100vh - 110px); overflow-y: auto; }
+/* the same columns as the posts */
+.layout { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 860px) minmax(0, 1fr); gap: 44px; max-width: 1400px; margin: 0 auto; padding: 0 24px 60px; }
+.side > div { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; }
 .side b { display: block; margin: 0 0 8px 14px; color: var(--deep); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; }
 .side ul { list-style: none; margin: 0; padding: 0; border-left: 2px solid #dbe4e8; font-size: 13.5px; line-height: 1.35; }
 .side a { display: block; margin-left: -2px; padding: 5px 6px 5px 14px; border-left: 2px solid transparent; color: var(--text); }
 .side a:hover { color: var(--green); text-decoration: none; }
 .side li.h3 a { padding-left: 26px; font-size: 12.8px; }
 .side a.active { color: var(--green); border-left-color: var(--green); font-weight: 700; }
-main { min-width: 0; max-width: 860px; }
+main { min-width: 0; }
 
 /* title box */
 .hero { background: var(--mint); border: 1px solid var(--mint-line); border-radius: 10px; padding: 24px 30px 20px; margin-bottom: 26px; }
@@ -120,7 +104,6 @@ details.doc pre { font-size: 12.5px; white-space: pre-wrap; }
 .home .hero { padding: 34px 36px 28px; }
 .home .hero h1 { font-size: 40px; }
 .home .hero p { max-width: 62ch; font-size: 17px; line-height: 1.5; }
-.home main { max-width: 960px; }
 .cards, .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 18px 0; }
 .two { gap: 24px; }
 .two > div { min-width: 0; }
@@ -143,13 +126,9 @@ figcaption { margin-top: 6px; color: var(--muted); font-size: 13.2px; }
 
 footer { padding: 22px; border-top: 1px solid var(--line); text-align: center; color: var(--muted); font-size: 13px; }
 
-@media (max-width: 1000px) { a.gh .repo { display: none; } }
 @media (max-width: 900px) {
-  .layout { grid-template-columns: minmax(0, 1fr); padding: 18px 16px 40px; }
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 0 16px 40px; }
   .side { display: none; }
-  .bar { flex-wrap: wrap; gap: 8px 14px; padding: 10px 16px; }
-  .bar nav { order: 3; width: 100%; overflow-x: auto; }
-  html { scroll-padding-top: 120px; }
   main > table, section.api table { display: block; overflow-x: auto; }
 }
 @media (max-width: 640px) { .cards, .two { grid-template-columns: minmax(0, 1fr); } .hero, .home .hero { padding: 20px 18px; } .home .hero h1 { font-size: 32px; } }
