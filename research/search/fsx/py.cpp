@@ -41,14 +41,14 @@ struct Index {
     }
     // one more segment, after the others: its events count as newer
     void attach(const std::string& dir, bool ram) {
-        auto s = std::make_shared<Shard>(); s->open(dir, ram); auto c = std::make_shared<Cols>(); c->open(dir, ram, s->h.ndocs); auto w = std::make_shared<Words>(); w->open(dir, ram, s->h.ndocs); auto gr = std::make_shared<Grams>(); gr->open(dir, ram, s->h.ndocs); c->levels = std::make_shared<Levels>(); c->levels->open(*c, *gr, s->h.ndocs); auto se = std::make_shared<Sets>(); se->open(dir, ram, *s);
+        auto s = std::make_shared<Shard>(); s->open(dir, ram); auto c = std::make_shared<Cols>(); c->open(dir, ram, s->h.ndocs); auto w = std::make_shared<Words>(); w->open(dir, ram, s->h.ndocs); auto gr = std::make_shared<Grams>(); gr->open(dir, ram, s->h.ndocs); c->levels = std::make_shared<Levels>(); c->levels->open(*c, *gr, s->h.ndocs); auto se = std::make_shared<Sets>(); se->open(dir, ram, *s); if (s->RT) Marks::warm(s->h.ndocs, 4);
         char buf[256] = {0}; if (FILE* f = fopen((dir + "/label.txt").c_str(), "r")) { if (fscanf(f, "%255s", buf) != 1) buf[0] = 0; fclose(f); }  // label.txt: the class every document of the segment has (split_key)
         doc_base.push_back(shards.empty() ? 0 : doc_base.back() + shards.back()->h.ndocs); label.push_back(buf); shards.push_back(s.get()); own.push_back(s); dead.push_back(nullptr); cols.push_back(c); lists.push_back(w); grams.push_back(gr); sets.push_back(se); odd_of(shards.size() - 1, true);
     }
     // the same index without these events (all that are deleted, not only new ones)
     std::shared_ptr<Index> without(std::vector<u64> ids) const {
         auto o = std::make_shared<Index>(*this); std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end()); size_t j = 0;
-        for (size_t i = 0; i < shards.size(); i++) { const u64 a = doc_base[i], n = shards[i]->h.ndocs; std::shared_ptr<Dead> x; for (; j < ids.size() && ids[j] < a + n; j++) { if (!x) { x = std::make_shared<Dead>(); x->bits.assign(n / 64 + 1, 0); } const u64 d = ids[j] - a; x->bits[d >> 6] |= 1ULL << (d & 63); x->list.push_back((u32)d); } o->dead[i] = x; }
+        for (size_t i = 0; i < shards.size(); i++) { const u64 a = doc_base[i], n = shards[i]->h.ndocs; std::shared_ptr<Dead> x; for (; j < ids.size() && ids[j] < a + n; j++) { if (!x) { x = std::make_shared<Dead>(); x->bits.assign(n / 64 + 2, 0); } const u64 d = ids[j] - a; x->bits[d >> 6] |= 1ULL << (d & 63); x->list.push_back((u32)d); } o->dead[i] = x; }
         if (j < ids.size()) throw std::runtime_error("no such event"); return o;
     }
     // the first n segments, shared with this index, and the segments in dirs: searches that run on this one are not disturbed
@@ -477,7 +477,7 @@ struct Index {
                 if (q.rx && !q.rx->never && !q.rx->one) rx_pieces(s, q.rx->T, piece); else if (q.re && !q.rx && !re->prog.empty()) try { RxTree y; y.open(re->prog, s.h.C, true); rx_pieces(s, y, piece); } catch (const std::length_error&) { piece.clear(); } if (!piece.empty()) q.all.push_back(piece);
                 if (never) o.docs = 0; else {
                     if (fz) run_typos(s, *cols[i], q, grams[i].get(), sets[i].get(), o); else Runner(s, *cols[i], q, grams[i].get(), sets[i].get()).run(o);
-                    if (no && !no->ev.empty()) { Query w = q; w.f.dead = dead[i].get(); w.re = re; w.rx = std::make_shared<Rx>(re->prog, s.h.C, true); if (!w.rx->ok) w.rx = nullptr; Runner R(s, *cols[i], w); Runner::Th t; const bool some = !count && group.empty(); for (size_t j = no->ev.size(); j-- > 0;) { const u32 d = no->ev[j]; if ((some && o.top.size() >= q.k && d < o.top.back()) || !R.ok(d, -1, t)) continue; if (o.docs >= 0) o.docs++; if (!group.empty()) o.groups[cols[i]->c.at(group).at(d) / per]++; if (q.k) { o.top.insert(std::lower_bound(o.top.begin(), o.top.end(), (u64)d, std::greater<u64>()), d); if (o.top.size() > q.k) o.top.resize(q.k); } } } } }
+                    if (no && !no->ev.empty()) { Query w = q; w.f.dead = dead[i].get(); w.re = re; w.rx = std::make_shared<Rx>(re->prog, s.h.C, true); if (!w.rx->ok) w.rx = nullptr; Runner R(s, *cols[i], w); Runner::Th t; const bool some = !count && group.empty(); for (size_t j = no->ev.size(); j-- > 0;) { const u32 d = no->ev[j]; if ((some && (!q.k || (o.top.size() >= q.k && d < o.top.back()))) || !R.ok(d, -1, t)) continue; if (o.docs >= 0) o.docs++; if (!group.empty()) o.groups[cols[i]->c.at(group).at(d) / per]++; if (q.k) { o.top.insert(std::lower_bound(o.top.begin(), o.top.end(), (u64)d, std::greater<u64>()), d); if (o.top.size() > q.k) o.top.resize(q.k); } } } } }
             if (!rank.empty()) { for (size_t j = 0; j < o.top.size(); j++) best.push_back({o.score[j], doc_base[i] + o.top[j]}); plan += (plan.empty() ? "" : ";") + o.plan; docs = -1; continue; }
             for (u64 x : o.top) top.push_back(doc_base[i] + x); docs = docs < 0 || o.docs < 0 ? -1 : docs + o.docs; plan += (plan.empty() ? "" : ";") + o.plan;
             if (!group.empty()) { const Col& c = cols[i]->c.at(group); for (auto& [a, b] : o.groups) if (c.values.empty()) gn[a * per] += b; else gv[c.values[a]] += b; }
@@ -552,6 +552,7 @@ struct Index {
             if (s->X1) f.push_back(s->dir + "/mx.bin");
             if (s->RT) f.push_back(s->dir + "/rows.bin");
             if (s->SB) f.push_back(s->dir + "/starts.bin");
+            if (std::ifstream(s->dir + "/near.bin").good()) f.push_back(s->dir + "/near.bin");
             if (s->AH) f.push_back(s->dir + "/an.bin");
             for (auto& p : s->text.paths) f.push_back(p);
             for (auto& p : s->meta.paths) f.push_back(p);

@@ -17,7 +17,7 @@ $(B)/libsais64.o: $(LIBSAIS)/src/libsais64.c
 	mkdir -p $(B) && gcc -O3 -march=native -fopenmp -DLIBSAIS_OPENMP -I$(LIBSAIS)/include -c $< -o $@
 $(B)/fsx_build: build.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o
 	g++ $(CXXFLAGS) build.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@
-$(B)/fsx$(SUFFIX): py.cpp query.hpp regex.hpp rx.hpp fuzzy.hpp gate.hpp wrank.hpp terms.hpp words.hpp grams.hpp rows.hpp starts.hpp sets.hpp pool.hpp fsx.hpp events.hpp
+$(B)/fsx$(SUFFIX): py.cpp query.hpp regex.hpp rx.hpp fuzzy.hpp gate.hpp newest.hpp near.hpp crew.hpp wrank.hpp terms.hpp words.hpp grams.hpp rows.hpp starts.hpp sets.hpp pool.hpp fsx.hpp events.hpp
 	g++ $(CXXFLAGS) -shared -fPIC $$($(PY) -m pybind11 --includes) py.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_build2: build2.cpp fsx.hpp $(B)/libsais.o $(B)/libsais64.o
 	g++ $(CXXFLAGS) build2.cpp $(B)/libsais.o $(B)/libsais64.o $(ZSTD)/libzstd.a -o $@ -lpthread
@@ -59,3 +59,5 @@ $(B)/fsx_rows: rows.cpp rows.hpp events.hpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) rows.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_starts: starts.cpp starts.hpp rows.hpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) starts.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_near: near.cpp near.hpp newest.hpp crew.hpp query.hpp rows.hpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) near.cpp $(ZSTD)/libzstd.a -ldl -o $@

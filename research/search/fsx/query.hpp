@@ -7,6 +7,9 @@
 #include "words.hpp"
 #include "grams.hpp"
 #include "sets.hpp"
+#include "near.hpp"
+#include "crew.hpp"
+#include <mutex>
 #include <array>
 #include <functional>
 #include <dlfcn.h>
@@ -30,10 +33,12 @@ struct Needle { std::string x; size_t a = 0, b = 0; Needle() {}
 };
 // ---- fields of the events
 struct Col { std::string type; const u8* p = nullptr; std::vector<std::string> values; std::unordered_map<std::string, u32> code; std::vector<u64> count; int w = 0;
+    std::vector<std::vector<u64>> bm; std::vector<std::vector<u32>> ls;  // the events of every value (fields with names, without sessions): a bitmap, or a list for values of less than 1/256 of the events in fields with many
+    std::vector<const u32*> near;  // of a value: the newest event in every 1024 rows of the text index (near.hpp), or null
     u32 at(u64 d) const { return w == 1 ? p[d] : w == 2 ? ((const uint16_t*)p)[d] : ((const uint32_t*)p)[d]; } };
 struct Levels;
 struct Cols {
-    Region r, r2; std::map<std::string, Col> c; u64 n = 0; std::vector<std::pair<u32, u32>> ses;  // first and last + 1 document of every session number
+    Region r, r2, r3; const NearHeader* nh = nullptr; std::map<std::string, Col> c; u64 n = 0; std::vector<std::pair<u32, u32>> ses;  // first and last + 1 document of every session number
     std::map<u32, std::vector<u32>> extra;  // tool code -> events that call it after another one
     static constexpr u64 Z = 4096; std::map<std::string, std::vector<std::pair<u64, u64>>> zone;  // per 4096 documents: which codes occur (code mod 64), or least and greatest number
     std::shared_ptr<Levels> levels; std::map<std::string, std::vector<u32>> best;  // the BEST events with the highest score of each classifier, newest first among equals
@@ -63,8 +68,16 @@ struct Cols {
             auto& z = zone[nm]; z.assign((n + Z - 1) / Z, {0, 0}); const bool num = k.values.empty(); k.count.assign(k.values.size(), 0);
             for (u64 b = 0; b < z.size(); b++) { u64 m = 0, lo = ~0ULL, hi = 0; for (u64 d = b * Z; d < std::min(n, (b + 1) * Z); d++) { const u32 x = k.at(d); if (num) { lo = std::min<u64>(lo, x); hi = std::max<u64>(hi, x); } else { m |= 1ULL << (x & 63); k.count[x]++; } } z[b] = num ? std::make_pair(lo, hi) : std::make_pair(m, (u64)0); }
         }
+        std::vector<std::pair<Col*, u32>> todo; for (auto& [nm, k] : c) if (!k.values.empty() && k.values.size() <= 65536) { k.bm.resize(k.values.size()); k.ls.resize(k.values.size()); for (u32 i = 0; i < k.values.size(); i++) if (k.count[i] >= n / 256 + 1 || k.values.size() <= 32) k.bm[i].assign(n / 64 + 2, 0); else k.ls[i].reserve(k.count[i]); todo.push_back({&k, 0}); }
+        for (auto& [k, _] : todo) { Col& x = *k;
+#pragma omp parallel for schedule(static) num_threads(16)
+            for (u64 b = 0; b < n; b += 65536) for (u64 d = b; d < std::min(n, b + 65536); d++) { const u32 y = x.at(d); if (!x.bm[y].empty()) x.bm[y][d >> 6] |= 1ULL << (d & 63); }
+            for (u64 d = 0; d < n; d++) { const u32 y = x.at(d); if (x.bm[y].empty()) x.ls[y].push_back((u32)d); } }
         if (c.count("session")) { const Col& s = c.at("session"); ses.assign(s.values.size(), {~0u, 0}); for (u64 d = 0; d < n; d++) { auto& x = ses[s.at(d)]; x.first = std::min(x.first, (u32)d); x.second = (u32)d + 1; } }
+        for (auto& [t, l] : extra) { Col& x = c.at("tool"); if (x.bm.empty()) break; if (!x.bm[t].empty()) for (u32 d : l) x.bm[t][d >> 6] |= 1ULL << (d & 63); else { auto& y = x.ls[t]; y.insert(y.end(), l.begin(), l.end()); std::sort(y.begin(), y.end()); y.erase(std::unique(y.begin(), y.end()), y.end()); } }
         for (auto& [t, l] : extra) for (u32 d : l) zone["tool"][d / Z].first |= 1ULL << (t & 63);
+        if (std::ifstream(dir + "/near.bin").good() && !getenv("ILOGS_NONEAR")) { r3.open_file(dir + "/near.bin", ram); nh = (const NearHeader*)r3.p; if (r3.n < sizeof(NearHeader) || nh->magic != NearHeader::MAGIC || nh->ndocs != n || r3.n != Near::at(*nh, nh->m)) { nh = nullptr; return; } const NearValue* v = (const NearValue*)(nh + 1);
+            for (u64 i = 0; i < nh->m; i++) { const auto x = c.find(v[i].field); if (x == c.end()) continue; Col& k = x->second; if (v[i].code >= k.bm.size() || k.bm[v[i].code].empty() || Near::hash(k.bm[v[i].code], n) != v[i].hash) continue; k.near.resize(k.bm.size(), nullptr); k.near[v[i].code] = (const u32*)(r3.p + Near::at(*nh, i)); } }
     }
 };
 // ---- filter: And / Or / Not over tests of one field
@@ -72,7 +85,7 @@ struct Dead { std::vector<u64> bits; std::vector<u32> list; bool has(u64 d) cons
 struct Filt {
     const Dead* dead = nullptr;  // only on the outermost filter
     enum K { ALL, AND, OR, NOT, SET, RANGE } k = ALL; std::vector<Filt> sub; const Col* col = nullptr; const std::vector<std::pair<u64, u64>>* zone = nullptr;
-    std::vector<u8> lut; std::vector<u32> codes; u64 zmask = 0, lo = 0, hi = ~0ULL; std::vector<u32> also; bool len = false; const u64* D = nullptr; u64 nd = 0, end = 0; u64 d0 = 0, d1 = ~0ULL; double est = 1;
+    std::vector<u8> lut; u64 zmask = 0, lo = 0, hi = ~0ULL; std::vector<u32> also; bool len = false; const u64* D = nullptr; u64 nd = 0, end = 0; u64 d0 = 0, d1 = ~0ULL; double est = 1; std::vector<u32> codes /* those of lut */; const u64* one = nullptr;
     bool test(u64 d) const {
         if (dead && dead->has(d)) return false;
         switch (k) {
@@ -80,7 +93,7 @@ struct Filt {
             case AND: for (auto& s : sub) if (!s.test(d)) return false; return true;
             case OR: for (auto& s : sub) if (s.test(d)) return true; return false;
             case NOT: return !sub[0].test(d);
-            case SET: return lut[col->at(d)] || (!also.empty() && std::binary_search(also.begin(), also.end(), (u32)d));
+            case SET: return (one ? one[d >> 6] >> (d & 63) & 1 : lut[col->at(d)]) || (!also.empty() && std::binary_search(also.begin(), also.end(), (u32)d));
             default: { const u64 x = len ? (d + 1 < nd ? D[d + 1] : end) - D[d] - 1 : col->at(d); return x >= lo && x <= hi; }
         }
     }
@@ -118,8 +131,32 @@ struct Filt {
         }
         return any();
     }
+    // the events a .. a + n - 1 (at most 4096) that pass, as bits of o ((n + 63) / 64 words, and one more may be written); false: none
+    bool bits(u64 a, u32 n, u64* o) const {
+        const u32 W = (n + 63) / 64; const auto last = [&] { if (n & 63) o[W - 1] &= ~0ULL >> (64 - n % 64); }; const auto from = [&](const u64* b, u32 i) { const u64 q = (a >> 6) + i; const u32 r = a & 63; return r ? b[q] >> r | b[q + 1] << (64 - r) : b[q]; };
+        switch (k) {
+            case ALL: for (u32 i = 0; i < W; i++) o[i] = ~0ULL; break;
+            case AND: { bool first = true; for (auto& s : sub) { if (first) { if (!s.bits(a, n, o)) return false; first = false; continue; } u32 c = 0; for (u32 i = 0; i < W; i++) c += __builtin_popcountll(o[i]); if (!c) return false;
+                if (c <= 8) { for (u32 i = 0; i < W; i++) for (u64 x = o[i]; x; x &= x - 1) if (!s.test(a + 64 * i + __builtin_ctzll(x))) o[i] &= ~(x & -x); continue; } u64 t[66]; if (!s.bits(a, n, t)) return false; for (u32 i = 0; i < W; i++) o[i] &= t[i]; }
+                if (first) for (u32 i = 0; i < W; i++) o[i] = ~0ULL; break; }
+            case OR: for (u32 i = 0; i < W; i++) o[i] = 0; for (auto& s : sub) { u64 t[66]; if (s.bits(a, n, t)) for (u32 i = 0; i < W; i++) o[i] |= t[i]; } break;
+            case NOT: { u64 t[66]; if (!sub[0].bits(a, n, t)) memset(t, 0, sizeof t); for (u32 i = 0; i < W; i++) o[i] = ~t[i]; break; }
+            case SET: for (u32 i = 0; i < W; i++) o[i] = 0;
+                if (!col->bm.empty() && codes.size() <= 16) for (u32 c : codes) { if (!col->bm[c].empty()) { const u64* b = col->bm[c].data(); for (u32 i = 0; i < W; i++) o[i] |= from(b, i); } else { const auto& l = col->ls[c]; for (auto x = std::lower_bound(l.begin(), l.end(), (u32)a); x != l.end() && *x < a + n; ++x) o[(*x - a) >> 6] |= 1ULL << ((*x - a) & 63); } }
+                else if (codes.size() == 1 && col->w == 4) each<u32>((const u32*)col->p + a, n, o, [&](u32 x) { return x == codes[0]; }); else for (u32 i = 0; i < n; i++) o[i >> 6] |= (u64)lut[col->at(a + i)] << (i & 63);
+                if (!also.empty()) for (auto x = std::lower_bound(also.begin(), also.end(), (u32)a); x != also.end() && *x < a + n; ++x) o[(*x - a) >> 6] |= 1ULL << ((*x - a) & 63);
+                break;
+            default: if (zone) { bool some = false, full = true; for (u64 b = a / 4096; b <= (a + n - 1) / 4096; b++) { const auto& z = (*zone)[b]; some |= z.second >= lo && z.first <= hi; full &= z.first >= lo && z.second <= hi; } if (!some) return false; if (full) { for (u32 i = 0; i < W; i++) o[i] = ~0ULL; break; } }
+                if (len) for (u32 i = 0; i < W; i++) { u64 x = 0; for (u32 j = 64 * i; j < std::min(n, 64 * i + 64); j++) x |= (u64)test_len(a + j) << (j & 63); o[i] = x; } else { const u64 L = lo, H = hi; const auto in = [L, H](u64 x) { return x >= L && x <= H; };
+                if (col->w == 4) { const u32 l = (u32)std::min<u64>(L, ~0u), h = (u32)std::min<u64>(H, ~0u); if (L > ~0u) { for (u32 i = 0; i < W; i++) o[i] = 0; } else each<u32>((const u32*)col->p + a, n, o, [l, h](u32 x) { return (x >= l) & (x <= h); }); } else if (col->w == 1) each<u8>(col->p + a, n, o, in); else each<uint16_t>((const uint16_t*)col->p + a, n, o, in); }
+        }
+        last(); if (dead) for (u32 i = 0; i < W; i++) o[i] &= ~from(dead->bits.data(), i);
+        u64 any = 0; for (u32 i = 0; i < W; i++) any |= o[i]; return any; }
+    void fetch(u64 a) const { if (k == SET) { if (!col->bm.empty() && codes.size() <= 16) for (u32 c : codes) if (!col->bm[c].empty()) for (u32 o = 0; o <= 64; o += 8) __builtin_prefetch(&col->bm[c][(a >> 6) + o]); } else for (auto& s : sub) s.fetch(a); }  // prefetch only: may point behind the end
+    template <class V, class F> static void each(const V* p, u32 n, u64* o, F f) { for (u32 i = 0; i < n; i += 64) { u8 b[64]; const u32 m = std::min(64u, n - i); if (m == 64) for (u32 j = 0; j < 64; j++) b[j] = f(p[i + j]); else { memset(b, 0, 64); for (u32 j = 0; j < m; j++) b[j] = f(p[i + j]); } o[i >> 6] = _mm512_test_epi8_mask(_mm512_loadu_si512(b), _mm512_loadu_si512(b)); } }
+    bool test_len(u64 d) const { const u64 x = (d + 1 < nd ? D[d + 1] : end) - D[d] - 1; return x >= lo && x <= hi; }
     void finish(u64 n) {  // documents that can match lie in [d0, d1); est: guess of the share that does
-        d1 = std::min(d1, n); for (auto& s : sub) s.finish(n); if (k == SET) nd = n;
+        d1 = std::min(d1, n); for (auto& s : sub) s.finish(n);  if (k == SET) { nd = n; one = codes.size() == 1 && !col->bm.empty() && !col->bm[codes[0]].empty() ? col->bm[codes[0]].data() : nullptr; }
         if (k == AND) { for (auto& s : sub) { d0 = std::max(d0, s.d0); d1 = std::min(d1, s.d1); est = std::min(est, s.est); } if (d1 < d0) d1 = d0; }
         if (k == OR && !sub.empty()) { d0 = n; d1 = 0; est = 0; for (auto& s : sub) { d0 = std::min(d0, s.d0); d1 = std::max(d1, s.d1); est += s.est; } est = std::min(est, 1.0); if (d1 < d0) d1 = d0; }
         if (k == NOT) est = 1 - sub[0].est;
@@ -136,6 +173,7 @@ typedef std::vector<std::string> Strs;
 namespace fsx {
 }  // namespace fsx
 #include "gate.hpp"
+#include "newest.hpp"
 namespace fsx {
 struct Query { std::shared_ptr<Fuzzy> fz; std::string rank; std::vector<Strs> all; Strs none; std::shared_ptr<Regex> re; std::shared_ptr<Rx> rx; bool re_implies = false; Filt f; size_t k = 10; bool count = false; std::string group; u64 per = 1; int T = 1; };
 struct Out { std::vector<u64> score; std::vector<u64> top; long long docs = -1; std::map<u64, u64> groups; std::string plan; };
@@ -184,16 +222,16 @@ struct Runner {
         std::sort(d.begin(), d.end(), std::greater<u64>()); d.erase(std::unique(d.begin(), d.end()), d.end()); return d;
     }
     // newest matches before document `from`: reading events back, checking the fields first. false: budget (bytes of text, or fields at 16 bytes each) used up
-    bool back(u64& from, std::vector<u64>& out, int T, double budget) const {
-        double used = 0; const u64 stop = q.f.d0; const int most = T; T = 1;  // the newest events on this thread: waking the others takes 50 us
+    bool back(u64& from, std::vector<u64>& out, int most, double budget) const {
+        double used = 0; const u64 stop = q.f.d0;
         while (from > stop && out.size() < q.k) {
-            if (used > budget) return false;
-            std::vector<u64> cut{from}; for (int i = 0; i < T && cut.back() > stop; i++) { u64 e = cut.back(), z = (e - 1) / Cols::Z; if (C.n) while (z * Cols::Z > stop && !q.f.zone_may(z)) z--; e = std::min(e, (z + 1) * Cols::Z); if (e != cut.back()) { if (cut.size() > 1) break; from = e; cut[0] = e; } cut.push_back(std::max(stop, e > 1024 ? std::max(z * Cols::Z, e - 1024) : 0)); }
+            if (used > budget) return false; const int T = used > 1e5 ? most : 1;  // threads only after about 50 us
+            const int pieces = T == 1 ? 1 : used > 1e6 ? 8 * T : T;  // small pieces, so that no thread waits long for the last one
+            std::vector<u64> cut{from}; for (int i = 0; i < pieces && cut.back() > stop; i++) { u64 e = cut.back(), z = (e - 1) / Cols::Z; if (C.n) while (z * Cols::Z > stop && !q.f.zone_may(z)) z--; e = std::min(e, (z + 1) * Cols::Z); if (e != cut.back()) { if (cut.size() > 1) break; from = e; cut[0] = e; } cut.push_back(std::max(stop, e > 1024 ? std::max(z * Cols::Z, e - 1024) : 0)); }
             const int m = (int)cut.size() - 1; std::vector<std::vector<u64>> hit(m); std::vector<double> u(m, 0);
-#pragma omp parallel for schedule(static, 1) num_threads(T) if (T > 1)
-            for (int i = 0; i < m; i++) { Th t; for (u64 d = cut[i]; d-- > cut[i + 1];) { u[i] += 16; if (d >= q.f.d1 || !q.f.test(d)) continue; u[i] += 200 + (d + 1 < n ? s.D[d + 1] : s.text.end()) - s.D[d]; if (text_ok(d, -1, t)) { hit[i].push_back(d); if (T == 1 && out.size() + hit[i].size() >= q.k) break; } } }
-            for (int i = 0; i < m; i++) { used += u[i] / m; for (u64 d : hit[i]) if (out.size() < q.k) out.push_back(d); }
-            from = cut.back(); if (used > 5e5) T = most;
+            parallel_for(T, m, 1, [&](int i, int, int) { Th t; for (u64 d = cut[i]; d-- > cut[i + 1];) { u[i] += 16; if (d >= q.f.d1 || !q.f.test(d)) continue; u[i] += 200 + (d + 1 < n ? s.D[d + 1] : s.text.end()) - s.D[d]; if (text_ok(d, -1, t)) { hit[i].push_back(d); if (T == 1 && out.size() + hit[i].size() >= q.k) break; } } });
+            for (int i = 0; i < m; i++) { used += u[i] / std::min(m, T); for (u64 d : hit[i]) if (out.size() < q.k) out.push_back(d); }
+            from = cut.back();
         }
         return true;
     }
@@ -258,14 +296,68 @@ struct Runner {
         for (int w = GW - 1; w >= 0; w--) for (u64 x = m[w]; x;) { const int i = 63 - __builtin_clzll(x); x ^= 1ULL << i; const u64 d = a + pre[w] + __builtin_popcountll(st[w] & ((1ULL << i) - 1)); if (any || q.f.test(d)) v.push_back({d, (u32)(64 * w + i)}); }
         return !v.empty();
     }
+    // events of [lo, from) that meet all conditions, newest first, of k zones in descending order. false: time is up; to: where to go on
+    bool batch(Scan& S, Gate& g, const u64* zs, int k, u64 from, u64 lo, size_t want, double end, std::vector<Cand>& v, Th& t, std::vector<u64>& out, u64& to, const std::atomic<size_t>* stop = nullptr, size_t me = 0, const std::function<bool(u64)>* ahead = nullptr) const {
+        { S.run(g, zs, k, lo, from); } const size_t n0 = out.size(); to = from;
+        for (int i = 0; i < k; i++) { if (S.w->s[i].live) { S.out(g, i, v); size_t c = 0; pf(g, v, 0, 6); for (; c < v.size() && out.size() - n0 < want; c++) { pf(g, v, c + 6, 1); if (c % 8 == 7 && (now() > end || (stop && stop->load(std::memory_order_relaxed) <= me))) break; if (ahead && !(*ahead)((v[c].d + 1 < n ? s.D[v[c].d + 1] : s.h.n) - s.D[v[c].d])) break; if (left_ok(S, g, v[c], t)) out.push_back(v[c].d); } if (c < v.size()) { to = v[c].d + 1; return false; } } to = std::max<u64>(lo, G->first[zs[i]]); }
+        return true; }
+    // the newest matches of [lo, from), zone by zone; false: `budget` seconds used up, from: where to go on. With several threads one after the other takes the next zones, until those before hold enough
+    bool newest(Scan& S, Gate& g, u64& from, u64 lo, std::vector<u64>& out, int T, double budget, double spent) const {
+        const double alone = q.fz || q.re ? 3e-3 : 2e-4; if (T > 1 && spent < alone) { const double b = alone - spent; if (budget <= b) T = 1; else { if (newest(S, g, from, lo, out, 1, b, 0)) return true; budget -= b; } }  // spent: seconds of the query so far; threads only after 200 us, or 3 ms where each needs much memory of its own
+        /* more threads for little work only wake up late */ const double end = now() + budget; T = (int)std::min<double>(T, (q.fz || q.re ? 16 : 4) + budget / 5e-4); if (from <= lo) return true; const u64 z0 = G->zone_of(lo); u64 z = G->zone_of(from - 1) + 1;  // z: zones left to look at
+        static const bool small = getenv("ILOGS_SMALL"); const u64 step = small || q.fz || q.re ? 1 : 16;  /* zones of one piece of work: an expression or typos take long per event */ if (T == 1 || (z - z0 < 4 * step && !small)) { std::vector<Cand> v; Th t; u64 zs[Scan::B]; for (int b = 1; out.size() < q.k; b = std::min(2 * b, S.most)) { if (now() >= end) return false; int k = 0; while (z > z0 && k < b) { z--; if (S.may(g, z, lo)) zs[k++] = z; } if (!k) { from = lo; return true; } if (!batch(S, g, zs, k, from, lo, q.k - out.size(), end, v, t, out, from)) return out.size() >= q.k; } return true; }
+        struct Part { std::vector<u64> hit; u64 to = ~0ULL; std::atomic<int> state{0}; }; const u64 z1 = z; const size_t nb = (z1 - z0 + step - 1) / step, want = q.k - out.size(); std::vector<Part> P(nb); std::atomic<size_t> nx{0}, stop{nb};  // state: 1: all of it is done, 2: it holds enough alone
+        const double t0 = now(); const bool slow = q.re || q.fz;  // a long text can take an expression very long and may not be needed: only when all before it is done, or that much time has gone by anyway; and no more zones ahead than are done, or are likely to be needed
+        parallel(T, [&](int) { Scan mine = S; Gate h = g; std::vector<Cand> v; Th t; u64 zs[Scan::B];
+          for (size_t i; (i = nx++) < stop.load();) { if (now() >= end) break; const std::function<bool(u64)> ahead = [&, i](u64 len) { for (int w = 0;; w++) { const double x = now(); if (x > end || stop.load() <= i) return false; size_t j = 0, c = 0; while (j < i && P[j].state.load() == 1) c += P[j++].hit.size(); if (j == i || (i <= j + 1 + (c ? std::min(j, j * (want - std::min(want, c)) / c) : j) && x - t0 >= len * 2e-8)) return true; if (w < 100) _mm_pause(); else std::this_thread::yield(); } };
+              if (slow && !ahead(0)) break; Part& p = P[i]; u64 a = z1 - i * step; const u64 e = a - std::min(a - z0, step); bool good = true; p.to = i ? std::max<u64>(lo, G->first[a]) : from; for (int b = 4; a > e && good && p.hit.size() < want && i < stop.load(); b *= 2) { int k = 0; while (a > e && k < std::min(b, mine.most)) { a--; if (mine.may(h, a, lo)) zs[k++] = a; } if (k) good = batch(mine, h, zs, k, std::min<u64>(from, p.to), lo, want - p.hit.size(), end, v, t, p.hit, p.to, &stop, i, slow ? &ahead : nullptr); }
+              if (good && a == e) p.to = std::max<u64>(lo, G->first[e]), p.state = 1; else if (p.hit.size() >= want) p.state = 2; size_t c = 0; for (size_t j = 0; j < nb; j++) { const int s = P[j].state.load(); if (!s && j != i) break; c += P[j].hit.size(); if (c >= want) { size_t x = stop.load(); while (j + 1 < x && !stop.compare_exchange_weak(x, j + 1)) {} break; } if (s != 1) break; } } });
+        for (size_t i = 0; i < nb; i++) { for (u64 d : P[i].hit) if (out.size() < q.k) out.push_back(d); if (P[i].to != ~0ULL) from = P[i].to; if (out.size() >= q.k) return true; if (P[i].state != 1) return false; }
+        return true;
+    }
+    // fetches the text of candidates i .. i + n - 1: where the first string may be
+    void pf(const Gate& g, const std::vector<Cand>& v, size_t i, size_t n) const { if (s.text.z || s.text.tc) return; for (size_t j = i + 12; j < std::min(v.size(), i + n + 12); j++) __builtin_prefetch(&s.D[v[j].d]);
+        for (; n-- && i < v.size(); i++) { u64 a = s.D[v[i].d] + 1; if (!g.all.empty() && !g.all[0].v.empty() && g.all[0].v[0].seen) { const auto& m = g.all[0].v[0].m; u32 w = v[i].u >> 6; u64 y = m[w] & (~0ULL << (v[i].u & 63)); while (!y && ++w < GW) y = m[w]; if (y) a = std::min(a + (64 * w + __builtin_ctzll(y) - v[i].u) * G->h->part, s.text.end()); } if (a + 640 >= s.text.end()) continue; const auto& B = s.text.base; const size_t b = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1; if (a + 640 <= B[b + 1]) { const u8* p = s.text.addr(a); for (int l = 0; l < 10; l++) __builtin_prefetch(p + 64 * l); } } }
+    // the conditions on the text that the sets of S do not cover
+    bool left_ok(const Scan& S, const Gate& g, const Cand& c, Th& t) const {
+        const auto have = [&](int i) { return i < (int)S.have.size() && S.have[i]; }; const auto haven = [&](size_t i) { return i < S.haven.size() && S.haven[i]; }; u64 len = 0; const u8* p = nullptr; const u32 z = g.end(c.u); const auto need = [&] { if (!p) p = text(c.d, len, t); }; std::array<u64, 4> done{};
+        for (auto& C : g.all) { if (C.id < 256) done[C.id >> 6] |= 1ULL << (C.id & 63); if (have(C.id) || C.exact()) continue; need(); bool any = false; for (auto& x : C.v) if (g.in(x, p, len, c.u, z) && (x.plain || has(p, len, needle(x.x)))) { any = true; break; } if (!any) return false; }
+        for (size_t i = 0; i < g.none.size(); i++) { auto& x = g.none[i]; if (haven(i)) continue; if (x.rare != ~0ULL) { if (x.exact || !x.seen) continue; need(); if (g.in(x, p, len, c.u, z)) return false; } else { need(); if (x.nd.in(p, len)) return false; } }
+        if (g.rest) for (int i = 0; i < (int)q.all.size(); i++) { if (have(i) || (i < 256 && done[i >> 6] >> (i & 63) & 1)) continue; need(); bool any = false; for (auto& x : all_n[i]) if (has(p, len, x)) { any = true; break; } if (!any) return false; }
+        if (q.fz) { need(); if (!q.fz->in(p, len)) return false; } if (q.re) { need(); if (!matches(p, len, t)) return false; }
+        return true;
+    }
+    Ranges ranges(const Strs& x) const { Ranges R; for (auto& y : x) { u64 lo, hi; if (y.empty()) R.push_back({0, s.h.n}); else if (rows(y, lo, hi)) R.push_back({lo, hi}); } return R; }
+    // the newest events from the events of the rows and the lists, in turns with growing budgets, so that the time stays within a small factor of the better one
+    void turns(Out& o, u64 from, int T) {
+        static const int force = getenv("ILOGS_PLAN") ? atoi(getenv("ILOGS_PLAN")) : 0; const bool one = q.all.size() == 1 && q.none.empty() && !q.re && !q.fz; Gate g(s, *G, q.all, q.none);
+        if (one && C.nh && C.nh->n == s.h.n && (force < 3 || force > 5)) {  // a common value of a field: the newest event with it in every 1024 rows tells which few to read
+            const Ranges R = ranges(q.all[0]); std::vector<const u32*> N; u64 c = 0; Direct D(s.RT, q.f, s.X1, s.X2, {}, 1); if (Direct::values(q.f, N, c) && (force > 5 || Direct::worth(R))) { std::vector<u64> v; u64 f = q.f.d1; const bool all = D.near(R, N, C.nh->n1, f, q.k, force == 7 ? 0 : force ? 1e9 : 3e-4, v); if (all || f < from) { o.top = v; from = f; o.plan += "+near"; if (all) return; } } }
+        if (one) {  // stretches of events, from the newest, each by the way that was faster so far
+            Direct D(s.RT, q.f, s.X1, s.X2, ranges(q.all[0]), T); Scan S(g, q.f, C.n); double tl = 0, td = 0, rl = 0, rd = 0; const u64 d0 = q.f.d0; size_t w = 4; bool l = false, d = false;  // tl, td: seconds so far; rl, rd: seconds per event in the last turn; w: place in the sample
+            while (from > d0 && o.top.size() < q.k) { const u64 was = from; const double t0 = now(), all = 5e-5 + tl + td; u64 cut = d0;
+                if (force != 4 && force != 3 && D.cost() > all) { if (D.some.empty()) D.sample(); const size_t a = std::partition_point(D.some.begin(), D.some.end(), [&](u32 x) { return x >= from; }) - D.some.begin(); if (a + w < D.some.size()) cut = std::max<u64>(D.some[a + w], d0); if (cut >= from) cut = from - 1; if (cut == d0) w = D.some.size(); }
+                const double open = (cut == d0 ? D.blocks : w * D.each) * Direct::OPEN; const bool turn = force == 4 || (force != 3 && (open > 2 * all || (tl < td / 3 ? true : td < tl / 4 ? false : rl < std::min(rd, D.cost() / (from - d0 + 1)))));
+                if (turn) { newest(S, g, from, d0, o.top, T, force == 4 ? 1e9 : std::max(5e-5, (tl + td) / 2), force ? 1 : tl + td); l = true; const double t = now() - t0; tl += t; rl = t / (was - from + 1); }
+                else { D.window(cut, from, q.k - o.top.size(), o.top); from = cut; w *= 4; d = true; const double t = now() - t0; td += t; rd = t / (was - from + 1); } }
+            if (l) o.plan += "+lists"; if (d) o.plan += "+direct"; return; }
+        // several conditions: stretches of events, from the newest; in turns through the lists alone, and with the exact events of those strings for which they cost little there
+        struct Str { std::unique_ptr<Direct> D; int i; bool a; }; std::vector<Str> v; for (int i = 0; i < (int)(q.all.size() + q.none.size()); i++) { const bool a = i < (int)q.all.size(); v.push_back({std::unique_ptr<Direct>(new Direct(s.RT, q.f, s.X1, s.X2, ranges(a ? q.all[i] : Strs{q.none[i - q.all.size()]}), T)), a ? i : i - (int)q.all.size(), a}); }
+        size_t A = 0; for (size_t i = 0; i < v.size(); i++) if (v[i].a && (!v[A].a || v[i].D->rows < v[A].D->rows)) A = i;  // the rarest one that must occur
+        double tl = 0, td = 0, rl = 0, rd = 0; const u64 d0 = q.f.d0; bool l = false, d = false;
+        while (from > d0 && o.top.size() < q.k) { const u64 was = from; const double t0 = now(), all = 1e-4 + tl + td; const u64 cut = force == 4 ? from : force == 3 ? d0 : v[A].D->reach(from, d0, all / 2); std::vector<char> have(q.all.size(), 0), haven(q.none.size(), 0); std::vector<Marks::P> keep; std::vector<Scan::Set> sets;
+            if (cut >= from || (force != 3 && !(cut == d0 && td == 0) && (tl < td / 3 ? true : td < tl / 4 ? false : rl < rd))) { Scan S(g, q.f, C.n); newest(S, g, from, d0, o.top, T, force == 4 ? 1e9 : std::max(1e-4, (tl + td) / 2), force ? 1 : tl + td); l = true; const double t = now() - t0; tl += t; rl = t / (was - from + 1); continue; }
+            { for (auto& x : v) if (&x == &v[A] || force == 3 || x.D->cost(cut) < all / 2) { keep.push_back(Marks::get(n)); x.D->marks(cut, from, *keep.back()); sets.push_back({keep.back().get(), !x.a}); (x.a ? have : haven)[x.i] = 1; } }
+            Scan S(g, q.f, C.n, sets, have, haven); newest(S, g, from, cut, o.top, T, keep.size() == v.size() || force == 3 ? 1e9 : 4 * all, force ? 1 : tl + td); d = true; const double t = now() - t0; td += t; rd = t / (was - from + 1); }
+        if (l) o.plan += "+lists"; if (d) o.plan += "+sets";
+    }
     // newest matches before `from` through the gate; false: `budget` seconds used up, from: where to go on
     bool gated(Gate& g, u64& from, std::vector<u64>& out, int T, double budget) const {
         const double end = now() + budget; int batch = 1; std::vector<Gate> gs; if (T > 1) gs.assign(T, g); const bool sure = g.sure();
         while (from > q.f.d0 && out.size() < q.k) { if (now() >= end) return false; const u64 z1 = G->zone_of(from - 1), z0 = G->zone_of(q.f.d0);
             if (T == 1) { std::vector<Cand> v; Th t; for (u64 z = z1 + 1; z-- > z0 && out.size() < q.k && now() < end;) { if (cands(g, z, 0, from, v)) { const size_t c = check(g, v, -1, sure, t, end, [&](u64 d) { out.push_back(d); return out.size() < q.k; }); if (c < v.size()) { from = v[c].d + 1; break; } } from = std::max<u64>(q.f.d0, G->first[z]); } continue; }
             const int m = (int)std::min<u64>(batch, z1 - z0 + 1); std::vector<std::vector<u64>> hit(m); std::vector<u64> to(m); std::atomic<int> nx{0}; std::unique_ptr<std::atomic<u32>[]> cnt(new std::atomic<u32>[m]()); const size_t want = q.k - out.size();
-#pragma omp parallel num_threads(std::min(T, m)) if (m > 1)
-            { std::vector<Cand> v; Th t; Gate& h = gs[omp_get_thread_num()]; for (int i; (i = nx++) < m;) { const auto stop = [&] { size_t c = 0; for (int j = 0; j < i; j++) c += cnt[j].load(std::memory_order_relaxed); return c >= want; }; if (stop()) break; to[i] = std::max<u64>(q.f.d0, G->first[z1 - i]); if (cands(h, z1 - i, 0, from, v)) { const size_t c = check(h, v, -1, sure, t, end, [&](u64 d) { hit[i].push_back(d); cnt[i].fetch_add(1, std::memory_order_relaxed); return hit[i].size() < want; }, stop); if (c < v.size()) to[i] = v[c].d + 1; } } }
+            parallel(std::min(T, m), [&](int id) { std::vector<Cand> v; Th t; Gate& h = gs[id]; for (int i; (i = nx++) < m;) { const auto stop = [&] { size_t c = 0; for (int j = 0; j < i; j++) c += cnt[j].load(std::memory_order_relaxed); return c >= want; }; if (stop()) break; to[i] = std::max<u64>(q.f.d0, G->first[z1 - i]); if (cands(h, z1 - i, 0, from, v)) { const size_t c = check(h, v, -1, sure, t, end, [&](u64 d) { hit[i].push_back(d); cnt[i].fetch_add(1, std::memory_order_relaxed); return hit[i].size() < want; }, stop); if (c < v.size()) to[i] = v[c].d + 1; } } });
             for (int i = 0; i < m; i++) { for (u64 d : hit[i]) if (out.size() < q.k) out.push_back(d); from = to[i]; if (out.size() >= q.k || from > std::max<u64>(q.f.d0, G->first[z1 - i])) break; }
             batch = std::min(batch * 4, 32 * T); }
         return true;
@@ -407,11 +499,12 @@ struct Runner {
     }
     void run(Out& o) {
         if (q.re && q.rx && q.rx->never) { o.docs = 0; o.plan = "no match"; return; }
-        if (!q.rank.empty()) { pick(); if (drv >= 0 && !total) { o.docs = 0; return; } ranked(o); return; }
+        if (!q.rank.empty()) { if (!q.k) return; pick(); if (drv >= 0 && !total) { o.docs = 0; return; } ranked(o); return; }
         const Col* gc = q.group.empty() ? nullptr : &C.c.at(q.group); const bool all = q.count || gc; const int T = q.T; static const bool trace = getenv("ILOGS_TRACE"); double tr = trace ? now() : 0; const auto TR = [&](const char* w) { if (trace) { const double x = now(); fprintf(stderr, "%s %.1f ms, ", w, (x - tr) * 1e3); tr = x; } }; if (q.f.d1 <= q.f.d0) { o.docs = 0; o.plan = "empty"; return; }
         pick(); if (drv >= 0 && !total) { o.docs = 0; o.plan = "no match"; return; }
+        for (auto& c : q.all) if (!q.none.empty() && !c.empty() && std::all_of(c.begin(), c.end(), [&](const std::string& x) { return std::any_of(q.none.begin(), q.none.end(), [&](const std::string& y) { return x.find(y) != std::string::npos; }); })) { o.docs = 0; o.plan = "no match"; return; }  // what must occur holds what must not
         const bool sets0 = all && E->h && !q.re && !q.fz; TR("pick"); const bool plain = q.f.k == Filt::ALL && (!q.f.dead || q.f.dead->list.size() <= (sets0 ? 256 : 20000)) && !q.re && !q.fz && q.none.empty() && q.all.size() == 1 && q.all[0].size() == 1; Th t0;
-        static const int force = getenv("ILOGS_PLAN") ? atoi(getenv("ILOGS_PLAN")) : 0;  // tests: 1: always the lists, 2: also prove first
+        static const int force = getenv("ILOGS_PLAN") ? atoi(getenv("ILOGS_PLAN")) : 0;  // tests: 1: always the lists, 2: also prove first; 3 to 6: ways to count (by_sets); 3: the newest from the events of the rows only, 4: from the lists only, 5: both in turns, 6, 7: 5 after the newest per value (near.hpp), 7: with no time for it. ILOGS_SMALL=1: threads for the smallest work
         const bool sets = sets0 && (!force || force > 2);
         const bool alone = q.all.size() == 1 && q.none.empty() && !q.re && !q.fz;  // the driving clause is the only condition on the text
         const auto rare = [&] {  // few matches: all of them
@@ -419,19 +512,21 @@ struct Runner {
             const std::vector<u64> d = locate_docs(); long long c = 0; o.plan = drv == ROWS ? "rare rows" : "rare"; for (u64 x : d) if (ok(x, drv, t0)) { c++; if (o.top.size() < q.k) o.top.push_back(x); if (gc) o.groups[gc->at(x) / q.per]++; if (!all && o.top.size() >= q.k) return true; } o.docs = c; return true;
         };
         if (rare()) return; if (sets && !(plain && !gc && s.HT)) { by_sets(o, gc, force); return; } rx_drive(all ? 20000 : 1200); TR("strings"); if (trace && q.rx) fprintf(stderr, "[%s%s, total %lu] ", drv == ROWS ? "rows" : "no rows", q.rx->bw ? "" : " possible", total); if (drv == ROWS) { if (!total) { o.docs = 0; o.plan = "no match"; return; } if (rare()) return; }
-        u64 from = q.f.d1;
+        const bool table = s.RT && G && G->h && s.X1; u64 from = q.f.d1;
         if (plain && !gc) { if (const EvRec* r = s.record(got[0].z)) { o.docs = r->docs - (all ? dead_with(D()[0]) : 0); if (!all && q.f.dead) o.docs = -1; if (!q.k) { o.plan = "stored"; return; } } }  // the number of events is stored too
         if (drv >= 0 && drv != ROWS && q.k) {  // the newest 10 events stored with every common string
             u64 hor = 0; std::vector<u64> d; for (size_t i = 0; i < D().size(); i++) if (occ[i]) { const EvRec* r = s.record(got[i].z); if (plain && r && !q.f.dead) o.docs = r->docs; if (!r) { hor = n; break; } int m = 0; while (m < 10 && r->top[m] != ~0u) d.push_back(r->top[m++]); if (r->docs > 10) hor = std::max<u64>(hor, r->top[9]); }
-            if (hor < n) { std::sort(d.begin(), d.end(), std::greater<u64>()); d.erase(std::unique(d.begin(), d.end()), d.end()); for (u64 x : d) if (x >= hor && o.top.size() < q.k && ok(x, drv, t0)) o.top.push_back(x); from = std::min(from, hor); o.plan = "stored"; }
+            if (hor < n) { std::sort(d.begin(), d.end(), std::greater<u64>()); d.erase(std::unique(d.begin(), d.end()), d.end()); for (u64 x : d) { if (x < hor || o.top.size() >= q.k) break; if (table && (q.all.size() > 1 || !q.none.empty()) && (x + 1 < n ? s.D[x + 1] : s.h.n) - s.D[x] > 32768) { hor = x + 1; break; } if (ok(x, drv, t0)) o.top.push_back(x); } from = std::min(from, hor);  // long texts: the lists and sets may do without them
+                o.plan = "stored"; }
         }
         if (o.top.size() >= q.k && (!all || (plain && o.docs >= 0 && !gc))) { if (!all && !plain) o.docs = -1; return; }
         if (!all && (o.top.size() >= q.k || from <= q.f.d0)) { if (!plain) o.docs = -1; return; }
         Gate gate = lists(); if (trace && q.rx) { fprintf(stderr, "[%s, %zu ways, %.0f keys] ", gate.rx.on ? "lists" : "no lists", gate.rx.w.size(), gate.rx.keys); TR("ways"); } if (gate.rx.never) { o.docs = 0; o.plan = "no match"; return; }
         if (o.top.size() < q.k && from > q.f.d0) {
             if (q.re && q.rx && (!force || gate.rx.on)) { newest(o, gate, from, all, force); TR("newest"); }
+            else if (table && drv >= 0 && drv != ROWS && (!force || force > 2)) turns(o, from, T);
             else if (gate.on) {  // in turns, with growing budgets: the lists, zone by zone, and the rows of the driving clause (0.5 us each)
-                std::vector<std::pair<u64, u64>> R; if (drv >= 0 && s.X1 && (!gate.rx.on || total <= 20000)) R = ranges(); double b = force ? 1e9 : s.RT && alone ? 6e-5 : 5e-4, spent = 0; Rows S; if (force == 2 && !q.re && !q.fz) gate.prove(s, T);
+                std::vector<std::pair<u64, u64>> R; if (drv >= 0 && s.X1 && (!gate.rx.on || total <= 20000)) R = ranges(); double b = force && force < 3 ? 1e9 : s.RT && alone ? 6e-5 : 5e-4, spent = 0; Rows S; if (force == 2 && !q.re && !q.fz) gate.prove(s, T);
                 if (!R.empty() && total <= (gate.rx.on ? 20000 : 4000) && !force && from_rows(S, R, from, o.top, T, 1e9)) o.plan += "+rows"; else for (;; b = b < 3e-4 ? 5e-4 : b * 4) { const bool fin = gated(gate, from, o.top, spent > 3e-4 ? T : 1, b); TR("lists"); if (fin) { o.plan += "+lists"; break; } if (!R.empty() && from_rows(S, R, from, o.top, spent > 3e-4 || b > 3e-4 ? T : 1, b)) { TR("rows"); o.plan += "+rows"; break; } TR("rows"); if ((spent += 2 * b) > 1.5e-2 * gate.strings / T && !q.re && !q.fz && !gate.proved) { gate.prove(s, T); TR("prove"); if (gate.sure()) o.plan += " exact"; } } }
             else if (drv < 0 || !s.X1) { back(from, o.top, T, 1e300); o.plan += "+back"; }
             else { const std::vector<std::pair<u64, u64>> R = ranges();
