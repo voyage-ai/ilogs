@@ -163,14 +163,11 @@ int main(int argc, char** argv) {
     rename((fn + ".tmp").c_str(), fn.c_str());
     if (events) {
         const double t4 = now();
-        const std::vector<EvRec> rec = node_events(s, v, par, threads, getenv("FSX_GROUP") ? getenv("FSX_GROUP") : "session");
-        EvHeader eh; eh.nslots = ns; eh.nnodes = v.size();
-        const std::string en = std::string(argv[1]) + "/ev.bin"; const uint32_t zero = 0;
-        FILE* e = fopen((en + ".tmp").c_str(), "wb");
-        bool good = e && fwrite(&eh, sizeof(eh), 1, e) == 1 && fwrite(node_of.data(), 4, ns, e) == ns && (ns % 2 == 0 || fwrite(&zero, 4, 1, e) == 1) && fwrite(rec.data(), sizeof(EvRec), rec.size(), e) == rec.size();
-        if (!e || fclose(e) || !good) { fprintf(stderr, "write ev.bin failed\n"); return 1; }
-        rename((en + ".tmp").c_str(), en.c_str());
-        printf("{\"events_bytes\": %llu, \"events_s\": %.1f}\n", (unsigned long long)(sizeof(eh) + (ns + 1) / 2 * 8 + rec.size() * sizeof(EvRec)), now() - t4);
+        std::vector<EvRec> rec = node_events(s, v, par, threads, getenv("FSX_GROUP") ? getenv("FSX_GROUP") : "session");
+        const u64 before = rec.size(); unique_records(rec, node_of, threads);
+        if (!write_events(std::string(argv[1]) + "/ev.bin", v.size(), rec, node_of)) { fprintf(stderr, "write ev.bin failed\n"); return 1; }
+        printf("{\"records\": %llu, \"different\": %llu}\n", (unsigned long long)before, (unsigned long long)rec.size());
+        printf("{\"events_bytes\": %llu, \"events_s\": %.1f}\n", (unsigned long long)(sizeof(EvHeader) + (ns + 1) / 2 * 8 + rec.size() * sizeof(EvRec)), now() - t4);
     }
     printf("{\"ht_nodes\": %llu, \"slots\": %llu, \"bytes\": %llu, \"left_out\": %llu, \"enumerate_s\": %.1f, \"sort_parents_s\": %.1f, \"locate_hash_s\": %.1f, \"write_s\": %.1f, \"seconds\": %.1f}\n",
            (unsigned long long)v.size(), (unsigned long long)ns, (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlot)), (unsigned long long)bad, t1 - t0, t2 - t1, t3 - t2, now() - t3, now() - t0);

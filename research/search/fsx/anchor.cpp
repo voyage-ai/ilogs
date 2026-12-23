@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
     if (argc < 5) return 1;
     setenv("FSX_RAW_TEXT", "1", 1);
     const std::string dir = argv[1]; const int T = atoi(argv[2]); const uint32_t K = atoi(argv[3]), W = atoi(argv[4]);
-    if (K < 8 || K > 32 || W < 2 || W > 64) return 1;
+    if (K < 8 || K > 32 || W < 2 || W > 512) { fprintf(stderr, "K 8 to 32, W 2 to 512\n"); return 1; }
     omp_set_num_threads(T); unlink((dir + "/an.bin").c_str());
     Shard s; s.open(dir, false);
     const u64 n = s.text.end(), CH = 1 << 22, LIM = getenv("FSX_AN_LIM") ? strtoull(getenv("FSX_AN_LIM"), nullptr, 10) : 1024; const double t0 = now();

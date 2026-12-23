@@ -1,47 +1,43 @@
-"""Query types to support, from turbopuffer's docs (query, filtering, fts, vector, limits; read December 2026), and how the ilogs design answers them on
-agent logs. Read by report_00.py (all fields) and report_01.py (short list). Latencies are guesses unless they name a measurement.
-Fields: name, turbopuffer operators, example on agent logs, state today (yes / partly / no), outlook (short), how, 50 GB in RAM, 1 TB in RAM, days, risk"""
+"""Query types to support, from turbopuffer's docs (query, filtering, fts, vector, limits; read December 2026), how ilogs answers them on agent logs, and what was measured.
+Read by report_00.py (all fields) and report_01.py (short table). Times come from results/agent/types/types.json (scripts/bench_types.py, full index in RAM): the newest or best 10
+results on one thread, or the exact count on 16 threads ("count" keys).
+Fields: name, turbopuffer operators, example on agent logs, state (yes / partly / no), rows of types.json, how, what limits it"""
+import json, os
+
+AG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "agent")
 Q = [
-    ("Exact substring", "Glob *term* (their most expensive kind)", "every event that contains a commit hash, a path or an error message", "yes",
-     "Strong: this is what the index is built for", "FM-index, anchor table (47+ bytes), common-string tree (256+ matches)", "{sub}", "20-200 &micro;s", "done",
-     "strings of 9 to 46 bytes with few matches use neither table and take the longest"),
-    ("Number of matching events and sessions", "aggregate_by Count with a filter", "in how many sessions did this error appear?", "yes",
-     "Strong: exact, a few microseconds for common strings",
-     "up to 255 matches: positions to documents; more: distinct events and sessions stored in every node of the common-string tree",
-     "{ev}", "0.1-1 ms", "done", "an occurrence is not an event: one event can hold a string many times, and history sent again repeats it"),
-    ("Newest matches first, with context", "order_by timestamp desc, limit, Highlight", "the last 10 times this command failed", "yes",
-     "Strong for the newest 10; the next pages of a common string take about 1 to 200 ms", "the newest 10 events stored in every node of the common-string tree; rarer strings from their positions; segments searched from the newest", "{nw}",
-     "20-500 &micro;s", "done", "the next page: results 11 and on of a common string"),
-    ("Ignore case", "IGlob, NotIGlob", "TimeoutError in any capitalization", "partly", "Good: prototype works; slow for short all-letter strings",
-     "backward search that follows both cases of each letter; stop after about 10 letters and compare the candidates", "{ic}", "0.1-5 ms", "2",
-     "the number of branches grows with short, common letters"),
-    ("Regular expressions, globs with wildcards", "Regex, Glob, NotGlob", "/home/.*/config\\.ya?ml", "no", "Good when the pattern holds a literal of 4+ bytes, as most do",
-     "take the literals out of the pattern, count each in microseconds, start from the rarest, run the full expression on those events only", "50 &micro;s-20 ms", "0.2-100 ms", "4-6",
-     "patterns without a literal need a scan: about 0.5 s for 50 GB on one node"),
-    ("Filters on fields", "Eq, NotEq, In, NotIn, Lt, Lte, Gt, Gte, And, Or, Not", "tool = Bash, repo = X, last 7 days", "no", "Good: standard techniques",
-     "columns with dictionaries, compressed bitmaps, and minimum and maximum per segment, which skip whole segments by time, user or agent", "10-100 &micro;s", "0.1-2 ms", "5-8",
-     "fields with very many values, such as the session id"),
-    ("Filter and substring together", "Glob or Regex inside And", "this path, in failed Bash calls only", "no", "Good; needs a planner that knows both counts",
-     "exact match count first (about 10 &micro;s): few matches, test the bitmap; few events, search their text; both large, intersect", "20 &micro;s-5 ms", "0.1-20 ms", "4",
-     "both sides large: a million matches and a million events"),
-    ("Phrases and token filters", "ContainsTokenSequence, ContainsAllTokens, ContainsAnyToken, last_as_prefix", "connection refused; all of docker, build, failed", "partly",
-     "Phrases strong (exact bytes today); token sets need a word index", "phrase: substring search, then word borders checked in the text; token sets: list of documents per word",
-     "10 &micro;s-2 ms", "0.2-10 ms", "5", "what counts as a word in code, paths and JSON"),
-    ("Relevance ranking", "BM25 with Sum, Max, Product, Saturate, Decay", "sessions about flaky database tests", "no", "Fair: known technology, no head start for us",
-     "word index with document frequencies only; phrases are verified in the text, so word positions need not be stored; top k with block-max pruning", "1-10 ms", "5-50 ms", "5-8",
-     "one tool output can be a megabyte, which distorts length normalization"),
-    ("Typo tolerance", "Fuzzy (edit distance 0-2)", "misremembered function names", "no", "Fair", "automaton over the word dictionary, then the word lists", "1-20 ms", "5-50 ms", "2",
-     "millions of hashes and ids in the dictionary"),
-    ("Aggregations and groups", "Count, Sum, Avg, Min, Max, ApproxPercentile, Distinct, CountDistinct, group_by, DateTrunc", "errors per hour by tool", "no",
-     "Good on fields; new for us: grouped by substring matches", "columns scanned per segment; for a substring: exact counts per segment, and a uniform sample of its matches with an error bar when there are many",
-     "0.1-10 ms", "1-50 ms", "5", "exact groups over millions of substring matches"),
-    ("Meaning (vectors)", "ANN, kNN, SparseKNN", "events similar to this one", "no", "Weak: not our strength; useful for sessions, not for every event",
-     "vectors for sessions and distinct messages only; one-bit codes scanned after the filters, then exact distances", "5-50 ms", "10-100 ms", "10+",
-     "computing the vectors on CPU at ingest costs more than everything else"),
-    ("Several queries fused", "queries (up to 16), RRF, rerank_by", "exact error text plus similar wording", "no", "Good once the parts exist", "one snapshot, parts run in parallel, ranks fused", "slowest part", "slowest part", "2", "none of its own"),
-    ("Writes seen at once", "strong consistency, upsert, patch, delete, delete_by_filter, conditional writes", "search the session that is running now", "no", "Good; turbopuffer states a floor of about 10 ms for consistent reads",
-     "a log on object storage; an anchor table for the newest data in memory, which only needs insertions; deleted events counted in a small index of their own and subtracted", "under 1 ms added", "under 1 ms added", "10-13",
-     "a deletion for privacy means rebuilding its segment, because the index holds the text"),
-    ("Many separate data sets", "namespaces, copy_from_namespace, branches", "one per user or team", "no", "Good for large ones; small ones must not pay fixed costs",
-     "a manifest per namespace; a branch is a new manifest; under about 100 MB, scan instead of index", "scan: 10 ms per 100 MB per thread", "as above", "3", "thousands of small namespaces"),
+    ("Exact string, newest first", "Glob *term*, order_by, limit", "every event with a commit hash, a path or an error message", "yes", [("", "text", "new1")],
+     "text index; the newest 10 events are stored with every string that has 256 matches or more", "the text index holds the text as stored, so a typed quote or line break must be written as in JSON"),
+    ("Filters", "Eq, NotEq, In, NotIn, Lt, Gt, And, Or, Not", "tool = Bash, last 7 days", "yes", [("", "filter only, tool = Bash", "new1")],
+     "source, session, role, tool, error, model, time and size of each event in columns, with the range of values in every 4,096 events, so that most are skipped", "only fields that the logs name; a third of the events have a time, and most plain terminal lines have no role"),
+    ("String and filter", "Glob or Regex inside And", "this path, in Bash calls only", "yes", [("tool = Bash", "text, tool = Bash", "new1"), ("one session", "text, one session", "new1")],
+     "the exact number of matches is known first: start from the rarer condition and check the other on those events", "a common string whose events rarely pass the filter"),
+    ("Several strings, either, or without", "And, Or, Not", "docker and build, without retry", "yes", [("both", "two strings", "new1"), ("either", "one of several strings", "new1"), ("without", "text without another", "new1")],
+     "the same: the rarest string first", "two common strings that are rarely in the same event"),
+    ("Regular expressions", "Regex, Glob", "File \"[^\"]+\", line \\d+", "yes", [("", "regular expression", "new1")],
+     "the plain pieces that every match must hold are looked up, also at the start or end of a line; the full expression runs on those events only", "expressions without a plain piece read the logs until they have 10 results"),
+    ("Exact counts and groups", "aggregate_by Count, group_by", "errors per tool, per session or per day", "yes", [("count", "text", "count16"), ("per tool", "text", "tools16")],
+     "stored with common strings; otherwise every match is visited and its field read", "groups of a string with millions of matches"),
+    ("Ignoring case", "IGlob", "TimeoutError in any case", "yes", [("", "ignoring case", "new1")], "every spelling that occurs is looked up in the text index", "short words in common letters"),
+    ("Typos", "Fuzzy", "recieve_message", "yes", [("1 typo", "one typo", "new1"), ("2 typos", "two typos", "new1")],
+     "a string with k typos still holds one of its k + 1 pieces unchanged: look up the split with the fewest matches, then compare", "short strings, whose pieces are everywhere"),
+    ("Best match for words", "BM25", "flaky database tests", "yes", [("", "ranking by 3 words", "new1")],
+     "lists of events for words in 64 events or more; the text index finds the rest; groups of 4,096 events whose best possible score is too low are skipped", "very common words only"),
+    ("Events like this one", "ANN, kNN", "other runs that failed the same way", "yes", [("", "events like one event", "new1")],
+     "the rarest words and word pairs of one or several events become a weighted search", "finds similar wording, not the same meaning in other words"),
+    ("Events of a kind", "ANN, kNN", "the most phishing-like Bash calls", "yes", [("", "highest classifier score", "new1"), ("tool = Bash", "highest score, tool = Bash", "new1")],
+     "one byte per event and classifier, written when the logs are indexed (<a href=\"../../classify/index.html\">ilogs classifiers</a>); usable as a filter and to rank", "a new classifier has to read all logs once"),
+    ("New logs", "upsert, strong consistency", "the session that is running now", "yes", [], "a batch becomes a small segment of the open index in about a second; segments are merged later by building them again", "no log on disk yet that survives a crash"),
+    ("Delete, change", "delete, patch", "remove a user's session", "no", [], "a list of deleted events, subtracted from counts; the segment is built again later", "deleting for privacy needs the rebuild"),
+    ("Several searches in one", "RRF, rerank_by", "exact error text plus similar wording", "partly", [], "add the ranks of the parts", "simple; not built in"),
+    ("Many separate data sets", "namespaces", "one per user or team", "partly", [], "one index each, or a filter on a field", "thousands of small indexes in one process are untested"),
 ]
+
+
+def times(rows, us):
+    """'label: median / slowest 1%' lines for the rows of types.json that exist"""
+    p = os.path.join(AG, "types", "types.json"); d = json.load(open(p)) if os.path.exists(p) else {}; o = []
+    for label, name, key in rows:
+        v = sorted(x[key] for x in d.get(name, []) if key in x)
+        if v: o.append((f"{label}: " if label else "") + f"{us(v[len(v) // 2])} / {us(v[min(len(v) - 1, int(.99 * len(v)))])}")
+    return "<br>".join(o) or "&ndash;"
