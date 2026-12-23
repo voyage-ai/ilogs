@@ -47,3 +47,5 @@ $(B)/fsx_embed: embed.cpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) embed.cpp $(ZSTD)/libzstd.a -o $@
 $(B)/fsx_newest: newest.cpp events.hpp fsx.hpp
 	mkdir -p $(B) && g++ $(CXXFLAGS) newest.cpp $(ZSTD)/libzstd.a -o $@
+$(B)/fsx_words: words.cpp words.hpp fsx.hpp
+	mkdir -p $(B) && g++ $(CXXFLAGS) words.cpp $(ZSTD)/libzstd.a -o $@

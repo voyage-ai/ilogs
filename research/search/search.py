@@ -7,7 +7,7 @@
     s.search(regex=r"File \\"[^\\"]+\\", line \\d+", count=True)                    # with the exact number of events
     s.count("TimeoutError", by="tool", where=["time", "Gte", 1782864000])       # events per tool
     s.rank("flaky database tests", where=["role", "Eq", "assistant"])           # best matches for words (BM25), whatever the case
-    s.like(123456)                                                              # events that share the rarest words and word pairs with event 123456
+    s.like(123456); s.like([123456, 777, 4242])                                 # events with the rarest words and word pairs of one event, or those several examples share
     s.count("TimeoutError", by="time", step=86400)                              # events per day
     s.search(rank="phishing", where=["tool", "Eq", "Bash"])                      # highest score of a classifier first, with any other condition
     s.search("curl", where=["cyber", "Gte", 0.9])                              # scores are probabilities from 0 to 1
@@ -119,36 +119,44 @@ class Search:
         """Exact number of matching events, or their numbers per value of a field"""
         r = self.raw(text, limit=0, count=True, by=by, **kw); return dict(sorted(r["groups"].items(), key=lambda x: -x[1] if isinstance(x[0], str) else x[0])) if by else r["events"]
 
-    def rank_raw(self, words, weights=None, text=(), none=(), where=None, limit=10, k1=1.2, b=0.3, threads=None):
-        """words: strings, or lists of spellings that count as one word"""
+    def rank_raw(self, words, weights=None, exact=None, text=(), none=(), where=None, limit=10, threads=None):
+        """words: whole words in any case, or with exact[i] a string as typed"""
         enc = lambda x: x.encode() if isinstance(x, str) else x
-        text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none)
-        f = [[enc(x) for x in (w if isinstance(w, (list, tuple)) else [w])] for w in words]
-        return self.ix.words(f, list(weights or [1.0] * len(f)), False, [[enc(x)] for x in text], [enc(x) for x in none], _where(where), limit, k1, b, threads or self.threads)
+        text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none); w = [enc(x) for x in words]
+        return self.ix.words(w, list(weights or [1.0] * len(w)), list(exact or [False] * len(w)), [[enc(x)] for x in text], [enc(x) for x in none], _where(where), limit, threads or self.threads)
 
     def _hits(self, r):
         import json
         return [{"id": d, "score": round(c, 3), **json.loads(self.ix.meta_line(d))["metadata"], "text": self.ix.doc_text(d).decode("utf-8", "replace")} for d, c in zip(r["top"], r["scores"])]
 
     def rank(self, query, **kw):
-        """Best events for the words of a query (BM25, whole words; as typed, lower case, Capitalized and UPPER case)"""
-        w = list(dict.fromkeys(re.findall(r"\w+", query)))
-        return {"hits": self._hits(self.rank_raw([list(dict.fromkeys([x, x.lower(), x.capitalize(), x.upper()])) for x in w], **kw))}
+        """Best events for the words of a query (BM25, whole words in any case)"""
+        return {"hits": self._hits(self.rank_raw(list(dict.fromkeys(x.lower() for x in re.findall(r"\w\w+", query))), **kw))}
 
-    def terms(self, event, most=25):
-        """The words and pairs of neighboring words that say most about an event: frequent in it, rare in the logs, in at least one other event"""
-        t = self.ix.doc_text(event)[:200000]; m = list(re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,39}", t)); c = collections.Counter(x.group(0) for x in m)
-        c.update(t[a.start():b.end()] for a, b in zip(m, m[1:]) if 1 <= b.start() - a.end() <= 2 and b"\\" not in t[a.end():b.start()]); N = self.ix.ndocs(); v = []
-        for w, tf in sorted(c.items(), key=lambda x: (-x[1], x[0]))[:600]:
-            n = self.ix.count_il(w)
-            if n > tf and n < N / 50: v.append((math.log(N / n) * tf / (tf + 1.2), w))
-        return [w for _, w in sorted(v, reverse=True)[:most]]
+    def terms(self, events, most=25, sample=50):
+        """(string, is a pair, weight): the words and pairs of neighboring words that say most about one or several events: in many of them, frequent there, rare in
+        the logs, and in at least one other event. Pairs with more than 20,000 matches are left out: their events are not stored and take long to look up"""
+        ev = [events] if isinstance(events, int) else list(dict.fromkeys(events))[:sample]; N = self.ix.ndocs(); tf = collections.Counter(); own = collections.Counter(); v = []
+        for d in ev:
+            t = self.ix.doc_text(d)[:200000]; m = list(re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,39}", t)); c = collections.Counter(x.group(0).lower() for x in m)
+            c.update({x: n for x, n in collections.Counter(t[a.start():b.end()] for a, b in zip(m, m[1:]) if 1 <= b.start() - a.end() <= 2 and b"\\" not in t[a.end():b.start()]).items()})
+            for x, n in c.items(): tf[x] += n / (n + 1.2); own[x] += 1
+        for x, w in sorted(tf.items(), key=lambda y: (-y[1], y[0]))[:600]:
+            if len(ev) > 2 and own[x] < 2: continue
+            two = re.search(rb"[^A-Za-z0-9_]", x) is not None; n = self.ix.count_il(x) if two else self.df(x)
+            if n > own[x] and n < (20000 if two else N / 50): v.append((math.log(N / n) * w / len(ev), x, two, own[x] / len(ev)))
+        return [x[1:] for x in sorted(v, reverse=True)[:most]]
 
-    def like_raw(self, event, limit=10, **kw):
-        w = self.terms(event)
-        if not w: return {"top": [], "scores": [], "plan": "nothing rare enough"}
-        r = self.rank_raw(w, limit=limit + 1, **kw); keep = [i for i, d in enumerate(r["top"]) if d != event][:limit]
-        return {"top": [r["top"][i] for i in keep], "scores": [r["scores"][i] for i in keep], "plan": r["plan"], "terms": w}
+    def df(self, word):
+        """events with this word, in any case"""
+        return self.rank_raw([word], limit=0)["df"][0]
 
-    def like(self, event, **kw):
-        return {"hits": self._hits(self.like_raw(event, **kw))}
+    def like_raw(self, events, limit=10, most=25, **kw):
+        w = self.terms(events, most); ev = {events} if isinstance(events, int) else set(events)
+        if not w: return {"top": [], "scores": [], "plan": "nothing rare enough", "terms": []}
+        r = self.rank_raw([x for x, _, _ in w], [z for _, _, z in w], [two for _, two, _ in w], limit=limit + len(ev), **kw); keep = [i for i, d in enumerate(r["top"]) if d not in ev][:limit]
+        return {"top": [r["top"][i] for i in keep], "scores": [r["scores"][i] for i in keep], "plan": r["plan"], "terms": [x for x, _, _ in w]}
+
+    def like(self, events, **kw):
+        """Best matches for the words and pairs of words of one event, or for those that several examples share"""
+        return {"hits": self._hits(self.like_raw(events, **kw))}

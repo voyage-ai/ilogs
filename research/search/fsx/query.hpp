@@ -4,6 +4,7 @@
 // better way depends on where the matches lie, two ways take turns with growing budgets, so the time stays within a small factor of the better one.
 #pragma once
 #include "fsx.hpp"
+#include "words.hpp"
 #include <dlfcn.h>
 #include <parallel/algorithm>
 #include <fstream>
@@ -220,57 +221,41 @@ struct Runner {
         o.docs = c; for (u64 i = 0; i < gmax; i++) if (tot[i]) o.groups[i] = tot[i];
     }
 };
-// ---- ranking by words (BM25) without a word index: a word's rarity is the number of events with it (stored for common strings, else located), its events and how often it
-// occurs in each come from the rows of the text index. Words are opened from the rarest; what is left can add at most `rest`, so the search stops once no unseen event can enter
-// the best k. A word is one or more spellings, matched at word borders. score = sum of weight * idf * tf (k1 + 1) / (tf + k1 (1 - b + b bytes / mean bytes))
-struct Word { Strs forms; double weight = 1; double idf = 0, most = 0; std::vector<u64> occ; u64 rows = 0; };
+// ---- ranking by words (BM25, words.hpp). score = sum over the words of weight * idf * factor / 255. A frequent word has its events stored; those of a rare one (or of any string,
+// such as a pair of words) come from the rows of the text index. Events are scored 4096 at a time, the group with the highest possible score first, until no group can enter the best k.
+struct Word { std::string text; bool phrase = false; double weight = 1, idf = 0; const WdWord* w = nullptr; std::vector<std::pair<u32, u8>> own; u64 df = 0; };  // phrase: exact string, as typed
 struct Ranker {
-    const Runner& R; const Shard& s; std::vector<Word> w; double k1, b, mean; u64 N, dfN; int T; std::string plan;
-    Ranker(const Runner& R, std::vector<Word> words, double k1, double b, int T, const std::vector<double>* idf) : R(R), s(R.s), w(std::move(words)), k1(k1), b(b), N(R.n), T(T) {
-        mean = (double)s.h.n / std::max<u64>(1, N); for (size_t i = 0; i < w.size(); i++) { Word& x = w[i]; if (idf) x.idf = (*idf)[i]; for (auto& f : x.forms) { x.occ.push_back(count2(s, (const u8*)f.data(), f.size())); x.rows += x.occ.back(); } x.most = x.weight * x.idf * (k1 + 1); } }
-    static bool wc(u8 c) { return isalnum(c) || c == '_' || c >= 128; }
-    static u64 df(const Shard& s, const std::string& f) { u64 c; if (const EvRec* r = s.ht_events((const u8*)f.data(), f.size(), c)) return r->docs; const Shard::Hits H = search2(s, (const u8*)f.data(), f.size()); std::vector<u64> p; if (H.direct) p = H.pos; else { std::vector<u64> r; for (u64 x = H.lo; x < H.hi; x++) r.push_back(x); s.locate_rows(r, p); } for (u64& x : p) x = s.doc_of(x); std::sort(p.begin(), p.end()); return std::unique(p.begin(), p.end()) - p.begin(); }
-    double part(const Word& x, double tf, u64 d) const { const double len = (d + 1 < N ? s.D[d + 1] : s.h.n - 1) - s.D[d] - 1; return x.weight * x.idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / mean)); }
-    static u32 tf_in(const u8* p, u64 n, const Strs& forms) { u32 c = 0; for (auto& f : forms) { const u8 *q = p, *e = p + n; while (q < e) { const u8* m = (const u8*)memmem(q, e - q, f.data(), f.size()); if (!m) break; if (!(wc(f[0]) && m > p && wc(m[-1])) && !(wc(f.back()) && m + f.size() < e && wc(m[f.size()]))) c++; q = m + 1; } } return c; }
-    // (event, times the word occurs in it), by event
-    std::vector<std::pair<u32, u32>> open(const Word& x) const {
-        std::vector<std::vector<u32>> part(T); for (size_t i = 0; i < x.forms.size(); i++) { const std::string& f = x.forms[i]; if (!x.occ[i]) continue; u64 lo, hi; if (!R.rows(f, lo, hi)) continue; const bool L = wc(f[0]), E = wc(f.back());
+    const Runner& R; const Shard& s; const Words& W; std::vector<Word> w; const u64 N; const int T; std::string plan; double mean;
+    Ranker(const Runner& R, const Words& W, std::vector<Word> words) : R(R), s(R.s), W(W), w(std::move(words)), N(R.n), T(R.q.T) { mean = (double)s.h.n / std::max<u64>(1, N); for (auto& x : w) list(x); }
+    void list(Word& x) const {
+        if (!x.phrase) { for (char& c : x.text) if (c >= 'A' && c <= 'Z') c |= 32; x.w = W.find(x.text); if (x.w) { x.df = x.w->df; return; } }
+        Strs forms; if (x.phrase) forms.push_back(x.text); else if (!case_forms(x.text, forms)) return; std::vector<u32> d;  // rare: every spelling that occurs
+        for (auto& f : forms) { u64 lo, hi; if (f.empty() || !R.rows(f, lo, hi) || hi - lo > 5000000) continue; const bool L = !x.phrase || wchar(f[0]), E = !x.phrase || wchar(f.back());
+            std::vector<std::vector<u32>> part(T);
 #pragma omp parallel for schedule(dynamic, 1) num_threads(T) if (T > 1 && hi - lo > 2048)
-            for (u64 g = lo; g < hi; g += 512) { std::vector<u64> r, p; for (u64 y = g; y < std::min(hi, g + 512); y++) r.push_back(y); s.locate_rows(r, p); auto& o = part[omp_get_thread_num() % T]; for (u64 y : p) s.text.pf1(y);
-                for (u64 y : p) { if (L || E) { std::string t; const u64 a = y ? y - 1 : 0; s.text.copy(a, f.size() + 2, t); if (L && y && wc(t[0]) && (u8)t[0] != 0xFF) continue; const size_t e = y - a + f.size(); if (E && e < t.size() && (u8)t[e] != 0xFF && (u8)t[e] != 0xFA && wc(t[e])) continue; } o.push_back((u32)s.doc_of(y)); } } }
-        std::vector<u32> d; for (auto& p : part) d.insert(d.end(), p.begin(), p.end()); if (T > 1 && d.size() > 100000) __gnu_parallel::sort(d.begin(), d.end()); else std::sort(d.begin(), d.end()); std::vector<std::pair<u32, u32>> o; for (size_t i = 0; i < d.size();) { size_t j = i; while (j < d.size() && d[j] == d[i]) j++; o.push_back({d[i], (u32)(j - i)}); i = j; } return o; }
+            for (u64 g = lo; g < hi; g += 512) { std::vector<u64> r, p; for (u64 y = g; y < std::min(hi, g + 512); y++) r.push_back(y); s.locate_rows(r, p); std::string t; for (u64 y : p) { t.clear(); const u64 a = y ? y - 1 : 0; s.text.copy(a, f.size() + 2, t); const u8 b = y ? (u8)t[0] : 0xFF, c = y - a + f.size() < t.size() ? (u8)t[y - a + f.size()] : 0xFF; if ((L && b != 0xFF && wchar(b)) || (E && c != 0xFF && c != 0xFA && wchar(c))) continue; part[omp_get_thread_num() % T].push_back((u32)s.doc_of(y)); } }
+            for (auto& p : part) d.insert(d.end(), p.begin(), p.end()); }
+        std::sort(d.begin(), d.end()); for (size_t i = 0; i < d.size();) { size_t j = i; while (j < d.size() && d[j] == d[i]) j++; const u64 k = d[i]; x.own.push_back({d[i], wfactor(j - i, (k + 1 < N ? s.D[k + 1] : s.h.n - 1) - s.D[k] - 1, mean)}); i = j; } x.df = x.own.size(); }
+    bool case_forms(const std::string& x, Strs& out) const;
     std::vector<std::pair<double, u64>> top(size_t k) {
-        typedef std::pair<double, u64> P; std::vector<P> best; const Query& q = R.q; w.erase(std::remove_if(w.begin(), w.end(), [](const Word& x) { return !x.rows || x.most <= 0; }), w.end()); if (w.empty() || !k) return best;
-        std::sort(w.begin(), w.end(), [](const Word& a, const Word& b) { return a.rows < b.rows; }); std::vector<double> rest(w.size() + 1, 0); for (size_t i = w.size(); i-- > 0;) rest[i] = rest[i + 1] + w[i].most;
-        const auto better = [](const P& a, const P& b) { return a > b; }; auto keep = [&](std::vector<P>& v) { std::sort(v.begin(), v.end(), better); if (v.size() > k) v.resize(k); };
-        std::vector<P> cand;  // (score of the opened words, event), by event
-        size_t opened = 0; u64 cost = 0;
-        while (opened < w.size()) {
-            if (best.size() >= k && best.back().first > rest[opened]) break;
-            if (cost + w[opened].rows > N / 2) {  // reading everything is cheaper from here
-                plan += "scan"; best.clear();
+        typedef std::pair<double, u64> P; const Query& q = R.q; std::vector<P> best; constexpr u32 Z = 4096; const auto better = std::greater<P>(); if (q.f.d1 <= q.f.d0 || !k) return best;
+        w.erase(std::remove_if(w.begin(), w.end(), [](const Word& x) { return !x.df || x.weight * x.idf <= 0; }), w.end()); if (w.empty()) return best; const u64 nz = N / Z + 1; std::vector<float> bound(nz, 0); std::vector<std::vector<u32>> at(w.size());  // highest possible score per group; at: first block (or entry) that reaches into it
+        std::vector<u8> m(nz); for (size_t i = 0; i < w.size(); i++) { const Word& x = w[i]; const float g = (float)(x.weight * x.idf / 255); std::fill(m.begin(), m.end(), 0); at[i].assign(nz + 1, 0);
+            if (x.w) { const WdBlock* b = W.b + x.w->block; const u32 nb = (x.df + WBLK - 1) / WBLK; u64 z = 0; for (u32 y = 0; y < nb; y++) { const u64 a = b[y].first / Z, e = b[y].last / Z; while (z <= a) at[i][z++] = y; for (u64 c = a; c <= e; c++) m[c] = std::max<u8>(m[c], b[y].most); while (z <= e) at[i][z++] = y; } while (z <= nz) at[i][z++] = nb; }
+            else { u64 z = 0; for (u32 y = 0; y < x.own.size(); y++) { const u64 a = x.own[y].first / Z; while (z <= a) at[i][z++] = y; m[a] = std::max(m[a], x.own[y].second); } while (z <= nz) at[i][z++] = (u32)x.own.size(); }
+            for (u64 z = 0; z < nz; z++) bound[z] += g * m[z]; }
+        std::vector<std::pair<float, u32>> ord; for (u64 z = q.f.d0 / Z; z <= (q.f.d1 - 1) / Z; z++) if (bound[z] > 0 && q.f.zone_may(z)) ord.push_back({bound[z] * 1.00001f, (u32)z}); std::sort(ord.rbegin(), ord.rend()); std::atomic<size_t> nx{0}; std::atomic<double> bar{-1}; std::atomic<u64> did{0};
 #pragma omp parallel num_threads(T) if (T > 1)
-                { Runner::Th t; std::vector<P> v;
-#pragma omp for schedule(dynamic, 1)
-                  for (u64 z = q.f.d0 / 1024; z <= (q.f.d1 - 1) / 1024; z++) { if (R.C.n && !q.f.zone_may(z / 4)) continue; for (u64 d = std::max(q.f.d0, z * 1024); d < std::min(q.f.d1, z * 1024 + 1024); d++) { if (!q.f.test(d)) continue; u64 len; const u8* p = R.text(d, len, t); double sc = 0; for (auto& x : w) if (const u32 c = tf_in(p, len, x.forms)) sc += part(x, c, d); if (sc > 0 && (v.size() < k || P(sc, d) > v.front()) && R.text_ok(d, -1, t)) { if (v.size() == k) { std::pop_heap(v.begin(), v.end(), better); v.pop_back(); } v.push_back({sc, d}); std::push_heap(v.begin(), v.end(), better); } } }
-                  keep(v);
+        { std::vector<P> h, c; std::vector<double> sc(Z, 0); Runner::Th t; u32 doc[WBLK];
+          for (size_t o; (o = nx++) < ord.size();) { if (ord[o].first < bar.load()) break; did++; const u64 z = ord[o].second, base = z * Z, end = base + Z;
+              for (size_t i = 0; i < w.size(); i++) { const Word& x = w[i]; const double g = x.weight * x.idf / 255; if (!x.w) { for (u32 y = at[i][z]; y < x.own.size() && x.own[y].first < end; y++) sc[x.own[y].first - base] += g * x.own[y].second; continue; }
+                  const WdBlock* b = W.b + x.w->block; const u32 nb = (x.df + WBLK - 1) / WBLK; for (u32 y = at[i][z]; y < nb && b[y].first < end; y++) { const u32 n = y + 1 < nb ? WBLK : x.df - y * WBLK; const u8* f; Words::decode(b[y], W.d, n, doc, f); for (u32 a = 0; a < n; a++) if (doc[a] >= base && doc[a] < end) sc[doc[a] - base] += g * f[a]; } }
+              const double lim = bar.load(); c.clear(); for (u32 a = 0; a < Z; a++) { if (sc[a] > 0 && sc[a] >= lim) c.push_back({sc[a], base + a}); sc[a] = 0; } std::sort(c.begin(), c.end(), better);
+              for (auto& x : c) { if (h.size() >= k && !(x > h.front())) break; if (!R.ok(x.second, -1, t)) continue; if (h.size() == k) { std::pop_heap(h.begin(), h.end(), better); h.pop_back(); } h.push_back(x); std::push_heap(h.begin(), h.end(), better); }
+              if (h.size() >= k) { double v = bar.load(); while (h.front().first > v && !bar.compare_exchange_weak(v, h.front().first)) {} } }
 #pragma omp critical
-                  { best.insert(best.end(), v.begin(), v.end()); } }
-                keep(best); return best;
-            }
-            const auto l = open(w[opened]); cost += w[opened].rows; std::vector<P> m; m.reserve(cand.size() + l.size()); size_t i = 0, j = 0;
-            while (i < cand.size() || j < l.size()) { if (j == l.size() || (i < cand.size() && cand[i].second < l[j].first)) m.push_back(cand[i++]); else { double sc = part(w[opened], l[j].second, l[j].first); if (i < cand.size() && cand[i].second == l[j].first) sc += cand[i++].first; m.push_back({sc, l[j++].first}); } }
-            cand.swap(m); opened++;
-            if (opened < w.size() && cost < 20000 && w[opened].rows < 20000 && best.empty() && cand.size() < k) continue;
-            std::vector<P> v(cand); std::sort(v.begin(), v.end(), better); best.clear();  // finish the most promising ones from their text
-            for (size_t a = 0; a < v.size(); a += 512) { if (best.size() >= k && v[a].first + rest[opened] < best.back().first) break; const size_t e = std::min(v.size(), a + 512); std::vector<P> r(e - a, {-1, 0});
-#pragma omp parallel num_threads(T) if (T > 1 && opened < w.size())
-                { Runner::Th t;
-#pragma omp for schedule(dynamic, 8)
-                  for (size_t y = a; y < e; y++) { const u64 d = v[y].second; if (d < q.f.d0 || d >= q.f.d1 || !q.f.test(d)) continue; double sc = v[y].first; if (opened < w.size()) { u64 len; const u8* p = R.text(d, len, t); for (size_t x = opened; x < w.size(); x++) if (const u32 c = tf_in(p, len, w[x].forms)) sc += part(w[x], c, d); } if (sc > 0 && R.text_ok(d, -1, t)) r[y - a] = {sc, d}; } }
-                for (auto& x : r) if (x.first > 0) best.push_back(x); keep(best); }
-        }
-        plan += "words " + std::to_string(opened) + " of " + std::to_string(w.size()); return best;
+          best.insert(best.end(), h.begin(), h.end()); }
+        std::sort(best.begin(), best.end(), better); if (best.size() > k) best.resize(k); plan = std::to_string(did.load()) + " of " + std::to_string(nz) + " groups"; return best;
     }
 };
 // strings that occur and equal x when case is ignored (ASCII); false: more than most steps
@@ -280,4 +265,5 @@ static inline bool case_variants(const Shard& s, const std::string& x, u64 most,
         for (int v = 0; v < (alt != c ? 2 : 1); v++) { if (++steps > most) return false; u64 lo = a.lo, hi = a.hi; const u8 b = v ? alt : c; s.bstep(b, lo, hi); if (lo < hi) st.push_back({a.k - 1, lo, hi, a.t + (char)b}); } }
     return true;
 }
+inline bool Ranker::case_forms(const std::string& x, Strs& out) const { return case_variants(s, x, 100000, out); }
 }  // namespace fsx

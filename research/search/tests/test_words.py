@@ -1,26 +1,28 @@
-"""Ranking by words (Ranker) against brute force: scores of all events. python tests/test_words.py INDEX [n]"""
+"""Ranking by words (words.hpp, Ranker) against brute force over all events: idf, scores and the best events, with filters and conditions. python tests/test_words.py INDEX [n]"""
 import collections, json, math, os, random, re, sys
 H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [H + "/.."]
 from search import Search
-S = Search(sys.argv[1]); ix = S.ix; r = random.Random(int(os.environ.get("SEED", 3))); docs = []
-for s in range(ix.num_shards): docs += ix.text_slice(s, 0, ix.shard_n(s) - 1).split(b"\xff")[1:]
-src = [json.loads(ix.meta_line(i))["metadata"]["source"] for i in range(len(docs))]; N = len(docs); base = []; W = re.compile(rb"[A-Za-z0-9_]{2,}"); wc = rb"[A-Za-z0-9_\x80-\xff]"; plans = collections.Counter()
-sh = [ix.shard_n(s) for s in range(ix.num_shards)]; nd = [t.count(b"\xff") for t in (ix.text_slice(s, 0, ix.shard_n(s) - 1) for s in range(ix.num_shards))]; mean = [a / b for a, b in zip(sh, nd)]; sid = [s for s, k in enumerate(nd) for _ in range(k)]
+S = Search(sys.argv[1]); ix = S.ix; r = random.Random(int(os.environ.get("SEED", 3))); docs = []; sid = []; mean = []
+for s in range(ix.num_shards): t = ix.text_slice(s, 0, ix.shard_n(s) - 1).split(b"\xff")[1:]; docs += t; sid += [s] * len(t); mean.append(ix.shard_n(s) / len(t))
+src = [json.loads(ix.meta_line(i))["metadata"]["source"] for i in range(len(docs))]; N = len(docs); W = re.compile(rb"[A-Za-z0-9_\x80-\xff]{2,64}"); wc = rb"[A-Za-z0-9_\x80-\xff]"; plans = collections.Counter()
+low = [re.sub(rb"[A-Z]", lambda m: m.group(0).lower(), d) for d in docs]; wd = lambda x: re.fullmatch(wc, x) is not None
+def factor(tf, i): return max(1, math.ceil(255 * tf / (tf + 1.2 * (.7 + .3 * len(docs[i]) / mean[sid[i]])) - 1e-9))
 for n in range(int(sys.argv[2]) if len(sys.argv) > 2 else 150):
-    ws = list(dict.fromkeys(r.choice(W.findall(r.choice(docs)) or [b"error"]) for _ in range(r.randrange(1, 7)))); wt = [r.choice([1, 1, .5, 2]) for _ in ws]; ic = r.random() < .3; f = ["source", "Eq", r.choice(src)] if r.random() < .3 else None; k = r.choice([1, 10, 50])
-    a = ix.words([[w] for w in ws], wt, ic, [], [], f, k, 1.2, .3, r.choice([1, 4])); low = (lambda b: b.lower()) if ic else (lambda b: b); idf = []
-    for w in ws:
-        if ic: v = collections.Counter(m for d in docs for m in {x.group(0) for x in re.finditer(rb"(?i)(?=(" + re.escape(w) + rb"))", b"")}); forms = {x for d in docs for x in re.findall(rb"(?i)(?=(" + re.escape(w) + rb"))", d)}; df = sum(sum(x in d for d in docs) for x in forms)
-        else: df = sum(w in d for d in docs)
-        df = min(df, N); idf.append(math.log(1 + (N - df + .5) / (df + .5)))
-    assert all(abs(x - y) < 1e-9 for x, y in zip(idf, a["idf"])), (n, ws, ic, idf, a["idf"])
-    R = [re.compile((rb"(?i)" if ic else b"") + rb"(?<!" + wc + rb")(?=" + re.escape(w) + rb"(?!" + wc + rb"))") for w in ws]; sc = []
-    for i, d in enumerate(docs):
-        if f and src[i] != f[2]: continue
-        x = 0
-        for q, u, z in zip(R, wt, idf):
-            tf = len(q.findall(d))
-            if tf: x += u * z * tf * 2.2 / (tf + 1.2 * (1 - .3 + .3 * len(d) / mean[sid[i]]))
-        if x > 0: sc.append((x, i))
-    sc.sort(reverse=True); b = sc[:k]; assert len(b) == len(a["top"]) and all(abs(x[0] - y) < 1e-6 for x, y in zip(b, a["scores"])), (n, ws, ic, f, k, a["plan"], b[:3], list(zip(a["scores"], a["top"]))[:3]); plans[a["plan"].split(";")[0]] += 1
-print("ok", n + 1, "rankings", dict(plans.most_common(8)))
+    ws, ex = [], []
+    for _ in range(r.randrange(1, 7)):
+        d = r.choice(docs); m = list(W.finditer(d))
+        if not m: continue
+        i = r.randrange(len(m)); two = r.random() < .25 and i + 1 < len(m); w = d[m[i].start():m[i + 1].end()] if two else m[i].group(0)
+        if len(w) < 60 and w not in ws: ws.append(w); ex.append(two)
+    if not ws: continue
+    wt = [r.choice([1, 1, .5, 2]) for _ in ws]; f = ["source", "Eq", r.choice(src)] if r.random() < .3 else None; k = r.choice([1, 10, 50]); must = [r.choice(docs)[:r.randrange(2, 5)]] if r.random() < .2 else []
+    a = S.rank_raw(ws, wt, ex, text=must, where=f, limit=k, threads=r.choice([1, 4])); T = []
+    for w, e in zip(ws, ex):
+        q = w if e else re.sub(rb"[A-Z]", lambda m: m.group(0).lower(), w); R = re.compile((rb"(?<!" + wc + rb")" if wd(q[:1]) else b"") + rb"(?=" + re.escape(q) + (rb"(?!" + wc + rb")" if wd(q[-1:]) else b"") + rb")"); T.append({i: len(R.findall(d)) for i, d in enumerate(docs if e else low) if q in d and R.search(d)})
+    idf = [math.log(1 + (N - len(t) + .5) / (len(t) + .5)) for t in T]; assert [len(t) for t in T] == [int(x) for x in a["df"]], (n, ws, ex, [len(t) for t in T], a["df"])
+    sc = collections.defaultdict(float)
+    for t, u, z in zip(T, wt, idf):
+        for i, tf in t.items(): sc[i] += u * z / 255 * factor(tf, i)
+    b = sorted(((x, i) for i, x in sc.items() if (not f or src[i] == f[2]) and all(m in docs[i] for m in must)), reverse=True)[:k]
+    assert len(b) == len(a["top"]) and all(abs(x[0] - y) < 1e-6 for x, y in zip(b, a["scores"])), (n, ws, ex, f, k, a["plan"], b[:3], list(zip(a["scores"], a["top"]))[:3]); plans[bool(b)] += 1
+print("ok", n + 1, "rankings, with results:", plans[True])

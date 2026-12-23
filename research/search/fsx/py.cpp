@@ -13,6 +13,7 @@ struct Index {
     std::vector<Shard*> shards;
     std::vector<u64> doc_base;
     std::vector<std::unique_ptr<Cols>> cols;
+    std::vector<std::unique_ptr<Words>> lists;
     std::vector<std::string> label;  // per shard, "" if the index was not split
     Index(const std::string& path, bool ram) {
         std::vector<std::string> dirs;
@@ -33,7 +34,7 @@ struct Index {
             if (f) { if (fscanf(f, "%255s", buf) == 1) label[i] = buf; fclose(f); }
         }
         u64 b = 0;
-        for (auto* s : shards) { cols.emplace_back(new Cols()); cols.back()->open(s->dir, ram, s->h.ndocs); }
+        for (auto* s : shards) { cols.emplace_back(new Cols()); cols.back()->open(s->dir, ram, s->h.ndocs); lists.emplace_back(new Words()); lists.back()->open(s->dir, ram, s->h.ndocs); }
         for (auto* s : shards) { doc_base.push_back(b); b += s->h.ndocs; }
     }
     ~Index() { for (auto* s : shards) delete s; }
@@ -458,16 +459,16 @@ struct Index {
         std::vector<u64> sc; if (!rank.empty()) { std::sort(best.rbegin(), best.rend()); if (best.size() > k) best.resize(k); for (auto& x : best) { sc.push_back(x.first); top.push_back(x.second); } }
         if (re) gave_up = re->gave_up; py::dict r; r["scores"] = sc; r["events"] = docs; r["top"] = top; r["plan"] = plan; r["regex_gave_up"] = gave_up; if (!group.empty()) { py::dict g; for (auto& [a, b] : gv) g[py::bytes(a).attr("decode")("utf-8", "replace")] = b; for (auto& [a, b] : gn) g[py::int_(a)] = b; r["groups"] = g; } return r;
     }
-    // the k best events for weighted words (forms: spellings of each; when icase, all spellings that occur are used), with the conditions of query()
-    py::dict words(const std::vector<Strs>& forms, const std::vector<double>& weight, bool icase, const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, double k1, double b, int T) const {
-        typedef std::pair<double, u64> P; std::vector<P> best; std::vector<double> idf(forms.size()); std::string plan; std::vector<std::vector<Word>> W(shards.size()); u64 N = 0; for (auto* s : shards) N += s->h.ndocs; std::vector<double> dfs(forms.size(), 0); std::vector<Query> Q(shards.size());
-        for (size_t i = 0; i < shards.size(); i++) { if (!filt.is_none()) Q[i].f = filter(i, filt); Q[i].f.finish(shards[i]->h.ndocs); Q[i].all = all; Q[i].none = none; Q[i].T = std::max(1, T); }
-        { py::gil_scoped_release g;
-          for (size_t i = 0; i < shards.size(); i++) for (size_t x = 0; x < forms.size(); x++) { Word w; w.weight = weight[x]; if (icase) { for (auto& f : forms[x]) if (!case_variants(*shards[i], f, 20000, w.forms)) { w.forms = {f}; break; } std::sort(w.forms.begin(), w.forms.end()); w.forms.erase(std::unique(w.forms.begin(), w.forms.end()), w.forms.end()); } else w.forms = forms[x]; for (auto& f : w.forms) dfs[x] += Ranker::df(*shards[i], f); W[i].push_back(w); }
-          for (size_t x = 0; x < forms.size(); x++) { const double d = std::min<double>(dfs[x], N); idf[x] = std::log(1 + (N - d + 0.5) / (d + 0.5)); }
-          for (size_t i = 0; i < shards.size(); i++) { if (Q[i].f.d1 <= Q[i].f.d0) continue; Runner R(*shards[i], *cols[i], Q[i]); Ranker r(R, W[i], k1, b, Q[i].T, &idf); for (auto& x : r.top(k)) best.push_back({x.first, doc_base[i] + x.second}); plan += (plan.empty() ? "" : ";") + r.plan; }
+    // the k best events for weighted words (whole words in any case; exact: strings as typed, such as pairs of words), with the conditions of query()
+    py::dict words(const Strs& ws, const std::vector<double>& weight, const std::vector<bool>& exact, const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, int T) const {
+        typedef std::pair<double, u64> P; std::vector<P> best; std::vector<double> idf(ws.size()), df(ws.size(), 0); std::string plan; u64 N = 0; std::vector<Query> Q(shards.size());
+        for (size_t i = 0; i < shards.size(); i++) { N += shards[i]->h.ndocs; if (!filt.is_none()) Q[i].f = filter(i, filt); Q[i].f.finish(shards[i]->h.ndocs); Q[i].all = all; Q[i].none = none; Q[i].T = std::max(1, T); }
+        { py::gil_scoped_release g; std::vector<std::unique_ptr<Runner>> R; std::vector<std::unique_ptr<Ranker>> K;
+          for (size_t i = 0; i < shards.size(); i++) { std::vector<Word> v(ws.size()); for (size_t x = 0; x < ws.size(); x++) { v[x].text = ws[x]; v[x].phrase = exact[x]; v[x].weight = weight[x]; } R.emplace_back(new Runner(*shards[i], *cols[i], Q[i])); K.emplace_back(new Ranker(*R[i], *lists[i], v)); for (size_t x = 0; x < ws.size(); x++) df[x] += K[i]->w[x].df; }
+          for (size_t x = 0; x < ws.size(); x++) idf[x] = std::log(1 + (N - df[x] + 0.5) / (df[x] + 0.5));
+          for (size_t i = 0; i < shards.size(); i++) { for (size_t x = 0; x < ws.size(); x++) K[i]->w[x].idf = idf[x]; for (auto& x : K[i]->top(k)) best.push_back({x.first, doc_base[i] + x.second}); plan += (plan.empty() ? "" : ";") + K[i]->plan; }
           std::sort(best.rbegin(), best.rend()); if (best.size() > k) best.resize(k); }
-        py::dict o; std::vector<u64> top; std::vector<double> sc; for (auto& x : best) { top.push_back(x.second); sc.push_back(x.first); } o["top"] = top; o["scores"] = sc; o["plan"] = plan; o["idf"] = idf; return o;
+        py::dict o; std::vector<u64> top; std::vector<double> sc; for (auto& x : best) { top.push_back(x.second); sc.push_back(x.first); } o["top"] = top; o["scores"] = sc; o["plan"] = plan; o["idf"] = idf; o["df"] = df; return o;
     }
     // occurrences ignoring ASCII case: backward search that follows both cases of a letter; steps = backward-search steps taken, at most limit
     std::pair<u64, u64> icount(const std::string& q, u64 limit) const {
@@ -593,7 +594,7 @@ PYBIND11_MODULE(fsx, m) {
         .def("events", [](const Index& x, py::bytes q, u64 most, size_t k) { std::string s = q; py::gil_scoped_release g; return x.events(s, most, k); })
         .def("events_any", [](const Index& x, std::vector<std::string> qs, u64 most, size_t k) { py::gil_scoped_release g; return x.events_any(qs, most, k); })
         .def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a, "group"_a, "per"_a, "threads"_a, "rank"_a = "")
-        .def("words", &Index::words, "forms"_a, "weight"_a, "icase"_a, "all"_a, "none"_a, "filter"_a, "k"_a, "k1"_a, "b"_a, "threads"_a)
+        .def("words", &Index::words, "words"_a, "weight"_a, "exact"_a, "all"_a, "none"_a, "filter"_a, "k"_a, "threads"_a)
         .def("icount", [](const Index& x, py::bytes q, u64 limit) { std::string s = q; py::gil_scoped_release g; return x.icount(s, limit); })
         .def("files", &Index::files)
         .def("text_slice", &Index::text_slice)

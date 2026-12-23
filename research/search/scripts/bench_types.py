@@ -36,7 +36,7 @@ for k, qs in K.items():
     out[k] = R; g = [x for x in R if "error" not in x]; f = lambda c: "%.3f / %.1f / %.0f" % tuple(q50([x[c] for x in g if c in x], p) for p in (.5, .9, .99)) if any(c in x for x in g) else "-"
     print(f"{k:34s} n {len(g):4d} errors {len(R) - len(g):3d} | ms median / p90 / p99: newest 10, 1 thread {f('new1')} | 16 threads {f('new16')} | count, 16 threads {f('count16')} | per tool {f('tools16')}", flush=True)
 long = [" ".join(x) for x in zip(*[iter([w for q in plain for w in __import__("re").findall(r"[A-Za-z]{3,}", q)])] * 3)][:n]
-for name, qs, f in (("ranking by 3 words", long, lambda q, th: S.rank_raw([list(dict.fromkeys([x, x.lower(), x.capitalize(), x.upper()])) for x in q.split()], threads=th)), ("events like one event", some, lambda d, th: S.like_raw(d, threads=th))):
+for name, qs, f in (("ranking by 3 words", long, lambda q, th: S.rank_raw(q.split(), threads=th)), ("events like one event", some, lambda d, th: S.like_raw(d, threads=th))):
     R = []
     for q in qs:
         x = {}

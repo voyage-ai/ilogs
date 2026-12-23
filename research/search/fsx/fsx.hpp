@@ -404,11 +404,11 @@ static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>&
     out.clear();
     if (n < K + W - 1) return;
     const u64 ns = n - K + 1;
-    u64 h[64], best = ~0ULL, bi = 0; bool have = false;  // h: ring of the last W hashes
+    u64 h[512], best = ~0ULL, bi = 0; bool have = false;  // h: ring of the last W hashes
     for (u64 i = 0; i < ns; i++) {
-        const u64 x = an_hash(p + i, K); h[i % 64] = x;
+        const u64 x = an_hash(p + i, K); h[i % 512] = x;
         if (!have || x < best) { best = x; bi = i; have = true; }
-        else if (bi + W <= i) { best = ~0ULL; bi = i - W + 1; for (u64 j = i - W + 1; j <= i; j++) if (h[j % 64] < best) { best = h[j % 64]; bi = j; } }
+        else if (bi + W <= i) { best = ~0ULL; bi = i - W + 1; for (u64 j = i - W + 1; j <= i; j++) if (h[j % 512] < best) { best = h[j % 512]; bi = j; } }
         if (i + 1 >= W && (out.empty() || out.back() != bi)) out.push_back((u32)bi);
     }
 }
