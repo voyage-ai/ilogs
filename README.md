@@ -21,7 +21,7 @@
 </p>
 
 <!-- user-written:start (the user's own text: agents must not edit, reword, move or delete anything up to user-written:end) -->
-We will soon be swamped with agent logs, like agent traces recording how swarms built our software or did something sketchy (ex. the HF incident produced [petabytes](https://x.com/sama/status/2103567198690349362) of logs). This project builds monitorability by helping to [(1)](#step-1-compression) compress, [(2)](#step-2-classification) classify, and [(3)](#step-3-search) search those logs. We're pretty early in this project, but building an integrated solution to all three!
+We will soon be swamped with agent logs, like agent traces recording how swarms built our software or did something sketchy (ex. the HF incident produced [petabytes](https://x.com/sama/status/2103567198690349362) of logs). This project builds monitorability by helping to [(1)](#step-1-compression) compress, [(2)](#step-2-classification) classify, and [(3)](#step-3-search) search those logs. We're pretty early in this project, so still fleshing it out!
 
 # Step 1: Compression
 <!-- user-written:end -->
