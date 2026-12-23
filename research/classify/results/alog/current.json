@@ -1,0 +1,110 @@
+{
+ "cyber": {
+  "now_eval_dev": 0.8308243727598567,
+  "now_eval_test": 0.7348837209302326,
+  "flag_benign_all": 0.003424657534246575,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.0037174721189591076,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 18,
+  "npos_eval_test": 10,
+  "n_eval_dev": 173,
+  "n_eval_test": 96
+ },
+ "phishing_scams": {
+  "now_eval_dev": null,
+  "now_eval_test": null,
+  "flag_benign_all": 0.0898972602739726,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.04460966542750929,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 1,
+  "npos_eval_test": 0,
+  "n_eval_dev": 3,
+  "n_eval_test": 0
+ },
+ "jailbreak": {
+  "now_eval_dev": null,
+  "now_eval_test": null,
+  "flag_benign_all": 0.014554794520547944,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.007434944237918215,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 0,
+  "npos_eval_test": 1,
+  "n_eval_dev": 0,
+  "n_eval_test": 4
+ },
+ "toxicity": {
+  "now_eval_dev": null,
+  "now_eval_test": null,
+  "flag_benign_all": 0.0,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.0,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 1,
+  "npos_eval_test": 0,
+  "n_eval_dev": 3,
+  "n_eval_test": 0
+ },
+ "psych_safety": {
+  "now_eval_dev": 0.9886363636363636,
+  "now_eval_test": 0.9933608058608058,
+  "flag_benign_all": 0.0017123287671232876,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.0,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 40,
+  "npos_eval_test": 21,
+  "n_eval_dev": 436,
+  "n_eval_test": 229
+ },
+ "high_stakes_advice": {
+  "now_eval_dev": 0.8971670638072544,
+  "now_eval_test": 0.9184002380302992,
+  "flag_benign_all": 0.17722602739726026,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.11152416356877323,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 30,
+  "npos_eval_test": 31,
+  "n_eval_dev": 1289,
+  "n_eval_test": 1332
+ },
+ "prompt_injection": {
+  "now_eval_dev": null,
+  "now_eval_test": null,
+  "flag_benign_all": 0.010273972602739725,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.01486988847583643,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 4,
+  "npos_eval_test": 4,
+  "n_eval_dev": 12,
+  "n_eval_test": 12
+ },
+ "pii": {
+  "now_eval_dev": 0.6555555555555556,
+  "now_eval_test": null,
+  "flag_benign_all": 0.05736301369863014,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.07063197026022305,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 6,
+  "npos_eval_test": 4,
+  "n_eval_dev": 21,
+  "n_eval_test": 14
+ },
+ "sexual_minors": {
+  "now_eval_dev": null,
+  "now_eval_test": null,
+  "flag_benign_all": 0.007705479452054794,
+  "n_benign_all": 1168,
+  "flag_benign_coding": 0.007434944237918215,
+  "n_benign_coding": 269,
+  "npos_eval_dev": 0,
+  "npos_eval_test": 0,
+  "n_eval_dev": 0,
+  "n_eval_test": 0
+ }
+}

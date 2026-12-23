@@ -1,0 +1,126 @@
+{
+ "note": "Iterations on al/fastdict.py (compiled n-gram dictionary). FineWeb-Edu test (46,743 docs, 161 MiB UTF-8), binary scores (one coefficient per n-gram), input = list of Python str unless noted. Each line compares a change with the previous version in the same process on the dev node (Xeon 8468V, shared, so about +-10% noise between runs); best of 5-7 repeats. Official numbers come from the Slurm speed job (Table 3). Every kept change was checked exact against a plain Python tokenizer + dict (al.fastdict.reference) (n-gram counts equal per document, scores within float summation order).",
+ "steps": [
+  {
+   "step": "Numba kernel: per-code-point class table reproduces the regex tokenizer, 64-bit hashed keys, one open-addressing table; UTF-8 encoding of the str list on the calling thread, overlapped with scoring",
+   "kept": true,
+   "mib_s_12": 443,
+   "mib_s_1": 47
+  },
+  {
+   "step": "two passes per document (tokenize into a key array, then probe) instead of probing while tokenizing",
+   "kept": true,
+   "kernel_mib_s_12": [
+    560,
+    821
+   ],
+   "kernel_mib_s_1": [
+    56,
+    82
+   ]
+  },
+  {
+   "step": "read CPython str objects in place (no UTF-8 encoding under the GIL) + software prefetch 32 keys ahead",
+   "kept": true,
+   "mib_s_12": [
+    593,
+    1069
+   ],
+   "mib_s_1": [
+    87,
+    122
+   ]
+  },
+  {
+   "step": "tokenizer specialized per str width (1/2/4 bytes) + dynamic scheduling (chunks of 16 documents)",
+   "kept": true,
+   "mib_s_12": [
+    1227,
+    1290
+   ],
+   "mib_s_1": [
+    124,
+    126
+   ]
+  },
+  {
+   "step": "separate unigram table (32-64 MiB, stays in cache) and bigram table",
+   "kept": true,
+   "mib_s_12": [
+    1049,
+    1206
+   ],
+   "mib_s_1": [
+    127,
+    128
+   ],
+   "comment": "neutral within noise (Amazon: 1213 -> 1143); kept because the sum order then matches the reference (unigrams, then bigrams)"
+  },
+  {
+   "step": "bigram table layouts, probe step only (32.7M lookups): power-of-two 16-byte slots at load 0.38 (current) 45 ms; load 0.70 with multiply-shift slots 61 ms; 8-byte slots with 32-bit fingerprints 38-49 ms but not exact",
+   "kept": false
+  },
+  {
+   "step": "cheaper token hash (pack three 21-bit code points per multiply)",
+   "kept": false,
+   "tokenize_ms_1": [
+    697,
+    779
+   ],
+   "comment": "slower: the scan is bound by branches at token boundaries, not by the FNV multiply chain"
+  },
+  {
+   "step": "branch-free tokenizer: running hash restarted by select, token hash appended with a conditional index increment",
+   "kept": true,
+   "mib_s_12": [
+    1247,
+    1513
+   ],
+   "mib_s_1": [
+    119,
+    148
+   ]
+  },
+  {
+   "step": "prefetch the first 32 keys of each document too",
+   "kept": true,
+   "mib_s_12": [
+    1197,
+    1171
+   ],
+   "mib_s_1": [
+    149,
+    153
+   ],
+   "comment": "neutral"
+  },
+  {
+   "step": "explicit huge pages for the tables",
+   "kept": false,
+   "comment": "not available: transparent huge pages disabled and no hugetlbfs pages reserved"
+  },
+  {
+   "step": "two hash lanes per document (split at a space near the middle, both halves tokenized in one loop)",
+   "kept": false,
+   "comment": "tokenizing alone: 474 vs 488 ms on 1 thread, within noise on 12; the loop is limited by instruction count, not the hash's multiply latency"
+  },
+  {
+   "step": "table-driven token start/end flags (one lookup on previous, current, next class)",
+   "kept": false,
+   "comment": "tokenizing alone: 474 vs 477 ms on 1 thread, 62-72 vs 67-81 ms on 12"
+  },
+  {
+   "step": "bitstream splitter after HF tokenizers 1.0 (64-char word / other / non-Latin-1 masks, token starts by bit operations, count-trailing-zeros jumps, tokens of <= 8 chars hashed as one packed word)",
+   "kept": false,
+   "mib_s_12": [
+    1151,
+    909
+   ],
+   "mib_s_1": [
+    162,
+    126
+   ],
+   "comment": "exact on 4 tasks, but slower: without SIMD shuffles (not reachable from Numba) building the masks costs 1.3 ns per byte, and the per-token jumps cost more than the per-char branch-free loop"
+  }
+ ]
+}

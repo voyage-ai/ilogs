@@ -1,0 +1,16 @@
+{
+ "method": "auglinear-ens",
+ "category": "psych_safety",
+ "members": [
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist@cap64-4b-frozen-instr-v2"
+ ],
+ "auroc": 0.9507095643015053,
+ "eval_mib": 1.6145143508911133,
+ "eval_sec": 0.0029113292694091793,
+ "dict_entries": 2080954,
+ "values_per_ngram": 3,
+ "lookup_max_abs_err": 0.00010864047421144107,
+ "source": "sc.augx_bench"
+}

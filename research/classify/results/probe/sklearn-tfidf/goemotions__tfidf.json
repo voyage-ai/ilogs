@@ -1,0 +1,19 @@
+{
+ "method": "sklearn-tfidf",
+ "task": "goemotions",
+ "threads": 12,
+ "test": 0.5301687900148743,
+ "test_std": 0.0,
+ "validation": 0.5345830639948287,
+ "train_sec": 5.555814266204834,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.5345830639948287,
+   "test": 0.5301687900148743,
+   "train_sec": 5.555814266204834,
+   "vectorize_sec": 0.7150006294250488,
+   "test_inference_sec": 0.09453678131103516
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+# v4: Qwen3-Embedding-4B (frozen, instr2) n-gram encoder caches, needed by v4_members.txt
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 toxicity
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 jailbreak
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 pii
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 phishing_scams
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 cyber
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 high_stakes_advice
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 psych_safety
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 prompt_injection
+sc.run_round v4 sc.augx --frozen --model 4b --instr2 --v2 sexual_minors

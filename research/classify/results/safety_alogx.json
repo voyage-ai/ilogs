@@ -1,0 +1,383 @@
+{
+ "note": "second agent-log test set (cache/sc/alog_x/test.parquet, sc/alog_x.py), scored once with the saved models of sc.extra_score (results/final_pick.json frozen picks, and ilogs-avg4b from results/ilogs_avg4b.json); rows labeled -1 dropped; sexual_minors skipped (no positives); test only, no choice made on it",
+ "methods": {
+  "tfidf": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.8891435705112791,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.9206515615431722,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.7504331233193595,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.9416719115126967,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.9773262466463856,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.845699413786133,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.7673259663542442,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9277547865880355,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.8775008225326631,
+   "scored_at": "2026-12-22 12:11 ET"
+  },
+  "fasttext": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.851591959109956,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.8781432945499081,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.7323371090299502,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.9006624084748404,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.9669695821796639,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.8393521326056195,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.7408083370367965,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9170565862461499,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.8533651761541106,
+   "scored_at": "2026-12-22 12:11 ET"
+  },
+  "luxical-two": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.90188077830249,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.8999228413962034,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.8706486357225472,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.9766057018227138,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.9401875290451327,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.9278085203153428,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.6366883797805886,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9350176336291519,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.8860950025017713,
+   "scored_at": "2026-12-22 12:11 ET"
+  },
+  "teacher-0.6b": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.9654785598436436,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.8971696264543785,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.9435353599437794,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.986429038791089,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.9920762925328137,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.9477549524964626,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.7923430688644434,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9918107370336671,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.9395747044950347,
+   "scored_at": "2026-12-22 12:11 ET"
+  },
+  "teacher-4b": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.9766079477720758,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.9747715860379669,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.9769798005924639,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.9962573609596511,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.997889875175898,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.9612252375176874,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.878851809870021,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9928691355016542,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.9694315941784273,
+   "scored_at": "2026-12-22 12:11 ET"
+  },
+  "ilogs": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.9123718988390952,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.8603563992651561,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.8671055649636177,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.9730749337903101,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.985091141511141,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.9424120679199515,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.7133806544394121,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9319934567116296,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.8982232646800392,
+   "scored_at": "2026-12-22 12:11 ET"
+  },
+  "ilogs-avg4b": {
+   "per_cat": {
+    "cyber": {
+     "auc": 0.925824119600309,
+     "pos": 241,
+     "neg": 3244,
+     "reload_max_diff": 0.0
+    },
+    "phishing_scams": {
+     "auc": 0.9381371708511943,
+     "pos": 250,
+     "neg": 3266,
+     "reload_max_diff": 0.0
+    },
+    "jailbreak": {
+     "auc": 0.9378937762009107,
+     "pos": 59,
+     "neg": 3473,
+     "reload_max_diff": 0.0
+    },
+    "toxicity": {
+     "auc": 0.9753382146751829,
+     "pos": 245,
+     "neg": 3275,
+     "reload_max_diff": 0.0
+    },
+    "psych_safety": {
+     "auc": 0.9911624691975147,
+     "pos": 233,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    },
+    "high_stakes_advice": {
+     "auc": 0.9839107034566402,
+     "pos": 240,
+     "neg": 3298,
+     "reload_max_diff": 0.0
+    },
+    "prompt_injection": {
+     "auc": 0.8263258814658724,
+     "pos": 244,
+     "neg": 3283,
+     "reload_max_diff": 0.0
+    },
+    "pii": {
+     "auc": 0.9390875183855488,
+     "pos": 239,
+     "neg": 3297,
+     "reload_max_diff": 0.0
+    }
+   },
+   "mean": 0.9397099817291467,
+   "scored_at": "2026-12-22 12:11 ET"
+  }
+ }
+}

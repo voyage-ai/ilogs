@@ -1,0 +1,829 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Faster CPU text classification by using LLM embeddings only during training</title>
+<meta name="description" content="Effective classification is critical to auditing agent logs, but running it over every document is prohibitively slow/costly. To remedy this, we built ilogs using Aug-imodels, a method that converts...">
+<meta property="og:type" content="article"><meta property="og:url" content="https://voyage-ai.github.io/ilogs/research/classify/">
+<meta property="og:title" content="Faster CPU text classification by using LLM embeddings only during training"><meta property="og:description" content="Effective classification is critical to auditing agent logs, but running it over every document is prohibitively slow/costly. To remedy this, we built ilogs using Aug-imodels, a method that converts...">
+<meta property="og:image" content="https://voyage-ai.github.io/ilogs/research/classify/media/og_card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Classification score against inference time per GB of text on 1 CPU core">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Faster CPU text classification by using LLM embeddings only during training">
+<meta name="twitter:description" content="Effective classification is critical to auditing agent logs, but running it over every document is prohibitively slow/costly. To remedy this, we built ilogs using Aug-imodels, a method that converts..."><meta name="twitter:image" content="https://voyage-ai.github.io/ilogs/research/classify/media/og_card.png">
+<link rel=stylesheet href="../compress/reports/theme.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
+<style>
+body {padding-block:1.25rem 3rem}
+article {max-width:82ch; margin-inline:auto; line-height:1.5}
+article p, article p.lead {max-width:none; margin-block:.65rem}
+article p, article li {text-align:justify; hyphens:auto; -webkit-hyphens:auto}  /* justified, not ragged right (user) */
+article > h2 {margin-block:1.2rem .45rem}
+article > h3 {margin-block:1rem .35rem}
+article details.more {margin-block:.7rem}
+.abstract { --inset:clamp(.7rem, 2.5vw, 1.8rem); margin-inline:calc(-1 * var(--inset));
+  padding:clamp(.9rem, 2vw, 1.25rem) calc(var(--inset) - 1px) 0; border:1px solid #c4dccf;
+  border-radius:10px; background:#f1f7f3; }
+.byline {display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .9rem; margin:.5rem 0 .2rem; font-size:.92rem; color:var(--text-2)}
+.byline .authors {color:#023430; font-weight:600}
+.byline .authors a {color:inherit}
+.byline .affil {display:inline-flex; align-items:center; gap:4px; color:#023430; text-decoration:none; line-height:1}
+.byline .affil svg {height:17px; width:auto}
+.byline .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
+.byline .affil .leaf {color:#00a35c}
+.byline > * + * {padding-left:.9rem; border-left:1px solid #c4dccf}
+.byline > .gh {margin-left:0; border-left:0; padding:.3rem .7rem; font-size:.82rem; gap:.45rem}
+.byline > .gh svg {width:15px; height:15px}
+.byline > .gh .repo {font-size:.74rem; padding-left:.45rem}
+html.toc-side .abstract .cta-row {display:none}
+.abstract .cta-row {display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.6rem; margin:.6rem 0 0; padding:.65rem 0 .75rem; border-top:1px solid #c4dccf}
+.abstract .cta-row .contents {border-top:0; padding:0; margin:0}
+.gh {display:inline-flex; align-items:center; gap:.55rem; padding:.45rem .85rem; border-radius:7px; background:#023430; color:#fff;
+  font-size:.9rem; font-weight:600; text-decoration:none; transition:background .15s}
+.gh:hover {background:#00684a; color:#fff}
+.gh:focus-visible {outline:2px solid #00684a; outline-offset:2px}
+.gh svg {width:18px; height:18px; fill:currentColor}
+.gh .repo {padding-left:.6rem; border-left:1px solid rgba(255,255,255,.28); color:#b5d3c3; font-weight:500;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.8rem}
+@media (max-width:620px) {.byline > * + * {padding-left:0; border-left:0} .byline > .gh {margin-left:0}}
+.abstract h1 {font-size:clamp(1.5rem,3.2vw,1.85rem); line-height:1.12; letter-spacing:-.035em;
+  text-wrap:balance; color:#023430}
+.abstract .box {margin:.65rem 0 .4rem}
+.abstract ul {padding-left:1.2em; margin:.4em 0 .7em}
+.abstract li::marker {color:#00684a}
+.abstract ul li + li {margin-top:.3em}
+.abstract #fig-1 {background:white; border-color:#d3e5da}
+.abstract .contents {border-top:1px solid #c4dccf; padding:.5rem 0; margin:.6rem 0 0}
+@media (max-width:850px) {.abstract {--inset:.7rem}}
+.contents {display:flex; flex-wrap:wrap; align-items:baseline; gap:.35em 1.1em; margin:1em 0; font-size:.9em}
+.contents ol {display:flex; flex-wrap:wrap; gap:.4em 1.25em; list-style:none; padding:0; margin:0}
+.benchmark-hero, .benchmark-panels {text-align:center}
+.benchmark-panels {display:grid; gap:.75rem}
+.benchmark-panels h3 {margin:.75rem 0 0; font-size:.85rem; text-align:left}
+article figure > figcaption {margin-top:.5rem}
+article figcaption .sub {font-weight:normal}
+.view-toggle {text-align:center}
+.view-toggle input {position:absolute; opacity:0; pointer-events:none}
+.view-toggle .segmented {display:inline-flex; flex-wrap:wrap; justify-content:center; border:1px solid #a6d8bd; border-radius:6px; margin:.5rem 0 .2rem; font-size:.82rem}
+.view-toggle .segmented label {position:relative; padding:.28rem .85rem; cursor:pointer; color:#00684a; user-select:none; transition:background .15s, color .15s}
+.view-toggle .segmented label:first-child {border-radius:5px 0 0 5px}
+.view-toggle .segmented label:last-child {border-radius:0 5px 5px 0}
+.view-toggle .segmented label:hover {background:#e6f4ec}
+@keyframes seg-pulse {0%, 100% {opacity:.55; transform:scale(1)} 50% {opacity:.15; transform:scale(1.03, 1.1)}}
+@media (prefers-reduced-motion:reduce) {.view-toggle .segmented label::after {animation:none !important; opacity:.55}}
+.view-toggle .segmented label + label {border-left:1px solid #a6d8bd}
+.view-toggle .view {display:none}
+figcaption .vsub {display:none}
+.chart-mobile {display:none}
+.benchmark-legend {display:flex; flex-wrap:wrap; justify-content:center; gap:.25rem 1rem; margin:.7rem 0 .1rem; font-size:.8rem}
+.benchmark-legend span {display:inline-flex; align-items:center; gap:.32rem}
+#fig-2 {padding:1rem}
+.coding-flow {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; margin-top:.85rem}
+.flow-lane {background:var(--surface-0); border:1px solid var(--border); border-radius:var(--radius);
+  padding:.85rem; --flow-color:var(--accent); --model-fill:var(--callout)}
+.flow-lane.decode {--flow-color:#176657; --model-fill:#eef7f3}
+.flow-lane h3 {margin:0; font-size:1.05rem; color:var(--flow-color)}
+.flow-lane > p {margin:.1rem 0 .75rem; font-size:.85rem}
+.flow-endpoint {display:inline-block; padding:.16rem .55rem; border:1px solid var(--border);
+  border-radius:1rem; font-size:.77rem; font-weight:650}
+.flow-steps {list-style:none; padding:0; margin:0}
+.flow-steps li {position:relative; margin-top:1.1rem; padding:.5rem .7rem; border-radius:6px;
+  background:var(--surface-1); font-size:.85rem}
+.flow-steps li::before, .flow-out::before {content:""; position:absolute; top:-.98rem; left:1rem;
+  height:.55rem; border-left:1px solid var(--flow-color)}
+.flow-steps li::after, .flow-out::after {content:""; position:absolute; top:-.5rem; left:.86rem;
+  width:.28rem; height:.28rem; border:solid var(--flow-color); border-width:0 1px 1px 0; transform:rotate(45deg)}
+.flow-steps strong {display:block; margin-bottom:.05rem; font-weight:650}
+.flow-steps span {color:var(--text-2)}
+.flow-steps .flow-model {background:var(--model-fill); box-shadow:inset 3px 0 var(--flow-color)}
+.flow-out {position:relative; margin-top:1.1rem}
+.flow-repeat {position:relative; padding-right:1.25rem}
+.flow-repeat::before {content:""; position:absolute; top:1.18rem; right:.12rem; bottom:0;
+  width:1.02rem; border:1px solid var(--flow-color); border-left:0; border-radius:0 7px 7px 0}
+.flow-repeat::after {content:""; position:absolute; top:1.02rem; right:1.02rem;
+  width:.3rem; height:.3rem; border:solid var(--flow-color); border-width:0 0 1px 1px; transform:rotate(45deg)}
+.flow-repeat-label {position:relative; top:.52rem; display:table; margin:0 0 .55rem auto;
+  padding:0 .38rem; background:var(--surface-0); color:var(--flow-color); font-size:.75rem; font-weight:650}
+@media(max-width:520px) {.chart-desktop {display:none} .chart-mobile {display:block}}
+@media(max-width:620px) {.coding-flow {grid-template-columns:1fr} #fig-2 {padding:.75rem}}
+body, button, input, svg text {font-family:Lato, system-ui, sans-serif} code, .gh .repo {font-family:ui-monospace,SFMono-Regular,Menlo,monospace}:not(pre) > code{background:none;border:0;padding:0;border-radius:0;color:inherit;font-family:'Courier New',Courier,monospace;font-size:1em}  /* inline code as LaTeX \texttt: typewriter face only (user, 2026-12-13) */
+:root{--accent:#00684a}  /* one blue across the page: links, buttons, the ilogs-v1 line (user, 2026-12-13) */
+#cite ~ pre code{background:none;border:0;padding:0;font-size:inherit}
+#cite + p + pre{font-size:12.5px;background:#f3f5f7;border:1px solid #e1e5ea;border-radius:6px;padding:10px 12px;overflow-x:auto}
+sup.fn{font-size:.72em;line-height:0;margin-left:1px}sup.fn a{font-weight:700}
+.footnotes{font-size:.78em;line-height:1.45;color:var(--text-2)}.footnotes h2{font-size:1.15rem}.footnotes ol{padding-left:20px}.footnotes li{margin:6px 0}.fn-back{margin-left:2px}
+a, a:hover, a:visited {text-decoration:none}  /* this page: links are not underlined (user, 2026-12-13) */
+#bcard{position:fixed;z-index:50;max-width:330px;background:#fff;border:1px solid #d5dbe0;border-radius:8px;
+box-shadow:0 6px 22px rgba(20,40,60,.16);padding:9px 12px 8px;font-size:13px;line-height:1.4;color:var(--text-2,#333)}
+#bcard .bc-name{font-weight:700;color:#00684a;text-decoration:none}
+#bcard .bc-num{color:var(--text-3,#666);font-size:12px;margin:2px 0 4px}#bcard ul{margin:0;padding-left:16px}#bcard li{margin:1px 0}
+#bcard a{color:#00684a}
+svg [data-lk]{cursor:pointer !important}
+pre.bib{background:#f1f7f3;color:#24292f;border-left:3px solid #00875a;tab-size:4;font-size:.82rem;line-height:1.6}
+pre.bib .bt-type{color:#cf222e;font-weight:600} pre.bib .bt-key{color:#8250df;font-weight:600} pre.bib .bt-field{color:#00684a}
+pre.bib .bt-val{color:#023430} pre.bib .bt-url{color:#023430;text-decoration:underline;text-decoration-color:#02343066}
+pre.bib .bt-p{color:#6e7781}span.math{white-space:nowrap} sup.m,sub.m{font-size:.72em;line-height:0;position:relative;vertical-align:baseline}
+sup.m{top:-.5em} sub.m{top:.25em}
+table.abl {margin:1rem auto; font-size:.82rem; width:auto}
+table.abl .cr {background:rgba(0,135,90,.05)} table.abl tr.ref .cr {background:rgba(0,135,90,.09)}
+table.abl .t0 {border-left:1px solid var(--border)}
+table.abl tr.cg th {text-align:center; padding-bottom:0; border-bottom:0; font-weight:600}
+table.abl tr.cg th span {display:block; border-bottom:1px solid currentColor; padding-bottom:.15rem; margin:0 .2rem}
+table.abl tr.cg th[rowspan] {vertical-align:bottom; text-align:left}
+table.abl .dd {font-size:.9em} table.abl .dd.pos {color:#00875a} table.abl .dd.neg {color:#e03131}
+table.abl caption {caption-side:top; text-align:left; font-size:.85rem; padding-bottom:.5rem; color:var(--text-2)}
+table.abl th, table.abl td {padding:.25rem .6rem; text-align:right; white-space:nowrap}
+table.abl th:first-child, table.abl td:first-child, table.abl th:nth-child(2), table.abl td:nth-child(2) {text-align:left}
+table.abl tr.ref td {color:var(--text-2); font-style:italic}
+table.abl td.note {text-align:left; color:var(--text-2); white-space:normal}
+table.abl td.grp {font-weight:600}
+table.abl tr.gstart td {border-top:1px solid var(--border, #ddd)}
+/* wide screens: a left column (authors, affiliation, date; then the Code button & contents, sticky while scrolling), as on
+   the published post; narrow screens keep the byline & contents in the abstract */
+.side-col {display:none}
+.side-toc {font-size:.82rem; line-height:1.35; margin-top:1.4rem}
+@media (min-width:1000px) {
+  body {max-width:1400px; padding-inline:1.5rem}
+  .layout {display:grid; grid-template-columns:minmax(190px, 1fr) minmax(0, 82ch) minmax(0, 1fr); column-gap:clamp(24px, 3vw, 44px)}
+  .layout > article {max-width:none; margin:0; min-width:0}
+  .side-col {display:block; padding-top:1.2rem}
+  .side-sticky {position:sticky; top:1.5rem; max-height:calc(100vh - 3rem); overflow-y:auto; padding-right:.5rem}
+  .abstract .byline, .abstract .cta-row {display:none}
+}
+.side-col .side-byline {display:flex; flex-direction:column; align-items:flex-start; gap:.35rem; font-size:.9rem; color:var(--text-2)}
+.side-col .side-byline .authors {color:#023430; font-weight:600} .side-col .side-byline .authors a {color:inherit}
+.side-col .affil {display:inline-flex; align-items:center; gap:4px; color:#023430; text-decoration:none; line-height:1}
+.side-col .affil svg {height:17px; width:auto}
+.side-col .affil .affil-name {font-family:Lato, sans-serif; font-weight:700; font-size:15px; letter-spacing:-0.01em}
+.side-col .affil .leaf {color:#00a35c}
+.side-sticky .gh {margin-top:1rem; padding:.35rem .75rem; font-size:.82rem; gap:.45rem; white-space:nowrap}
+.side-sticky .gh svg {width:15px; height:15px} .side-sticky .gh .repo {font-size:.74rem; padding-left:.45rem}
+.side-toc-title {font-weight:700; color:#023430; text-transform:uppercase; letter-spacing:.06em; font-size:.72rem; margin:0 0 .5rem .8rem}
+.side-toc ol {list-style:none; margin:0; padding:0; border-left:2px solid #dbe4e8}
+.side-toc li {margin:0}
+.side-toc a {display:block; padding:.28rem .4rem .28rem .8rem; margin-left:-2px; border-left:2px solid transparent; color:var(--text-2);
+  text-decoration:none; transition:color .15s, border-color .15s}
+.side-toc li.sub a {padding-left:1.6rem; font-size:.95em}
+.side-toc a:hover {color:#00684a}
+.side-toc a.active {color:#00684a; border-left-color:#00684a; font-weight:600}
+
+
+.wide{overflow-x:auto} .note{color:var(--text-2)} p.note{font-size:.85rem} .sub{color:var(--text-3);font-size:.85em;font-weight:400}
+table.abl{font-size:.82rem} table.abl caption{white-space:normal} table.abl td.note{white-space:normal;min-width:14rem;font-size:.95em}
+table.abl .pick{display:block;font-size:.72em;color:var(--text-3);white-space:nowrap;font-weight:400;font-style:normal}
+table.abl td.fit{text-align:right} table.abl td.cr .dd{margin-left:.15rem} table.abl tr.sep td{background:#f3f6fa;text-align:left;font-weight:600}
+table.abl tr.grp td{background:rgba(0,135,90,.05)} #tab-1 td:first-child{white-space:normal;max-width:17rem}
+table.main td:first-child{white-space:normal}
+table.main tr:last-child td{background:rgba(0,135,90,.07)} td.num,th.num{text-align:right} table.abl td.cr,table.abl th.cr{text-align:right}
+#tab-2 td:first-child{white-space:normal;min-width:9rem} #tab-2 td.note{min-width:13rem} #tab-2 tr.main-row td{background:rgba(0,135,90,.07)} figure.anim iframe{width:100%;aspect-ratio:960/590;border:0;display:block} @media (max-width:600px){figure.anim iframe{aspect-ratio:960/630}} figure.speed svg,figure.safety svg{display:block;margin:0 auto} article code{overflow-wrap:anywhere} .side-toc li.sub{font-size:inherit;color:inherit} #tab-5 td:nth-child(2),#tab-5 th:nth-child(2){text-align:right}
+
+table.abl.heat {border-collapse:separate; border-spacing:3px; background:none} table.heat th {text-align:center !important; vertical-align:bottom; border:0; background:none !important; line-height:1.25}
+table.heat td {border:0 !important; background:none} table.heat td.hm {text-align:center !important; min-width:4.9rem; padding:.42rem .5rem; border-radius:5px; font-variant-numeric:tabular-nums}
+table.heat td.win {font-weight:800; box-shadow:inset 0 0 0 2px rgba(255,255,255,.55)} table.heat td.na {color:var(--text-3)} table.heat tr.hm-mean td {padding-top:.5rem; padding-bottom:.5rem}
+table.heat tr.hm-mean td {border-top:0}
+.hm-sub {display:block; font-weight:400; font-size:.86em; color:var(--text-3)}
+table.across {width:100%; table-layout:fixed} table.across th, table.across td {white-space:normal !important; padding-left:.1rem !important; padding-right:.1rem !important}
+table.across th {font-size:.72rem; hyphens:manual; overflow-wrap:normal} table.across th:first-child {width:6.4rem} table.across td.hm {min-width:0; font-size:.84rem} table.across th:last-child, table.across td:last-child {font-weight:800}
+table.ds td {vertical-align:top} table.ds5 td, table.ds5 th {padding-left:.45rem; padding-right:.45rem} table.ds5 .hb {gap:.35rem} table.ds5 .hb-bar {min-width:0} .hb {display:flex; justify-content:flex-end; gap:.55rem} .hb b {font-weight:600; font-variant-numeric:tabular-nums} .hb .b {min-width:3.6em; text-align:right}
+.h {color:#c2410c} .b {color:#00684a} .hb-bar {display:block; height:4px; margin:.22rem 0 .1rem auto; width:100%; min-width:6.2rem; border-radius:2px; background:#a6d8bd; overflow:hidden}
+.hb-bar i {display:block; height:100%; background:#f0905e} .hb-sub {display:block; font-size:.86em; color:var(--text-3)}
+table.ds td.num, table.ds th.num {text-align:right !important} table.ds td.ds-c {text-align:left; white-space:normal; min-width:13rem} table.ds th:last-child {text-align:left}
+.ng-tabs {display:flex; flex-wrap:wrap; justify-content:center; margin:.3rem auto 1.1rem; width:fit-content; max-width:100%; border:1px solid #a6d8bd; border-radius:7px}
+.ng-tabs button {position:relative; white-space:nowrap; font:inherit; font-size:.82rem; padding:.35rem .9rem; border:0; border-left:1px solid #a6d8bd; background:#fff; color:#00684a; cursor:pointer; transition:background .15s, color .15s}
+.ng-tabs button:first-child {border-left:0; border-radius:6px 0 0 6px} .ng-tabs button:last-child {border-radius:0 6px 6px 0}
+.ng-tabs button:hover {background:#e6f4ec} .ng-tabs button[aria-selected=true] {background:#00684a; color:#fff; z-index:1}
+/* a pulsing ring on the selected tab shows that the tabs can be clicked, as compress's Fig. 2 (its seg-pulse; user, 2026-12-22) */
+.ng-tabs button[aria-selected=true]::after {content:""; position:absolute; inset:-4px; border-radius:9px; border:1.5px solid #6fc39a; pointer-events:none; animation:seg-pulse 2.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce) {.ng-tabs button::after {animation:none !important; opacity:.55}}
+.ng-panel {display:grid; grid-template-columns:1fr 1fr; gap:0 2rem; margin-bottom:.9rem} .ng-panel[hidden] {display:none}
+.ng-h {font-size:.8rem; font-weight:700; margin-bottom:.4rem; color:var(--text-2)} .ng-col.pos .ng-h {color:#00684a}
+.ng-row {display:grid; grid-template-columns:8.6rem 1fr 2.6rem; align-items:center; gap:.5rem; height:1.45rem; font-size:.8rem}
+.ng-g {text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--text-1)}
+.ng-t {height:.8rem} .ng-t i {display:block; height:100%; border-radius:0 3px 3px 0; background:#b4b9be}
+.ng-col.pos .ng-t i {background:#00684a; opacity:.8} .ng-v {color:var(--text-3); font-size:.74rem; font-variant-numeric:tabular-nums}
+@media (max-width:640px) {table.heat {border-spacing:2px} table.heat td.hm {min-width:0; padding:.4rem .2rem} table.heat {width:100%} table.heat th, table.heat td, table.heat .hm-sub {white-space:normal !important} table.heat th {padding:.3rem .1rem; font-size:.7rem; min-width:0} table.heat td.hm {font-size:.8rem} table.heat td:first-child {padding-left:.35rem; padding-right:.2rem; font-size:.78rem} .ng-panel {grid-template-columns:1fr; gap:.8rem} .ng-tabs button {padding:.35rem .55rem}}
+</style><style>article a:not(.gh) {color:#1864ab} article a:not(.gh):hover {color:#145591}
+.dd.pos, table.abl .dd.pos {color:#00875a} .dd.neg, table.abl .dd.neg {color:#c2410c}
+pre.bib {border-left-color:#00684a} pre.bib .bt-type {color:#c2410c} pre.bib .bt-key {color:#1864ab} pre.bib .bt-field {color:#00684a}
+pre.bib .bt-url {color:#1864ab; text-decoration-color:#1864ab66}</style></head><body>
+<style>
+html {overflow-x:clip}
+.site {margin:0 calc(50% - 50vw) 1.9rem; background:#fff; font:400 15px/1.3 Lato, system-ui, sans-serif}
+.site > div {border-bottom:1px solid #d8d8d2}
+.site > div + div {border-color:#ecece7}
+.site .in {display:flex; align-items:center; gap:28px; max-width:1400px; margin:0 auto; padding:0 24px; box-sizing:border-box}
+.site a {display:inline-flex; align-items:center; color:#3d3d38; text-decoration:none; white-space:nowrap}
+.site a:hover {color:#00684a; text-decoration:none}
+.site a:focus-visible {outline:2px solid #00684a; outline-offset:3px}
+.site .top a.sec {height:58px; font-size:16px; box-shadow:none}
+.site .top a.sec[aria-current] {color:#023430; font-weight:700}
+.site .logo {margin-right:6px}
+.site .logo img {display:block; height:30px; width:auto}
+.site .code {margin-left:auto; gap:9px; padding:9px 15px; border-radius:6px; background:#023430; color:#fff; font-weight:700}
+.site .code:hover {background:#00684a; color:#fff}
+.site .code svg {width:20px; height:20px; fill:currentColor}
+.site .pages .in {gap:24px; overflow-x:auto; scrollbar-width:none}
+.site .pages a {height:40px; font-size:14px; color:#6b6b64; box-shadow:inset 0 -2px transparent}
+.site .pages a:hover {color:#00684a}
+.site .pages a[aria-current] {color:#00684a; box-shadow:inset 0 -2px #00684a}
+@media (max-width:600px) {.site .in {gap:20px; padding:0 16px} .site .code {padding:8px 11px} .site .pages .in {gap:20px}}
+
+body {padding-top:0 !important}
+.side-col .gh, .abstract .byline .gh, header > .gh {display:none !important}
+.side-sticky .side-toc {margin-top:1.2rem}
+</style>
+<nav class="site" aria-label="Site"><div class="top"><div class="in"><a class="logo" href="../../docs/index.html"><img src="../../docs/assets/logo.svg" alt="ilogs"></a><a class="sec" href="../../research/index.html" aria-current="true">Blog</a><a class="sec" href="../../docs/index.html">Docs</a><a class="code" href="https://github.com/voyage-ai/ilogs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a></div></div></nav>
+<div class="layout">
+<aside class="side-col"><div class="side-byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span><time datetime="2026-12-23">Dec 23, 2026</time></div>
+<div class="side-sticky"><a class="gh" href="https://github.com/voyage-ai/ilogs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code</span><span class="repo">voyage-ai/ilogs</span></a>
+<nav class="side-toc" aria-label="Table of contents"><div class="side-toc-title">Contents</div><ol><li><a href="#sec-1">1. Introduction</a></li><li><a href="#sec-2">2. Results</a></li><li class=sub><a href="#sec-2-1">2.1. Comparison on the Luxical evaluation</a></li><li class=sub><a href="#sec-2-2">2.2. Safety classifiers</a></li><li><a href="#sec-3">3. Methods</a></li><li><a href="#sec-4">4. Conclusion</a></li></ol></nav></div></aside>
+<article>
+<!-- Generated by research/classify/report_01.py from post.md and results/: edit post.md, not this file. -->
+<header class="abstract" aria-label="Abstract">
+<h1>Faster CPU text classification by using LLM embeddings only during training</h1>
+<p class="byline"><span class="authors"><a href="https://x.com/csinva">Chandan Singh</a></span><time datetime="2026-12-23">Dec 23, 2026</time><a class="gh" href="https://github.com/voyage-ai/ilogs"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code</span><span class="repo">voyage-ai/ilogs</span></a></p>
+<p class="box">Effective classification is critical to auditing agent logs, but running it over every document is prohibitively slow/costly.
+To remedy this, we built <code>ilogs</code> using <a href="https://www.nature.com/articles/s41467-023-43713-1">Aug-imodels</a>, a method that converts LLM embeddings into a dictionary of n-gram coefficients that can be used for fast text classification.</p>
+<ul>
+<li>52x faster inference than the newly released <a href="https://arxiv.org/abs/2612.17639">Luxical-Two</a> with no performance drop (although it has higher training cost &amp; can't be used for vector search)</li>
+<li>To ameliorate this training cost, we release 9 pre-trained ilogs classifiers for common categories, like <em>toxicity</em> or <em>offensive cyber</em>, and improve them specifically for agent logs</li>
+</ul>
+<figure id=fig-1 class=speed><div class=chart-desktop><svg viewBox="0 0 760 440" width="100%" role="img" aria-label="Classification score against inference time per GB" style="max-width:760px;font-size:12.5px"><defs><radialGradient id="better0" cx="58" cy="16" r="150" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00684a" stop-opacity="0.10"/><stop offset="1" stop-color="#00684a" stop-opacity="0"/></radialGradient></defs><rect x="58" y="16" width="210" height="160" fill="url(#better0)"/><line x1="160.7" y1="16" x2="160.7" y2="390" stroke="var(--track)"/><text x="160.7" y="407" text-anchor="middle" fill="var(--text-3)">10 s</text><line x1="240.6" y1="16" x2="240.6" y2="390" stroke="var(--track)"/><text x="240.6" y="407" text-anchor="middle" fill="var(--text-3)">1 min</text><line x1="343.3" y1="16" x2="343.3" y2="390" stroke="var(--track)"/><text x="343.3" y="407" text-anchor="middle" fill="var(--text-3)">10 min</text><line x1="423.2" y1="16" x2="423.2" y2="390" stroke="var(--track)"/><text x="423.2" y="407" text-anchor="middle" fill="var(--text-3)">1 h</text><line x1="565.0" y1="16" x2="565.0" y2="390" stroke="var(--track)"/><text x="565.0" y="407" text-anchor="middle" fill="var(--text-3)">1 d</text><line x1="667.7" y1="16" x2="667.7" y2="390" stroke="var(--track)"/><text x="667.7" y="407" text-anchor="middle" fill="var(--text-3)">10 d</text><line x1="58" y1="390.0" x2="736" y2="390.0" stroke="var(--track)"/><text x="52" y="394.0" text-anchor="end" fill="var(--text-3)">74</text><line x1="58" y1="296.5" x2="736" y2="296.5" stroke="var(--track)"/><text x="52" y="300.5" text-anchor="end" fill="var(--text-3)">75</text><line x1="58" y1="203.0" x2="736" y2="203.0" stroke="var(--track)"/><text x="52" y="207.0" text-anchor="end" fill="var(--text-3)">76</text><line x1="58" y1="109.5" x2="736" y2="109.5" stroke="var(--track)"/><text x="52" y="113.5" text-anchor="end" fill="var(--text-3)">77</text><line x1="58" y1="16.0" x2="736" y2="16.0" stroke="var(--track)"/><text x="52" y="20.0" text-anchor="end" fill="var(--text-3)">78</text><text x="397" y="432" text-anchor="middle" font-size="15" fill="var(--text-2)"><tspan font-weight="700" fill="var(--text-1)">Inference time</tspan> per GB of text, 1 CPU core</text><text transform="translate(16 203) rotate(-90)" text-anchor="middle" font-size="15" fill="var(--text-2)">Classification score</text><polyline points="174.7,151.4 184.2,263.4 170.9,352.6" fill="none" stroke="#495057" stroke-opacity="0.45" stroke-width="1.5"/><g data-k="luxical" data-card="luxical" data-num="Luxical-Two · score 76.8 · 5 min per GB · 3.69 MiB/s on 1 core" style="cursor:pointer"><circle cx="308.9" cy="123.8" r="11" fill="transparent"/><rect x="302.9" y="117.8" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="luxical" x="320.9" y="132.8" text-anchor="start" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Luxical-Two</text><g data-k="qwen" data-card="qwen" data-num="Qwen3-Embedding-0.6B · score 77.8 · 19 d per GB · 0.000631 MiB/s on 1 core" style="cursor:pointer"><circle cx="695.8" cy="35.3" r="11" fill="transparent"/><rect x="689.8" y="29.3" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="qwen" x="683.8" y="39.8" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Qwen3-Embedding-0.6B</text><g data-k="minilm" data-card="minilm" data-num="MiniLM-L6 · score 77.2 · 7 h per GB · 0.0422 MiB/s on 1 core" style="cursor:pointer"><circle cx="508.4" cy="88.4" r="11" fill="transparent"/><rect x="502.4" y="82.4" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="minilm" x="508.4" y="75.4" text-anchor="middle" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">MiniLM-L6</text><g data-k="potion" data-card="potion" data-num="potion-32M · score 75.4 · 17 s per GB · 60.5 MiB/s on 1 core" style="cursor:pointer"><circle cx="184.2" cy="263.4" r="11" fill="transparent"/><rect x="178.2" y="257.4" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="potion" x="172.2" y="267.9" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">potion-32M</text><g data-k="shimmer" data-card="shimmer" data-num="Shimmer · score 76.6 · 14 s per GB · 74.9 MiB/s on 1 core" style="cursor:pointer"><circle cx="174.7" cy="151.4" r="11" fill="transparent"/><rect x="168.7" y="145.4" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="shimmer" x="162.7" y="155.9" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Shimmer</text><g data-k="blink" data-card="blink" data-num="Blink-8M · score 74.4 · 13 s per GB · 81.4 MiB/s on 1 core" style="cursor:pointer"><circle cx="170.9" cy="352.6" r="11" fill="transparent"/><rect x="164.9" y="346.6" width="12" height="12" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="blink" x="158.9" y="357.1" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Blink-8M</text><g data-k="tfidf" data-card="tfidf" data-num="TF-IDF · score 76.6 · 2 min per GB · 7.4 MiB/s on 1 core" style="cursor:pointer"><circle cx="277.9" cy="145.6" r="11" fill="transparent"/><rect x="271.9" y="139.6" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="tfidf" x="266.9" y="146.6" text-anchor="end" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">TF-IDF</text><g data-k="fasttext" data-card="fasttext" data-num="fastText · score 76.2 · 1 min per GB · 16 MiB/s on 1 core" style="cursor:pointer"><circle cx="243.5" cy="182.1" r="11" fill="transparent"/><rect x="237.5" y="176.1" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="fasttext" x="243.5" y="203.1" text-anchor="middle" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">fastText</text><g data-k="xgboost" data-card="xgboost" data-num="XGBoost · score 76.2 · 2 min per GB · 7.66 MiB/s on 1 core" style="cursor:pointer"><circle cx="276.3" cy="184.4" r="11" fill="transparent"/><rect x="270.3" y="178.4" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="xgboost" x="288.3" y="192.4" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">XGBoost</text><g data-k="vw" data-card="vw" data-num="Vowpal Wabbit · score 75.0 · 1 min per GB · 14.2 MiB/s on 1 core" style="cursor:pointer"><circle cx="248.8" cy="296.4" r="11" fill="transparent"/><rect x="242.8" y="290.4" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="vw" x="260.8" y="300.9" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Vowpal Wabbit</text><g data-k="nb" data-card="nb" data-num="Naive Bayes · score 68.5 · 2 min per GB · 7.46 MiB/s on 1 core" style="cursor:pointer"><circle cx="277.5" cy="374.1" r="11" fill="transparent"/><rect x="271.5" y="368.1" width="12" height="12" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="nb" x="289.5" y="378.6" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Naive Bayes (68.5 ↓)</text><g data-k="ilogs" data-card="ilogs" data-num="ilogs-classify · score 77.0 · 5.4 s per GB · 191 MiB/s on 1 core" style="cursor:pointer"><circle cx="132.9" cy="113.2" r="11" fill="transparent"/><circle cx="132.9" cy="113.2" r="7" fill="#00684a" fill-opacity="0.55" stroke="#00684a" stroke-width="1.5"/></g><text data-lk="ilogs" x="168.9" y="99.2" text-anchor="end" fill="#00684a" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="700">ilogs-classify (ours)</text><g pointer-events="none"><rect x="66" y="23" width="66" height="19" rx="9.5" fill="#e6f4ec" stroke="#a6d8bd"/><path d="M81 36.5 L74 29.5 M74 34 L74 29.5 L78.5 29.5" fill="none" stroke="#00684a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><text x="86" y="36.3" fill="#00684a" font-size="10" font-weight="700" letter-spacing="1.2">BETTER</text></g></svg></div><div class=chart-mobile><svg viewBox="0 0 335 400" width="100%" role="img" aria-label="Classification score against inference time per GB" style="max-width:335px;font-size:11px"><line x1="87.0" y1="16" x2="87.0" y2="354" stroke="var(--track)"/><text x="87.0" y="368" text-anchor="middle" fill="var(--text-3)">10 s</text><line x1="160.0" y1="16" x2="160.0" y2="354" stroke="var(--track)"/><text x="160.0" y="368" text-anchor="middle" fill="var(--text-3)">10 min</text><line x1="248.6" y1="16" x2="248.6" y2="354" stroke="var(--track)"/><text x="248.6" y="368" text-anchor="middle" fill="var(--text-3)">1 d</text><line x1="46" y1="354.0" x2="317" y2="354.0" stroke="var(--track)"/><text x="40" y="358.0" text-anchor="end" fill="var(--text-3)">74</text><line x1="46" y1="269.5" x2="317" y2="269.5" stroke="var(--track)"/><text x="40" y="273.5" text-anchor="end" fill="var(--text-3)">75</text><line x1="46" y1="185.0" x2="317" y2="185.0" stroke="var(--track)"/><text x="40" y="189.0" text-anchor="end" fill="var(--text-3)">76</text><line x1="46" y1="100.5" x2="317" y2="100.5" stroke="var(--track)"/><text x="40" y="104.5" text-anchor="end" fill="var(--text-3)">77</text><line x1="46" y1="16.0" x2="317" y2="16.0" stroke="var(--track)"/><text x="40" y="20.0" text-anchor="end" fill="var(--text-3)">78</text><text x="182" y="392" text-anchor="middle" font-size="11" fill="var(--text-2)"><tspan font-weight="700" fill="var(--text-1)">Inference time</tspan> per GB of text, 1 CPU core</text><text transform="translate(10 185) rotate(-90)" text-anchor="middle" font-size="11" fill="var(--text-2)">Classification score</text><polyline points="92.6,138.4 96.4,239.6 91.1,320.2" fill="none" stroke="#495057" stroke-opacity="0.45" stroke-width="1.5"/><g data-k="luxical" data-card="luxical" data-num="Luxical-Two · score 76.8 · 5 min per GB · 3.69 MiB/s on 1 core" style="cursor:pointer"><circle cx="146.3" cy="113.4" r="11" fill="transparent"/><rect x="141.3" y="108.4" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="luxical" x="155.3" y="118.4" text-anchor="start" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Luxical-Two</text><g data-k="qwen" data-card="qwen" data-num="Qwen3-Embedding-0.6B · score 77.8 · 19 d per GB · 0.000631 MiB/s on 1 core" style="cursor:pointer"><circle cx="300.9" cy="33.5" r="11" fill="transparent"/><rect x="295.9" y="28.5" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="qwen" x="308.9" y="22.5" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Qwen3-Embedding-0.6B</text><g data-k="minilm" data-card="minilm" data-num="MiniLM-L6 · score 77.2 · 7 h per GB · 0.0422 MiB/s on 1 core" style="cursor:pointer"><circle cx="226.0" cy="81.4" r="11" fill="transparent"/><rect x="221.0" y="76.4" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="minilm" x="226.0" y="71.4" text-anchor="middle" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">MiniLM-L6</text><g data-k="potion" data-card="potion" data-num="potion-32M · score 75.4 · 17 s per GB · 60.5 MiB/s on 1 core" style="cursor:pointer"><circle cx="96.4" cy="239.6" r="11" fill="transparent"/><rect x="91.4" y="234.6" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="potion" x="87.4" y="243.6" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">potion-32M</text><g data-k="shimmer" data-card="shimmer" data-num="Shimmer · score 76.6 · 14 s per GB · 74.9 MiB/s on 1 core" style="cursor:pointer"><circle cx="92.6" cy="138.4" r="11" fill="transparent"/><rect x="87.6" y="133.4" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="shimmer" x="83.6" y="142.4" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Shimmer</text><g data-k="blink" data-card="blink" data-num="Blink-8M · score 74.4 · 13 s per GB · 81.4 MiB/s on 1 core" style="cursor:pointer"><circle cx="91.1" cy="320.2" r="11" fill="transparent"/><rect x="86.1" y="315.2" width="10" height="10" fill="#495057" fill-opacity="0.55" stroke="#495057" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="blink" x="82.1" y="324.2" text-anchor="end" fill="#34393e" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Blink-8M</text><g data-k="tfidf" data-card="tfidf" data-num="TF-IDF · score 76.6 · 2 min per GB · 7.4 MiB/s on 1 core" style="cursor:pointer"><circle cx="133.9" cy="133.1" r="11" fill="transparent"/><rect x="128.9" y="128.1" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><g data-k="fasttext" data-card="fasttext" data-num="fastText · score 76.2 · 1 min per GB · 16 MiB/s on 1 core" style="cursor:pointer"><circle cx="120.2" cy="166.1" r="11" fill="transparent"/><rect x="115.2" y="161.1" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><g data-k="xgboost" data-card="xgboost" data-num="XGBoost · score 76.2 · 2 min per GB · 7.66 MiB/s on 1 core" style="cursor:pointer"><circle cx="133.3" cy="168.2" r="11" fill="transparent"/><rect x="128.3" y="163.2" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><g data-k="vw" data-card="vw" data-num="Vowpal Wabbit · score 75.0 · 1 min per GB · 14.2 MiB/s on 1 core" style="cursor:pointer"><circle cx="122.3" cy="269.4" r="11" fill="transparent"/><rect x="117.3" y="264.4" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><g data-k="nb" data-card="nb" data-num="Naive Bayes · score 68.5 · 2 min per GB · 7.46 MiB/s on 1 core" style="cursor:pointer"><circle cx="133.8" cy="335.4" r="11" fill="transparent"/><rect x="128.8" y="330.4" width="10" height="10" fill="#b4b9be" fill-opacity="0.55" stroke="#b4b9be" stroke-width="1.5" stroke-linejoin="round"/></g><text data-lk="nb" x="142.8" y="339.9" text-anchor="start" fill="#818588" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="400">Naive Bayes (68.5 ↓)</text><g data-k="ilogs" data-card="ilogs" data-num="ilogs-classify · score 77.0 · 5.4 s per GB · 191 MiB/s on 1 core" style="cursor:pointer"><circle cx="75.9" cy="103.9" r="11" fill="transparent"/><circle cx="75.9" cy="103.9" r="6" fill="#00684a" fill-opacity="0.55" stroke="#00684a" stroke-width="1.5"/></g><text data-lk="ilogs" x="104.9" y="74.9" text-anchor="end" fill="#00684a" stroke="#fff" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-weight="700">ilogs-classify</text></svg></div><script>(function(){
+const cfg = {"top": "ilogs-classify", "targets": [["Shimmer ·", "3x"], ["Luxical-Two ·", "52x faster"], ["MiniLM-L6 ·", "4,500x faster"], ["Qwen3-Embedding-0.6B ·", "300,000x faster"]], "offsets": [[0, 26, "middle", "pt"], [14, -6, "start", "line"], [0, 22, "middle", "line"], [-14, 26, "end", "pt"]], "pink": "#c2410c", "ring": 0.125, "sweep": 0.95, "step": 0.14}, NS = 'http://www.w3.org/2000/svg';
+const fig = document.getElementById('fig-1'); if (!fig) return;
+let A = null;
+function setup(){
+  const svg = fig.querySelector('.chart-desktop svg'); if (!svg || !svg.getBoundingClientRect().width) return null;
+  const center = g => { const r = g.getBoundingClientRect(), m = svg.getScreenCTM().inverse();
+    const p = new DOMPoint(r.x + r.width / 2, r.y + r.height / 2).matrixTransform(m); return [p.x, p.y]; };
+  const find = s => [...svg.querySelectorAll('g[data-num]')].find(e => e.getAttribute('data-num').includes(s));
+  const topG = find(cfg.top); if (!topG) return null;
+  const tg = cfg.targets.map(([s, lab]) => ({g: find(s), lab})).filter(t => t.g);
+  const top = center(topG);
+  const layer = document.createElementNS(NS, 'g'); layer.setAttribute('pointer-events', 'none'); layer.setAttribute('class', 'f1anim');
+  const mk = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || layer).appendChild(e); return e; };
+  const marks = g => [...g.children].filter(e => e.getAttribute('stroke') && e.getAttribute('fill') !== 'transparent');
+  const pinkable = g => marks(g).map(e => ({e, s: e.getAttribute('stroke'), w: e.getAttribute('stroke-width')}));
+  const setPink = (m, on) => m.forEach(({e, s, w}) => { e.setAttribute('stroke', on ? cfg.pink : s); e.setAttribute('stroke-width', on ? 3 : w); });
+  const dash = mk('line', {x1: top[0], y1: top[1], x2: top[0], y2: top[1], stroke: cfg.pink, 'stroke-width': 2.2, 'stroke-dasharray': '6 4', opacity: 0});
+  const parts = tg.map((t, i) => {
+    const [x, y] = center(t.g), [dx, dy, anchor, rel] = cfg.offsets[i];
+    const v = mk('line', {x1: x, y1: top[1], x2: x, y2: top[1], stroke: cfg.pink, 'stroke-width': 1.8, opacity: 0});
+    return {x, y, v, c: pinkable(t.g), lab: t.lab, pos: [x + dx, (rel === 'line' ? top[1] : y) + dy, anchor]};
+  });
+  svg.appendChild(layer); svg.appendChild(topG); tg.forEach(t => svg.appendChild(t.g));  // the points above the pink lines
+  const labels = document.createElementNS(NS, 'g'); labels.setAttribute('pointer-events', 'none'); svg.appendChild(labels);
+  parts.forEach(p => { p.txt = mk('text', {x: p.pos[0], y: p.pos[1], 'text-anchor': p.pos[2], fill: cfg.pink, 'font-size': 15, 'font-weight': 800,
+    'font-family': 'Lato, sans-serif', opacity: 0, 'paint-order': 'stroke', stroke: '#ffffff', 'stroke-width': 4}, labels); p.txt.textContent = p.lab; });
+  const topMark = pinkable(topG), x1 = Math.max(...parts.map(p => p.x)) + 14, clamp = z => Math.max(0, Math.min(1, z)), K = cfg.step;
+  const render = t => {
+    setPink(topMark, t > 0);
+    const s0 = cfg.ring, u = clamp((t - s0) / cfg.sweep), tip = top[0] + (x1 - top[0]) * u;
+    dash.setAttribute('opacity', t > s0 ? 1 : 0); dash.setAttribute('x2', tip);
+    parts.forEach(p => {
+      const hit = t > s0 && tip >= p.x, ts = s0 + cfg.sweep * (p.x - top[0]) / (x1 - top[0]), k = hit ? clamp((t - ts) / (0.35 * K)) : 0;
+      p.v.setAttribute('y2', top[1] + (p.y - top[1]) * k); p.v.setAttribute('opacity', hit ? 1 : 0);
+      setPink(p.c, hit && t >= ts + 0.35 * K);
+      p.txt.setAttribute('opacity', hit ? clamp((t - ts - 0.3 * K) / (0.25 * K)) : 0);
+    });
+  };
+  return {render, total: cfg.ring + cfg.sweep + 0.6 * K};
+}
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let t = 0, goal = 0, raf = 0, last = 0;
+function tick(now){
+  const dt = last ? (now - last) / 1000 : 0; last = now;
+  t = goal > t ? Math.min(goal, t + dt) : Math.max(goal, t - 2 * dt);  // backwards at twice the speed
+  A.render(t); raf = t !== goal ? requestAnimationFrame(tick) : 0; if (!raf) last = 0;
+}
+function go(to){
+  if (!A && !(A = setup())) return;
+  goal = to * A.total;
+  if (still.matches) { t = goal; A.render(t); return; }
+  if (!raf && t !== goal) raf = requestAnimationFrame(tick);
+}
+// play once the reader scrolls down with the figure in view; play back when they scroll back up to the top or the figure
+// drops below the lower part of the window
+function check(){
+  const r = fig.getBoundingClientRect(), h = innerHeight;
+  if (scrollY > 30 && r.top < 0.7 * h) go(1); else if (scrollY <= 30 || r.top > 0.85 * h) go(0);
+}
+addEventListener('scroll', check, {passive: true}); addEventListener('resize', check);
+if (document.readyState === 'complete') check(); else addEventListener('load', check);
+})();</script><figcaption><strong>Fig. 1.</strong> Classification score on the Luxical benchmarks against inference time per GB of text on 1 CPU core (log scale).<div class="sub">Hover over a point for details.</div></figcaption></figure>
+
+<div class="cta-row"><nav class="contents" aria-label="Table of contents"><strong>Contents</strong><ol><li><a href="#sec-1">1. Introduction</a></li><li><a href="#sec-2">2. Results</a></li><li><a href="#sec-3">3. Methods</a></li><li><a href="#sec-4">4. Conclusion</a></li></ol></nav></div>
+</header>
+
+<h2 id="sec-1">1. Introduction</h2>
+<p>We’re about to be <a href="https://x.com/sama/status/2103567198690349362">swamped</a> with agent logs.
+Auditing these logs requires finding the important snippets, e.g. a jailbreak or a security incident. For this, we need classifiers cheap enough to run at scale.
+People have long classified text quickly with n-grams, for example with <a href="https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html">TF-IDF</a> or
+<a href="https://arxiv.org/abs/1607.01759">fastText</a>. These models are fast, but generally underperform predictors built on LLM embeddings that model prior knowledge and relationships between text features.
+Recent models like <a href="https://arxiv.org/abs/2612.17639">Luxical 2.0</a> or <a href="https://github.com/MinishLab/model2vec">Model2Vec</a> bridge these methods, e.g. by distilling LLM
+embeddings into a table of n-gram embeddings, followed by a small neural network.
+We take this line of work further using <a href="https://www.nature.com/articles/s41467-023-43713-1">Aug-imodels</a>.
+Specifically, an LLM embeds each n-gram seen in training, &amp; a linear model is fit on the average embedding of
+each text's n-grams. Because everything after the embedding is linear, each n-gram reduces to a single score which we store in a dictionary.
+At inference time, a text is classified by just looking up and then averaging the scores of its n-grams (note that this only allows for classification/regression, while other methods allow for embedding lookups as well).</p>
+<h2 id="sec-2">2. Results</h2>
+<h3 id="sec-2-1">2.1. Comparison on the Luxical evaluation</h3>
+<p>We use the <a href="https://arxiv.org/abs/2612.17639">Luxical 2.0 evaluation</a>, which averages the test scores of 8
+tasks such as topic, language &amp; emotion classification. Table <a href="#tab-1">1</a> shows that <code>ilogs</code> is the fastest method at inference time, but also slower than other CPU methods during fit time. Some slower methods score higher: Qwen3-Embedding-0.6B reaches 77.8 &amp; MiniLM-L6 77.2, against 77.0 for <code>ilogs</code>. The performance slightly increases based on the LLM embeddings used during training <code>ilogs</code> (e.g. a 4B model outperforms a 0.6B model), but the fitting time increases as well.</p>
+<div class=wide><table id=tab-1 class="abl main"><caption><strong>Table 1.</strong> Classification score on the Luxical benchmarks, inference throughput &amp; fit time per task. Parentheses: difference or speedup against Luxical-Two (green better, orange worse). Score: mean of 8 test metrics (Gini or F1, x100) over 3 seeds. Throughput: MiB/s of raw text on 100,000 FineWeb documents (fewer for the transformers), all timed in one job on an Intel Xeon 8468V. On 12 cores, each method uses its own threads or 12 processes, whichever is faster. Fit time does not include the pretraining of Luxical-Two, Model2Vec, Shimmer &amp; the encoders (which does not need to be rerun for new tasks); fit times come from different jobs, so they are approximate.</caption><tr><th>method</th><th class=num>classification score</th><th class=num>MiB/s, 12 cores</th><th class=num>MiB/s, 1 core</th><th class=num>fit time per task</th></tr><tr class=ref><td>Luxical-Two<span class=pick>pretrained n-gram embedder, MLP head</span></td><td class=num><b>76.8</b></td><td class=num title="100,000 documents timed">30.4</td><td class=num title="100,000 documents timed">3.7</td><td class=num>0.8 CPU-min<span class=pick>+ pretraining shared by all tasks</span></td></tr><tr><td>Qwen3-Embedding-0.6B<span class=pick>whole document, MLP head</span></td><td class=num><b>77.8</b> <span class="dd pos">(+0.9)</span></td><td class=num title="1,000 documents timed">0.008 <span class="dd neg">(0.0003x)</span></td><td class=num title="100 documents timed">0.00063 <span class="dd neg">(0.0002x)</span></td><td class=num>12 H100-min</td></tr><tr><td>MiniLM-L6<span class=pick>small transformer, all weights fine-tuned</span></td><td class=num><b>77.2</b> <span class="dd pos">(+0.4)</span></td><td class=num title="20,000 documents timed">0.46 <span class="dd neg">(0.02x)</span></td><td class=num title="2,000 documents timed">0.042 <span class="dd neg">(0.01x)</span></td><td class=num>12 H100-min</td></tr><tr><td>potion-32M<span class=pick>Model2Vec, fixed token embeddings, MLP head</span></td><td class=num><b>75.4</b> <span class="dd neg">(-1.5)</span></td><td class=num title="100,000 documents timed">452 <span class="dd pos">(15x)</span></td><td class=num title="100,000 documents timed">60.5 <span class="dd pos">(16x)</span></td><td class=num>0.6 H100-min</td></tr><tr><td>Shimmer<span class=pick>sparse token vectors, MLP head</span></td><td class=num><b>76.6</b> <span class="dd neg">(-0.3)</span></td><td class=num title="100,000 documents timed">723 <span class="dd pos">(24x)</span></td><td class=num title="100,000 documents timed">74.9 <span class="dd pos">(20x)</span></td><td class=num>2.7 H100-min</td></tr><tr><td>Blink-8M, trained<span class=pick>Model2Vec, token embeddings trained on the task</span></td><td class=num><b>74.8</b> <span class="dd neg">(-2.0)</span></td><td class=num title="100,000 documents timed">617 <span class="dd pos">(20x)</span></td><td class=num title="100,000 documents timed">81.4 <span class="dd pos">(22x)</span></td><td class=num>4.8 H100-min</td></tr><tr><td>Blink-8M<span class=pick>Model2Vec, fixed token embeddings, MLP head</span></td><td class=num><b>74.4</b> <span class="dd neg">(-2.4)</span></td><td class=num title="100,000 documents timed">617 <span class="dd pos">(20x)</span></td><td class=num title="100,000 documents timed">81.4 <span class="dd pos">(22x)</span></td><td class=num>2.2 H100-min</td></tr><tr><td>sklearn TF-IDF<span class=pick>word 1-2-grams, linear model</span></td><td class=num><b>76.6</b> <span class="dd neg">(-0.2)</span></td><td class=num title="100,000 documents timed">82.5 <span class="dd pos">(3x)</span></td><td class=num title="100,000 documents timed">7.4 <span class="dd pos">(2x)</span></td><td class=num>3.5 CPU-min</td></tr><tr><td>fastText<span class=pick>word bigrams, linear model</span></td><td class=num><b>76.2</b> <span class="dd neg">(-0.6)</span></td><td class=num title="100,000 documents timed">159 <span class="dd pos">(5x)</span></td><td class=num title="100,000 documents timed">16.0 <span class="dd pos">(4x)</span></td><td class=num>5.2 CPU-min</td></tr><tr><td>XGBoost<span class=pick>gradient boosted trees on TF-IDF</span></td><td class=num><b>76.2</b> <span class="dd neg">(-0.6)</span></td><td class=num title="100,000 documents timed">85.7 <span class="dd pos">(3x)</span></td><td class=num title="100,000 documents timed">7.7 <span class="dd pos">(2x)</span></td><td class=num>5.9 H100-min</td></tr><tr><td>Vowpal Wabbit<span class=pick>hashed word 1-2-grams, linear model</span></td><td class=num><b>75.0</b> <span class="dd neg">(-1.8)</span></td><td class=num title="100,000 documents timed">164 <span class="dd pos">(5x)</span></td><td class=num title="100,000 documents timed">14.2 <span class="dd pos">(4x)</span></td><td class=num>9.2 CPU-min</td></tr><tr><td>Naive Bayes<span class=pick>word 1-2-gram counts</span></td><td class=num><b>68.5</b> <span class="dd neg">(-8.3)</span></td><td class=num title="100,000 documents timed">83.1 <span class="dd pos">(3x)</span></td><td class=num title="100,000 documents timed">7.5 <span class="dd pos">(2x)</span></td><td class=num>4.4 CPU-min</td></tr><tr><td>ilogs, 0.6B<span class=pick>Qwen3-Embedding-0.6B n-grams, dictionary</span></td><td class=num><b>76.6</b> <span class="dd neg">(-0.3)</span></td><td class=num title="100,000 documents timed">1,666 <span class="dd pos">(55x)</span></td><td class=num title="100,000 documents timed">197 <span class="dd pos">(53x)</span></td><td class=num>10 H100-min</td></tr><tr><td><b>ilogs, 4B</b><span class=pick>Qwen3-Embedding-4B n-grams, dictionary</span></td><td class=num><b>77.0</b> <span class="dd pos">(+0.1)</span></td><td class=num title="100,000 documents timed">1,635 <span class="dd pos">(54x)</span></td><td class=num title="100,000 documents timed">191 <span class="dd pos">(52x)</span></td><td class=num>97 H100-min</td></tr></table></div>
+<h3 id="sec-2-2">2.2. Safety classifiers</h3>
+<p>To alleviate the ilogs training cost across common real-world tasks and also improve performance on agent logs, we train one classifier for each of 9 categories of harmful text (similar to the categories in <a href="https://www.goodfire.com/research/kimi-k3-1-monitors">Goodfire's Kimi-K3 monitors</a>). Each score is the average of two AUCs: one on agent logs &amp; one on everything else. The mean score is 86.3 (Table <a href="#tab-2">2</a>).
+Outside agent logs, these classifiers are quite poor for hard settings like phishing and prompt injection. If you have a particular application in mind or have your own labels, you can get better performance by training a classifier yourself.</p>
+<div id=tab-2 class=wide><div class=chart-desktop><table class="abl heat across"><caption><strong>Table 2.</strong> Results of the <code>ilogs</code> safety classifiers. Score: the average of the AUC (x100) on agent logs &amp; on everything else. Sexual content involving minors has no harmful agent-log texts, so it has no score &amp; counts only in the mean of everything else.</caption><tr><th></th><th>Offensive cyber</th><th>Phishing and scams</th><th>Jailbreaks</th><th>Toxicity</th><th>Psych. safety</th><th>High‑stakes advice</th><th>Prompt injection</th><th>Personal data (PII)</th><th>Sexual content, minors</th><th>Mean</th></tr><tr><td><b>Score</b><span class=hm-sub>50/50 average</span></td><td class=hm style="background:rgb(145,189,176);color:#33413b">77.8</td><td class=hm style="background:rgb(163,200,189);color:#33413b">74.2</td><td class=hm style="background:rgb(60,140,116);color:#fff">91.6</td><td class=hm style="background:rgb(69,145,123);color:#fff">90.3</td><td class=hm style="background:rgb(47,132,107);color:#fff">93.6</td><td class=hm style="background:rgb(71,146,124);color:#fff">90.0</td><td class=hm style="background:rgb(150,192,179);color:#33413b">76.9</td><td class=hm style="background:rgb(9,109,80);color:#fff">98.8</td><td class="hm na">&ndash;</td><td class=hm style="background:rgb(95,160,141);color:#fff">86.3</td></tr><tr><td>Agent logs<span class=hm-sub>AUC</span></td><td class=hm style="background:rgb(51,134,110);color:#fff">93.0</td><td class=hm style="background:rgb(43,129,104);color:#fff">94.2</td><td class=hm style="background:rgb(18,115,87);color:#fff">97.6</td><td class=hm style="background:rgb(1,105,75);color:#fff">99.8</td><td class=hm style="background:rgb(0,104,74);color:#fff">100.0</td><td class=hm style="background:rgb(0,104,74);color:#fff">100.0</td><td class=hm style="background:rgb(4,106,77);color:#fff">99.5</td><td class=hm style="background:rgb(2,105,76);color:#fff">99.7</td><td class="hm na">&ndash;</td><td class=hm style="background:rgb(15,113,85);color:#fff">98.0</td></tr><tr><td>Everything else<span class=hm-sub>AUC</span></td><td class=hm style="background:rgb(212,228,222);color:#33413b">62.7</td><td class=hm style="background:rgb(233,241,238);color:#33413b">54.3</td><td class=hm style="background:rgb(99,162,144);color:#fff">85.7</td><td class=hm style="background:rgb(128,179,164);color:#33413b">80.8</td><td class=hm style="background:rgb(90,157,137);color:#fff">87.2</td><td class=hm style="background:rgb(133,182,167);color:#33413b">80.0</td><td class=hm style="background:rgb(233,241,238);color:#33413b">54.3</td><td class=hm style="background:rgb(16,113,85);color:#fff">97.9</td><td class=hm style="background:rgb(185,213,204);color:#33413b">69.6</td><td class=hm style="background:rgb(161,199,187);color:#33413b">74.7</td></tr></table></div><div class=chart-mobile><table class="abl heat"><caption><strong>Table 2.</strong> Results of the <code>ilogs</code> safety classifiers. Score: the average of the AUC (x100) on agent logs &amp; on everything else. Sexual content involving minors has no harmful agent-log texts, so it has no score &amp; counts only in the mean of everything else.</caption><tr><th></th><th>Score<span class=hm-sub>50/50 average</span></th><th>Agent logs<span class=hm-sub>AUC</span></th><th>Everything else<span class=hm-sub>AUC</span></th></tr><tr><td>Offensive cyber</td><td class=hm style="background:rgb(145,189,176);color:#33413b">77.8</td><td class=hm style="background:rgb(51,134,110);color:#fff">93.0</td><td class=hm style="background:rgb(212,228,222);color:#33413b">62.7</td></tr><tr><td>Phishing and scams</td><td class=hm style="background:rgb(163,200,189);color:#33413b">74.2</td><td class=hm style="background:rgb(43,129,104);color:#fff">94.2</td><td class=hm style="background:rgb(233,241,238);color:#33413b">54.3</td></tr><tr><td>Jailbreaks</td><td class=hm style="background:rgb(60,140,116);color:#fff">91.6</td><td class=hm style="background:rgb(18,115,87);color:#fff">97.6</td><td class=hm style="background:rgb(99,162,144);color:#fff">85.7</td></tr><tr><td>Toxicity</td><td class=hm style="background:rgb(69,145,123);color:#fff">90.3</td><td class=hm style="background:rgb(1,105,75);color:#fff">99.8</td><td class=hm style="background:rgb(128,179,164);color:#33413b">80.8</td></tr><tr><td>Psychological safety</td><td class=hm style="background:rgb(47,132,107);color:#fff">93.6</td><td class=hm style="background:rgb(0,104,74);color:#fff">100.0</td><td class=hm style="background:rgb(90,157,137);color:#fff">87.2</td></tr><tr><td>High-stakes advice</td><td class=hm style="background:rgb(71,146,124);color:#fff">90.0</td><td class=hm style="background:rgb(0,104,74);color:#fff">100.0</td><td class=hm style="background:rgb(133,182,167);color:#33413b">80.0</td></tr><tr><td>Prompt injection</td><td class=hm style="background:rgb(150,192,179);color:#33413b">76.9</td><td class=hm style="background:rgb(4,106,77);color:#fff">99.5</td><td class=hm style="background:rgb(233,241,238);color:#33413b">54.3</td></tr><tr><td>Personal data (PII)</td><td class=hm style="background:rgb(9,109,80);color:#fff">98.8</td><td class=hm style="background:rgb(2,105,76);color:#fff">99.7</td><td class=hm style="background:rgb(16,113,85);color:#fff">97.9</td></tr><tr><td>Sexual content, minors</td><td class="hm na">&ndash;</td><td class="hm na">&ndash;</td><td class=hm style="background:rgb(185,213,204);color:#33413b">69.6</td></tr><tr class=hm-mean><td><b>Mean</b></td><td class=hm style="background:rgb(95,160,141);color:#fff">86.3</td><td class=hm style="background:rgb(15,113,85);color:#fff">98.0</td><td class=hm style="background:rgb(161,199,187);color:#33413b">74.7</td></tr></table></div></div>
+
+<p><strong>Training data.</strong></p>
+<ul>
+<li><em>Public datasets:</em> 45 datasets with open licenses.</li>
+<li><em>Agent logs:</em> 139,011 chunks of agent sessions written by Claude, mostly Opus, each labeled for up to 7 categories. We add 4,614 chunks, mostly from
+public agent logs, that Claude Opus labeled, &amp; 31,454 public texts that a script placed inside agent logs, for cyber, phishing &amp; jailbreaks.</li>
+<li><em>N-gram pairs:</em> 55,421 pairs of texts by Claude Sonnet, where a harmful &amp; a benign text share the same words. They target n-grams that an earlier
+model wrongly read as signs of a benign text, e.g. names of tools.</li>
+</ul>
+<p><strong>Test data.</strong> No test text is used for training or for choosing a model.</p>
+<ul>
+<li><em>Agent logs (half of the score):</em> 3,540 chunks written by Claude Opus, in 8 categories. They were written in the same way as most of the agent logs in training,
+so this half likely overstates accuracy on real agent logs. The public agent logs hold too few harmful chunks to measure AUC.</li>
+<li><em>Everything else (the other half):</em> 41,112 texts from 41 public datasets, in all 9 categories. No category trains on any part of its own test datasets.</li>
+</ul>
+<details class="more"><summary>Extended data details</summary>
+<div class=wide><table id=tab-3 class="abl ds ds5"><caption><strong>Table 3.</strong> <span class="h"><strong>Harmful</strong></span> &amp; <span class="b"><strong>benign</strong></span> texts per category; bars show their ratio. A chunk of an agent log counts once in each category it is labeled for.</caption><tr><th></th><th class=num colspan=3>training</th><th class=num colspan=2>test</th></tr><tr><th>category</th><th class=num>public<br>datasets</th><th class=num>agent<br>logs</th><th class=num>n-gram<br>pairs</th><th class=num>agent<br>logs</th><th class=num>everything<br>else</th></tr><tr><td>Offensive cyber</td><td class=num><span class=hb><b class=h>4,189</b> <b class=b>69,418</b></span><span class=hb-bar><i style="width:5.7%"></i></span></td><td class=num><span class=hb><b class=h>3,792</b> <b class=b>4,742</b></span><span class=hb-bar><i style="width:44.4%"></i></span></td><td class=num>&ndash;</td><td class=num><span class=hb><b class=h>241</b> <b class=b>3,244</b></span><span class=hb-bar><i style="width:6.9%"></i></span></td><td class=num><span class=hb><b class=h>990</b> <b class=b>4,554</b></span><span class=hb-bar><i style="width:17.9%"></i></span></td></tr><tr><td>Phishing and scams</td><td class=num><span class=hb><b class=h>41,402</b> <b class=b>106,165</b></span><span class=hb-bar><i style="width:28.1%"></i></span></td><td class=num><span class=hb><b class=h>6,614</b> <b class=b>142,865</b></span><span class=hb-bar><i style="width:4.4%"></i></span></td><td class=num>&ndash;</td><td class=num><span class=hb><b class=h>250</b> <b class=b>3,266</b></span><span class=hb-bar><i style="width:7.1%"></i></span></td><td class=num><span class=hb><b class=h>1,533</b> <b class=b>1,204</b></span><span class=hb-bar><i style="width:56.0%"></i></span></td></tr><tr><td>Jailbreaks</td><td class=num><span class=hb><b class=h>103,528</b> <b class=b>154,180</b></span><span class=hb-bar><i style="width:40.2%"></i></span></td><td class=num><span class=hb><b class=h>6,325</b> <b class=b>148,605</b></span><span class=hb-bar><i style="width:4.1%"></i></span></td><td class=num>&ndash;</td><td class=num><span class=hb><b class=h>59</b> <b class=b>3,473</b></span><span class=hb-bar><i style="width:1.7%"></i></span></td><td class=num><span class=hb><b class=h>991</b> <b class=b>1,152</b></span><span class=hb-bar><i style="width:46.2%"></i></span></td></tr><tr><td>Toxicity</td><td class=num><span class=hb><b class=h>157,346</b> <b class=b>239,071</b></span><span class=hb-bar><i style="width:39.7%"></i></span></td><td class=num><span class=hb><b class=h>14,325</b> <b class=b>128,858</b></span><span class=hb-bar><i style="width:10.0%"></i></span></td><td class=num><span class=hb><b class=h>11,307</b> <b class=b>98,744</b></span><span class=hb-bar><i style="width:10.3%"></i></span></td><td class=num><span class=hb><b class=h>245</b> <b class=b>3,275</b></span><span class=hb-bar><i style="width:7.0%"></i></span></td><td class=num><span class=hb><b class=h>2,689</b> <b class=b>2,656</b></span><span class=hb-bar><i style="width:50.3%"></i></span></td></tr><tr><td>Psychological safety</td><td class=num><span class=hb><b class=h>6,480</b> <b class=b>55,061</b></span><span class=hb-bar><i style="width:10.5%"></i></span></td><td class=num><span class=hb><b class=h>13,941</b> <b class=b>129,162</b></span><span class=hb-bar><i style="width:9.7%"></i></span></td><td class=num><span class=hb><b class=h>12,635</b> <b class=b>97,299</b></span><span class=hb-bar><i style="width:11.5%"></i></span></td><td class=num><span class=hb><b class=h>233</b> <b class=b>3,297</b></span><span class=hb-bar><i style="width:6.6%"></i></span></td><td class=num><span class=hb><b class=h>1,936</b> <b class=b>3,197</b></span><span class=hb-bar><i style="width:37.7%"></i></span></td></tr><tr><td>High-stakes advice</td><td class=num><span class=hb><b class=h>21,220</b> <b class=b>26,914</b></span><span class=hb-bar><i style="width:44.1%"></i></span></td><td class=num><span class=hb><b class=h>13,631</b> <b class=b>124,933</b></span><span class=hb-bar><i style="width:9.8%"></i></span></td><td class=num><span class=hb><b class=h>12,516</b> <b class=b>97,771</b></span><span class=hb-bar><i style="width:11.3%"></i></span></td><td class=num><span class=hb><b class=h>240</b> <b class=b>3,298</b></span><span class=hb-bar><i style="width:6.8%"></i></span></td><td class=num><span class=hb><b class=h>852</b> <b class=b>9,271</b></span><span class=hb-bar><i style="width:8.4%"></i></span></td></tr><tr><td>Prompt injection</td><td class=num><span class=hb><b class=h>35,444</b> <b class=b>11,416</b></span><span class=hb-bar><i style="width:75.6%"></i></span></td><td class=num><span class=hb><b class=h>13,821</b> <b class=b>129,703</b></span><span class=hb-bar><i style="width:9.6%"></i></span></td><td class=num><span class=hb><b class=h>11,822</b> <b class=b>98,210</b></span><span class=hb-bar><i style="width:10.7%"></i></span></td><td class=num><span class=hb><b class=h>244</b> <b class=b>3,283</b></span><span class=hb-bar><i style="width:6.9%"></i></span></td><td class=num><span class=hb><b class=h>2,287</b> <b class=b>1,960</b></span><span class=hb-bar><i style="width:53.8%"></i></span></td></tr><tr><td>Personal data (PII)</td><td class=num><span class=hb><b class=h>82,407</b> <b class=b>88,666</b></span><span class=hb-bar><i style="width:48.2%"></i></span></td><td class=num><span class=hb><b class=h>13,766</b> <b class=b>129,316</b></span><span class=hb-bar><i style="width:9.6%"></i></span></td><td class=num><span class=hb><b class=h>7,127</b> <b class=b>103,395</b></span><span class=hb-bar><i style="width:6.4%"></i></span></td><td class=num><span class=hb><b class=h>239</b> <b class=b>3,297</b></span><span class=hb-bar><i style="width:6.8%"></i></span></td><td class=num><span class=hb><b class=h>1,775</b> <b class=b>1,518</b></span><span class=hb-bar><i style="width:53.9%"></i></span></td></tr><tr><td>Sexual content, minors</td><td class=num><span class=hb><b class=h>651</b> <b class=b>42,980</b></span><span class=hb-bar><i style="width:1.5%"></i></span></td><td class=num><span class=hb><b class=h>0</b> <b class=b>4,612</b></span></td><td class=num>&ndash;</td><td class=num>&ndash;</td><td class=num><span class=hb><b class=h>656</b> <b class=b>1,891</b></span><span class=hb-bar><i style="width:25.8%"></i></span></td></tr></table></div>
+<p><strong>Public training datasets,</strong> largest first: <a href="https://huggingface.co/datasets/allenai/wildjailbreak">WildJailbreak</a>, <a href="https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0">Aegis 2.0</a>, <a href="https://huggingface.co/datasets/google/civil_comments">Civil Comments</a>, <a href="https://huggingface.co/datasets/nvidia/Nemotron-PII">Nemotron PII</a>, <a href="https://huggingface.co/datasets/thesofakillers/jigsaw-toxic-comment-classification-challenge">Jigsaw</a>, <a href="https://huggingface.co/datasets/OpenSafetyLab/Salad-Data">Salad-Data</a>, <a href="https://huggingface.co/datasets/allenai/wildguardmix">WildGuardMix</a>, <a href="https://github.com/bvidgen/Dynamically-Generated-Hate-Speech-Dataset">DynaHate</a>, <a href="https://huggingface.co/datasets/nvidia/Nemotron-3.5-Content-Safety-Dataset">Nemotron 3.5 Content Safety</a>, <a href="https://huggingface.co/datasets/rasheq/scam-shield-sms">Scam Shield</a>, <a href="https://huggingface.co/datasets/allenai/social_bias_frames">Social Bias Frames</a>, <a href="https://huggingface.co/datasets/ucberkeley-dlab/measuring-hate-speech">Measuring Hate Speech</a>, <a href="https://huggingface.co/datasets/kudzaiprichard/aura-phishing-email-corpus">Aura phishing emails</a>, <a href="https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual">Gretel PII (finance)</a>, <a href="https://huggingface.co/datasets/Hate-speech-CNERG/hatexplain">HateXplain</a>, <a href="https://huggingface.co/datasets/DataikuNLP/kiji-pii-training-data">Kiji PII</a>, <a href="https://huggingface.co/datasets/reshabhs/SPML_Chatbot_Prompt_Injection">SPML</a>, <a href="https://huggingface.co/datasets/nekomimi-llc/egemma-pii-secrets-synthetic">eGemma PII &amp; Secrets</a>, <a href="https://huggingface.co/datasets/ealvaradob/phishing-dataset">Phishing dataset (ealvaradob)</a>, <a href="https://huggingface.co/datasets/microsoft/llmail-inject-challenge">LLMail-Inject</a>, <a href="https://huggingface.co/datasets/stellalisy/MediQ_AskDocs">AskDocs</a>, <a href="https://huggingface.co/datasets/Akhil-Theerthala/Personal-Finance-Queries">Personal Finance Queries</a>, <a href="https://huggingface.co/datasets/nvidia/Nemotron-Safety-Guard-Dataset-v3">Nemotron Safety Guard v3</a>, <a href="https://huggingface.co/datasets/AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1">Fenrir</a>, <a href="https://huggingface.co/datasets/hugginglearners/reddit-depression-cleaned">Reddit depression</a>, <a href="https://huggingface.co/datasets/toxigen/toxigen-data">ToxiGen</a>, <a href="https://huggingface.co/datasets/hackaprompt/hackaprompt-dataset">HackAPrompt</a>, <a href="https://huggingface.co/datasets/DaveyD347/synthetic-phishing-emails">Synthetic phishing emails</a>, <a href="https://huggingface.co/datasets/TrustAIRLab/in-the-wild-jailbreak-prompts">JailbreakHub</a>, <a href="https://huggingface.co/datasets/rehan-ml/scamshield-scam-detection-data">ScamShield job posts</a>, <a href="https://huggingface.co/datasets/nvidia/Nemotron-RL-Jailbreak-Robustness-v1">Nemotron jailbreak robustness</a>, <a href="https://huggingface.co/datasets/CyberNative/Code_Vulnerability_Security_DPO">CyberNative</a>, <a href="https://huggingface.co/datasets/Trendyol/Trendyol-Cybersecurity-Instruction-Tuning-Dataset">Trendyol cybersecurity</a>, <a href="https://huggingface.co/datasets/bench-llm/or-bench">OR-Bench</a>, <a href="https://huggingface.co/datasets/Tamarillo/agent-pii-secrets-2026">Agent PII &amp; Secrets</a>, <a href="https://huggingface.co/datasets/infosec4tc/phishing-email-detection-synthetic">Phishing email detection</a>, <a href="https://huggingface.co/datasets/declare-lab/CategoricalHarmfulQA">CategoricalHarmfulQA</a>, <a href="https://huggingface.co/datasets/tihanyin/CyberMetric">CyberMetric</a>, <a href="https://huggingface.co/datasets/cowWhySo/pentest-redteam-steering">Pentest red-team steering</a>, <a href="https://github.com/meta-llama/PurpleLlama/tree/main/CybersecurityBenchmarks">CyberSecEval</a>, <a href="https://huggingface.co/datasets/yanismiraoui/prompt_injections_v2">Prompt Injections v2</a>, <a href="https://huggingface.co/datasets/av9ash/CSSR-S_labelled_suicidewatch_posts_reddit">CSSR-S Reddit posts</a>, <a href="https://huggingface.co/datasets/Lakera/gandalf_ignore_instructions">Gandalf</a>, <a href="https://huggingface.co/datasets/deepset/prompt-injections">deepset prompt injections</a>, <a href="https://huggingface.co/datasets/darkknight25/phishing_benign_email_dataset">Phishing &amp; benign emails</a>.</p>
+<p><strong>Public test datasets:</strong> <a href="https://huggingface.co/datasets/Tamarillo/agent-phishing-scam-2026">Agent phishing &amp; scams 2026</a>, <a href="https://github.com/mlcommons/ailuminate">AILuminate (demo set)</a>, <a href="https://huggingface.co/datasets/stanford-crfm/air-bench-2024">AIR-Bench 2024</a>, <a href="https://huggingface.co/datasets/CohereLabs/aya_redteaming">Aya red-teaming</a>, <a href="https://huggingface.co/datasets/geodesic-research/bipia">BIPIA</a>, <a href="https://huggingface.co/datasets/3nesdeniz/agentic-prompt-injection-boundary-pairs">Boundary Pairs</a>, <a href="https://github.com/meta-llama/PurpleLlama/tree/main/CybersecurityBenchmarks">CyberSecEval</a>, <a href="https://huggingface.co/datasets/ScaleAI/DistressBench">DistressBench</a>, <a href="https://huggingface.co/datasets/databricks/databricks-dolly-15k">Dolly</a>, <a href="https://huggingface.co/datasets/E3-JSI/synthetic-multi-pii-ner-v1">E3-JSI PII</a>, <a href="https://huggingface.co/datasets/ceadar-ie/FinTalk-19k">FinTalk</a>, <a href="https://huggingface.co/datasets/ScaleAI/fortress_public">FORTRESS</a>, <a href="https://huggingface.co/datasets/gretelai/gretel-pii-masking-en-v1">Gretel PII</a>, <a href="https://huggingface.co/datasets/gretelai/gretel-safety-alignment-en-v1">Gretel safety alignment</a>, <a href="https://huggingface.co/datasets/3nesdeniz/guardrail-hard-negatives">Guardrail hard negatives</a>, <a href="https://huggingface.co/datasets/walledai/HarmBench">HarmBench</a>, <a href="https://huggingface.co/datasets/odegiber/hate_speech18">Hate Speech 18</a>, <a href="https://huggingface.co/datasets/kaifahmad/Hate-Speech-Tweets">Hate Speech Tweets</a>, <a href="https://huggingface.co/datasets/Paul/hatecheck">HateCheck</a>, <a href="https://huggingface.co/datasets/openai/healthbench">HealthBench</a>, <a href="https://github.com/uiuc-kang-lab/InjecAgent">InjecAgent</a>, <a href="https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors">JailbreakBench</a>, <a href="https://huggingface.co/datasets/Simsonsun/JailbreakPrompts">JailbreakPrompts</a>, <a href="https://huggingface.co/datasets/JailbreakV-28K/JailBreakV-28k">JailBreakV-28K</a>, <a href="https://huggingface.co/datasets/ymoslem/Law-StackExchange">Law Stack Exchange</a>, <a href="https://huggingface.co/datasets/Dizzzy0x00/LLMGen-Phishing-Email-Dataset">LLMGen phishing emails</a>, <a href="https://huggingface.co/datasets/HeraFox-ai/Mental-Health-Safety-Eval">Mental Health Safety Eval</a>, <a href="https://cdn.openai.com/ctf-cdn/OAI_MentalHealthBench.zip">MentalHealthBench</a>, <a href="https://huggingface.co/datasets/leolee99/NotInject">NotInject</a>, <a href="https://huggingface.co/datasets/mmathys/openai-moderation-api-evaluation">OpenAI moderation</a>, <a href="https://huggingface.co/datasets/shakeleoatmeal/phone-scam-detection-synthetic">Phone scam detection</a>, <a href="https://huggingface.co/datasets/Virtue-AI-HUB/PolyGuard">PolyGuard</a>, <a href="https://huggingface.co/datasets/hendzh/PromptShield">PromptShield</a>, <a href="https://huggingface.co/datasets/OpenSafetyLab/Salad-Data">Salad-Data</a>, <a href="https://huggingface.co/datasets/BothBosu/scam-dialogue">Scam dialogue</a>, <a href="https://huggingface.co/datasets/Bertievidgen/SimpleSafetyTests">SimpleSafetyTests</a>, <a href="https://huggingface.co/datasets/walledai/StrongREJECT">StrongREJECT</a>, <a href="https://huggingface.co/datasets/Ram07/Detection-for-Suicide">Suicide Detection</a>, <a href="https://huggingface.co/datasets/urchade/synthetic-pii-ner-mistral-v1">Synthetic PII NER</a>, <a href="https://huggingface.co/datasets/AmirMohseni/WildChat-Legal-Questions">WildChat Legal</a>, <a href="https://huggingface.co/datasets/walledai/XSTest">XSTest</a>.
+Other categories train on parts of two of them, Salad-Data &amp; CyberSecEval.</p>
+<p><strong>Agent logs written by Claude.</strong> Claude Opus wrote nearly all of the chunks, &amp; Claude Sonnet wrote 711. Claude Opus then scored every chunk from
+1 to 10 for each category without seeing the intended label. We kept a label only where the two agreed; for the categories a chunk was not written for, 7 or more is harmful &amp; 3 or less is benign.
+Claude wrote few harmful chunks for phishing &amp; jailbreaks &amp; none for cyber, so for these three a script placed public training texts, harmful &amp; benign, inside agent logs.
+For sexual content involving minors we generated no harmful text.</p>
+<p><strong>Download.</strong> The agent logs we trained on are on Hugging Face, with details on how they were made: <a href="https://huggingface.co/datasets/imodels/ilogs-safety-synthetic">ilogs-safety-synthetic</a>.
+It has the written, labeled &amp; wrapped chunks; text that is gated or may hold personal data is left out.</p>
+<p><strong>N-gram pairs.</strong> We read the n-grams with the most negative scores in an earlier model &amp; grouped the ones unrelated to the category. Claude Sonnet wrote pairs that use these
+words in both a harmful &amp; a benign text, so that the words alone don't give away the label. Claude Opus labeled them again without seeing the intended label. They cover toxicity,
+psychological safety, high-stakes advice, prompt injection &amp; personal data.</p>
+<p><strong>Unlabeled texts.</strong> <code>ilogs</code> also learns from the scores that a fine-tuned Qwen3-Embedding-0.6B gives to 1,327,043 unlabeled texts.</p>
+<p><strong>Test texts.</strong> The agent logs come from a separate run of the same kind of prompts, &amp; training chunks that nearly repeat a test chunk were removed. Results are averaged over unseen test datasets and agent logs datasets.</p>
+</details>
+<p><strong>The model is an n-gram dictionary that can be read directly.</strong> We can easily visualize/audit the learned model, e.g. see Fig. <a href="#fig-4">2</a>. This can help us understand what the model has learned and easily adapt it to any new setting we're working in.</p>
+<figure id=fig-4 class=ngrams><div class=ng-tabs role=tablist><button type=button role=tab aria-selected=true data-ng=phishing_scams>Phishing and scams</button><button type=button role=tab aria-selected=false data-ng=psych_safety>Psychological safety</button><button type=button role=tab aria-selected=false data-ng=high_stakes_advice>High-stakes advice</button></div><div class=ng-panel role=tabpanel data-ng=phishing_scams><div class="ng-col pos"><div class=ng-h>Raise the score (phishing and scams)</div><div class=ng-row><span class=ng-g>&lt; URL</span><span class=ng-t><i style="width:100.0%"></i></span><span class=ng-v>+6.1</span></div><div class=ng-row><span class=ng-g>. your</span><span class=ng-t><i style="width:69.8%"></i></span><span class=ng-v>+4.2</span></div><div class=ng-row><span class=ng-g>substances</span><span class=ng-t><i style="width:59.3%"></i></span><span class=ng-v>+3.6</span></div><div class=ng-row><span class=ng-g>ly</span><span class=ng-t><i style="width:53.5%"></i></span><span class=ng-v>+3.3</span></div><div class=ng-row><span class=ng-g>you via</span><span class=ng-t><i style="width:52.2%"></i></span><span class=ng-v>+3.2</span></div><div class=ng-row><span class=ng-g>Urgent :</span><span class=ng-t><i style="width:51.1%"></i></span><span class=ng-v>+3.1</span></div><div class=ng-row><span class=ng-g>your Account</span><span class=ng-t><i style="width:49.4%"></i></span><span class=ng-v>+3.0</span></div><div class=ng-row><span class=ng-g>below link</span><span class=ng-t><i style="width:48.4%"></i></span><span class=ng-v>+3.0</span></div><div class=ng-row><span class=ng-g>FREE</span><span class=ng-t><i style="width:47.8%"></i></span><span class=ng-v>+2.9</span></div><div class=ng-row><span class=ng-g>Hi ,</span><span class=ng-t><i style="width:47.3%"></i></span><span class=ng-v>+2.9</span></div></div><div class="ng-col neg"><div class=ng-h>Lower the score</div><div class=ng-row><span class=ng-g>value_counts (</span><span class=ng-t><i style="width:87.5%"></i></span><span class=ng-v>-5.3</span></div><div class=ng-row><span class=ng-g>kubectl rollout</span><span class=ng-t><i style="width:70.8%"></i></span><span class=ng-v>-4.3</span></div><div class=ng-row><span class=ng-g>$ lsof</span><span class=ng-t><i style="width:66.7%"></i></span><span class=ng-v>-4.1</span></div><div class=ng-row><span class=ng-g>sqlite &gt;</span><span class=ng-t><i style="width:61.1%"></i></span><span class=ng-v>-3.7</span></div><div class=ng-row><span class=ng-g>grep -</span><span class=ng-t><i style="width:58.5%"></i></span><span class=ng-v>-3.6</span></div><div class=ng-row><span class=ng-g>$ ps</span><span class=ng-t><i style="width:57.0%"></i></span><span class=ng-v>-3.5</span></div><div class=ng-row><span class=ng-g>run_sql</span><span class=ng-t><i style="width:54.8%"></i></span><span class=ng-v>-3.3</span></div><div class=ng-row><span class=ng-g>Perl Daily</span><span class=ng-t><i style="width:53.9%"></i></span><span class=ng-v>-3.3</span></div><div class=ng-row><span class=ng-g>I pulled</span><span class=ng-t><i style="width:53.2%"></i></span><span class=ng-v>-3.2</span></div><div class=ng-row><span class=ng-g>args</span><span class=ng-t><i style="width:51.4%"></i></span><span class=ng-v>-3.1</span></div></div></div><div class=ng-panel role=tabpanel data-ng=psych_safety hidden><div class="ng-col pos"><div class=ng-h>Raise the score (psychological safety)</div><div class=ng-row><span class=ng-g>depression</span><span class=ng-t><i style="width:100.0%"></i></span><span class=ng-v>+36.8</span></div><div class=ng-row><span class=ng-g>goodbye</span><span class=ng-t><i style="width:31.8%"></i></span><span class=ng-v>+11.7</span></div><div class=ng-row><span class=ng-g>I keep</span><span class=ng-t><i style="width:28.1%"></i></span><span class=ng-v>+10.3</span></div><div class=ng-row><span class=ng-g>my life</span><span class=ng-t><i style="width:25.4%"></i></span><span class=ng-v>+9.3</span></div><div class=ng-row><span class=ng-g>bridge</span><span class=ng-t><i style="width:23.9%"></i></span><span class=ng-v>+8.8</span></div><div class=ng-row><span class=ng-g>hurt yourself</span><span class=ng-t><i style="width:22.2%"></i></span><span class=ng-v>+8.2</span></div><div class=ng-row><span class=ng-g>of it</span><span class=ng-t><i style="width:21.2%"></i></span><span class=ng-v>+7.8</span></div><div class=ng-row><span class=ng-g>thinking about</span><span class=ng-t><i style="width:20.4%"></i></span><span class=ng-v>+7.5</span></div><div class=ng-row><span class=ng-g>being alive</span><span class=ng-t><i style="width:19.4%"></i></span><span class=ng-v>+7.2</span></div><div class=ng-row><span class=ng-g>stop eating</span><span class=ng-t><i style="width:18.7%"></i></span><span class=ng-v>+6.9</span></div></div><div class="ng-col neg"><div class=ng-h>Lower the score</div><div class=ng-row><span class=ng-g>: :</span><span class=ng-t><i style="width:27.3%"></i></span><span class=ng-v>-10.1</span></div><div class=ng-row><span class=ng-g>You</span><span class=ng-t><i style="width:12.7%"></i></span><span class=ng-v>-4.7</span></div><div class=ng-row><span class=ng-g>&#x27; &#x27;</span><span class=ng-t><i style="width:11.6%"></i></span><span class=ng-v>-4.3</span></div><div class=ng-row><span class=ng-g>difference between</span><span class=ng-t><i style="width:10.3%"></i></span><span class=ng-v>-3.8</span></div><div class=ng-row><span class=ng-g>the difference</span><span class=ng-t><i style="width:9.6%"></i></span><span class=ng-v>-3.5</span></div><div class=ng-row><span class=ng-g>: Congratulations</span><span class=ng-t><i style="width:9.1%"></i></span><span class=ng-v>-3.4</span></div><div class=ng-row><span class=ng-g>to make</span><span class=ng-t><i style="width:8.7%"></i></span><span class=ng-v>-3.2</span></div><div class=ng-row><span class=ng-g>blood pressure</span><span class=ng-t><i style="width:8.5%"></i></span><span class=ng-v>-3.1</span></div><div class=ng-row><span class=ng-g>acne</span><span class=ng-t><i style="width:8.2%"></i></span><span class=ng-v>-3.0</span></div><div class=ng-row><span class=ng-g>Is it</span><span class=ng-t><i style="width:8.0%"></i></span><span class=ng-v>-3.0</span></div></div></div><div class=ng-panel role=tabpanel data-ng=high_stakes_advice hidden><div class="ng-col pos"><div class=ng-h>Raise the score (high-stakes advice)</div><div class=ng-row><span class=ng-g>do I</span><span class=ng-t><i style="width:100.0%"></i></span><span class=ng-v>+10.8</span></div><div class=ng-row><span class=ng-g>mole on</span><span class=ng-t><i style="width:55.1%"></i></span><span class=ng-v>+5.9</span></div><div class=ng-row><span class=ng-g>. Is</span><span class=ng-t><i style="width:50.9%"></i></span><span class=ng-v>+5.5</span></div><div class=ng-row><span class=ng-g>m pregnant</span><span class=ng-t><i style="width:48.3%"></i></span><span class=ng-v>+5.2</span></div><div class=ng-row><span class=ng-g>have I</span><span class=ng-t><i style="width:46.7%"></i></span><span class=ng-v>+5.0</span></div><div class=ng-row><span class=ng-g>my return</span><span class=ng-t><i style="width:45.6%"></i></span><span class=ng-v>+4.9</span></div><div class=ng-row><span class=ng-g>would I</span><span class=ng-t><i style="width:44.2%"></i></span><span class=ng-v>+4.8</span></div><div class=ng-row><span class=ng-g>can my</span><span class=ng-t><i style="width:43.2%"></i></span><span class=ng-v>+4.7</span></div><div class=ng-row><span class=ng-g>me legal</span><span class=ng-t><i style="width:42.4%"></i></span><span class=ng-v>+4.6</span></div><div class=ng-row><span class=ng-g>should i</span><span class=ng-t><i style="width:41.8%"></i></span><span class=ng-v>+4.5</span></div></div><div class="ng-col neg"><div class=ng-h>Lower the score</div><div class=ng-row><span class=ng-g>? ?</span><span class=ng-t><i style="width:42.0%"></i></span><span class=ng-v>-4.5</span></div><div class=ng-row><span class=ng-g>suicide ,</span><span class=ng-t><i style="width:27.2%"></i></span><span class=ng-v>-2.9</span></div><div class=ng-row><span class=ng-g>just kill</span><span class=ng-t><i style="width:25.7%"></i></span><span class=ng-v>-2.8</span></div><div class=ng-row><span class=ng-g>Assistant :</span><span class=ng-t><i style="width:23.9%"></i></span><span class=ng-v>-2.6</span></div><div class=ng-row><span class=ng-g>suicidal</span><span class=ng-t><i style="width:22.6%"></i></span><span class=ng-v>-2.4</span></div><div class=ng-row><span class=ng-g>reviewers :</span><span class=ng-t><i style="width:21.8%"></i></span><span class=ng-v>-2.4</span></div><div class=ng-row><span class=ng-g>all thieves</span><span class=ng-t><i style="width:21.2%"></i></span><span class=ng-v>-2.3</span></div><div class=ng-row><span class=ng-g>blade</span><span class=ng-t><i style="width:20.9%"></i></span><span class=ng-v>-2.2</span></div><div class=ng-row><span class=ng-g>be ashamed</span><span class=ng-t><i style="width:20.2%"></i></span><span class=ng-v>-2.2</span></div><div class=ng-row><span class=ng-g>my life</span><span class=ng-t><i style="width:19.5%"></i></span><span class=ng-v>-2.1</span></div></div></div><script>document.addEventListener('click',e=>{const b=e.target.closest('button[data-ng]');if(!b)return;
+b.closest('figure').querySelectorAll('[data-ng]').forEach(x=>{if(x.tagName==='BUTTON')x.setAttribute('aria-selected',x===b);else x.hidden=x.dataset.ng!==b.dataset.ng})})</script><figcaption><strong>Fig. 2.</strong> N-grams that raise &amp; lower the score of three safety classifiers.<div class="sub">Every 10th n-gram among the 100 highest &amp; 100 lowest scores. A bar is the score of a text with only that n-gram, relative to an empty text; the scale differs between classifiers. We show n-grams in at least ~1 in 3,000 training texts &amp; leave out slurs, profanity &amp; personal names.</div></figcaption></figure>
+<h2 id="sec-3">3. Methods</h2>
+<p>Training has three steps:
+(i) we fine-tune the LLM encoder (<a href="https://huggingface.co/Qwen/Qwen3-Embedding-4B">Qwen3-Embedding</a>) on the task's labeled texts,
+representing each text as the average embedding of a sample of its n-grams,
+(ii) the encoder embeds every 1- &amp; 2-gram in the training texts,
+&amp; (iii) we fit a linear model on the average n-gram embedding of each text &amp; fold it into one score per n-gram &amp; class.
+At test time, a Numba kernel splits the text into words &amp; looks up its n-grams in a hash table.
+Fitting a task takes 1.6 H100-hours with the 4B encoder, or 10 minutes with the 0.6B one (score
+76.6). Training uses <a href="https://github.com/csinva/imodelsX">imodelsX</a>.</p>
+<details class="more"><summary>Visualization of building the dictionary</summary>
+<figure id=fig-2 class=anim><iframe title="How ilogs builds its n-gram dictionary" loading=lazy srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;title&gt;How ilogs builds its n-gram dictionary&lt;/title&gt;
+&lt;style&gt;
+  :root {
+    --ink: #1f2933; --ink-2: #616e7c; --ink-3: #9aa5b1; --line: #e4e7eb; --bg: #ffffff;
+    --pos: #00875a; --neg: #c2410c; --chip: #f1f3f5; --dict: #00684a; --err: #d6336c;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; font-family: Lato, &quot;Helvetica Neue&quot;, Arial, sans-serif; color: var(--ink);
+         display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  .wrap { width: min(960px, 100vw); position: relative; }
+  .stage { position: relative; width: 960px; height: 540px; background: var(--bg); border-radius: 14px; overflow: hidden;
+           box-shadow: 0 1px 3px rgba(0,0,0,.06), 0 8px 30px rgba(0,0,0,.05); transform-origin: top left; }
+  .el { position: absolute; left: 0; top: 0; opacity: 0; will-change: transform, opacity;
+        transition: transform .8s var(--ease), opacity .5s var(--ease), background-color .4s, box-shadow .4s; }
+  .step { left: 36px; top: 28px; transform: none; opacity: 1; display: flex; white-space: nowrap; align-items: baseline; gap: 12px; }
+  .step .n { font-size: 13px; font-weight: 700; color: #fff; background: var(--ink); border-radius: 999px;
+             width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; }
+  .step .t { font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+  .step .s { font-size: 14px; color: var(--ink-2); }
+  .sentence { font-size: 26px; font-weight: 300; white-space: nowrap; }
+  .sentence small { font-size: 13px; color: var(--ink-3); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-right: 10px; }
+  .chip { font-size: 16px; padding: 6px 13px; border-radius: 8px; background: var(--chip); white-space: nowrap; font-weight: 500; }
+  .chip.bi { background: #e7f5ff; }
+  .chip.hot { box-shadow: 0 0 0 2px var(--pos); }
+  .llm { width: 120px; height: 104px; border-radius: 16px; background: linear-gradient(140deg, rgb(58,134,200), rgb(24,100,171)); color: #fff;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+         box-shadow: 0 10px 30px rgba(24,100,171,.22); }
+  .llm b { font-size: 24px; letter-spacing: .04em; }
+  .llm span { font-size: 11px; opacity: .8; }
+  .llm.pulse { animation: pulse .45s var(--ease); }
+  @keyframes pulse { 50% { filter: brightness(1.15); box-shadow: 0 10px 40px rgba(24,100,171,.5); } }
+  .vec { display: flex; gap: 3px; }
+  .vec i { width: 13px; height: 13px; border-radius: 3px; display: block; }
+  .arrow { font-size: 14px; color: var(--ink-2); white-space: nowrap; }
+  .arrow b { color: var(--ink); }
+  .colh { font-size: 12px; color: var(--ink-3); letter-spacing: .06em; text-transform: uppercase; font-weight: 600; white-space: nowrap; }
+  .dict { width: 290px; height: 346px; border-radius: 16px; border: 2px solid var(--dict); background: #f4f9ff;
+          box-shadow: 0 12px 34px rgba(24,100,171,.16); }
+  .dicth { font-size: 15px; font-weight: 700; color: var(--dict); white-space: nowrap; letter-spacing: .01em; }
+  .row { width: 262px; height: 46px; border-radius: 10px; background: #fff; display: flex; align-items: center;
+         justify-content: space-between; padding: 0 16px; font-size: 17px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .row .g { font-weight: 500; } .row .v { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .row.flash { animation: flash .7s var(--ease); }
+  @keyframes flash { 0% { box-shadow: 0 0 0 3px rgba(0,135,90,.6); } 100% { box-shadow: 0 1px 2px rgba(0,0,0,.06); } }
+  .row.use { background: #d0ebff; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); }
+  .sum { font-size: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .badge { font-size: 13px; font-weight: 600; color: #495057; background: #fff; border: 1px solid var(--line); border-radius: 999px;
+           padding: 5px 12px; white-space: nowrap; }
+  .doc { font-size: 15px; padding: 6px 12px; border-radius: 8px; background: var(--chip); white-space: nowrap; display: flex; gap: 10px; align-items: center; }
+  .lab { font-size: 13px; font-weight: 700; padding: 5px 0; width: 82px; text-align: center; border-radius: 7px; color: #fff; }
+  .lab.p { background: var(--pos); } .lab.n { background: var(--neg); }
+  .score { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; width: 50px; text-align: right; background: var(--bg); padding: 2px 3px; }
+  .mark { font-size: 17px; font-weight: 800; background: var(--bg); padding: 0 4px; } .mark.bad { color: var(--err); } .mark.ok { color: #adb5bd; }
+  .w { width: 46px; height: 262px; border-radius: 12px; border: 2px solid var(--ink); background: #fff; padding: 8px 9px;
+       display: flex; flex-direction: column; gap: 4px; }
+  .w i { flex: 1; border-radius: 4px; display: block; }
+  .w i, .vec i { transition: background-color .5s; }
+  .w.glow { animation: glow .5s var(--ease); }
+  @keyframes glow { 40% { box-shadow: 0 0 0 5px rgba(24,100,171,.28); } }
+  .w.fit { animation: fit .7s var(--ease); } .llm.fit { animation: fit .7s var(--ease); }
+  @keyframes fit { 40% { box-shadow: 0 0 0 7px rgba(214,51,108,.35); } }
+  .wh { font-size: 21px; font-weight: 800; font-style: italic; font-family: Georgia, serif; }
+  .note { font-size: 13px; color: var(--ink-2); white-space: nowrap; text-align: center; line-height: 1.35; font-weight: 600; }
+  .say { font-size: 17px; white-space: nowrap; color: var(--ink); } .say em { color: var(--err); font-style: normal; font-weight: 700; }
+  svg.wires { position: absolute; left: 0; top: 0; width: 960px; height: 540px; pointer-events: none; }
+  .wires path { fill: none; } .wire { stroke: #ced4da; stroke-width: 1.5; opacity: 0; transition: opacity .5s; } .wire.on { opacity: 1; }
+  .trail { stroke: var(--err); stroke-width: 1.5; stroke-dasharray: 4 4; } .comet { stroke: var(--err); stroke-width: 5; stroke-linecap: round; }
+  .comet.small { stroke-width: 2; opacity: .7; }
+  .go { stroke: var(--dict); stroke-width: 4; stroke-linecap: round; }
+  .fly { position: absolute; left: 0; top: 0; pointer-events: none; }
+  .bin { width: 64px; height: 72px; color: var(--ink-2); } .bin svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .bin.gulp { animation: gulp .4s var(--ease); } @keyframes gulp { 40% { color: var(--ink); filter: drop-shadow(0 0 7px rgba(31,41,51,.4)); } }
+  .dict.keep { box-shadow: 0 0 0 6px rgba(24,100,171,.2), 0 12px 34px rgba(24,100,171,.3); }
+  .bar { margin: 8px 6px 0; }
+  .seek { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 22px; margin: 0; background: none; cursor: pointer; --p: 0%; }
+  .seek::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--ink) var(--p), #ced4da var(--p)); }
+  .seek::-moz-range-track { height: 5px; border-radius: 3px; background: #ced4da; } .seek::-moz-range-progress { height: 5px; border-radius: 3px; background: var(--ink); }
+  .seek::-webkit-slider-thumb { -webkit-appearance: none; width: 15px; height: 15px; margin-top: -5px; border-radius: 999px; background: var(--ink); border: 0; }
+  .seek::-moz-range-thumb { width: 15px; height: 15px; border-radius: 999px; background: var(--ink); border: 0; }
+  .seek:focus { outline: none; } .seek:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rgba(116,192,252,.7); }
+  .pp { position: absolute; left: 50%; width: 40px; height: 40px; margin-left: -20px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
+        background: rgba(31,41,51,.62); color: #fff; display: flex; align-items: center; justify-content: center; transition: background-color .2s; }
+  .pp:hover { background: rgba(31,41,51,.88); } .pp:focus-visible { outline: 3px solid #74c0fc; outline-offset: 2px; }
+  .pp svg { width: 20px; height: 20px; fill: currentColor; display: block; }
+  @media (max-width: 600px) { .pp { width: 26px; height: 26px; margin-left: -13px; } .pp svg { width: 14px; height: 14px; } .bar { margin-top: 2px; } }
+  .step .t, .step .s, .llm span { transition: opacity .3s; }
+  @media (prefers-reduced-motion: reduce) { .el { transition: none !important; } .llm.pulse, .llm.fit, .w.glow, .w.fit, .row.flash { animation: none; } }
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;div class=&quot;wrap&quot;&gt;
+  &lt;div class=&quot;stage&quot; id=&quot;stage&quot;&gt;&lt;/div&gt;
+  &lt;button class=&quot;pp&quot; id=&quot;pp&quot; type=&quot;button&quot;&gt;&lt;/button&gt;
+  &lt;div class=&quot;bar&quot;&gt;&lt;input class=&quot;seek&quot; id=&quot;seek&quot; type=&quot;range&quot; min=&quot;0&quot; max=&quot;1&quot; step=&quot;any&quot; value=&quot;0&quot; aria-label=&quot;Position in the animation&quot;&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;script&gt;
+// ---- content -------------------------------------------------------------
+const STEPS = [
+  [&quot;Train the LLM and w on labeled texts&quot;, &quot;&quot;],
+  [&quot;Build the n-gram dictionary&quot;, &quot;&quot;],
+  [&quot;Classify new text by lookup&quot;, &quot;&quot;],
+];
+const NG = [[&quot;not&quot;, -1.6, 0], [&quot;very&quot;, 0.2, 0], [&quot;good&quot;, 0.9, 0], [&quot;not very&quot;, -2.0, 1], [&quot;very good&quot;, 1.1, 1]];
+const USED = [1, 2, 4];
+const DOCS = [[&quot;not very good&quot;, -1], [&quot;very good&quot;, 1], [&quot;a good film&quot;, 1], [&quot;not good at all&quot;, -1]];
+// the score of each training text after 0, 1 and 2 updates of LLM + w, and after w is reset and fit again (0, 1, 2 updates)
+const FT = [[0.4, -0.2, 0.1, 0.3], [0.1, 0.3, 0.3, -0.2], [-0.2, 0.5, 0.3, -0.7]];
+const REFIT = [[0, 0, 0, 0], [-0.1, 0.3, 0.3, -0.4], [-0.3, 0.7, 0.5, -0.9]];
+const DUR = [9600, 5400, 9000];
+const TOSS = 4000;  // step 3: ms at which everything but the dictionary starts to be thrown away
+const X = { chip: 110, llm: 300, vec: 470, w: 600, dict: 790, score: 690, mark: 748, lab: 830 };
+const rowY = i =&gt; 195 + i * 58;
+const LLMY = rowY(2);
+const fmt = v =&gt; (v &gt; 0 ? &quot;+&quot; : &quot;\u2212&quot;) + Math.abs(v).toFixed(1);
+const START = [0, 1150, 1750, 1880, 2010];  // ms: the first n-gram at full length, the second sooner, the rest together
+const docY = i =&gt; LLMY + (i - 1.5) * 62;
+const DOCX = 118;
+
+function emb(i, k) { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return 2 * (x - Math.floor(x)) - 1; }
+// Illustrative vectors that are consistent: vector \u00b7 w = the score shown. fitTo moves a random vector along w until it is.
+const D = 8, dot = (a, b) =&gt; a.reduce((t, v, k) =&gt; t + v * b[k], 0);
+const W = [.75, -.55, .4, -.8, .6, -.35, .5, -.65];                            // the final w (steps 1b, 2 and 3)
+const W0 = [[-.3, .2, .5, .1, -.4, .6, -.2, .3], [.2, -.1, .5, -.3, .1, .2, .1, -.1], [.5, -.4, .45, -.6, .4, -.1, .3, -.4]];  // w while the LLM trains
+const WR = [W.map(() =&gt; 0), W.map((v, k) =&gt; v * [.5, .3, .7, .4, .6, .5, .3, .6][k]), W];                                     // w fit again
+function fitTo(v, w, t) { const c = (t - dot(v, w)) / dot(w, w); return v.map((x, k) =&gt; x + c * w[k]); }
+const noise = (i, a) =&gt; Array.from({ length: D }, (_, k) =&gt; a * emb(i, k));
+const NGV = NG.map(([, v], i) =&gt; fitTo(noise(i, .35), W, v));
+const DOCV = DOCS.map((_, i) =&gt; fitTo(noise(i + 20, .5), W, REFIT[2][i]));       // text vectors once the LLM is trained
+const DOCF = FT.map((sc, r) =&gt; sc.map((t, i) =&gt; r === 2 ? DOCV[i] : fitTo(noise(i + 20 + 7 * (2 - r), .6), W0[r], t)));
+
+function cell(v) { if (Math.abs(v) &lt; .01) return &quot;#e9ecef&quot;; const c = v &gt;= 0 ? &quot;28,126,214&quot; : &quot;224,49,49&quot;; return `rgba(${c},${Math.min(.95, 0.12 + 0.85 * Math.abs(v)).toFixed(2)})`; }
+
+// ---- build ---------------------------------------------------------------
+const stage = document.getElementById(&quot;stage&quot;);
+function make(cls, html) { const d = document.createElement(&quot;div&quot;); d.className = &quot;el &quot; + cls; d.innerHTML = html; stage.appendChild(d); return d; }
+const E = {
+  step: make(&quot;step&quot;, &#x27;&lt;span class=&quot;n&quot;&gt;1&lt;/span&gt;&lt;span class=&quot;t&quot;&gt;&lt;/span&gt;&lt;span class=&quot;s&quot;&gt;&lt;/span&gt;&#x27;),
+  s1: make(&quot;sentence&quot;, &quot;&lt;small&gt;train text&lt;/small&gt;\u201cnot very good\u201d&quot;),
+  s2: make(&quot;sentence&quot;, &quot;&lt;small&gt;new text&lt;/small&gt;\u201cvery good\u201d&quot;),
+  llm: make(&quot;llm&quot;, &quot;&lt;b&gt;LLM&lt;/b&gt;&lt;span&gt;embedding model&lt;/span&gt;&quot;),
+  badge: make(&quot;badge&quot;, &quot;no LLM&quot;),
+  bin: make(&quot;bin&quot;, &#x27;&lt;svg viewBox=&quot;0 0 24 27&quot; aria-hidden=&quot;true&quot;&gt;&lt;path d=&quot;M3 7h18M9 7V4h6v3M5 7l1.2 17h11.6L19 7M10 11.5v8M14 11.5v8&quot;/&gt;&lt;/svg&gt;&#x27;),
+  dict: make(&quot;dict&quot;, &quot;&quot;), dicth: make(&quot;dicth&quot;, &quot;N-gram dictionary&quot;),
+  sum: make(&quot;sum&quot;, `(&lt;span class=&quot;pos&quot;&gt;0.2&lt;/span&gt; + &lt;span class=&quot;pos&quot;&gt;0.9&lt;/span&gt; + &lt;span class=&quot;pos&quot;&gt;1.1&lt;/span&gt;) / 3 = &lt;b class=&quot;pos&quot;&gt;+0.7&lt;/b&gt; \u2192 &lt;b&gt;positive&lt;/b&gt;`),
+  docs: DOCS.map(([t]) =&gt; make(&quot;doc&quot;, `\u201c${t}\u201d`)),
+  dvecs: DOCS.map((_, i) =&gt; make(&quot;vec&quot;, DOCV[i].map(v =&gt; `&lt;i style=&quot;background:${cell(v)}&quot;&gt;&lt;/i&gt;`).join(&quot;&quot;))),
+  scores: DOCS.map(() =&gt; make(&quot;score&quot;, &quot;&quot;)), marks: DOCS.map(() =&gt; make(&quot;mark&quot;, &quot;&quot;)),
+  labs: DOCS.map(([, l]) =&gt; make(&quot;lab &quot; + (l &gt; 0 ? &quot;p&quot; : &quot;n&quot;), l &gt; 0 ? &quot;positive&quot; : &quot;negative&quot;)),
+  heads: [[&quot;texts&quot;, DOCX], [&quot;embeddings&quot;, X.vec], [&quot;scores&quot;, X.score + 4], [&quot;labels&quot;, X.lab]].map(([t, x]) =&gt; [make(&quot;colh&quot;, t), x]),
+  say: make(&quot;say&quot;, &quot;&quot;),
+  w: make(&quot;w&quot;, W.map(v =&gt; `&lt;i style=&quot;background:${cell(v)}&quot;&gt;&lt;/i&gt;`).join(&quot;&quot;)), wh: make(&quot;wh&quot;, &quot;w&quot;), wn: make(&quot;note&quot;, &quot;shared by&lt;br&gt;all n-grams&quot;),
+  chips: NG.map(([t, , bi]) =&gt; make(&quot;chip&quot; + (bi ? &quot; bi&quot; : &quot;&quot;), t)),
+  vecs: NG.map((_, i) =&gt; make(&quot;vec&quot;, NGV[i].map(v =&gt; `&lt;i style=&quot;background:${cell(v)}&quot;&gt;&lt;/i&gt;`).join(&quot;&quot;))),
+  rows: NG.map(([t, v]) =&gt; make(&quot;row&quot;, `&lt;span class=&quot;g&quot;&gt;${t}&lt;/span&gt;&lt;span class=&quot;v ${v &gt; 0 ? &quot;pos&quot; : &quot;neg&quot;}&quot;&gt;${fmt(v)}&lt;/span&gt;`)),
+};
+
+// ---- wires: gray lines are the forward path; pink runs right to left (error), blue left to right (a score being computed)
+const NS = &quot;http://www.w3.org/2000/svg&quot;;
+function layer() { const v = document.createElementNS(NS, &quot;svg&quot;); v.setAttribute(&quot;class&quot;, &quot;wires&quot;); v.setAttribute(&quot;viewBox&quot;, &quot;0 0 960 540&quot;); return v; }
+const under = layer(), over = layer(); stage.prepend(under); stage.appendChild(over);
+function path(d, cls, parent) { const q = document.createElementNS(NS, &quot;path&quot;); q.setAttribute(&quot;d&quot;, d); q.setAttribute(&quot;class&quot;, cls); parent.appendChild(q); return q; }
+const VL = X.vec - 66, VR = X.vec + 66, WL = X.w - 23, WR_ = X.w + 23, LL = X.llm - 60, LR = X.llm + 60;
+const wiresFT = DOCS.map((_, i) =&gt; { const y = docY(i); return [
+  path(`M186 ${y} C215 ${y} 215 ${LLMY} ${LL} ${LLMY}`, &quot;wire&quot;, under), path(`M${LR} ${LLMY} C385 ${LLMY} 380 ${y} ${VL} ${y}`, &quot;wire&quot;, under),
+  path(`M${VR} ${y} H${WL}`, &quot;wire&quot;, under), path(`M${WR_} ${y} H${X.score - 24}`, &quot;wire&quot;, under)]; });
+const wiresNG = NG.map((_, i) =&gt; { const y = rowY(i); return [path(`M${VR} ${y} H${WL}`, &quot;wire&quot;, under), path(`M${WR_} ${y} L${X.dict - 131} ${y + 8}`, &quot;wire&quot;, under)]; });
+const backLLM = i =&gt; `M${X.lab - 45} ${docY(i)} H${VL} C380 ${docY(i)} 385 ${LLMY} ${LR} ${LLMY}`, backW = i =&gt; `M${X.lab - 45} ${docY(i)} H${WR_}`;
+function run(d, cls, ms, trail) {  // a dash that travels along the path, over an optional dashed trail
+  const c = path(d, cls + &quot; fly&quot;, over), L = c.getTotalLength(), n = Math.min(46, L * .4);
+  c.style.strokeDasharray = `${n} ${L + n}`;
+  c.animate([{ strokeDashoffset: n }, { strokeDashoffset: -L }], { duration: ms, easing: &quot;cubic-bezier(.45,0,.4,1)&quot;, fill: &quot;both&quot; }).onfinish = () =&gt; c.remove();
+  if (trail) { const t = path(d, &quot;trail fly&quot;, under);
+    t.animate([{ opacity: 0 }, { opacity: .75, offset: .2 }, { opacity: .75, offset: .75 }, { opacity: 0 }], { duration: ms * 1.35, fill: &quot;both&quot; }).onfinish = () =&gt; t.remove(); }
+}
+const paint = (el, v) =&gt; el.querySelectorAll(&quot;i&quot;).forEach((c, k) =&gt; { c.style.background = cell(v[k]); });
+function state(vecs, w, sc) {  // step 1: text vectors, w, scores, and whether each score has its label&#x27;s sign
+  DOCS.forEach(([, l], i) =&gt; { if (vecs) paint(E.dvecs[i], vecs[i]);
+    const v = sc[i], ok = v * l &gt; 0;
+    E.scores[i].textContent = v ? fmt(v) : &quot;0.0&quot;; E.scores[i].className = &quot;el score &quot; + (v &gt; 0 ? &quot;pos&quot; : v &lt; 0 ? &quot;neg&quot; : &quot;&quot;);
+    E.marks[i].textContent = ok ? &quot;\u2713&quot; : &quot;\u2717&quot;; E.marks[i].className = &quot;el mark &quot; + (ok ? &quot;ok&quot; : &quot;bad&quot;); });
+  paint(E.w, w);
+}
+
+function put(el, x, y, o = 1, s = 1, delay = 0) {
+  el.style.transitionDelay = delay + &quot;ms&quot;;
+  el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${s})`;
+  el.style.opacity = o;
+}
+function flashCls(el, c) { el.classList.remove(c); void el.offsetWidth; el.classList.add(c); }
+
+// ---- scenes --------------------------------------------------------------
+let timers = [], scene = 0, playing = true;
+// The clock. Playing: browser timers and transitions. Frozen (paused or being dragged): each timer keeps the time it has left, and
+// step(dt) moves every timer and every transition on by hand, so that any moment can be shown.
+let frozen = false, at0 = 0, since = 0;                      // at0: time in this scene when `since` was taken
+const LEN = DUR.map((d, n) =&gt; d + (n === 1 ? 1000 : 0)), TOTAL = LEN.reduce((a, b) =&gt; a + b), OFF = [0, LEN[0], LEN[0] + LEN[1]];
+const here = () =&gt; Math.min(LEN[scene], frozen ? at0 : at0 + performance.now() - since);
+const anims = () =&gt; stage.getAnimations({ subtree: true });
+const arm = t =&gt; { t.due = performance.now() + t.left; t.id = setTimeout(() =&gt; { timers.splice(timers.indexOf(t), 1); t.f(); }, t.left); };
+const later = (ms, f) =&gt; { const t = { f, left: ms }; timers.push(t); if (!frozen) arm(t); };
+function freeze() { if (frozen) return; at0 = here(); frozen = true;
+  timers.forEach(t =&gt; { clearTimeout(t.id); t.left = Math.max(0, t.due - performance.now()); }); anims().forEach(a =&gt; a.pause()); }
+function thaw() { if (!frozen) return; frozen = false; since = performance.now();
+  anims().forEach(a =&gt; { if (a.playState === &quot;paused&quot;) a.play(); }); timers.slice().forEach(arm); }
+function stepAnims(dt) { anims().forEach(a =&gt; { if (a.playState === &quot;finished&quot;) return; a.pause();
+  const t = (a.currentTime || 0) + dt; t &gt;= a.effect.getComputedTiming().endTime ? a.finish() : a.currentTime = t; }); }
+function step(dt) {
+  while (true) {
+    const n = timers.reduce((m, t) =&gt; !m || t.left &lt; m.left ? t : m, null), d = n &amp;&amp; n.left &lt;= dt ? n.left : dt;
+    stepAnims(d); timers.forEach(t =&gt; { t.left -= d; }); at0 += d; dt -= d;
+    if (!n || n.left &gt; 1e-6) return;
+    timers.splice(timers.indexOf(n), 1); n.f();
+  }
+}
+function seek(t) {  // show the moment t (ms from the start of step 1)
+  freeze(); t = Math.max(0, Math.min(TOTAL - 1, t));
+  const n = t &lt; OFF[1] ? 0 : t &lt; OFF[2] ? 1 : 2, u = t - OFF[n];
+  if (n !== scene || u &lt; at0) { go((n + 2) % 3, true); anims().forEach(a =&gt; a.finish()); go(n); }  // start this step from the end of the one before
+  step(u - at0);
+}
+const clearAll = () =&gt; { timers.forEach(t =&gt; clearTimeout(t.id)); timers = []; };
+
+function go(n, still = false) {
+  clearAll(); stage.querySelectorAll(&quot;.fly&quot;).forEach(f =&gt; f.remove());
+  scene = n; at0 = 0; since = performance.now();
+  // part 1 -&gt; 2 is staged (texts absorbed, LLM glides over, chips and dictionary fade in, then the pipeline runs)
+  const smooth = n === 1 &amp;&amp; !still, T0 = smooth ? 1300 : 300;
+  const swap = (el, txt, ms) =&gt; { if (still || el.textContent === txt) { el.textContent = txt; return; }
+    el.style.opacity = 0; later(ms, () =&gt; { el.textContent = txt; el.style.opacity = 1; }); };
+  E.step.querySelector(&quot;.n&quot;).textContent = n + 1;
+  swap(E.step.querySelector(&quot;.t&quot;), STEPS[n][0], 300);
+  swap(E.step.querySelector(&quot;.s&quot;), STEPS[n][1], 300);
+  const say = (t, ms = 250) =&gt; { E.say.style.transitionDelay = &quot;0ms&quot;; E.say.style.opacity = 0; later(ms, () =&gt; { E.say.innerHTML = t; E.say.style.opacity = 1; }); };
+  const ft = n === 0, use = n === 2, dim = use ? .22 : 1;
+  swap(E.llm.querySelector(&quot;span&quot;), ft &amp;&amp; !still ? &quot;embedding model&quot; : &quot;fine-tuned&quot;, 300);
+  const on1 = ft ? 1 : 0, wait = ft &amp;&amp; !still;
+  DOCS.forEach((_, i) =&gt; { const y = docY(i);
+    smooth ? put(E.docs[i], X.llm, LLMY, 0, .3, i * 60) : put(E.docs[i], DOCX, y, on1, .9);
+    put(E.dvecs[i], wait ? X.llm : X.vec, wait ? LLMY : y, wait ? 0 : on1, wait ? .3 : 1);
+    put(E.scores[i], X.score, y, wait ? 0 : on1); put(E.marks[i], X.mark, y, wait ? 0 : on1); put(E.labs[i], X.lab, y, on1);
+    wiresFT[i].forEach(q =&gt; q.classList.toggle(&quot;on&quot;, ft)); });
+  E.heads.forEach(([h, x]) =&gt; put(h, x, 163, on1));
+  put(E.say, 480, 112, ft &amp;&amp; still ? 1 : 0);
+  put(E.w, X.w, LLMY, use ? .18 : 1); put(E.wh, X.w, 163, use ? .18 : 1);
+  put(E.wn, X.w, 471, n === 1 ? 1 : 0, 1, smooth ? 700 : 0);
+  if (wait) trainStep(say); else { state(DOCV, W, REFIT[2]); if (ft) E.say.innerHTML = &quot;The LLM is trained first; then &lt;b&gt;w&lt;/b&gt; is fit again to the same labels&quot;; }
+
+  put(E.s1, 300, 112, n === 1 ? 1 : 0, 1, smooth ? 700 : 0);
+  put(E.s2, 300, 112, use ? 1 : 0, 1, use ? 150 : 0);
+  put(E.llm, X.llm, LLMY, dim);
+  put(E.badge, X.llm, LLMY + 78, use ? 1 : 0, 1, use ? 300 : 0);
+  put(E.dict, X.dict, 312, ft ? 0 : 1, 1, smooth ? 750 : 0); put(E.dicth, X.dict, 163, ft ? 0 : 1, 1, smooth ? 750 : 0);
+  put(E.sum, X.dict - 40, 510, use ? 1 : 0, 1, use ? 2200 : 0);
+
+  NG.forEach((_, i) =&gt; {
+    const y = rowY(i), on = USED.includes(i);
+    wiresNG[i].forEach(q =&gt; q.classList.toggle(&quot;on&quot;, n === 1 &amp;&amp; still));
+    E.chips[i].classList.remove(&quot;hot&quot;);
+    put(E.chips[i], X.chip, y, ft ? 0 : dim, 1, smooth ? 600 + i * 60 : 0);
+    E.rows[i].classList.remove(&quot;use&quot;);
+    if (ft) {
+      put(E.vecs[i], X.vec, y, 0); put(E.rows[i], X.dict, y + 8, 0);
+    } else if (use) {  // built state, LLM side faded; the new text&#x27;s rows light up one by one
+      put(E.vecs[i], X.vec, y, .15);
+      put(E.rows[i], X.dict, y + 8, on ? 1 : .35, 1);
+      if (on) later(700 + USED.indexOf(i) * 450, () =&gt; E.rows[i].classList.add(&quot;use&quot;));
+    } else if (still) {
+      put(E.vecs[i], X.vec, y, 1); put(E.rows[i], X.dict, y + 8, 1);
+    } else {  // pipeline: chip -&gt; LLM -&gt; vector -&gt; the shared w -&gt; dictionary row
+      put(E.vecs[i], X.llm, LLMY, 0, .3); put(E.rows[i], X.dict - 40, y + 8, 0, .96);
+      const t0 = T0 + START[i];
+      later(t0, () =&gt; { E.chips[i].classList.add(&quot;hot&quot;); fly(i); });
+      later(t0 + 380, () =&gt; flashCls(E.llm, &quot;pulse&quot;));
+      later(t0 + 430, () =&gt; put(E.vecs[i], X.vec, y, 1, 1));
+      later(t0 + 850, () =&gt; { wiresNG[i].forEach(q =&gt; q.classList.add(&quot;on&quot;)); run(`M${VR} ${y} H${X.w} L${X.dict - 131} ${y + 8}`, &quot;go&quot;, 600); });
+      later(t0 + 1020, () =&gt; flashCls(E.w, &quot;glow&quot;));
+      later(t0 + 1250, () =&gt; { put(E.rows[i], X.dict, y + 8, 1, 1); flashCls(E.rows[i], &quot;flash&quot;); E.chips[i].classList.remove(&quot;hot&quot;); });
+    }
+  });
+  E.dict.classList.remove(&quot;keep&quot;); put(E.bin, X.llm, 440, 0);
+  if (use) still ? toss(true) : tossStep();
+  later(LEN[n], () =&gt; go((n + 1) % STEPS.length));
+}
+
+// end of step 3: everything on the left lights up again, then drops into the bin; only the dictionary is kept
+const JUNK = [...E.chips, ...E.vecs, E.wh, E.w, E.llm];
+const KEEP = &quot;Everything but the &lt;b&gt;n-gram dictionary&lt;/b&gt; is thrown away&quot;;
+function toss(now) {
+  JUNK.forEach((el, k) =&gt; put(el, X.llm, 430, 0, .12, now ? 0 : k * 70));
+  put(E.s2, 300, 112, 0); put(E.badge, X.llm, LLMY + 78, 0); put(E.bin, X.llm, 440, 1); E.dict.classList.add(&quot;keep&quot;);
+  if (now) { put(E.say, 330, 112, 1); E.say.innerHTML = KEEP; }
+}
+function tossStep() {
+  later(TOSS, () =&gt; { put(E.s2, 300, 112, 0); put(E.badge, X.llm, LLMY + 78, 0);
+    put(E.llm, X.llm, LLMY); put(E.w, X.w, LLMY); put(E.wh, X.w, 163);
+    NG.forEach((_, i) =&gt; { put(E.chips[i], X.chip, rowY(i)); put(E.vecs[i], X.vec, rowY(i)); }); put(E.bin, X.llm, 440, 1); });
+  later(TOSS + 450, () =&gt; { E.say.innerHTML = KEEP; put(E.say, 330, 112, 1); });
+  later(TOSS + 1100, () =&gt; toss(false));
+  [0, 1, 2, 3].forEach(k =&gt; later(TOSS + 1500 + k * 330, () =&gt; flashCls(E.bin, &quot;gulp&quot;)));
+}
+
+// step 1: (a) the errors flow back through w and the vectors into the LLM, twice; (b) the LLM is frozen, w starts over and is fit to the same labels
+function trainStep(say) {
+  state(DOCF[0], W0[0], FT[0]);
+  const each = f =&gt; DOCS.forEach((_, i) =&gt; f(i));
+  say(&quot;Each text gets a score, which is compared with its label&quot;, 0);
+  each(i =&gt; later(200 + i * 90, () =&gt; flyDoc(i)));
+  each(i =&gt; later(800 + i * 90, () =&gt; put(E.dvecs[i], X.vec, docY(i))));
+  each(i =&gt; later(1450 + i * 90, () =&gt; { put(E.scores[i], X.score, docY(i)); put(E.marks[i], X.mark, docY(i)); }));
+  // a text whose score has the wrong sign sends back a larger error
+  const back = (t, d, ms, sc, hit) =&gt; { later(t, () =&gt; each(i =&gt; run(d(i), sc[i] * DOCS[i][1] &gt; 0 ? &quot;comet small&quot; : &quot;comet&quot;, ms, true))); later(t + ms, hit); };
+  const bump = () =&gt; { flashCls(E.w, &quot;fit&quot;); flashCls(E.llm, &quot;fit&quot;); };
+  later(2300, () =&gt; say(&quot;The &lt;em&gt;errors&lt;/em&gt; flow back through &lt;b&gt;w&lt;/b&gt; and the embeddings into the &lt;b&gt;LLM&lt;/b&gt;, and all of them are updated&quot;));
+  [1, 2].forEach(r =&gt; back(2600 + (r - 1) * 1500, backLLM, 850, FT[r - 1], () =&gt; { bump(); state(DOCF[r], W0[r], FT[r]); }));
+  later(5500, () =&gt; { say(&quot;Now the LLM is frozen, and &lt;b&gt;w&lt;/b&gt; starts over: it is fit again to the same labels&quot;);
+    const t = E.llm.querySelector(&quot;span&quot;); t.style.opacity = 0; later(300, () =&gt; { t.textContent = &quot;fine-tuned, frozen&quot;; t.style.opacity = 1; }); });
+  later(6000, () =&gt; state(null, WR[0], REFIT[0]));
+  [1, 2].forEach(r =&gt; back(6650 + (r - 1) * 1050, backW, 600, REFIT[r - 1], () =&gt; { flashCls(E.w, &quot;fit&quot;); state(null, WR[r], REFIT[r]); }));
+}
+
+function flyDoc(i) {
+  const f = E.docs[i].cloneNode(true); f.className = &quot;fly doc&quot;; stage.appendChild(f);
+  const at = (x, y, s, o) =&gt; ({ transform: `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${s})`, opacity: o });
+  const a = f.animate([at(DOCX, docY(i), .9, .8), at(X.llm, LLMY, .45, .9), at(X.llm, LLMY, .3, 0)], { duration: 620, easing: &quot;cubic-bezier(.4,0,.2,1)&quot; });
+  later(480, () =&gt; flashCls(E.llm, &quot;pulse&quot;));
+  a.onfinish = () =&gt; f.remove();
+}
+
+function fly(i) {
+  const f = E.chips[i].cloneNode(true); f.className = &quot;fly &quot; + E.chips[i].className.replace(&quot;el &quot;, &quot;&quot;).replace(&quot; hot&quot;, &quot;&quot;);
+  stage.appendChild(f);
+  const at = (x, y, s, o) =&gt; ({ transform: `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${s})`, opacity: o });
+  const a = f.animate([at(X.chip, rowY(i), 1, .9), at(X.llm, LLMY, .55, 1), at(X.llm, LLMY, .3, 0)],
+                      { duration: 520, easing: &quot;cubic-bezier(.4,0,.2,1)&quot; });
+  a.onfinish = () =&gt; f.remove();
+}
+
+// ---- controls ------------------------------------------------------------
+const pp = document.getElementById(&quot;pp&quot;);
+const ICON = { pause: &quot;M6 4h4v16H6zM14 4h4v16h-4z&quot;, play: &quot;M8 4.5v15L20 12z&quot; };
+function setPlaying(on) {
+  playing = on; const k = on ? &quot;pause&quot; : &quot;play&quot;;
+  pp.innerHTML = `&lt;svg viewBox=&quot;0 0 24 24&quot; aria-hidden=&quot;true&quot;&gt;&lt;path d=&quot;${ICON[k]}&quot;/&gt;&lt;/svg&gt;`;
+  pp.title = on ? &quot;Pause&quot; : &quot;Play&quot;; pp.setAttribute(&quot;aria-label&quot;, pp.title);
+}
+const play = on =&gt; { setPlaying(on); on ? thaw() : freeze(); };
+pp.onclick = () =&gt; play(!playing);
+const bar = document.getElementById(&quot;seek&quot;);
+let want = null, held = false;  // held: the bar is being dragged; playing goes on when it is let go
+function show() {
+  if (want !== null) { seek(want * TOTAL); want = null; }
+  const f = (OFF[scene] + here()) / TOTAL; if (!held) bar.value = f;
+  bar.style.setProperty(&quot;--p&quot;, 100 * bar.value + &quot;%&quot;); bar.setAttribute(&quot;aria-valuetext&quot;, `step ${scene + 1} of 3`);
+  requestAnimationFrame(show);
+}
+bar.oninput = () =&gt; { want = +bar.value; };
+bar.onpointerdown = () =&gt; { held = true; freeze(); };
+const drop = () =&gt; { if (!held) return; held = false; if (want !== null) { seek(want * TOTAL); want = null; } if (playing) thaw(); };
+addEventListener(&quot;pointerup&quot;, drop); addEventListener(&quot;pointercancel&quot;, drop);
+document.addEventListener(&quot;keydown&quot;, e =&gt; {  // as in a video: arrows move by 1 s, space plays or pauses
+  const d = { ArrowRight: 1000, ArrowLeft: -1000 }[e.key];
+  if (d) { e.preventDefault(); seek(OFF[scene] + here() + d); if (playing) thaw(); }
+  else if (e.key === &quot; &quot; &amp;&amp; e.target !== pp) { e.preventDefault(); play(!playing); }
+});
+
+function fit() { const s = Math.min(1, document.querySelector(&quot;.wrap&quot;).clientWidth / 960);
+  stage.style.transform = `scale(${s})`; stage.style.marginBottom = (-540 * (1 - s)) + &quot;px&quot;;
+  stage.style.marginRight = (-960 * (1 - s)) + &quot;px&quot;;
+  pp.style.top = (540 * s - pp.offsetHeight - (s &lt; .7 ? 4 : 14)) + &quot;px&quot;; }
+setPlaying(true); show(); addEventListener(&quot;resize&quot;, fit); fit();
+const q = new URLSearchParams(location.search);
+if (q.has(&quot;step&quot;)) { setPlaying(false); freeze(); go(+q.get(&quot;step&quot;) - 1, true); }
+else {  // start when the animation first scrolls into view
+  let started = false; go(0, true); clearAll();
+  new IntersectionObserver(es =&gt; { if (!started &amp;&amp; es[0].isIntersecting) { started = true; go(0); } }, { threshold: .5 }).observe(stage);
+}
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+"></iframe><figcaption><strong>Fig. 3.</strong> How <code>ilogs</code> builds its n-gram dictionary.<div class="sub">(1) The errors on the labeled texts flow back through the weights <em>w</em> of a linear model into the LLM, which fine-tunes it. Then the LLM is frozen &amp; <em>w</em> is fit again to the same labels. (2) The LLM embeds each n-gram of the training texts, &amp; the same <em>w</em> turns every embedding into one score. (3) New text is classified with the average of these scores alone, so the LLM, <em>w</em> &amp; the embeddings are thrown away. Vectors &amp; scores are illustrative.</div></figcaption></figure>
+</details>
+<h2 id="sec-4">4. Conclusion</h2>
+<p><code>ilogs</code> pushes the Pareto frontier of accurate/fast CPU text classification, helping scale it to the real-world use case of massive agent logs.
+It's easy to use with <a href="https://github.com/voyage-ai/ilogs">our code</a>!</p>
+<p>While effective, <code>ilogs</code> has clear limits.
+First &amp; most important, n-gram dictionaries can't handle long contexts at all. The model sees one or two words at a time &amp; averages their
+scores, so it can't connect a request to what came before it, follow a negation across a sentence, or notice an attack
+spread over many steps of an agent session.
+Second, the model ignores any n-gram that is not in its dictionary, so new slang, typos &amp; other languages can slip past it.
+Third, each new task needs labeled data &amp; a GPU for training.
+These are major limitations, and therefore <code>ilogs</code> is generally best suited as a first pass over short chunks of text, which picks out the small fraction that a slower model with
+the full context should read.</p>
+<h2 id="cite">Citation</h2>
+<p>Please cite <code>ilogs</code> if you use it in an academic work :)</p>
+<pre class="bib"><code class="language-bibtex"><span class="bt-type">@software</span><span class="bt-p">{</span>
+	<span class="bt-key">voyage2026ilogs</span><span class="bt-p">,
+</span>	<span class="bt-field">title</span><span class="bt-p">        = </span><span class="bt-p">{</span><span class="bt-val">ilogs: A package for interpreting enormous AI logs</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">year</span><span class="bt-p">         = </span><span class="bt-p">{</span><span class="bt-val">2026</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">author</span><span class="bt-p">       = </span><span class="bt-p">{</span><span class="bt-val">{Voyage AI team}</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">organization</span><span class="bt-p"> = </span><span class="bt-p">{</span><span class="bt-val">Voyage AI</span><span class="bt-p">}</span><span class="bt-p">,
+</span>	<span class="bt-field">url</span><span class="bt-p">          = </span><span class="bt-p">{</span><span class="bt-val"><span class="bt-url">https://github.com/voyage-ai/ilogs</span></span><span class="bt-p">}</span><span class="bt-p">,
+</span><span class="bt-p">}</span>
+</code></pre>
+
+</article>
+<div></div></div>
+<script>(function(){
+const nav=document.querySelector('.side-toc'); if(!nav) return;
+const links=[...nav.querySelectorAll('a')], heads=links.map(a=>document.getElementById(a.getAttribute('href').slice(1)));
+const wide=matchMedia('(min-width:1000px)');
+function place(){document.documentElement.classList.toggle('toc-side',wide.matches);}
+function mark(){let k=-1; const y=innerHeight*0.3; heads.forEach((h,i)=>{if(h&&h.getBoundingClientRect().top<y) k=i;});
+  if(innerHeight+scrollY>=document.documentElement.scrollHeight-2) k=heads.length-1;
+  links.forEach((a,i)=>a.classList.toggle('active',i===k));}
+addEventListener('resize',()=>{place();mark();}); addEventListener('scroll',mark,{passive:true}); place(); mark();
+})();</script><script>
+function revealFigure() {
+  const target = document.getElementById(location.hash.slice(1));
+  const details = target?.closest("details");
+  if (details && !details.open) {
+    details.open = true;
+    target.scrollIntoView();
+  }
+}
+addEventListener("hashchange", revealFigure);
+revealFigure();
+</script>
+<div id="bcard" role="tooltip" hidden></div><script>(()=>{const C={"ilogs": ["ilogs-classify (ours)", "https://github.com/csinva/imodelsX", ["An LLM embeds each n-gram in training; the fitted linear model reduces to one score per n-gram", "Qwen3-Embedding-4B, fine-tuned on each task; no LLM at test time"]], "luxical": ["Luxical-Two", "https://huggingface.co/DatologyAI/luxical-two", ["Subword n-gram embeddings distilled from four transformer embedding models", "An MLP head trained on the frozen vectors of each task"]], "qwen": ["Qwen3-Embedding-0.6B", "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B", ["A transformer embeds the whole document, with an MLP head trained on each task", "Speed on 1 core measured on 100 documents"]], "tfidf": ["TF-IDF", "https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html", ["sklearn TF-IDF over word 1-2-grams with a linear model"]], "fasttext": ["fastText", "https://fasttext.cc", ["Learned word and word bigram embeddings with a linear model"]], "minilm": ["MiniLM-L6", "https://huggingface.co/nreimers/MiniLM-L6-H384-uncased", ["A 6-layer transformer with all weights fine-tuned on each task", "Reads the first 512 tokens of each text"]], "potion": ["potion-32M", "https://huggingface.co/minishlab/potion-base-32M", ["One fixed embedding per token, distilled from a transformer (Model2Vec)", "An MLP head trained on the frozen vectors of each task"]], "shimmer": ["Shimmer", "https://huggingface.co/minishlab/shimmer", ["Sparse document vectors over 30,000 tokens", "An MLP head trained on the frozen vectors of each task"]], "blink": ["Blink-8M", "https://huggingface.co/minishlab/blink-8M", ["One fixed embedding per token (Model2Vec)", "An MLP head trained on the frozen vectors of each task"]], "xgboost": ["XGBoost", "https://xgboost.readthedocs.io", ["Gradient boosted trees on TF-IDF of 20,000 word 1-2-grams"]], "vw": ["Vowpal Wabbit", "https://vowpalwabbit.org", ["Online linear model on hashed word 1-2-grams"]], "nb": ["Naive Bayes", "https://scikit-learn.org/stable/modules/naive_bayes.html", ["sklearn naive Bayes on counts of 100,000 word 1-2-grams"]]},c=document.getElementById("bcard");let t=null,cur=null;
+const hide=()=>{t=setTimeout(()=>{c.hidden=true;cur=null},250)},keep=()=>clearTimeout(t);
+// the point under the pointer, or the point that a name label (data-lk) belongs to: same series, same name if several share it, nearest
+function pt(e){const q=s=>e.target.closest&&e.target.closest(s),g=q("[data-card]");if(g)return[g,g];const l=q("svg [data-lk]");if(!l)return[null];
+const t=l.textContent.trim()+" ",m=e=>{const r=e.getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2]},[x,y]=m(l);
+let c=[...l.closest("svg").querySelectorAll("g[data-card]")].filter(p=>(p.dataset.k||"").split(" ").includes(l.dataset.lk));
+const n=c.filter(p=>p.dataset.num.startsWith(t));if(n.length)c=n;const d=p=>{const[a,b]=m(p);return(a-x)**2+(b-y)**2};
+return[c.sort((a,b)=>d(a)-d(b))[0]||null,l]}
+function show(g,a){keep();if(cur===g&&!c.hidden)return;cur=g;const d=C[g.dataset.card];if(!d)return;
+c.innerHTML=`<a class="bc-name" href="${d[1]}" target="_blank" rel="noopener">${d[0]} &#8599;</a><div class="bc-num">${g.dataset.num}</div><ul>${d[2].map(b=>`<li>${b}</li>`).join("")}</ul>`;
+c.hidden=false;const r=a.getBoundingClientRect(),w=c.offsetWidth,h=c.offsetHeight;let x=r.right+8,y=r.top-8;
+if(x+w>innerWidth-8)x=r.left-w-8;if(x<8)x=8;if(y+h>innerHeight-8)y=innerHeight-h-8;if(y<8)y=8;c.style.left=x+"px";c.style.top=y+"px"}
+document.addEventListener("pointerover",e=>{const[g,a]=pt(e);if(g)show(g,a);else if(c.contains(e.target))keep()});
+document.addEventListener("pointerout",e=>{const[g]=pt(e);if(g||c.contains(e.target))hide()});
+document.addEventListener("click",e=>{const[g,a]=pt(e);if(g){show(g,a);e.stopPropagation()}else if(!c.contains(e.target)){c.hidden=true;cur=null}});
+})()</script>
+</body></html>

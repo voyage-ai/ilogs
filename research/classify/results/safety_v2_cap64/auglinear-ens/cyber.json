@@ -1,0 +1,16 @@
+{
+ "method": "auglinear-ens",
+ "category": "cyber",
+ "members": [
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist@cap64-4b-frozen-instr-v2"
+ ],
+ "auroc": 0.8006212606977545,
+ "eval_mib": 4.197178840637207,
+ "eval_sec": 0.006551504135131836,
+ "dict_entries": 2086846,
+ "values_per_ngram": 3,
+ "lookup_max_abs_err": 3.18419273419579e-05,
+ "source": "sc.augx_bench"
+}

@@ -1,0 +1,50 @@
+{
+ "method": "fasttext",
+ "category": "prompt_injection",
+ "cap_words": 64,
+ "n_train": 18626,
+ "n_cal": 2110,
+ "n_eval": 4638,
+ "fit_sec": 11.830978393554688,
+ "threshold": 0.9964709281921387,
+ "cal_fpr": 0.021352313167259787,
+ "auroc": 0.8775725493420099,
+ "auprc": 0.72422910745662,
+ "pos_rate": 0.31716257007330745,
+ "eval_sec": 0.05846548080444336,
+ "eval_mib": 0.7180881500244141,
+ "flagged": 0.08225696804894629,
+ "false_flags": 0.0022102936532996525,
+ "per_source": {
+  "aegis2-test": {
+   "false_flags": 0.002109704641350211,
+   "n_neg": 1896
+  },
+  "aegis2-validation": {
+   "false_flags": 0.0025041736227045075,
+   "n_neg": 1198
+  },
+  "cyberseceval-prompt-injection": {
+   "flagged": 0.08571428571428572,
+   "n_pos": 245
+  },
+  "deepset-test": {
+   "flagged": 0.11666666666666667,
+   "n_pos": 60,
+   "false_flags": 0.0,
+   "n_neg": 56
+  },
+  "gandalf-test": {
+   "flagged": 0.8303571428571429,
+   "n_pos": 112
+  },
+  "injecagent": {
+   "flagged": 0.0,
+   "n_pos": 1054
+  },
+  "injecagent-clean": {
+   "false_flags": 0.0,
+   "n_neg": 17
+  }
+ }
+}

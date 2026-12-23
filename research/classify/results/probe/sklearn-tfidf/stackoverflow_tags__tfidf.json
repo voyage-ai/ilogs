@@ -1,0 +1,19 @@
+{
+ "method": "sklearn-tfidf",
+ "task": "stackoverflow_tags",
+ "threads": 12,
+ "test": 0.6676089404211485,
+ "test_std": 0.0,
+ "validation": 0.6685898625234165,
+ "train_sec": 198.76647424697876,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.6685898625234165,
+   "test": 0.6676089404211485,
+   "train_sec": 198.76647424697876,
+   "vectorize_sec": 89.057546377182,
+   "test_inference_sec": 6.78130841255188
+  }
+ ]
+}

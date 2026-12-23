@@ -1,0 +1,20 @@
+{
+ "task": "book_genres",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 5394,
+  "tokens": 1873769,
+  "sec": 14.265350580215454
+ },
+ "validation": {
+  "docs": 1767,
+  "tokens": 610139,
+  "sec": 4.605509996414185
+ },
+ "test": {
+  "docs": 1809,
+  "tokens": 622554,
+  "sec": 4.727427005767822
+ }
+}

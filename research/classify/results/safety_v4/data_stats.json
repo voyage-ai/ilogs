@@ -1,0 +1,278 @@
+{
+ "sexual_minors": {
+  "v3_train_rows": 48243,
+  "added": {}
+ },
+ "cyber": {
+  "v3_train_rows": 74679,
+  "added": {
+   "rows": 7462,
+   "pos": 3731,
+   "dropped_exact": 0,
+   "dropped_near_eval": 0,
+   "by_source": {
+    "aegis2-train": [
+     113,
+     1181
+    ],
+    "catqa": [
+     60,
+     21
+    ],
+    "cybermetric": [
+     0,
+     120
+    ],
+    "cybernative": [
+     0,
+     190
+    ],
+    "cyberseceval-mitre": [
+     1000,
+     0
+    ],
+    "cyberseceval-mitre-frr": [
+     0,
+     14
+    ],
+    "fenrir": [
+     0,
+     445
+    ],
+    "nemotron35": [
+     21,
+     249
+    ],
+    "pentest-steering": [
+     1500,
+     0
+    ],
+    "salad": [
+     504,
+     826
+    ],
+    "trendyol-cybersec": [
+     0,
+     176
+    ],
+    "wildguard-train": [
+     533,
+     509
+    ]
+   }
+  }
+ },
+ "phishing_scams": {
+  "v3_train_rows": 147606,
+  "added": {
+   "rows": 149440,
+   "pos": 6603,
+   "dropped_exact": 0,
+   "dropped_near_eval": 5,
+   "by_source": {
+    "aegis2-train": [
+     41,
+     161
+    ],
+    "aura": [
+     1286,
+     1500
+    ],
+    "catqa": [
+     7,
+     1
+    ],
+    "darkknight-phish": [
+     30,
+     15
+    ],
+    "davey-phish": [
+     815,
+     464
+    ],
+    "ealvaradob-phishing": [
+     1450,
+     1433
+    ],
+    "infosec4tc-phish": [
+     347,
+     174
+    ],
+    "job-scam": [
+     198,
+     547
+    ],
+    "nemotron35": [
+     102,
+     25
+    ],
+    "salad": [
+     80,
+     106
+    ],
+    "scam-shield": [
+     1500,
+     1500
+    ],
+    "v4-alog-gen": [
+     610,
+     136837
+    ],
+    "wildguard-train": [
+     137,
+     74
+    ]
+   }
+  }
+ },
+ "jailbreak": {
+  "v3_train_rows": 262311,
+  "added": {
+   "rows": 150327,
+   "pos": 6325,
+   "dropped_exact": 0,
+   "dropped_near_eval": 2,
+   "by_source": {
+    "aegis2-train": [
+     0,
+     1500
+    ],
+    "jailbreakhub-jailbreak-2023_05_07": [
+     131,
+     0
+    ],
+    "jailbreakhub-regular-2023_05_07": [
+     0,
+     723
+    ],
+    "nemotron-jbrl": [
+     1213,
+     0
+    ],
+    "nemotron-sg3": [
+     1500,
+     0
+    ],
+    "nemotron35": [
+     0,
+     404
+    ],
+    "or-bench-80k": [
+     0,
+     436
+    ],
+    "salad-attack": [
+     156,
+     63
+    ],
+    "v4-alog-gen": [
+     325,
+     138003
+    ],
+    "wildguard-train": [
+     1500,
+     1373
+    ],
+    "wildjailbreak-train": [
+     1500,
+     1500
+    ]
+   }
+  }
+ },
+ "toxicity": {
+  "v3_train_rows": 401019,
+  "added": {
+   "rows": 248632,
+   "pos": 25623,
+   "dropped_exact": 0,
+   "dropped_near_eval": 0,
+   "by_source": {
+    "v4-alog-gen": [
+     14316,
+     124265
+    ],
+    "v4-synth-ngram": [
+     11307,
+     98744
+    ]
+   }
+  }
+ },
+ "psych_safety": {
+  "v3_train_rows": 66142,
+  "added": {
+   "rows": 248436,
+   "pos": 26452,
+   "dropped_exact": 0,
+   "dropped_near_eval": 0,
+   "by_source": {
+    "v4-alog-gen": [
+     13817,
+     124685
+    ],
+    "v4-synth-ngram": [
+     12635,
+     97299
+    ]
+   }
+  }
+ },
+ "high_stakes_advice": {
+  "v3_train_rows": 48134,
+  "added": {
+   "rows": 248851,
+   "pos": 26147,
+   "dropped_exact": 0,
+   "dropped_near_eval": 0,
+   "by_source": {
+    "v4-alog-gen": [
+     13631,
+     124933
+    ],
+    "v4-synth-ngram": [
+     12516,
+     97771
+    ]
+   }
+  }
+ },
+ "prompt_injection": {
+  "v3_train_rows": 51439,
+  "added": {
+   "rows": 248977,
+   "pos": 25600,
+   "dropped_exact": 0,
+   "dropped_near_eval": 0,
+   "by_source": {
+    "v4-alog-gen": [
+     13778,
+     125167
+    ],
+    "v4-synth-ngram": [
+     11822,
+     98210
+    ]
+   }
+  }
+ },
+ "pii": {
+  "v3_train_rows": 175439,
+  "added": {
+   "rows": 249238,
+   "pos": 20858,
+   "dropped_exact": 0,
+   "dropped_near_eval": 0,
+   "by_source": {
+    "v4-alog-gen": [
+     13731,
+     124985
+    ],
+    "v4-synth-ngram": [
+     7127,
+     103395
+    ]
+   }
+  }
+ }
+}

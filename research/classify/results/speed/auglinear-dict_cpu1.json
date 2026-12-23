@@ -1,0 +1,28 @@
+{
+ "method": "auglinear-dict_cpu1",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 1.4938161373138428,
+ "docs_s": 66942.64274036995,
+ "MiB_s": 197.4002013241042,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 1,
+ "min_frequency": 2,
+ "table_rows": 8173920,
+ "table_slots": 17825792,
+ "width": 1,
+ "repeats": 3,
+ "sec_all": [
+  1.514188528060913,
+  1.4961295127868652,
+  1.4938161373138428
+ ],
+ "MiB_s_from_bytes": 190.78973980525734,
+ "sec_from_bytes_all": [
+  4.156665086746216,
+  1.546259880065918,
+  1.5455737113952637
+ ]
+}

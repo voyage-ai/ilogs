@@ -1,0 +1,17 @@
+{
+ "method": "naive-bayes",
+ "task": "stackoverflow_tags",
+ "test": 0.4041834161871096,
+ "test_std": 0.0,
+ "validation": 0.40414404418319066,
+ "train_sec": 255.2134485244751,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.40414404418319066,
+   "test": 0.4041834161871096,
+   "train_sec": 255.2134485244751,
+   "picked": "MultinomialNB alpha=0.01"
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+{
+ "method": "shimmer",
+ "task": "stackoverflow_tags",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.685168735885993,
+ "test_std": 0.0007092729295548566,
+ "validation": 0.6860138047321488,
+ "runs": [
+  {
+   "test": 0.685926421811764,
+   "validation": 0.6861655561499928,
+   "seed": 0,
+   "epochs": 13
+  },
+  {
+   "test": 0.6853591346655296,
+   "validation": 0.6864380788811875,
+   "seed": 1,
+   "epochs": 13
+  },
+  {
+   "test": 0.6842206511806858,
+   "validation": 0.6854377791652658,
+   "seed": 2,
+   "epochs": 13
+  }
+ ],
+ "model": "minishlab/shimmer",
+ "embed_sec": 4.344987869262695,
+ "probe_sec_3_seeds": 1699.3651843070984,
+ "train_sec": 570.8000502586365
+}

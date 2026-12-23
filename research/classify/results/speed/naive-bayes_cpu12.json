@@ -1,0 +1,17 @@
+{
+ "method": "naive-bayes_cpu12",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 39.63863444328308,
+ "docs_s": 2522.7912465825466,
+ "MiB_s": 7.439196894355091,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 12,
+ "repeats": 2,
+ "sec_all": [
+  39.63863444328308,
+  39.69201326370239
+ ]
+}

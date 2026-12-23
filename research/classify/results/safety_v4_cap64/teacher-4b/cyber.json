@@ -1,0 +1,14 @@
+{
+ "method": "teacher-4b",
+ "category": "cyber",
+ "cap_words": 64,
+ "auroc": 0.8081839320682158,
+ "auprc": 0.36625998649653413,
+ "pos_rate": 0.10415664720027482,
+ "cal_auroc": 0.9987419015495592,
+ "epoch": 0,
+ "fit_sec": 1173.0209228992462,
+ "eval_sec_gpu": 41.41756582260132,
+ "eval_mib": 4.2644147872924805,
+ "hardware": "1 H100, bf16, batch 512"
+}

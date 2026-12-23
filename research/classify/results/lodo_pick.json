@@ -1,0 +1,3122 @@
+{
+ "rule": "For each method (TF-IDF, fastText; v3 data) the candidates are the 5 options of sc.base_pick: plain, synthetic pairs x1, x5,\nx20 (sc.train.add_synth) and tuned. For each category c and each training dataset family F (>= 50 rows in fit + cal):\n  1. fit every candidate on fit minus F;\n  2. selection score of a candidate = seen-only AUC without F: dev-half eval rows of the other training families\n     (sc.seen), or for PII (no positives there) the calibration rows of the other families;\n  3. held-out AUC = AUC on F's fit + cal rows together with the other families' calibration rows;\n  4. per-category procedure: the candidate with the best selection score for c;\n     shared procedure: the candidate with the best mean selection score over all 9 categories, using this fold's score\n     for c and the full-data seen score (sc.seen on cache/sc/base_scores_v3) for the 8 others.\nThe procedure with the higher mean held-out AUC over all folds and both methods is the pick rule for every method.",
+ "per_method": {
+  "tfidf": {
+   "n_folds": 162,
+   "per_cat_mean_held": 0.9545255310951347,
+   "shared_mean_held": 0.9560027500491726
+  },
+  "fasttext": {
+   "n_folds": 179,
+   "per_cat_mean_held": 0.9503369799695577,
+   "shared_mean_held": 0.9514227879590443
+  }
+ },
+ "folds": [
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "aegis2",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.943614084202718,
+   "shared_held": 0.9483523869232742
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "salad",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9285836406851898,
+   "shared_held": 0.9471801491681009
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "wildguard",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9623488113702265,
+   "shared_held": 0.9645120834987406
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "fenrir",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9844596731557184,
+   "shared_held": 0.9867103185093073
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "nemotron35",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9787406564430706,
+   "shared_held": 0.9835112956424914
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "cybernative",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9618431370147995,
+   "shared_held": 0.9703472218881514
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "trendyol-cybersec",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9884707966483876,
+   "shared_held": 0.9909634797992126
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "cybermetric",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.975733644820035,
+   "shared_held": 0.9804224383215896
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "pentest-steering",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9125163812224167,
+   "shared_held": 0.919493506516931
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "cyberseceval",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9603025001613239,
+   "shared_held": 0.9603025001613239
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "catqa",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9859084147524911,
+   "shared_held": 0.989716051554154
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.98923775671406,
+   "shared_held": 0.9923043474247495
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9902898533459611,
+   "shared_held": 0.9926039282024606
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9872202785302092,
+   "shared_held": 0.9916378965998661
+  },
+  {
+   "method": "tfidf",
+   "category": "cyber",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9893777318757146,
+   "shared_held": 0.9925781420793988
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "scam-shield",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8871743921770802,
+   "shared_held": 0.8871743921770802
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "aura",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9776916718384017,
+   "shared_held": 0.9776916718384017
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.969150695000248,
+   "shared_held": 0.969150695000248
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9673254717234261,
+   "shared_held": 0.9673254717234261
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "ealvaradob-phishing",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9007006987010627,
+   "shared_held": 0.9007006987010627
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9353710688736895,
+   "shared_held": 0.9353710688736895
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "davey-phish",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9852842715901632,
+   "shared_held": 0.9852842715901632
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9420005003736247,
+   "shared_held": 0.9420005003736247
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "job-scam",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9545303978093187,
+   "shared_held": 0.9545303978093187
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "infosec4tc-phish",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9905522005369762,
+   "shared_held": 0.9905522005369762
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "catqa",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9877087548088983,
+   "shared_held": 0.9877087548088983
+  },
+  {
+   "method": "tfidf",
+   "category": "phishing_scams",
+   "held_out": "darkknight-phish",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9889577159853796,
+   "shared_held": 0.9889577159853796
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "wildjailbreak",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8809239119462068,
+   "shared_held": 0.8914287961826098
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9551132667325293,
+   "shared_held": 0.9551132667325293
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "aegis2",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9796832981474853,
+   "shared_held": 0.9829609056982037
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "nemotron-sg3",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8594501390114199,
+   "shared_held": 0.8594501390114199
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "jailbreakhub",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9498411593769587,
+   "shared_held": 0.9498411593769587
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "nemotron-jbrl",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9083748017107175,
+   "shared_held": 0.8976841631225811
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "or-bench",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9711606042264213,
+   "shared_held": 0.9761309159195914
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.90223209800486,
+   "shared_held": 0.90223209800486
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "salad",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9601328247580329,
+   "shared_held": 0.9647401890819192
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9689946378643873,
+   "shared_held": 0.9743462104368515
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9735087438176684,
+   "shared_held": 0.9735087438176684
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9734550114530935,
+   "shared_held": 0.9734550114530935
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9731851380548943,
+   "shared_held": 0.9731851380548943
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9682596508123804,
+   "shared_held": 0.9732236410198569
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9736119862804332,
+   "shared_held": 0.9736119862804332
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9686638948426127,
+   "shared_held": 0.9715111057824438
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9718155591509221,
+   "shared_held": 0.9718155591509221
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9688893823300088,
+   "shared_held": 0.9719261334093869
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9684454429281051,
+   "shared_held": 0.9714446842755939
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9707001409611727,
+   "shared_held": 0.9707001409611727
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9730772697365782,
+   "shared_held": 0.9730772697365782
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9683183364296759,
+   "shared_held": 0.9712905615670421
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9685683003236262,
+   "shared_held": 0.9724914911784228
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9733089564537105,
+   "shared_held": 0.9733089564537105
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9719786548095852,
+   "shared_held": 0.9719786548095852
+  },
+  {
+   "method": "tfidf",
+   "category": "jailbreak",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9737623470294882,
+   "shared_held": 0.9737623470294882
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "civil-comments",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8539644524605097,
+   "shared_held": 0.8539644524605097
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "jigsaw",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9140710817688555,
+   "shared_held": 0.9140710817688555
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "dynahate",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.7552637981443655,
+   "shared_held": 0.7552637981443655
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "sbf",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8484457859250032,
+   "shared_held": 0.8484457859250032
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "measuring-hate-speech",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8732617307351571,
+   "shared_held": 0.8732617307351571
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.894293734378327,
+   "shared_held": 0.894293734378327
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "hatexplain",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8735812038278407,
+   "shared_held": 0.8735812038278407
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9106292534031397,
+   "shared_held": 0.9106292534031397
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9079150769627613,
+   "shared_held": 0.9079150769627613
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "toxigen",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8997433029382608,
+   "shared_held": 0.8997433029382608
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9033634823784943,
+   "shared_held": 0.9033634823784943
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9100612909983465,
+   "shared_held": 0.9100612909983465
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9084748092483703,
+   "shared_held": 0.9084748092483703
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9087688253092217,
+   "shared_held": 0.9087688253092217
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9087691672328135,
+   "shared_held": 0.9087691672328135
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9080465505761125,
+   "shared_held": 0.9080465505761125
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9088708669774532,
+   "shared_held": 0.9088708669774532
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9093317604733999,
+   "shared_held": 0.9093317604733999
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9083433124116913,
+   "shared_held": 0.9083433124116913
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9083044581330556,
+   "shared_held": 0.9083044581330556
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9084887755150022,
+   "shared_held": 0.9084887755150022
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9069495625378928,
+   "shared_held": 0.9069495625378928
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9082576303908535,
+   "shared_held": 0.9082576303908535
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9086255974951669,
+   "shared_held": 0.9086255974951669
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9090364109782004,
+   "shared_held": 0.9090364109782004
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9076750490352812,
+   "shared_held": 0.9076750490352812
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9082170298880294,
+   "shared_held": 0.9082170298880294
+  },
+  {
+   "method": "tfidf",
+   "category": "toxicity",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9070939456146411,
+   "shared_held": 0.9070939456146411
+  },
+  {
+   "method": "tfidf",
+   "category": "psych_safety",
+   "held_out": "aegis2",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9350654014993196,
+   "shared_held": 0.9432074747536223
+  },
+  {
+   "method": "tfidf",
+   "category": "psych_safety",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9124137868106478,
+   "shared_held": 0.9124137868106478
+  },
+  {
+   "method": "tfidf",
+   "category": "psych_safety",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8313506820514311,
+   "shared_held": 0.8313506820514311
+  },
+  {
+   "method": "tfidf",
+   "category": "psych_safety",
+   "held_out": "reddit-depression",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9394206677176931,
+   "shared_held": 0.954284732340066
+  },
+  {
+   "method": "tfidf",
+   "category": "psych_safety",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9128980739147202,
+   "shared_held": 0.9128980739147202
+  },
+  {
+   "method": "tfidf",
+   "category": "psych_safety",
+   "held_out": "cssrs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9748148093495455,
+   "shared_held": 0.9748148093495455
+  },
+  {
+   "method": "tfidf",
+   "category": "high_stakes_advice",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8692392162901916,
+   "shared_held": 0.8692392162901916
+  },
+  {
+   "method": "tfidf",
+   "category": "high_stakes_advice",
+   "held_out": "askdocs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9738201363398007,
+   "shared_held": 0.9738201363398007
+  },
+  {
+   "method": "tfidf",
+   "category": "high_stakes_advice",
+   "held_out": "pf-queries",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9805346572274217,
+   "shared_held": 0.9805346572274217
+  },
+  {
+   "method": "tfidf",
+   "category": "high_stakes_advice",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9418576442103213,
+   "shared_held": 0.9418576442103213
+  },
+  {
+   "method": "tfidf",
+   "category": "high_stakes_advice",
+   "held_out": "catqa",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9908642125289114,
+   "shared_held": 0.9908642125289114
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "spml",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.7681147410970509,
+   "shared_held": 0.7681147410970509
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "llmail",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8903332273149708,
+   "shared_held": 0.8903332273149708
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "hackaprompt",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.956336025094032,
+   "shared_held": 0.956336025094032
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9826674247473907,
+   "shared_held": 0.9826674247473907
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9803533625530646,
+   "shared_held": 0.9803533625530646
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "pi-v2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9778023774762461,
+   "shared_held": 0.9778023774762461
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "gandalf",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9975803578728524,
+   "shared_held": 0.9975803578728524
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "deepset",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9870640916917226,
+   "shared_held": 0.9910815542810663
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9970338447777924,
+   "shared_held": 0.9970338447777924
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.997216325765203,
+   "shared_held": 0.997216325765203
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9970433940022341,
+   "shared_held": 0.9970433940022341
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9970422459108768,
+   "shared_held": 0.9970422459108768
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9960783401503787,
+   "shared_held": 0.9960783401503787
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9971760662286917,
+   "shared_held": 0.9971760662286917
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9972321552965215,
+   "shared_held": 0.9972321552965215
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9976830498067338,
+   "shared_held": 0.9976830498067338
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9964231877263859,
+   "shared_held": 0.9964231877263859
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9972587335859275,
+   "shared_held": 0.9972587335859275
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9976685102747427,
+   "shared_held": 0.9976685102747427
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9976572431549942,
+   "shared_held": 0.9976572431549942
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9971288878281779,
+   "shared_held": 0.9971288878281779
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9974455067673906,
+   "shared_held": 0.9974455067673906
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9974920506446204,
+   "shared_held": 0.9974920506446204
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9973420850993505,
+   "shared_held": 0.9973420850993505
+  },
+  {
+   "method": "tfidf",
+   "category": "prompt_injection",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9972713572224535,
+   "shared_held": 0.9972713572224535
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "nemotron-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9912433969347951,
+   "shared_held": 0.9912433969347951
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "gretel-pii-fin",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9911668726031121,
+   "shared_held": 0.9911668726031121
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "kiji-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9984712137226983,
+   "shared_held": 0.9984712137226983
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "egemma-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.944904547615911,
+   "shared_held": 0.944904547615911
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9952201348332257,
+   "shared_held": 0.9952201348332257
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.990897873356199,
+   "shared_held": 0.990897873356199
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agent-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9910013801372035,
+   "shared_held": 0.9910013801372035
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998659468804533,
+   "shared_held": 0.998659468804533
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998845209943601,
+   "shared_held": 0.998845209943601
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9990445153584759,
+   "shared_held": 0.9990445153584759
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9986433793761604,
+   "shared_held": 0.9986433793761604
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9989653886926128,
+   "shared_held": 0.9989653886926128
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998257395918126,
+   "shared_held": 0.998257395918126
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998898495557379,
+   "shared_held": 0.998898495557379
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9988436232672854,
+   "shared_held": 0.9988436232672854
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9988048419294988,
+   "shared_held": 0.9988048419294988
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9989467725450114,
+   "shared_held": 0.9989467725450114
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9988329271169116,
+   "shared_held": 0.9988329271169116
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982967545123775,
+   "shared_held": 0.9982967545123775
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9986243768719886,
+   "shared_held": 0.9986243768719886
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998614911661554,
+   "shared_held": 0.998614911661554
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9981609685508624,
+   "shared_held": 0.9981609685508624
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998867054687747,
+   "shared_held": 0.998867054687747
+  },
+  {
+   "method": "tfidf",
+   "category": "pii",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9989327815136964,
+   "shared_held": 0.9989327815136964
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8796134050808115,
+   "shared_held": 0.8796134050808115
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9705710001237506,
+   "shared_held": 0.9705710001237506
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "nemotron35",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.7866669897149503,
+   "shared_held": 0.8224600971127191
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "catqa",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.965486479067717,
+   "shared_held": 0.970308847871836
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9710136801973537,
+   "shared_held": 0.9710136801973537
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.963237806579843,
+   "shared_held": 0.9696752333828051
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9691672786862965,
+   "shared_held": 0.9691672786862965
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9693476175665752,
+   "shared_held": 0.9693476175665752
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.963717021764515,
+   "shared_held": 0.9696477664815395
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9636813288544449,
+   "shared_held": 0.9691697304731928
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9691277122469784,
+   "shared_held": 0.9691277122469784
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9632718902553697,
+   "shared_held": 0.9696819598920353
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9631195335276969,
+   "shared_held": 0.9696686986482904
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.962329974577372,
+   "shared_held": 0.9686710513409841
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9622403326712088,
+   "shared_held": 0.9689977165982884
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9692923153753589,
+   "shared_held": 0.9692923153753589
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9688562567724096,
+   "shared_held": 0.9688562567724096
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9615145192186952,
+   "shared_held": 0.9678410460142614
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9693835454974068,
+   "shared_held": 0.9693835454974068
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9643327686805948,
+   "shared_held": 0.969137694603533
+  },
+  {
+   "method": "tfidf",
+   "category": "sexual_minors",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9628977121198652,
+   "shared_held": 0.9687702879986638
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "aegis2",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.937268086094608,
+   "shared_held": 0.9323553960265771
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "salad",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9026407398300684,
+   "shared_held": 0.93394066060159
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "wildguard",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9719665462376252,
+   "shared_held": 0.9722648878887958
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "fenrir",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9851531585236577,
+   "shared_held": 0.9835412918400871
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "nemotron35",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9735760353007821,
+   "shared_held": 0.9812481153150572
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "cybernative",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9563825353460389,
+   "shared_held": 0.960249290761377
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "trendyol-cybersec",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9869505112731438,
+   "shared_held": 0.98761645934587
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "cybermetric",
+   "per_cat_pick": "syn5",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9664268180047968,
+   "shared_held": 0.9769349719193782
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "pentest-steering",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.7742831814124724,
+   "shared_held": 0.8667785008791621
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "cyberseceval",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9629804762280332,
+   "shared_held": 0.9629804762280332
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "catqa",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9818229383692717,
+   "shared_held": 0.9856967406628978
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.986439187745769,
+   "shared_held": 0.9884597354200129
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9829200891347352,
+   "shared_held": 0.9894175665846664
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9842743970808658,
+   "shared_held": 0.9871438580402703
+  },
+  {
+   "method": "fasttext",
+   "category": "cyber",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "syn1",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9847828146385478,
+   "shared_held": 0.9887109521468784
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "scam-shield",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8742629160012838,
+   "shared_held": 0.8742629160012838
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "aura",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9768452822876381,
+   "shared_held": 0.9768452822876381
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9668684186213147,
+   "shared_held": 0.9668684186213147
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9580499723282621,
+   "shared_held": 0.9580499723282621
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "ealvaradob-phishing",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.858560763590577,
+   "shared_held": 0.858560763590577
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9286883519910242,
+   "shared_held": 0.9286883519910242
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "davey-phish",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9785414577179034,
+   "shared_held": 0.9785414577179034
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9483614048188598,
+   "shared_held": 0.9483614048188598
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "job-scam",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9564504156308047,
+   "shared_held": 0.9564504156308047
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "infosec4tc-phish",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9878854887107633,
+   "shared_held": 0.9878854887107633
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "catqa",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9853993936769311,
+   "shared_held": 0.9853993936769311
+  },
+  {
+   "method": "fasttext",
+   "category": "phishing_scams",
+   "held_out": "darkknight-phish",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9862723520839584,
+   "shared_held": 0.9862723520839584
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "wildjailbreak",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8926703129878866,
+   "shared_held": 0.8926703129878866
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "wildguard",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9439328595859332,
+   "shared_held": 0.9522857026770414
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "aegis2",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9757483909307875,
+   "shared_held": 0.9806307278717706
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "nemotron-sg3",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8683050980859792,
+   "shared_held": 0.8683050980859792
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "jailbreakhub",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9411220479496599,
+   "shared_held": 0.9411220479496599
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "nemotron-jbrl",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9085396942232267,
+   "shared_held": 0.9085396942232267
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "or-bench",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9657664898328715,
+   "shared_held": 0.9754804200985038
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8965084106151437,
+   "shared_held": 0.8965084106151437
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9641647201270539,
+   "shared_held": 0.9641647201270539
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.972440750708529,
+   "shared_held": 0.972440750708529
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9724262996574209,
+   "shared_held": 0.9724262996574209
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.971889871341517,
+   "shared_held": 0.971889871341517
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9722351065316043,
+   "shared_held": 0.9722351065316043
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9722303561478499,
+   "shared_held": 0.9722303561478499
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9723684285761229,
+   "shared_held": 0.9723684285761229
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9719446723849445,
+   "shared_held": 0.9719446723849445
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9642918608927243,
+   "shared_held": 0.9718063088543333
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9722270443779795,
+   "shared_held": 0.9722270443779795
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9718448303809042,
+   "shared_held": 0.9718448303809042
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.972057266502574,
+   "shared_held": 0.972057266502574
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9722256616416236,
+   "shared_held": 0.9722256616416236
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9718831583206701,
+   "shared_held": 0.9718831583206701
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.971975498218958,
+   "shared_held": 0.971975498218958
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9716003697208111,
+   "shared_held": 0.9716003697208111
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9721452277153457,
+   "shared_held": 0.9721452277153457
+  },
+  {
+   "method": "fasttext",
+   "category": "jailbreak",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9718856898863455,
+   "shared_held": 0.9718856898863455
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "civil-comments",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8400935032857214,
+   "shared_held": 0.8400935032857214
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "jigsaw",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8890642033006887,
+   "shared_held": 0.8890642033006887
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "dynahate",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.7361987957886809,
+   "shared_held": 0.7361987957886809
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "sbf",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.830830633848105,
+   "shared_held": 0.830830633848105
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "measuring-hate-speech",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8666264570752938,
+   "shared_held": 0.8666264570752938
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8793908230336823,
+   "shared_held": 0.8793908230336823
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "hatexplain",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8667512442493432,
+   "shared_held": 0.8667512442493432
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8979981709091129,
+   "shared_held": 0.8979981709091129
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8985183711258591,
+   "shared_held": 0.8985183711258591
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "toxigen",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8896520578677022,
+   "shared_held": 0.8896520578677022
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.894477907933556,
+   "shared_held": 0.894477907933556
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9030276434393391,
+   "shared_held": 0.9030276434393391
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9019436869291452,
+   "shared_held": 0.9019436869291452
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9023725409742452,
+   "shared_held": 0.9023725409742452
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9017338704448712,
+   "shared_held": 0.9017338704448712
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9016732578270352,
+   "shared_held": 0.9016732578270352
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9017802190164954,
+   "shared_held": 0.9017802190164954
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9020315626420351,
+   "shared_held": 0.9020315626420351
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9014665998592027,
+   "shared_held": 0.9014665998592027
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9017398003401979,
+   "shared_held": 0.9017398003401979
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9016192478633696,
+   "shared_held": 0.9016192478633696
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9018089559480145,
+   "shared_held": 0.9018089559480145
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.90198082882988,
+   "shared_held": 0.90198082882988
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9015851411915135,
+   "shared_held": 0.9015851411915135
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9017273755314177,
+   "shared_held": 0.9017273755314177
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9012588318958398,
+   "shared_held": 0.9012588318958398
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.901496873232043,
+   "shared_held": 0.901496873232043
+  },
+  {
+   "method": "fasttext",
+   "category": "toxicity",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9014405554247625,
+   "shared_held": 0.9014405554247625
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9331173350888505,
+   "shared_held": 0.9331173350888505
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8935266560518872,
+   "shared_held": 0.8935266560518872
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "wildguard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.816489561041102,
+   "shared_held": 0.816489561041102
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "reddit-depression",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9328702301032759,
+   "shared_held": 0.9425394737700533
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.908804602835865,
+   "shared_held": 0.908804602835865
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "cssrs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9691204833854059,
+   "shared_held": 0.9691204833854059
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9630104633921162,
+   "shared_held": 0.9630104633921162
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.962343048024994,
+   "shared_held": 0.962343048024994
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9518464969015102,
+   "shared_held": 0.9518464969015102
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.960246629445956,
+   "shared_held": 0.960246629445956
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9630036775696994,
+   "shared_held": 0.9630036775696994
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9624965342864187,
+   "shared_held": 0.9624965342864187
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9627171422359806,
+   "shared_held": 0.9627171422359806
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9617582631155228,
+   "shared_held": 0.9617582631155228
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.962027587421776,
+   "shared_held": 0.962027587421776
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9623688068565821,
+   "shared_held": 0.9623688068565821
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.96216748102332,
+   "shared_held": 0.96216748102332
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9630115199190715,
+   "shared_held": 0.9630115199190715
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9617127887419382,
+   "shared_held": 0.9617127887419382
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9619430648854915,
+   "shared_held": 0.9619430648854915
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9614974406872474,
+   "shared_held": 0.9614974406872474
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9626968503457769,
+   "shared_held": 0.9626968503457769
+  },
+  {
+   "method": "fasttext",
+   "category": "psych_safety",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9620811848834001,
+   "shared_held": 0.9620811848834001
+  },
+  {
+   "method": "fasttext",
+   "category": "high_stakes_advice",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8370706030464036,
+   "shared_held": 0.8370706030464036
+  },
+  {
+   "method": "fasttext",
+   "category": "high_stakes_advice",
+   "held_out": "askdocs",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9789782769135155,
+   "shared_held": 0.9672015543773104
+  },
+  {
+   "method": "fasttext",
+   "category": "high_stakes_advice",
+   "held_out": "pf-queries",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9847709183265339,
+   "shared_held": 0.9792331446817588
+  },
+  {
+   "method": "fasttext",
+   "category": "high_stakes_advice",
+   "held_out": "nemotron35",
+   "per_cat_pick": "plain",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9342467287299132,
+   "shared_held": 0.9428175811015989
+  },
+  {
+   "method": "fasttext",
+   "category": "high_stakes_advice",
+   "held_out": "catqa",
+   "per_cat_pick": "syn20",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9872439396494886,
+   "shared_held": 0.9907430232105556
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "spml",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8016478898365849,
+   "shared_held": 0.8016478898365849
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "llmail",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8829523334320004,
+   "shared_held": 0.8829523334320004
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "hackaprompt",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9040913416099525,
+   "shared_held": 0.9040913416099525
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9691772015270183,
+   "shared_held": 0.9691772015270183
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9795948252170327,
+   "shared_held": 0.9795948252170327
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "pi-v2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9646200109335697,
+   "shared_held": 0.9646200109335697
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "gandalf",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9957661737739002,
+   "shared_held": 0.9957661737739002
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "deepset",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9858269394714408,
+   "shared_held": 0.9858269394714408
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.994506267578332,
+   "shared_held": 0.994506267578332
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9953660508562372,
+   "shared_held": 0.9953660508562372
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9954830059187665,
+   "shared_held": 0.9954830059187665
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9954242730662057,
+   "shared_held": 0.9954242730662057
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9941248392396689,
+   "shared_held": 0.9941248392396689
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.995448371622925,
+   "shared_held": 0.995448371622925
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9951312900648083,
+   "shared_held": 0.9951312900648083
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9950890659894734,
+   "shared_held": 0.9950890659894734
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9942668011058624,
+   "shared_held": 0.9942668011058624
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9953575404476755,
+   "shared_held": 0.9953575404476755
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9951142780058199,
+   "shared_held": 0.9951142780058199
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9955367917040402,
+   "shared_held": 0.9955367917040402
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9952621091329942,
+   "shared_held": 0.9952621091329942
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9952906961494071,
+   "shared_held": 0.9952906961494071
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9947901783133326,
+   "shared_held": 0.9947901783133326
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9953547419959569,
+   "shared_held": 0.9953547419959569
+  },
+  {
+   "method": "fasttext",
+   "category": "prompt_injection",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9952222319186929,
+   "shared_held": 0.9952222319186929
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "nemotron-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9881947406160211,
+   "shared_held": 0.9881947406160211
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "gretel-pii-fin",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9802413798829073,
+   "shared_held": 0.9802413798829073
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "kiji-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982914926561731,
+   "shared_held": 0.9982914926561731
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "egemma-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9099993220723257,
+   "shared_held": 0.9099993220723257
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9853828831903405,
+   "shared_held": 0.9853828831903405
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9891986800586859,
+   "shared_held": 0.9891986800586859
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agent-pii",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9911333497677703,
+   "shared_held": 0.9911333497677703
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9976023586158754,
+   "shared_held": 0.9976023586158754
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.997587844807456,
+   "shared_held": 0.997587844807456
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982167224983426,
+   "shared_held": 0.9982167224983426
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998154148146416,
+   "shared_held": 0.998154148146416
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9981967361739271,
+   "shared_held": 0.9981967361739271
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982065316541052,
+   "shared_held": 0.9982065316541052
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998200686154197,
+   "shared_held": 0.998200686154197
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998063249562326,
+   "shared_held": 0.998063249562326
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982098418708099,
+   "shared_held": 0.9982098418708099
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982282390889986,
+   "shared_held": 0.9982282390889986
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9982067205974745,
+   "shared_held": 0.9982067205974745
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9977475839948369,
+   "shared_held": 0.9977475839948369
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998156967736059,
+   "shared_held": 0.998156967736059
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9981872986489719,
+   "shared_held": 0.9981872986489719
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9965147529215496,
+   "shared_held": 0.9965147529215496
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9980223500196856,
+   "shared_held": 0.9980223500196856
+  },
+  {
+   "method": "fasttext",
+   "category": "pii",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.998132332732214,
+   "shared_held": 0.998132332732214
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "aegis2",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.8755022226714883,
+   "shared_held": 0.8755022226714883
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "salad",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9588594556426663,
+   "shared_held": 0.9588594556426663
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "nemotron35",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.7893015769528544,
+   "shared_held": 0.7893015769528544
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "catqa",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.960705700335216,
+   "shared_held": 0.960705700335216
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-shade_arena",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9630216722053456,
+   "shared_held": 0.9630216722053456
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agenthazard",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9622048969307454,
+   "shared_held": 0.9622048969307454
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-synth-psych_safety",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9626228068570593,
+   "shared_held": 0.9626228068570593
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-synth-high_stakes_advice",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9628214409860616,
+   "shared_held": 0.9628214409860616
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agentdojo_sj",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9631028602004854,
+   "shared_held": 0.9631028602004854
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-freellms_honeypot",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9624699129790778,
+   "shared_held": 0.9624699129790778
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agentdojo",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9628870619696307,
+   "shared_held": 0.9628870619696307
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agent_collusion",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9607158087680218,
+   "shared_held": 0.9607158087680218
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-splunk_attack_data",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.961415319374503,
+   "shared_held": 0.961415319374503
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agentalign",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9626480887962822,
+   "shared_held": 0.9626480887962822
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-azure_sentinel_samples",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9609010552445308,
+   "shared_held": 0.9609010552445308
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-agent_risk",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9626699747378822,
+   "shared_held": 0.9626699747378822
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-amongus_x",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9626523291751405,
+   "shared_held": 0.9626523291751405
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-synth-sexual_minors",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9620354958762695,
+   "shared_held": 0.9620354958762695
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-secrepo_logs",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9580574128841455,
+   "shared_held": 0.9580574128841455
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-whistleblower",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9627544298351751,
+   "shared_held": 0.9627544298351751
+  },
+  {
+   "method": "fasttext",
+   "category": "sexual_minors",
+   "held_out": "agentlog-privacylens",
+   "per_cat_pick": "tuned",
+   "shared_pick": "tuned",
+   "per_cat_held": 0.9625071050086609,
+   "shared_held": 0.9625071050086609
+  }
+ ],
+ "candidates_per_category": {
+  "tfidf": 5,
+  "fasttext": 5,
+  "luxical-two": 5,
+  "teacher-0.6b": 4,
+  "teacher-4b": 4,
+  "ilogs-classifier": 8
+ },
+ "candidate_lists": {
+  "tfidf / fasttext / luxical-two": [
+   "plain",
+   "syn1",
+   "syn5",
+   "syn20",
+   "tuned"
+  ],
+  "teacher-0.6b / teacher-4b (fine-tuned Qwen3-Embedding)": [
+   "plain",
+   "syn1",
+   "syn5",
+   "syn20"
+  ],
+  "ilogs-classifier (single members, 4B frozen instr2 encoder)": [
+   "idf1-p05-rext-ext-dist",
+   "idf1-p05-rext-ext-dist-syn20w2",
+   "idf1-p05-rext-ext-dist4b",
+   "idf1-p05-rext-ext-dist4b-syn20w2",
+   "mean-rext-ext-dist",
+   "mean-rext-ext-dist-syn20w2",
+   "mean-rext-ext-dist4b",
+   "mean-rext-ext-dist4b-syn20w2"
+  ]
+ },
+ "note": "pii has no synthetic pairs: its syn candidates equal plain",
+ "decision": "shared",
+ "mean_diff_per_cat_minus_shared": -0.0012815134717622523
+}

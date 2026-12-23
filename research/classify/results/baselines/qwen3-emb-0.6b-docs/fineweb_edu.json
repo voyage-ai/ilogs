@@ -1,0 +1,20 @@
+{
+ "task": "fineweb_edu",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 373939,
+  "tokens": 145763728,
+  "sec": 1005.8958127498627
+ },
+ "validation": {
+  "docs": 46742,
+  "tokens": 18198479,
+  "sec": 116.14084506034851
+ },
+ "test": {
+  "docs": 46743,
+  "tokens": 18246649,
+  "sec": 116.26053428649902
+ }
+}

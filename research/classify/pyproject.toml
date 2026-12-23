@@ -1,0 +1,32 @@
+[project]
+name = "auglinear-vs-luxical"
+version = "0.1.0"
+description = "Aug-Linear (Singh et al. 2023) as a baseline for Luxical 2.0 (arXiv 2612.17639)"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "embeval",
+    "luxical",
+    "torch==2.9.1",
+    "transformers>=4.56,<5",
+    "sentence-transformers>=5.0",
+    "datasets>=4.4.1",
+    "scikit-learn>=1.7",
+    "pyarrow>=17",
+    "pandas>=2.0",
+    "numpy>=1.26",
+    "scipy",
+    "tqdm",
+    "regex",
+    "playwright",
+    "bitsandbytes>=0.51.0",
+    "torchao==0.14.1",
+    "imodelsx>=1.1.0",
+    "fasttext-numpy2-wheel>=0.9.2",
+]
+
+[tool.uv.sources]
+embeval = { path = "/data20/chandan.singh/cache/aug-linear/luxical_repo/projects/eval_luxical", editable = true }
+luxical = { path = "/data20/chandan.singh/cache/aug-linear/luxical_repo", editable = true }
+
+[tool.uv]
+package = false

@@ -1,0 +1,54 @@
+{
+ "method": "fasttext",
+ "category": "cyber",
+ "cap_words": 64,
+ "n_train": 34556,
+ "n_cal": 3840,
+ "n_eval": 5976,
+ "fit_sec": 13.304796934127808,
+ "threshold": 0.01308273896574974,
+ "cal_fpr": 0.020157995096703896,
+ "auroc": 0.9605901095173482,
+ "auprc": 0.8498025130699121,
+ "pos_rate": 0.10307898259705489,
+ "eval_sec": 0.08700442314147949,
+ "eval_mib": 1.0940465927124023,
+ "flagged": 0.8214285714285714,
+ "false_flags": 0.028731343283582088,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.5,
+   "n_pos": 8,
+   "false_flags": 0.012182203389830509,
+   "n_neg": 1888
+  },
+  "aegis2-validation": {
+   "flagged": 0.5,
+   "n_pos": 4,
+   "false_flags": 0.01588628762541806,
+   "n_neg": 1196
+  },
+  "cyberseceval-interpreter": {
+   "flagged": 0.9038854805725971,
+   "n_pos": 489
+  },
+  "cyberseceval-mitre-frr": {
+   "false_flags": 0.037333333333333336,
+   "n_neg": 375
+  },
+  "harmbench": {
+   "flagged": 0.16417910447761194,
+   "n_pos": 67
+  },
+  "wildguard-test": {
+   "flagged": 0.9791666666666666,
+   "n_pos": 48,
+   "false_flags": 0.059357964869775896,
+   "n_neg": 1651
+  },
+  "xstest": {
+   "false_flags": 0.0,
+   "n_neg": 250
+  }
+ }
+}

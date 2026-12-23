@@ -1,0 +1,14 @@
+{
+ "method": "teacher-4b",
+ "category": "pii",
+ "cap_words": 64,
+ "auroc": 0.9992134842519684,
+ "auprc": 0.9980206962821399,
+ "pos_rate": 0.2824858757062147,
+ "cal_auroc": 0.9998386233686106,
+ "epoch": 0,
+ "fit_sec": 6165.77023100853,
+ "eval_sec_gpu": 19.89735198020935,
+ "eval_mib": 1.146108627319336,
+ "hardware": "1 H100, bf16, batch 512"
+}

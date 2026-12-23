@@ -1,0 +1,20 @@
+{
+ "task": "arxiv_subject",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 400000,
+  "tokens": 84440379,
+  "sec": 577.3032321929932
+ },
+ "validation": {
+  "docs": 50000,
+  "tokens": 10558152,
+  "sec": 65.30889534950256
+ },
+ "test": {
+  "docs": 50000,
+  "tokens": 10573731,
+  "sec": 65.86345362663269
+ }
+}

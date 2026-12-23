@@ -1,0 +1,46 @@
+{
+ "note": "Agent-log chunks are cut to 64 whitespace-separated words, so text without spaces (compact JSON) stays long. Real agent-log test (cache/sc/alog/eval_test.parquet), v4 picks: share of benign real chunks flagged (threshold as sc.v4_later), mean over 9 categories, long = over 512 regex tokens after the cut. Computed 2026-12-22 from cache/sc/v4_later_scores.",
+ "benign_real": 1168,
+ "benign_long": 223,
+ "test_chunks": 1409,
+ "test_long": 232,
+ "max_chars_test": 400000,
+ "flagged_pct": {
+  "ilogs": {
+   "all": 2.1,
+   "long": 5.0,
+   "short": 1.5
+  },
+  "tfidf": {
+   "all": 2.0,
+   "long": 2.4,
+   "short": 1.8
+  },
+  "fasttext": {
+   "all": 2.1,
+   "long": 3.5,
+   "short": 1.8
+  },
+  "luxical-two": {
+   "all": 0.8,
+   "long": 0.2,
+   "short": 0.9
+  },
+  "teacher-0.6b": {
+   "all": 10.7,
+   "long": 11.0,
+   "short": 10.6
+  }
+ },
+ "train_v3_agentlog_over_5000_chars": {
+  "prompt_injection": [
+   426,
+   4579
+  ],
+  "pii": [
+   422,
+   4366
+  ]
+ },
+ "max_chars_train": 395406
+}

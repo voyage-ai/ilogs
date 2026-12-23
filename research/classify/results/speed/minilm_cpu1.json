@@ -1,0 +1,18 @@
+{
+ "method": "minilm_cpu1",
+ "docs": 2000,
+ "MiB": 6.058663368225098,
+ "sec": 143.7229380607605,
+ "docs_s": 13.915663198831055,
+ "MiB_s": 0.0421551594336579,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents (first 2,000 used)",
+ "threads": 1,
+ "repeats": 1,
+ "sec_all": [
+  143.7229380607605
+ ],
+ "dtype": "float32",
+ "max_len": 512
+}

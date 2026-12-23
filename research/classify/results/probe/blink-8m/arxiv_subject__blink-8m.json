@@ -1,0 +1,36 @@
+{
+ "method": "blink-8m",
+ "task": "arxiv_subject",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.7152360124328935,
+ "test_std": 0.0010541152151773627,
+ "validation": 0.715203033551762,
+ "runs": [
+  {
+   "test": 0.7140284146810574,
+   "validation": 0.7151053880008358,
+   "seed": 0,
+   "epochs": 15
+  },
+  {
+   "test": 0.7150828310695563,
+   "validation": 0.7143092236743696,
+   "seed": 1,
+   "epochs": 14
+  },
+  {
+   "test": 0.7165967915480668,
+   "validation": 0.7161944889800803,
+   "seed": 2,
+   "epochs": 14
+  }
+ ],
+ "model": "minishlab/blink-8M",
+ "embed_sec": 1.3473529815673828,
+ "probe_sec_3_seeds": 501.6323161125183,
+ "train_sec": 168.55812549591064
+}

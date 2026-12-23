@@ -1,0 +1,19 @@
+{
+ "method": "sklearn-tfidf",
+ "task": "book_genres",
+ "threads": 12,
+ "test": 0.6300527240773286,
+ "test_std": 0.0,
+ "validation": 0.6362555720653789,
+ "train_sec": 9.264301061630249,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.6362555720653789,
+   "test": 0.6300527240773286,
+   "train_sec": 9.264301061630249,
+   "vectorize_sec": 4.680199146270752,
+   "test_inference_sec": 0.5875825881958008
+  }
+ ]
+}

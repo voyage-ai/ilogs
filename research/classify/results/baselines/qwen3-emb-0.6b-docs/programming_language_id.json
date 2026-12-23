@@ -1,0 +1,20 @@
+{
+ "task": "programming_language_id",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 400049,
+  "tokens": 166047449,
+  "sec": 1208.1387431621552
+ },
+ "validation": {
+  "docs": 49156,
+  "tokens": 20388988,
+  "sec": 130.95599031448364
+ },
+ "test": {
+  "docs": 50781,
+  "tokens": 21117070,
+  "sec": 135.2108085155487
+ }
+}

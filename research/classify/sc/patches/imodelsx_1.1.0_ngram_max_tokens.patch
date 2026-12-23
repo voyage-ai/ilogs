@@ -1,0 +1,25 @@
+--- a/imodelsx/auglinear/fast.py	2026-12-20 19:14:38.241866081 +0000
++++ b/imodelsx/auglinear/fast.py	2026-12-20 19:14:38.256090064 +0000
+@@ -345,7 +345,7 @@
+                      batch_size: int = 64, bag_size: int = 64, max_length: int = 256, min_steps: int = 0,
+                      optimizer: str = "adamw", grad_checkpointing: bool = False, weight_decay: float = 0.01,
+                      warmup: float = 0.05, prefix: str = "", suffix: str = "", seed: int = 0, grad_accum: int = 1,
+-                     compile: bool = False, verbose: bool = True):
++                     compile: bool = False, verbose: bool = True, ngram_max_tokens=None):
+     """Fine-tune `enc` in place on the training labels with a linear head on top of its pooled output.
+ 
+     kind: 'regression' (MSE), 'binary' or 'multilabel' (BCE), 'multiclass' (cross-entropy); y: targets (class indices
+@@ -393,7 +393,12 @@
+     warm = max(1, int(warmup * steps))
+     sched = torch.optim.lr_scheduler.LambdaLR(
+         opt, lambda s: min((s + 1) / warm, max(0.0, (steps - s) / max(1, steps - warm))))
+-    bags = NgramBags(counts, flat, off, bag_size, pad_id, seed=seed) if mode == "ngram_bags" else None
++    # n-gram bags keep the first ngram_max_tokens - 1 tokens of each n-gram plus its last one; by default every token of the
++    # longest n-gram (capped at max_length), so n-grams after an instruction prefix are not cut off (the old default, 16,
++    # dropped the n-gram itself when the prefix had 15+ tokens)
++    if mode == "ngram_bags" and ngram_max_tokens is None:
++        ngram_max_tokens = int(min(max_length, max(16, int(np.max(np.diff(off))))))
++    bags = NgramBags(counts, flat, off, bag_size, pad_id, max_tok=ngram_max_tokens, seed=seed) if mode == "ngram_bags" else None
+     fwd = torch.compile(enc, dynamic=True) if compile else enc
+ 
+     def embed_batch(b):

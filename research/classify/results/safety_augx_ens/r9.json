@@ -1,0 +1,387 @@
+{
+ "members": [
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2"
+ ],
+ "rule": "dev AUC + dev unseen AUC",
+ "dev_auroc": 0.9358990537597494,
+ "dev_unseen_auroc": 0.8495728930745421,
+ "test_auroc": 0.9359980343571773,
+ "test_unseen_auroc": 0.8015005036256316,
+ "test_auroc_per_cat": {
+  "cyber": 0.9630615170735947,
+  "phishing_scams": 0.961561533024891,
+  "jailbreak": 0.9034512927364788,
+  "toxicity": 0.8684313004442301,
+  "psych_safety": 0.9522134515712735,
+  "high_stakes_advice": 0.8748335224189808,
+  "prompt_injection": 0.9766133213811772,
+  "pii": 0.9976134661940301,
+  "sexual_minors": 0.9262029043699392
+ },
+ "candidates": [
+  "idf1-p05-resid-ext-dist@cap64-frozen-instr-v2",
+  "idf1-p05-resid-ext-dist@cap64-frozen-instr2-v2",
+  "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+  "idf1-p05-resid-ext@cap64-4b-frozen-instr2-v2",
+  "idf1-p05-resid-ext@cap64-4b-frozen-v2",
+  "idf1-p05-resid-ext@cap64-8b-frozen-instr-v2",
+  "idf1-p05-resid-ext@cap64-frozen-instr-v2",
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist01@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist01@cap64-4b-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist03@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist03@cap64-4b-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist03@cap64-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2",
+  "mean-resid-ext@cap64-4b-frozen-instr-v2",
+  "mean-resid-ext@cap64-4b-frozen-instr2-v2",
+  "mean-resid-ext@cap64-4b-frozen-v2",
+  "mean-resid-ext@cap64-8b-frozen-instr-v2",
+  "mean-resid-ext@cap64-frozen-instr-v2",
+  "mean-resid-ext@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist03@cap64-4b-frozen-instr-v2",
+  "mean-rext-ext-dist03@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist03@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist03@cap64-frozen-instr2-v2",
+  "mean-rext-ext-dist@cap64-4b-frozen-instr-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist@cap64-frozen-instr2-v2"
+ ],
+ "baselines": {
+  "tfidf": {
+   "dev": 0.918226195487878,
+   "dev_unseen": 0.7565354372881772,
+   "test": 0.9171250349130194,
+   "test_unseen": 0.754099516279673
+  },
+  "fasttext": {
+   "dev": 0.9006778119946482,
+   "dev_unseen": 0.7538480792115259,
+   "test": 0.8919213966244046,
+   "test_unseen": 0.7342037187006232
+  },
+  "luxical-two": {
+   "dev": 0.924481035848635,
+   "dev_unseen": 0.8125069335218513,
+   "test": 0.9239026450177776,
+   "test_unseen": 0.8302474898450591
+  },
+  "teacher-0.6b": {
+   "dev": 0.9583212326023831,
+   "dev_unseen": 0.9001760209324251,
+   "test": 0.9562021224156191,
+   "test_unseen": 0.8757728382878357
+  }
+ },
+ "singles": {
+  "idf1-p05-resid-ext-dist@cap64-frozen-instr-v2": {
+   "dev": 0.9289580715348175,
+   "dev_unseen": 0.8046999467863294,
+   "test": 0.9243887780346947,
+   "test_unseen": 0.7521469235776124
+  },
+  "idf1-p05-resid-ext-dist@cap64-frozen-instr2-v2": {
+   "dev": 0.9314199830471723,
+   "dev_unseen": 0.8148225244295073,
+   "test": 0.9281144429286883,
+   "test_unseen": 0.7631169872262139
+  },
+  "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9227501798373355,
+   "dev_unseen": 0.8130871477534443,
+   "test": 0.924396979620274,
+   "test_unseen": 0.7936084871093068
+  },
+  "idf1-p05-resid-ext@cap64-4b-frozen-instr2-v2": {
+   "dev": 0.9252309766259044,
+   "dev_unseen": 0.8141288763566005,
+   "test": 0.9249396847655125,
+   "test_unseen": 0.7900084204643941
+  },
+  "idf1-p05-resid-ext@cap64-4b-frozen-v2": {
+   "dev": 0.9069013507108517,
+   "dev_unseen": 0.8196081072389649,
+   "test": 0.9088783906524944,
+   "test_unseen": 0.7816892051863762
+  },
+  "idf1-p05-resid-ext@cap64-8b-frozen-instr-v2": {
+   "dev": 0.9099928391638582,
+   "dev_unseen": 0.8088748967438493,
+   "test": 0.9112673620923167,
+   "test_unseen": 0.7652331329412432
+  },
+  "idf1-p05-resid-ext@cap64-frozen-instr-v2": {
+   "dev": 0.9167810320547246,
+   "dev_unseen": 0.8266641729402362,
+   "test": 0.9167375792206514,
+   "test_unseen": 0.8064364649008327
+  },
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2": {
+   "dev": 0.9229934874397583,
+   "dev_unseen": 0.8533351409007691,
+   "test": 0.921862480123749,
+   "test_unseen": 0.8106145086430123
+  },
+  "idf1-p05-rext-ext-dist01@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9291805777884963,
+   "dev_unseen": 0.8077629531894206,
+   "test": 0.9308323748962294,
+   "test_unseen": 0.7678064810767257
+  },
+  "idf1-p05-rext-ext-dist01@cap64-4b-frozen-instr2-v2": {
+   "dev": 0.9274075241619131,
+   "dev_unseen": 0.8183731929022257,
+   "test": 0.9301411210074217,
+   "test_unseen": 0.7695965656231798
+  },
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr-v2": {
+   "dev": 0.9306125248462769,
+   "dev_unseen": 0.8205815488988084,
+   "test": 0.9254364459815242,
+   "test_unseen": 0.758096468391084
+  },
+  "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2": {
+   "dev": 0.937674685061206,
+   "dev_unseen": 0.8252833357372047,
+   "test": 0.9326395864001328,
+   "test_unseen": 0.7625459229264118
+  },
+  "idf1-p05-rext-ext-dist03@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9308531292748824,
+   "dev_unseen": 0.8157247488793551,
+   "test": 0.9311463077995117,
+   "test_unseen": 0.7675262906018722
+  },
+  "idf1-p05-rext-ext-dist03@cap64-4b-frozen-instr2-v2": {
+   "dev": 0.927308683510231,
+   "dev_unseen": 0.8150381098027908,
+   "test": 0.9306106722254098,
+   "test_unseen": 0.7686533836873362
+  },
+  "idf1-p05-rext-ext-dist03@cap64-frozen-instr-v2": {
+   "dev": 0.9333942310535621,
+   "dev_unseen": 0.82099778921458,
+   "test": 0.9281619374678538,
+   "test_unseen": 0.7672773476932235
+  },
+  "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2": {
+   "dev": 0.9350670589089874,
+   "dev_unseen": 0.8238010337787145,
+   "test": 0.9310257331935039,
+   "test_unseen": 0.7684489078538883
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9272222562772452,
+   "dev_unseen": 0.8176308750522607,
+   "test": 0.9292510493058838,
+   "test_unseen": 0.7710402218688942
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "dev": 0.9287370778794651,
+   "dev_unseen": 0.8142330090424156,
+   "test": 0.9269070544793393,
+   "test_unseen": 0.7636017554370647
+  },
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr-v2": {
+   "dev": 0.9269241010079275,
+   "dev_unseen": 0.8034195776060299,
+   "test": 0.9244495204670147,
+   "test_unseen": 0.7573010516914073
+  },
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2": {
+   "dev": 0.9342218416513695,
+   "dev_unseen": 0.8207860926338961,
+   "test": 0.9314053481568849,
+   "test_unseen": 0.7691919503836581
+  },
+  "mean-resid-ext@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9063768821716126,
+   "dev_unseen": 0.7783852614879399,
+   "test": 0.9046789204845095,
+   "test_unseen": 0.7620582492922972
+  },
+  "mean-resid-ext@cap64-4b-frozen-instr2-v2": {
+   "dev": 0.9117539520310035,
+   "dev_unseen": 0.7903719719700468,
+   "test": 0.9097419845314487,
+   "test_unseen": 0.7805567495604244
+  },
+  "mean-resid-ext@cap64-4b-frozen-v2": {
+   "dev": 0.9014357934359499,
+   "dev_unseen": 0.7779146864734587,
+   "test": 0.8989965377549538,
+   "test_unseen": 0.7599528922667802
+  },
+  "mean-resid-ext@cap64-8b-frozen-instr-v2": {
+   "dev": 0.9079748908033748,
+   "dev_unseen": 0.7822517824397778,
+   "test": 0.9064709243801361,
+   "test_unseen": 0.7542601584662826
+  },
+  "mean-resid-ext@cap64-frozen-instr-v2": {
+   "dev": 0.9082010166024038,
+   "dev_unseen": 0.7624881079626943,
+   "test": 0.9040863354429024,
+   "test_unseen": 0.7463214650051395
+  },
+  "mean-resid-ext@cap64-frozen-instr2-v2": {
+   "dev": 0.9077595899347009,
+   "dev_unseen": 0.7793076066300206,
+   "test": 0.9056390367919628,
+   "test_unseen": 0.7561151139436011
+  },
+  "mean-rext-ext-dist03@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9081004865442743,
+   "dev_unseen": 0.7730360283159936,
+   "test": 0.9094689456998224,
+   "test_unseen": 0.7434184783062685
+  },
+  "mean-rext-ext-dist03@cap64-4b-frozen-instr2-v2": {
+   "dev": 0.907224025256198,
+   "dev_unseen": 0.7783252746532527,
+   "test": 0.9079456528200092,
+   "test_unseen": 0.7508505570869667
+  },
+  "mean-rext-ext-dist03@cap64-frozen-instr-v2": {
+   "dev": 0.9067953966502836,
+   "dev_unseen": 0.7636829251651207,
+   "test": 0.9023248531600964,
+   "test_unseen": 0.7369210451012689
+  },
+  "mean-rext-ext-dist03@cap64-frozen-instr2-v2": {
+   "dev": 0.894718682109075,
+   "dev_unseen": 0.7587136227711655,
+   "test": 0.8902793252065329,
+   "test_unseen": 0.7284435166653709
+  },
+  "mean-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "dev": 0.9105299192452304,
+   "dev_unseen": 0.7790954080768522,
+   "test": 0.9106165519851321,
+   "test_unseen": 0.7510727726851913
+  },
+  "mean-rext-ext-dist@cap64-frozen-instr-v2": {
+   "dev": 0.8991510970729559,
+   "dev_unseen": 0.7637234670460931,
+   "test": 0.8937830825779796,
+   "test_unseen": 0.740348523993786
+  },
+  "mean-rext-ext-dist@cap64-frozen-instr2-v2": {
+   "dev": 0.8924911541728577,
+   "dev_unseen": 0.7622652525813676,
+   "test": 0.8866795983417309,
+   "test_unseen": 0.7327797584320789
+  }
+ },
+ "top": [
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2"
+   ],
+   "dev": 0.9358990537597494,
+   "dev_unseen": 0.8495728930745421,
+   "test": 0.9359980343571773,
+   "test_unseen": 0.8015005036256316
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2"
+   ],
+   "dev": 0.9391219634830623,
+   "dev_unseen": 0.845972378999698,
+   "test": 0.9368247545910025,
+   "test_unseen": 0.7959789625723217
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2"
+   ],
+   "dev": 0.9380751463383858,
+   "dev_unseen": 0.8470021841202582,
+   "test": 0.9352977976623778,
+   "test_unseen": 0.7964195304657744
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist03@cap64-4b-frozen-instr-v2"
+   ],
+   "dev": 0.935845166343727,
+   "dev_unseen": 0.8485473440393704,
+   "test": 0.9346161038237317,
+   "test_unseen": 0.7975485978012665
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+   ],
+   "dev": 0.9347715143211636,
+   "dev_unseen": 0.8487735878460607,
+   "test": 0.9324522182066146,
+   "test_unseen": 0.7964560509175207
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext-dist@cap64-frozen-instr2-v2",
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2"
+   ],
+   "dev": 0.9376168568772029,
+   "dev_unseen": 0.8456260371091868,
+   "test": 0.9350818913143338,
+   "test_unseen": 0.7958819609841734
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2",
+    "mean-rext-ext-dist@cap64-4b-frozen-instr-v2"
+   ],
+   "dev": 0.9386465143288887,
+   "dev_unseen": 0.8443270145917388,
+   "test": 0.936515256016337,
+   "test_unseen": 0.799531846533216
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2"
+   ],
+   "dev": 0.9391742294371402,
+   "dev_unseen": 0.8435292950143212,
+   "test": 0.9380928203786983,
+   "test_unseen": 0.792751674187147
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist01@cap64-frozen-instr2-v2"
+   ],
+   "dev": 0.9361681254260988,
+   "dev_unseen": 0.8464436137520184,
+   "test": 0.9327779670329258,
+   "test_unseen": 0.7913144387916706
+  },
+  {
+   "members": [
+    "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+    "idf1-p05-rext-ext-dist03@cap64-frozen-instr-v2"
+   ],
+   "dev": 0.9360997540455513,
+   "dev_unseen": 0.8463979019174096,
+   "test": 0.9326376128485462,
+   "test_unseen": 0.7956363228033587
+  }
+ ]
+}

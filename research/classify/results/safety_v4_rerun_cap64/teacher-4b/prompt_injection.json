@@ -1,0 +1,10 @@
+{
+ "method": "teacher-4b",
+ "category": "prompt_injection",
+ "cap_words": 64,
+ "auroc": 0.860999917053948,
+ "cal_auroc": 0.999956885251788,
+ "epoch": 0,
+ "fit_sec": 4439.343759775162,
+ "eval_sec_gpu": 17.03167748451233
+}

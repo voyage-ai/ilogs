@@ -1,0 +1,28 @@
+{
+ "category": "cyber",
+ "eval_mib": 4.2644147872924805,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.8128852988426643,
+   "mib_s": 855.3513461814356,
+   "entries": 2652966,
+   "cols": 2,
+   "max_err": 1.9369016627024394e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.7704275543574269,
+   "mib_s": 0.8809870541155642
+  },
+  "fasttext": {
+   "auc": 0.7717905750983299,
+   "mib_s": 3.4881668055855126
+  },
+  "luxical-two": {
+   "auc": 0.8198417230549068,
+   "mib_s": 4.089173171506231
+  }
+ },
+ "baselines_version": "tuned"
+}

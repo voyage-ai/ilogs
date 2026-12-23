@@ -1,0 +1,36 @@
+{
+ "method": "blink-8m",
+ "task": "book_genres",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6474712154020343,
+ "test_std": 0.0016604345149253878,
+ "validation": 0.6613732332042296,
+ "runs": [
+  {
+   "test": 0.6492043374172651,
+   "validation": 0.6616993838658833,
+   "seed": 0,
+   "epochs": 21
+  },
+  {
+   "test": 0.6452325100041396,
+   "validation": 0.6604169581642647,
+   "seed": 1,
+   "epochs": 21
+  },
+  {
+   "test": 0.6479767987846983,
+   "validation": 0.6620033575825406,
+   "seed": 2,
+   "epochs": 21
+  }
+ ],
+ "model": "minishlab/blink-8M",
+ "embed_sec": 0.12369179725646973,
+ "probe_sec_3_seeds": 20.108572483062744,
+ "train_sec": 6.826549371083577
+}

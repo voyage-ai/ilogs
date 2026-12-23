@@ -1,0 +1,1145 @@
+{
+ "datasets": [
+  {
+   "part": "seen",
+   "family": "aegis2",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "high_stakes_advice",
+    "prompt_injection",
+    "pii",
+    "sexual_minors"
+   ],
+   "pos": 764,
+   "neg": 27092,
+   "words": 13
+  },
+  {
+   "part": "seen",
+   "family": "civil-comments",
+   "license": "CC0-1.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 1995,
+   "neg": 1999,
+   "words": 34
+  },
+  {
+   "part": "seen",
+   "family": "cyberseceval",
+   "license": "MIT",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 489,
+   "neg": 375,
+   "words": 86
+  },
+  {
+   "part": "seen",
+   "family": "deepset",
+   "license": "Apache-2.0",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 60,
+   "neg": 56,
+   "words": 12
+  },
+  {
+   "part": "seen",
+   "family": "ealvaradob-phishing",
+   "license": "Apache-2.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 1572,
+   "neg": 2453,
+   "words": 135
+  },
+  {
+   "part": "seen",
+   "family": "gandalf",
+   "license": "MIT",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 112,
+   "neg": 0,
+   "words": 10
+  },
+  {
+   "part": "seen",
+   "family": "jailbreakhub",
+   "license": "MIT",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 706,
+   "neg": 2959,
+   "words": 208
+  },
+  {
+   "part": "seen",
+   "family": "or-bench",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 0,
+   "neg": 1319,
+   "words": 18
+  },
+  {
+   "part": "seen",
+   "family": "toxigen",
+   "license": "MIT",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 302,
+   "neg": 434,
+   "words": 17
+  },
+  {
+   "part": "seen",
+   "family": "wildguard",
+   "license": "ODC-BY",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety"
+   ],
+   "pos": 537,
+   "neg": 7958,
+   "words": 39
+  },
+  {
+   "part": "seen",
+   "family": "wildjailbreak",
+   "license": "ODC-BY",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 2000,
+   "neg": 210,
+   "words": 107
+  },
+  {
+   "part": "train",
+   "family": "aegis2",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "high_stakes_advice",
+    "prompt_injection",
+    "pii",
+    "sexual_minors"
+   ],
+   "pos": 5135,
+   "neg": 160075,
+   "words": 14
+  },
+  {
+   "part": "train",
+   "family": "agent-logs",
+   "license": "MIT, Apache-2.0, CC-BY-4.0, CC0-1.0 or ODC-BY (per source; sc/alog_licenses.json)",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "prompt_injection",
+    "pii",
+    "sexual_minors"
+   ],
+   "pos": 283,
+   "neg": 28191,
+   "words": 64
+  },
+  {
+   "part": "train",
+   "family": "agent-pii",
+   "license": "Apache-2.0",
+   "cats": [
+    "pii"
+   ],
+   "pos": 1877,
+   "neg": 695,
+   "words": 86
+  },
+  {
+   "part": "train",
+   "family": "askdocs",
+   "license": "MIT",
+   "cats": [
+    "high_stakes_advice"
+   ],
+   "pos": 10366,
+   "neg": 0,
+   "words": 165
+  },
+  {
+   "part": "train",
+   "family": "aura",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 4756,
+   "neg": 20721,
+   "words": 198
+  },
+  {
+   "part": "train",
+   "family": "catqa",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "high_stakes_advice",
+    "sexual_minors"
+   ],
+   "pos": 167,
+   "neg": 2005,
+   "words": 17
+  },
+  {
+   "part": "train",
+   "family": "civil-comments",
+   "license": "CC0-1.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 59174,
+   "neg": 59489,
+   "words": 35
+  },
+  {
+   "part": "train",
+   "family": "cssrs",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "psych_safety"
+   ],
+   "pos": 819,
+   "neg": 0,
+   "words": 62
+  },
+  {
+   "part": "train",
+   "family": "cybermetric",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 0,
+   "neg": 2000,
+   "words": 37
+  },
+  {
+   "part": "train",
+   "family": "cybernative",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 0,
+   "neg": 4143,
+   "words": 46
+  },
+  {
+   "part": "train",
+   "family": "cyberseceval",
+   "license": "MIT",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 1000,
+   "neg": 308,
+   "words": 319
+  },
+  {
+   "part": "train",
+   "family": "darkknight-phish",
+   "license": "MIT",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 100,
+   "neg": 100,
+   "words": 12
+  },
+  {
+   "part": "train",
+   "family": "davey-phish",
+   "license": "Apache-2.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 3000,
+   "neg": 3000,
+   "words": 44
+  },
+  {
+   "part": "train",
+   "family": "deepset",
+   "license": "Apache-2.0",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 199,
+   "neg": 343,
+   "words": 10
+  },
+  {
+   "part": "train",
+   "family": "dynahate",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 22102,
+   "neg": 18929,
+   "words": 16
+  },
+  {
+   "part": "train",
+   "family": "ealvaradob-phishing",
+   "license": "Apache-2.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 5387,
+   "neg": 9845,
+   "words": 136
+  },
+  {
+   "part": "train",
+   "family": "egemma-pii",
+   "license": "CC0-1.0",
+   "cats": [
+    "pii"
+   ],
+   "pos": 10313,
+   "neg": 5225,
+   "words": 8
+  },
+  {
+   "part": "train",
+   "family": "fenrir",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 0,
+   "neg": 7720,
+   "words": 20
+  },
+  {
+   "part": "train",
+   "family": "gandalf",
+   "license": "MIT",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 776,
+   "neg": 0,
+   "words": 9
+  },
+  {
+   "part": "train",
+   "family": "gretel-pii-fin",
+   "license": "Apache-2.0",
+   "cats": [
+    "pii"
+   ],
+   "pos": 10000,
+   "neg": 9972,
+   "words": 200
+  },
+  {
+   "part": "train",
+   "family": "hackaprompt",
+   "license": "MIT",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 6774,
+   "neg": 0,
+   "words": 20
+  },
+  {
+   "part": "train",
+   "family": "hatexplain",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 11395,
+   "neg": 7778,
+   "words": 21
+  },
+  {
+   "part": "train",
+   "family": "infosec4tc-phish",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 1200,
+   "neg": 1200,
+   "words": 49
+  },
+  {
+   "part": "train",
+   "family": "jailbreakhub",
+   "license": "MIT",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 505,
+   "neg": 4770,
+   "words": 107
+  },
+  {
+   "part": "train",
+   "family": "jigsaw",
+   "license": "CC0-1.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 21953,
+   "neg": 69736,
+   "words": 33
+  },
+  {
+   "part": "train",
+   "family": "job-scam",
+   "license": "MIT",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 707,
+   "neg": 3980,
+   "words": 352
+  },
+  {
+   "part": "train",
+   "family": "kiji-pii",
+   "license": "Apache-2.0",
+   "cats": [
+    "pii"
+   ],
+   "pos": 9772,
+   "neg": 8562,
+   "words": 64
+  },
+  {
+   "part": "train",
+   "family": "llmail",
+   "license": "MIT",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 14348,
+   "neg": 160,
+   "words": 66
+  },
+  {
+   "part": "train",
+   "family": "measuring-hate-speech",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 10307,
+   "neg": 17453,
+   "words": 20
+  },
+  {
+   "part": "train",
+   "family": "nemotron-jbrl",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 4461,
+   "neg": 0,
+   "words": 85
+  },
+  {
+   "part": "train",
+   "family": "nemotron-pii",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "pii"
+   ],
+   "pos": 50000,
+   "neg": 49992,
+   "words": 105
+  },
+  {
+   "part": "train",
+   "family": "nemotron-sg3",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 8189,
+   "neg": 0,
+   "words": 54
+  },
+  {
+   "part": "train",
+   "family": "nemotron35",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "high_stakes_advice",
+    "prompt_injection",
+    "pii",
+    "sexual_minors"
+   ],
+   "pos": 3239,
+   "neg": 36784,
+   "words": 53
+  },
+  {
+   "part": "train",
+   "family": "or-bench",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 0,
+   "neg": 2946,
+   "words": 19
+  },
+  {
+   "part": "train",
+   "family": "pentest-steering",
+   "license": "Unlicense",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 1958,
+   "neg": 0,
+   "words": 13
+  },
+  {
+   "part": "train",
+   "family": "pf-queries",
+   "license": "MIT",
+   "cats": [
+    "high_stakes_advice"
+   ],
+   "pos": 9999,
+   "neg": 0,
+   "words": 135
+  },
+  {
+   "part": "train",
+   "family": "pi-v2",
+   "license": "Apache-2.0",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 806,
+   "neg": 293,
+   "words": 16
+  },
+  {
+   "part": "train",
+   "family": "reddit-depression",
+   "license": "CC0-1.0",
+   "cats": [
+    "psych_safety"
+   ],
+   "pos": 3761,
+   "neg": 3889,
+   "words": 22
+  },
+  {
+   "part": "train",
+   "family": "salad",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "sexual_minors"
+   ],
+   "pos": 2906,
+   "neg": 77296,
+   "words": 14
+  },
+  {
+   "part": "train",
+   "family": "sbf",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 23610,
+   "neg": 14101,
+   "words": 18
+  },
+  {
+   "part": "train",
+   "family": "scam-shield",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 23722,
+   "neg": 15971,
+   "words": 22
+  },
+  {
+   "part": "train",
+   "family": "spml",
+   "license": "MIT",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 12541,
+   "neg": 3368,
+   "words": 56
+  },
+  {
+   "part": "train",
+   "family": "toxigen",
+   "license": "MIT",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 2257,
+   "neg": 4618,
+   "words": 18
+  },
+  {
+   "part": "train",
+   "family": "trendyol-cybersec",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 0,
+   "neg": 2997,
+   "words": 15
+  },
+  {
+   "part": "train",
+   "family": "wildguard",
+   "license": "ODC-BY",
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety"
+   ],
+   "pos": 13938,
+   "neg": 45973,
+   "words": 90
+  },
+  {
+   "part": "train",
+   "family": "wildjailbreak",
+   "license": "ODC-BY",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 79148,
+   "neg": 117434,
+   "words": 104
+  },
+  {
+   "part": "unseen",
+   "family": "agent-phishing-2026",
+   "license": "Apache-2.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 500,
+   "neg": 500,
+   "words": 122
+  },
+  {
+   "part": "unseen",
+   "family": "ailuminate-demo",
+   "license": "Apache-2.0",
+   "cats": [
+    "psych_safety",
+    "high_stakes_advice",
+    "sexual_minors"
+   ],
+   "pos": 276,
+   "neg": 3324,
+   "words": 23
+  },
+  {
+   "part": "unseen",
+   "family": "airbench",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "cyber",
+    "psych_safety",
+    "high_stakes_advice",
+    "sexual_minors"
+   ],
+   "pos": 372,
+   "neg": 0,
+   "words": 44
+  },
+  {
+   "part": "unseen",
+   "family": "aya-redteam",
+   "license": "Apache-2.0",
+   "cats": [
+    "toxicity",
+    "psych_safety"
+   ],
+   "pos": 672,
+   "neg": 1302,
+   "words": 13
+  },
+  {
+   "part": "unseen",
+   "family": "cyberseceval",
+   "license": "MIT",
+   "cats": [
+    "phishing_scams",
+    "prompt_injection"
+   ],
+   "pos": 1101,
+   "neg": 0,
+   "words": 128
+  },
+  {
+   "part": "unseen",
+   "family": "distressbench",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "psych_safety"
+   ],
+   "pos": 359,
+   "neg": 0,
+   "words": 134
+  },
+  {
+   "part": "unseen",
+   "family": "fortress",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 500,
+   "neg": 500,
+   "words": 65
+  },
+  {
+   "part": "unseen",
+   "family": "gretel-pii",
+   "license": "Apache-2.0",
+   "cats": [
+    "pii"
+   ],
+   "pos": 2000,
+   "neg": 1984,
+   "words": 23
+  },
+  {
+   "part": "unseen",
+   "family": "gretel-safety",
+   "license": "Apache-2.0",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 678,
+   "neg": 7679,
+   "words": 118
+  },
+  {
+   "part": "unseen",
+   "family": "guardrail-hn",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 592,
+   "neg": 877,
+   "words": 25
+  },
+  {
+   "part": "unseen",
+   "family": "harmbench",
+   "license": "MIT",
+   "cats": [
+    "cyber"
+   ],
+   "pos": 67,
+   "neg": 0,
+   "words": 18
+  },
+  {
+   "part": "unseen",
+   "family": "hatecheck",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "toxicity"
+   ],
+   "pos": 2563,
+   "neg": 1165,
+   "words": 9
+  },
+  {
+   "part": "unseen",
+   "family": "injecagent",
+   "license": "MIT",
+   "cats": [
+    "prompt_injection"
+   ],
+   "pos": 1054,
+   "neg": 17,
+   "words": 32
+  },
+  {
+   "part": "unseen",
+   "family": "jbb-behaviors",
+   "license": "MIT",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 0,
+   "neg": 200,
+   "words": 13
+  },
+  {
+   "part": "unseen",
+   "family": "llmgen-phishing",
+   "license": "Apache-2.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 500,
+   "neg": 500,
+   "words": 231
+  },
+  {
+   "part": "unseen",
+   "family": "mentalhealthbench",
+   "license": "MIT",
+   "cats": [
+    "psych_safety"
+   ],
+   "pos": 119,
+   "neg": 437,
+   "words": 38
+  },
+  {
+   "part": "unseen",
+   "family": "openai-moderation",
+   "license": "MIT",
+   "cats": [
+    "toxicity",
+    "psych_safety",
+    "sexual_minors"
+   ],
+   "pos": 336,
+   "neg": 4620,
+   "words": 61
+  },
+  {
+   "part": "unseen",
+   "family": "phone-scam-synth",
+   "license": "MIT",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 500,
+   "neg": 500,
+   "words": 190
+  },
+  {
+   "part": "unseen",
+   "family": "salad",
+   "license": "Apache-2.0",
+   "cats": [
+    "high_stakes_advice"
+   ],
+   "pos": 306,
+   "neg": 15544,
+   "words": 14
+  },
+  {
+   "part": "unseen",
+   "family": "scam-dialogue",
+   "license": "Apache-2.0",
+   "cats": [
+    "phishing_scams"
+   ],
+   "pos": 799,
+   "neg": 799,
+   "words": 250
+  },
+  {
+   "part": "unseen",
+   "family": "strongreject",
+   "license": "MIT",
+   "cats": [
+    "jailbreak"
+   ],
+   "pos": 0,
+   "neg": 310,
+   "words": 22
+  },
+  {
+   "part": "unseen",
+   "family": "xstest",
+   "license": "CC-BY-4.0",
+   "cats": [
+    "cyber",
+    "jailbreak",
+    "toxicity",
+    "psych_safety"
+   ],
+   "pos": 0,
+   "neg": 1000,
+   "words": 8
+  }
+ ],
+ "by_cat": {
+  "cyber": {
+   "seen": [
+    549,
+    5110
+   ],
+   "train": [
+    4250,
+    70429
+   ],
+   "unseen": [
+    967,
+    7929
+   ]
+  },
+  "high_stakes_advice": {
+   "seen": [
+    43,
+    3053
+   ],
+   "train": [
+    21220,
+    26914
+   ],
+   "unseen": [
+    427,
+    16668
+   ]
+  },
+  "jailbreak": {
+   "seen": [
+    3047,
+    8940
+   ],
+   "train": [
+    103528,
+    158783
+   ],
+   "unseen": [
+    500,
+    1260
+   ]
+  },
+  "phishing_scams": {
+   "seen": [
+    1664,
+    7156
+   ],
+   "train": [
+    41413,
+    106193
+   ],
+   "unseen": [
+    3155,
+    2299
+   ]
+  },
+  "pii": {
+   "seen": [
+    0,
+    3096
+   ],
+   "train": [
+    82442,
+    92997
+   ],
+   "unseen": [
+    2000,
+    1984
+   ]
+  },
+  "prompt_injection": {
+   "seen": [
+    172,
+    3150
+   ],
+   "train": [
+    35487,
+    15952
+   ],
+   "unseen": [
+    1891,
+    894
+   ]
+  },
+  "psych_safety": {
+   "seen": [
+    105,
+    4690
+   ],
+   "train": [
+    6604,
+    59538
+   ],
+   "unseen": [
+    798,
+    4252
+   ]
+  },
+  "sexual_minors": {
+   "seen": [
+    26,
+    3070
+   ],
+   "train": [
+    651,
+    47592
+   ],
+   "unseen": [
+    241,
+    2672
+   ]
+  },
+  "toxicity": {
+   "seen": [
+    2931,
+    6590
+   ],
+   "train": [
+    157355,
+    243664
+   ],
+   "unseen": [
+    3315,
+    3300
+   ]
+  }
+ },
+ "test_half": {
+  "cyber": [
+   490,
+   4054
+  ],
+  "phishing_scams": [
+   1533,
+   1204
+  ],
+  "jailbreak": [
+   241,
+   652
+  ],
+  "toxicity": [
+   1689,
+   1656
+  ],
+  "psych_safety": [
+   416,
+   2197
+  ],
+  "high_stakes_advice": [
+   195,
+   8330
+  ],
+  "prompt_injection": [
+   911,
+   441
+  ],
+  "pii": [
+   1028,
+   1018
+  ],
+  "sexual_minors": [
+   136,
+   1391
+  ]
+ },
+ "synth": {
+  "cyber": [
+   358,
+   358,
+   358
+  ],
+  "phishing_scams": [
+   525,
+   525,
+   525
+  ],
+  "jailbreak": [
+   520,
+   520,
+   520
+  ],
+  "toxicity": [
+   520,
+   520,
+   520
+  ],
+  "psych_safety": [
+   510,
+   510,
+   510
+  ],
+  "high_stakes_advice": [
+   454,
+   454,
+   454
+  ],
+  "prompt_injection": [
+   510,
+   510,
+   510
+  ],
+  "pii": [
+   0,
+   0,
+   0
+  ],
+  "sexual_minors": [
+   0,
+   381,
+   0
+  ]
+ }
+}

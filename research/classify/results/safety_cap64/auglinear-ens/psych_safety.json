@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "psych_safety",
+ "cap_words": 64,
+ "members": {
+  "I": "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "Im": "mean-resid-ext@cap64-frozen-instr-v2"
+ },
+ "auroc": 0.9411442541538737,
+ "auprc": 0.6576349697856474,
+ "pos_rate": 0.0744822574785031,
+ "eval_sec": 0.01018977165222168,
+ "eval_mib": 1.5420207977294922,
+ "dict_entries": 1458599,
+ "lookup_max_abs_err": 5.345218091257209e-05,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 957.9264507293701,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 254.57806634902954,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 289.81483459472656
+ }
+}

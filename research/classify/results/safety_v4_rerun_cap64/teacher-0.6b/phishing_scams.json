@@ -1,0 +1,10 @@
+{
+ "method": "teacher-0.6b",
+ "category": "phishing_scams",
+ "cap_words": 64,
+ "auroc": 0.910142483113456,
+ "cal_auroc": 0.9971565868373455,
+ "epoch": 0,
+ "fit_sec": 1798.9805846214294,
+ "eval_sec_gpu": 14.429937601089478
+}

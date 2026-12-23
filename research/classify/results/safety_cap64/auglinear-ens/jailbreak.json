@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "jailbreak",
+ "cap_words": 64,
+ "members": {
+  "I": "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "Im": "mean-resid-ext@cap64-frozen-instr-v2"
+ },
+ "auroc": 0.9075059287882054,
+ "auprc": 0.7764537688364846,
+ "pos_rate": 0.25801993162144465,
+ "eval_sec": 0.004775285720825195,
+ "eval_mib": 3.4175548553466797,
+ "dict_entries": 1616605,
+ "lookup_max_abs_err": 6.301369147365676e-05,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 1119.9454860687256,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 294.1881191730499,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 334.69145607948303
+ }
+}

@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "goemotions",
+ "threads": 12,
+ "test": 0.5229576291940762,
+ "test_std": 0.001559025618813128,
+ "validation": 0.5244471011299129,
+ "train_sec": 1.502423365910848,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.5244065084022406,
+   "test": 0.5228004291845494,
+   "train_sec": 1.5417611598968506,
+   "epochs": 2,
+   "test_inference_sec": 0.1382122039794922
+  },
+  {
+   "seed": 1,
+   "validation": 0.524330900243309,
+   "test": 0.5249407783417935,
+   "train_sec": 1.4860823154449463,
+   "epochs": 2,
+   "test_inference_sec": 0.13428139686584473
+  },
+  {
+   "seed": 2,
+   "validation": 0.5246038947441893,
+   "test": 0.5211316800558854,
+   "train_sec": 1.479426622390747,
+   "epochs": 2,
+   "test_inference_sec": 0.13517379760742188
+  }
+ ]
+}

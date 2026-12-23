@@ -1,0 +1,17 @@
+{
+ "method": "naive-bayes",
+ "task": "fineweb_edu",
+ "test": 0.7067619500774944,
+ "test_std": 0.0,
+ "validation": 0.7148978301720037,
+ "train_sec": 433.1838421821594,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.7148978301720037,
+   "test": 0.7067619500774944,
+   "train_sec": 433.1838421821594,
+   "picked": "MultinomialNB alpha=0.01"
+  }
+ ]
+}

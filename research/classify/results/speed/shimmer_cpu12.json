@@ -1,0 +1,17 @@
+{
+ "method": "shimmer_cpu12",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 3.8994901180267334,
+ "docs_s": 25644.378360574792,
+ "MiB_s": 75.62004193414054,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 12,
+ "repeats": 2,
+ "sec_all": [
+  4.3087968826293945,
+  3.8994901180267334
+ ]
+}

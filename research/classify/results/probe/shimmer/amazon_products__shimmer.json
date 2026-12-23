@@ -1,0 +1,36 @@
+{
+ "method": "shimmer",
+ "task": "amazon_products",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.7186200880612335,
+ "test_std": 0.004255085295716497,
+ "validation": 0.7155685700155807,
+ "runs": [
+  {
+   "test": 0.7131812865046796,
+   "validation": 0.7112610962877911,
+   "seed": 0,
+   "epochs": 12
+  },
+  {
+   "test": 0.7235695571191948,
+   "validation": 0.7207817439900909,
+   "seed": 1,
+   "epochs": 12
+  },
+  {
+   "test": 0.7191094205598261,
+   "validation": 0.7146628697688603,
+   "seed": 2,
+   "epochs": 12
+  }
+ ],
+ "model": "minishlab/shimmer",
+ "embed_sec": 7.9374706745147705,
+ "probe_sec_3_seeds": 305.0825915336609,
+ "train_sec": 109.63166809082031
+}

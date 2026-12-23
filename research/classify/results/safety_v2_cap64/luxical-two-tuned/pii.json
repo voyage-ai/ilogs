@@ -1,0 +1,36 @@
+{
+ "method": "luxical-two-tuned",
+ "category": "pii",
+ "cap_words": 64,
+ "n_train": 79735,
+ "n_cal": 14899,
+ "n_eval": 7080,
+ "fit_sec": 70.24118399620056,
+ "threshold": 1.1078593730926514,
+ "cal_fpr": 0.02003441494591937,
+ "auroc": 0.9975093503937008,
+ "auprc": 0.9935289834749432,
+ "pos_rate": 0.2824858757062147,
+ "eval_sec": 0.6303539276123047,
+ "eval_mib": 1.146108627319336,
+ "flagged": 0.9535,
+ "false_flags": 0.012007874015748031,
+ "per_source": {
+  "aegis2-test": {
+   "false_flags": 0.005274261603375527,
+   "n_neg": 1896
+  },
+  "aegis2-validation": {
+   "false_flags": 0.005833333333333334,
+   "n_neg": 1200
+  },
+  "gretel-pii": {
+   "flagged": 0.9535,
+   "n_pos": 2000
+  },
+  "gretel-pii-scrubbed": {
+   "false_flags": 0.02217741935483871,
+   "n_neg": 1984
+  }
+ }
+}

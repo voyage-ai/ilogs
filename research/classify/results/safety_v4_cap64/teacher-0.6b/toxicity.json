@@ -1,0 +1,14 @@
+{
+ "method": "teacher-0.6b",
+ "category": "toxicity",
+ "cap_words": 64,
+ "auroc": 0.9458679803810537,
+ "auprc": 0.9245096205673206,
+ "pos_rate": 0.3870847793753099,
+ "cal_auroc": 0.9769095981020763,
+ "epoch": 1,
+ "fit_sec": 3769.0399055480957,
+ "eval_sec_gpu": 14.378085374832153,
+ "eval_mib": 2.3487329483032227,
+ "hardware": "1 H100, bf16, batch 512"
+}

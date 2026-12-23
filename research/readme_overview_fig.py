@@ -63,11 +63,14 @@ ILOGS = [  # main model (4K-32K-event segments), then the long-window model (--l
 
 # Classification post, Fig. 1: (label, style, score, seconds per GB on 1 CPU core, label offset and anchor).
 CLASSIFY = [
-    ("Qwen3-Embedding-0.6B", "dark", 77.8, 19 * 86400, (0, -11, "middle")), ("MiniLM-L6", "dark", 77.2, 22954, (9, 4, "start")),
-    ("Luxical-Two", "dark", 76.8, 270, (9, 4, "start")), ("Model2Vec", "dark", 75.4, 16.4, (9, 4, "start")),
-    ("TF-IDF", "light", 76.6, 137, (-9, 4, "end")), ("fastText", "light", 76.2, 63, (0, 19, "middle")),
-    ("XGBoost", "light", 76.2, 132, (9, 4, "start")), ("Vowpal Wabbit", "light", 75.0, 72, (9, 4, "start"))]  # the post also has Naive Bayes (68.5), left out here (user, 2026-12-22)
-CLASSIFY_OURS = ("ilogs-classify", 77.0, 5.3)
+    ("Qwen3-Embedding-0.6B", "dark", 77.8, 1622930, (0, -11, "middle")),
+    ("MiniLM-L6", "dark", 77.2, 24291, (9, 4, "start")), ("Luxical-Two", "dark", 76.8, 277, (9, 4, "start")),
+    ("Shimmer", "dark", 76.6, 13.7, (-9, 4, "end")), ("potion-32M", "dark", 75.4, 16.9, (-9, 4, "end")),
+    ("Blink-8M", "dark", 74.4, 12.6, (-9, 4, "end")),
+    ("TF-IDF", "light", 76.6, 138, (9, 6, "start")), ("fastText", "light", 76.2, 64, (0, 19, "middle")),
+    ("XGBoost", "light", 76.2, 134, (9, 4, "start")), ("Vowpal Wabbit", "light", 75.0, 72, (9, 4, "start"))]  # the post also has Naive Bayes (68.5), left out here (user, 2026-12-22)
+CLASSIFY_LINE = ("Blink-8M", "potion-32M", "Shimmer")  # Minish Lab's static models, joined by a line as in the post
+CLASSIFY_OURS = ("ilogs-classify", 77.0, 5.4)
 
 UNIT = {"ms": 1e-3, "s": 1, "min": 60, "h": 3600, "d": 86400, "y": 365.25 * 86400}
 
@@ -174,10 +177,13 @@ def compress_panel(left):
 
 
 def classify_panel(left):
-    lo, hi = 74.5, 78.5
+    lo, hi = 74, 78
     fy = lambda v: TOP + PH * (1 - (v - lo) / (hi - lo))
-    o = frame(left, 2, "Classify", "Classification score", [(v, f"{v:g}") for v in (74.5, 75, 75.5, 76, 76.5, 77, 77.5, 78, 78.5)],
+    o = frame(left, 2, "Classify", "Classification score", [(v, f"{v:g}") for v in (74, 74.5, 75, 75.5, 76, 76.5, 77, 77.5, 78)],
               fy, "bk", "CPU")
+    at = {lab: (fx(left, s), fy(v)) for lab, _, v, s, _ in CLASSIFY}
+    o.append('<polyline points="' + " ".join(f"{at[n][0]:.1f},{at[n][1]:.1f}" for n in CLASSIFY_LINE)
+             + f'" fill="none" stroke="{LIGHT_S}" stroke-width="1.3"/>')
     for lab, st, v, s, (dx, dy, a) in CLASSIFY:
         o.append(square(fx(left, s), fy(v), st, 11))
         o.append(text(fx(left, s) + dx, fy(v) + dy, lab, 12, INK_2 if st == "dark" else LIGHT_S, a))

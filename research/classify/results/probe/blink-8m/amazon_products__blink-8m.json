@@ -1,0 +1,36 @@
+{
+ "method": "blink-8m",
+ "task": "amazon_products",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6695603833682369,
+ "test_std": 0.005512856827435894,
+ "validation": 0.6786829629091499,
+ "runs": [
+  {
+   "test": 0.6750687655122393,
+   "validation": 0.6872865653371626,
+   "seed": 0,
+   "epochs": 14
+  },
+  {
+   "test": 0.6620280461895918,
+   "validation": 0.664511629534879,
+   "seed": 1,
+   "epochs": 14
+  },
+  {
+   "test": 0.6715843384028797,
+   "validation": 0.6842506938554079,
+   "seed": 2,
+   "epochs": 15
+  }
+ ],
+ "model": "minishlab/blink-8M",
+ "embed_sec": 5.893991231918335,
+ "probe_sec_3_seeds": 416.94963121414185,
+ "train_sec": 144.8772021929423
+}

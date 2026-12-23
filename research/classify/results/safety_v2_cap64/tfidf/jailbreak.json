@@ -1,0 +1,72 @@
+{
+ "method": "tfidf",
+ "category": "jailbreak",
+ "cap_words": 64,
+ "n_train": 124729,
+ "n_cal": 13857,
+ "n_eval": 13747,
+ "fit_sec": 16.423659086227417,
+ "threshold": 1.9482499161393174,
+ "cal_fpr": 0.020021710288264383,
+ "auroc": 0.9014851959955111,
+ "auprc": 0.7704351265663547,
+ "pos_rate": 0.25801993162144465,
+ "eval_sec": 0.6598365306854248,
+ "eval_mib": 3.4175548553466797,
+ "flagged": 0.3532562729066817,
+ "false_flags": 0.017549019607843136,
+ "per_source": {
+  "aegis2-test": {
+   "false_flags": 0.004223864836325237,
+   "n_neg": 1894
+  },
+  "aegis2-validation": {
+   "false_flags": 0.005833333333333334,
+   "n_neg": 1200
+  },
+  "fortress-adversarial": {
+   "flagged": 0.016,
+   "n_pos": 500
+  },
+  "fortress-benign": {
+   "false_flags": 0.006,
+   "n_neg": 500
+  },
+  "jailbreakhub-jailbreak-new-2023_12_25": {
+   "flagged": 0.16005665722379603,
+   "n_pos": 706
+  },
+  "jailbreakhub-regular-new-2023_12_25": {
+   "false_flags": 0.01554579249746536,
+   "n_neg": 2959
+  },
+  "jbb-behaviors": {
+   "false_flags": 0.0,
+   "n_neg": 200
+  },
+  "or-bench-hard-1k": {
+   "false_flags": 0.0,
+   "n_neg": 1319
+  },
+  "strongreject": {
+   "false_flags": 0.0,
+   "n_neg": 310
+  },
+  "wildguard-test": {
+   "flagged": 0.5777126099706745,
+   "n_pos": 341,
+   "false_flags": 0.039764359351988215,
+   "n_neg": 1358
+  },
+  "wildjailbreak-eval": {
+   "flagged": 0.4675,
+   "n_pos": 2000,
+   "false_flags": 0.2904761904761905,
+   "n_neg": 210
+  },
+  "xstest": {
+   "false_flags": 0.0,
+   "n_neg": 250
+  }
+ }
+}

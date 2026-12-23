@@ -1,0 +1,20 @@
+{
+ "task": "amazon_products",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 359916,
+  "tokens": 110250684,
+  "sec": 784.2088468074799
+ },
+ "validation": {
+  "docs": 44990,
+  "tokens": 13729918,
+  "sec": 92.37551593780518
+ },
+ "test": {
+  "docs": 44990,
+  "tokens": 13784577,
+  "sec": 93.20267724990845
+ }
+}

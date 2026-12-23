@@ -1,0 +1,54 @@
+{
+ "cores": 12,
+ "node": "voyage-gpu-46",
+ "tasks": {
+  "fineweb_edu": {
+   "embed_sec": 36.900821685791016,
+   "mlp_sec": 19.356834650039673,
+   "epochs": 12,
+   "test": 0.9093364618127124
+  },
+  "amazon_products": {
+   "embed_sec": 42.165568828582764,
+   "mlp_sec": 23.42441987991333,
+   "epochs": 15,
+   "test": 0.6857220503152877
+  },
+  "arxiv_subject": {
+   "embed_sec": 13.635184526443481,
+   "mlp_sec": 13.586978673934937,
+   "epochs": 16,
+   "test": 0.7316839647036197
+  },
+  "language_id": {
+   "embed_sec": 57.113271951675415,
+   "mlp_sec": 34.106308460235596,
+   "epochs": 13,
+   "test": 0.9882174876647148
+  },
+  "programming_language_id": {
+   "embed_sec": 50.17465543746948,
+   "mlp_sec": 13.58258056640625,
+   "epochs": 13,
+   "test": 0.9736761651981487
+  },
+  "book_genres": {
+   "embed_sec": 0.6375138759613037,
+   "mlp_sec": 0.5857470035552979,
+   "epochs": 25,
+   "test": 0.6681915654038599
+  },
+  "goemotions": {
+   "embed_sec": 0.37949061393737793,
+   "mlp_sec": 15.658117771148682,
+   "epochs": 27,
+   "test": 0.48109069353882633
+  },
+  "stackoverflow_tags": {
+   "embed_sec": 17.205240964889526,
+   "mlp_sec": 25.744460821151733,
+   "epochs": 18,
+   "test": 0.6968349463771907
+  }
+ }
+}

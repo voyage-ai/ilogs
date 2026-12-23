@@ -1,0 +1,28 @@
+{
+ "category": "jailbreak",
+ "eval_mib": 3.4175548553466797,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.872355580800124,
+   "mib_s": 272.4989829477406,
+   "entries": 3241865,
+   "cols": 2,
+   "max_err": 7.927993338974204e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9090242790096021,
+   "mib_s": 0.7932354761973145
+  },
+  "fasttext": {
+   "auc": 0.9044977805049281,
+   "mib_s": 3.351988824103569
+  },
+  "luxical-two": {
+   "auc": 0.9184497255344202,
+   "mib_s": 2.7569900547079538
+  }
+ },
+ "baselines_version": "tuned"
+}

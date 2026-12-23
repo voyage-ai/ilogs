@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "fineweb_edu",
+ "threads": 12,
+ "test": 0.8675767344198713,
+ "test_std": 0.0001860399599376576,
+ "validation": 0.8722424401131511,
+ "train_sec": 366.791615486145,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.8726275158777785,
+   "test": 0.8677356960915907,
+   "train_sec": 370.99980187416077,
+   "epochs": 4,
+   "test_inference_sec": 18.02487277984619
+  },
+  {
+   "seed": 1,
+   "validation": 0.8726066792093927,
+   "test": 0.8676788153923125,
+   "train_sec": 360.7419173717499,
+   "epochs": 4,
+   "test_inference_sec": 14.065342903137207
+  },
+  {
+   "seed": 2,
+   "validation": 0.871493125252282,
+   "test": 0.8673156917757106,
+   "train_sec": 368.6331272125244,
+   "epochs": 4,
+   "test_inference_sec": 15.674375295639038
+  }
+ ]
+}

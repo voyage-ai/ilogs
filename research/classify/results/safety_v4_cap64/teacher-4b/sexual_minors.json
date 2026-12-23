@@ -1,0 +1,14 @@
+{
+ "method": "teacher-4b",
+ "category": "sexual_minors",
+ "cap_words": 64,
+ "auroc": 0.9648930216539672,
+ "auprc": 0.6401957346922634,
+ "pos_rate": 0.044433349975037444,
+ "cal_auroc": 0.9876223082619043,
+ "epoch": 0,
+ "fit_sec": 709.7345101833344,
+ "eval_sec_gpu": 16.630024433135986,
+ "eval_mib": 1.038309097290039,
+ "hardware": "1 H100, bf16, batch 512"
+}

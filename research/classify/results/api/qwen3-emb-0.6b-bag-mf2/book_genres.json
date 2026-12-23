@@ -1,0 +1,31 @@
+{
+ "task": "book_genres",
+ "model": "qwen3-emb-0.6b",
+ "finetune": "ngram_bags",
+ "ft_lr": 5e-05,
+ "ngram_pooling": "mean",
+ "optim": "adamw",
+ "ft_kwargs": {},
+ "seed": 0,
+ "ft_epochs": 1.0,
+ "min_frequency": 2,
+ "n_train": 5394,
+ "n_ngrams": 250076,
+ "timings_sec": {
+  "count_ngrams": 3.1756703853607178,
+  "tokenize": 1.5922572612762451,
+  "finetune": 143.90682315826416,
+  "embed": 4.222111940383911,
+  "fit_linear": 2.5554699897766113
+ },
+ "fit_sec": 157.7619400024414,
+ "refit_9_linear_sec": 4.024496793746948,
+ "finetune_info": {
+  "steps": 600,
+  "seconds": 143.20047521591187,
+  "final_loss": 0.1567989158630371
+ },
+ "test_mib": 4.665571212768555,
+ "test_inference_sec": 0.008422613143920898,
+ "gpus": 1
+}

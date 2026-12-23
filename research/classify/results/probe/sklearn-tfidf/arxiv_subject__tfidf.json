@@ -1,0 +1,35 @@
+{
+ "method": "sklearn-tfidf",
+ "task": "arxiv_subject",
+ "threads": 12,
+ "test": 0.7576400387363983,
+ "test_std": 0.0005705353542742493,
+ "validation": 0.7550225823369425,
+ "train_sec": 157.9525331656138,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.7548276324761207,
+   "test": 0.7568347281912614,
+   "train_sec": 156.97584414482117,
+   "vectorize_sec": 76.98221278190613,
+   "test_inference_sec": 5.919419527053833
+  },
+  {
+   "seed": 1,
+   "validation": 0.7549485409716523,
+   "test": 0.7580859615503099,
+   "train_sec": 159.75472450256348,
+   "vectorize_sec": 76.98221278190613,
+   "test_inference_sec": 6.209776878356934
+  },
+  {
+   "seed": 2,
+   "validation": 0.7552915735630543,
+   "test": 0.7579994264676232,
+   "train_sec": 157.1270308494568,
+   "vectorize_sec": 76.98221278190613,
+   "test_inference_sec": 6.120288372039795
+  }
+ ]
+}

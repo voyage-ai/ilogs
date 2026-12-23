@@ -1,0 +1,36 @@
+{
+ "method": "blink-8m",
+ "task": "stackoverflow_tags",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6438251030435387,
+ "test_std": 0.00035271227887063864,
+ "validation": 0.6453906982631331,
+ "runs": [
+  {
+   "test": 0.6443148333049217,
+   "validation": 0.6471191853934289,
+   "seed": 0,
+   "epochs": 18
+  },
+  {
+   "test": 0.643498188349695,
+   "validation": 0.6436965117790112,
+   "seed": 1,
+   "epochs": 17
+  },
+  {
+   "test": 0.6436622874759993,
+   "validation": 0.6453563976169595,
+   "seed": 2,
+   "epochs": 16
+  }
+ ],
+ "model": "minishlab/blink-8M",
+ "embed_sec": 1.2278692722320557,
+ "probe_sec_3_seeds": 793.5489757061005,
+ "train_sec": 265.7441950639089
+}

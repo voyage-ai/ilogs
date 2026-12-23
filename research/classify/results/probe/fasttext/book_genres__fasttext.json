@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "book_genres",
+ "threads": 12,
+ "test": 0.6413661788006985,
+ "test_std": 0.0029727645640577694,
+ "validation": 0.655431727506742,
+ "train_sec": 12.420319398244223,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.6558621696598044,
+   "test": 0.6391988555078684,
+   "train_sec": 12.329036474227905,
+   "epochs": 16,
+   "test_inference_sec": 0.33565664291381836
+  },
+  {
+   "seed": 1,
+   "validation": 0.6565641410352588,
+   "test": 0.6455696202531646,
+   "train_sec": 12.268425464630127,
+   "epochs": 16,
+   "test_inference_sec": 0.34269213676452637
+  },
+  {
+   "seed": 2,
+   "validation": 0.6538688718251624,
+   "test": 0.6393300606410627,
+   "train_sec": 12.663496255874634,
+   "epochs": 16,
+   "test_inference_sec": 0.3521232604980469
+  }
+ ]
+}

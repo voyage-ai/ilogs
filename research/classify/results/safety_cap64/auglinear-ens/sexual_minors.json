@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "sexual_minors",
+ "cap_words": 64,
+ "members": {
+  "I": "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "Im": "mean-resid-ext@cap64-frozen-instr-v2"
+ },
+ "auroc": 0.9276498114579074,
+ "auprc": 0.4936587152481944,
+ "pos_rate": 0.03479576399394856,
+ "eval_sec": 0.007723331451416016,
+ "eval_mib": 1.0222759246826172,
+ "dict_entries": 1425712,
+ "lookup_max_abs_err": 9.5367431640625e-06,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 683.455361366272,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 224.32269096374512,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 211.4401249885559
+ }
+}

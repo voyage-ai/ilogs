@@ -1,0 +1,18 @@
+{
+ "method": "sklearn-tfidf_cpu1",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 39.84297275543213,
+ "docs_s": 2509.8528820585093,
+ "MiB_s": 7.401044295991815,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 1,
+ "repeats": 2,
+ "sec_all": [
+  39.84297275543213,
+  39.91101384162903
+ ],
+ "note": "sklearn's transform and predict run on one thread"
+}

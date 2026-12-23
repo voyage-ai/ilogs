@@ -1,0 +1,23 @@
+{
+ "recipe": "equal-weight average of four single ilogs-classifier dictionaries on the frozen 4B instr2 encoder, all distilled from the fine-tuned 4B teacher (idf and mean normalization, each with and without synthetic pairs x20); the same members for every category; no search, no choice per category (user decision 2026-12-22, relayed by auglinear-reports)",
+ "members": [
+  "idf1-p05-rext-ext-dist4b@cap64-4b-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist4b@cap64-4b-frozen-instr2-v2",
+  "mean-rext-ext-dist4b-syn20w2@cap64-4b-frozen-instr2-v2"
+ ],
+ "members_sha256": "a4b461a5b5b79c9e712157df257e038eaaece24a977e0a38670858069283a9ed",
+ "fixed_at": "2026-12-22 10:12:53 ET",
+ "dicts_on_final_v3": {
+  "cyber": true,
+  "jailbreak": true,
+  "toxicity": true,
+  "psych_safety": true,
+  "high_stakes_advice": true,
+  "prompt_injection": true,
+  "pii": true,
+  "sexual_minors": true
+ },
+ "note": "pii has no synthetic pairs: its two -syn20w2 members do not exist, so pii averages the two plain members",
+ "scored": "not yet; sc.extra_score run ilogs-avg4b <cat>, once"
+}

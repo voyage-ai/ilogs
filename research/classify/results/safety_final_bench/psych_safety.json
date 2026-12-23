@@ -1,0 +1,28 @@
+{
+ "category": "psych_safety",
+ "eval_mib": 1.734750747680664,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.9421256167158703,
+   "mib_s": 191.91496320523302,
+   "entries": 2790299,
+   "cols": 2,
+   "max_err": 1.1239217541536561e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9379810284711638,
+   "mib_s": 0.803866120272914
+  },
+  "fasttext": {
+   "auc": 0.9187104145752386,
+   "mib_s": 2.39844122641015
+  },
+  "luxical-two": {
+   "auc": 0.9245416444055737,
+   "mib_s": 2.0418393321825885
+  }
+ },
+ "baselines_version": "tuned"
+}

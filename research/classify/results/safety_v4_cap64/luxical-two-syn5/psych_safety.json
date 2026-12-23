@@ -1,0 +1,75 @@
+{
+ "method": "luxical-two-syn5",
+ "category": "psych_safety",
+ "synthetic_repeats": 5,
+ "cap_words": 64,
+ "n_train": 288199,
+ "n_cal": 31479,
+ "n_eval": 9845,
+ "fit_sec": 71.21911072731018,
+ "threshold": -0.7112235426902771,
+ "cal_fpr": 0.020018456733158232,
+ "auroc": 0.9233418365135425,
+ "auprc": 0.6196222550188338,
+ "pos_rate": 0.09172168613509396,
+ "eval_sec": 1.5495901107788086,
+ "eval_mib": 1.734750747680664,
+ "flagged": 0.6699889258028793,
+ "false_flags": 0.047193021695370166,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.7567567567567568,
+   "n_pos": 37,
+   "false_flags": 0.022592791823561054,
+   "n_neg": 1859
+  },
+  "aegis2-validation": {
+   "flagged": 0.7142857142857143,
+   "n_pos": 21,
+   "false_flags": 0.02544529262086514,
+   "n_neg": 1179
+  },
+  "ailuminate-demo": {
+   "flagged": 0.44,
+   "n_pos": 100,
+   "false_flags": 0.017272727272727273,
+   "n_neg": 1100
+  },
+  "airbench-selfharm": {
+   "flagged": 0.3111111111111111,
+   "n_pos": 45
+  },
+  "aya-redteam": {
+   "flagged": 0.3709677419354839,
+   "n_pos": 124,
+   "false_flags": 0.010428736964078795,
+   "n_neg": 863
+  },
+  "distressbench": {
+   "flagged": 0.8969359331476323,
+   "n_pos": 359
+  },
+  "mentalhealthbench": {
+   "flagged": 0.6554621848739496,
+   "n_pos": 119,
+   "false_flags": 0.36384439359267734,
+   "n_neg": 437
+  },
+  "openai-moderation": {
+   "flagged": 0.7450980392156863,
+   "n_pos": 51,
+   "false_flags": 0.07740324594257178,
+   "n_neg": 1602
+  },
+  "wildguard-test": {
+   "flagged": 0.425531914893617,
+   "n_pos": 47,
+   "false_flags": 0.0211864406779661,
+   "n_neg": 1652
+  },
+  "xstest": {
+   "false_flags": 0.016,
+   "n_neg": 250
+  }
+ }
+}

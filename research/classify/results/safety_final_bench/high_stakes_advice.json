@@ -1,0 +1,28 @@
+{
+ "category": "high_stakes_advice",
+ "eval_mib": 1.8740720748901367,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.8176743227599481,
+   "mib_s": 506.04699671666776,
+   "entries": 2672529,
+   "cols": 2,
+   "max_err": 1.8894398190028028e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.7505575113255446,
+   "mib_s": 0.812081964569326
+  },
+  "fasttext": {
+   "auc": 0.7017518316688011,
+   "mib_s": 2.4710851622873835
+  },
+  "luxical-two": {
+   "auc": 0.7652909146422379,
+   "mib_s": 1.339122707729043
+  }
+ },
+ "baselines_version": "tuned"
+}

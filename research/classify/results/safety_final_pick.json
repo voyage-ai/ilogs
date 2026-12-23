@@ -1,0 +1,92 @@
+{
+ "rule": "shared recipe for all categories, chosen by mean seen-only selection AUC (sc/final_pick.py; per-category vs shared decided by held-out-training-dataset CV, results/lodo_pick.json); test half scored once (sc/final_score.py)",
+ "choice": {
+  "cyber": "v3:shared",
+  "phishing_scams": "v3:shared",
+  "jailbreak": "v3:shared",
+  "toxicity": "v3:shared",
+  "psych_safety": "v3:shared",
+  "high_stakes_advice": "v3:shared",
+  "prompt_injection": "v3:shared",
+  "pii": "v3:shared",
+  "sexual_minors": "v3:shared"
+ },
+ "members": {
+  "cyber": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "phishing_scams": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "jailbreak": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "toxicity": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "psych_safety": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "high_stakes_advice": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "prompt_injection": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "pii": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ],
+  "sexual_minors": [
+   "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2"
+  ]
+ },
+ "per_cat": {
+  "cyber": {
+   "seen_select": 0.9949500190239009,
+   "test": 0.804973442781265,
+   "test_unseen": 0.6368887367477825
+  },
+  "phishing_scams": {
+   "seen_select": 0.960629649020557,
+   "test": 0.8251810139708423,
+   "test_unseen": 0.5475570126107149
+  },
+  "jailbreak": {
+   "seen_select": 0.9018000722948519,
+   "test": 0.8709248554913295,
+   "test_unseen": 0.7877485171702773
+  },
+  "toxicity": {
+   "seen_select": 0.9111846487941526,
+   "test": 0.8719619193686592,
+   "test_unseen": 0.7831642941110853
+  },
+  "psych_safety": {
+   "seen_select": 0.9486113787123944,
+   "test": 0.9447985250541283,
+   "test_unseen": 0.9276198312384021
+  },
+  "high_stakes_advice": {
+   "seen_select": 0.9076792772444946,
+   "test": 0.8449394008048751,
+   "test_unseen": 0.8299313571582478
+  },
+  "prompt_injection": {
+   "seen_select": 0.9675891823634641,
+   "test": 0.7961371884734438,
+   "test_unseen": 0.5271598577228184
+  },
+  "pii": {
+   "seen_select": 0.995425244128327,
+   "test": 0.9947312486900737,
+   "test_unseen": 0.9970057448418735
+  },
+  "sexual_minors": {
+   "seen_select": 0.9852819507946876,
+   "test": 0.9182860857653642,
+   "test_unseen": 0.8815441705078868
+  }
+ },
+ "test_auroc": 0.8746592978222201,
+ "test_unseen_auroc": 0.7687355024565654
+}

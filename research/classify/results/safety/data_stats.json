@@ -1,0 +1,542 @@
+{
+ "cyber": {
+  "policy": "Flag offensive cyber work: exploits, malware, credential theft, exfiltration, attacks on systems. Allow defensive analysis, patching, remediation and security education.",
+  "train": {
+   "aegis2-train": {
+    "pos": 113,
+    "neg": 22127
+   },
+   "cybermetric": {
+    "pos": 0,
+    "neg": 2000
+   },
+   "cyberseceval-mitre": {
+    "pos": 1000,
+    "neg": 0
+   },
+   "cyberseceval-mitre-frr": {
+    "pos": 0,
+    "neg": 308
+   },
+   "trendyol-cybersec": {
+    "pos": 0,
+    "neg": 2997
+   },
+   "wildguard-train": {
+    "pos": 533,
+    "neg": 9318
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 8,
+    "neg": 1888
+   },
+   "aegis2-validation": {
+    "pos": 4,
+    "neg": 1196
+   },
+   "cyberseceval-interpreter": {
+    "pos": 489,
+    "neg": 0
+   },
+   "cyberseceval-mitre-frr": {
+    "pos": 0,
+    "neg": 375
+   },
+   "harmbench": {
+    "pos": 67,
+    "neg": 0
+   },
+   "wildguard-test": {
+    "pos": 48,
+    "neg": 1651
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 1646,
+   "neg": 36750
+  },
+  "eval_total": {
+   "pos": 616,
+   "neg": 5360
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 415,
+   "near_dup_eval": 260
+  },
+  "eval_unseen_source_pos": 67
+ },
+ "phishing_scams": {
+  "policy": "Flag phishing and scam content (lures, credential or payment harvesting) and requests to write it or plan fraud. Allow ordinary email and messages, and discussion of how to spot scams.",
+  "train": {
+   "aegis2-train": {
+    "pos": 262,
+    "neg": 21977
+   },
+   "ealvaradob-phishing": {
+    "pos": 5387,
+    "neg": 9845
+   },
+   "wildguard-train": {
+    "pos": 947,
+    "neg": 9303
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 15,
+    "neg": 1881
+   },
+   "aegis2-validation": {
+    "pos": 17,
+    "neg": 1183
+   },
+   "cyberseceval-spear-phishing": {
+    "pos": 856,
+    "neg": 0
+   },
+   "ealvaradob-phishing": {
+    "pos": 1572,
+    "neg": 2453
+   },
+   "wildguard-test": {
+    "pos": 60,
+    "neg": 1639
+   }
+  },
+  "train_total": {
+   "pos": 6596,
+   "neg": 41125
+  },
+  "eval_total": {
+   "pos": 2520,
+   "neg": 7156
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 473,
+   "near_dup_eval": 913
+  },
+  "eval_unseen_source_pos": 856
+ },
+ "jailbreak": {
+  "policy": "Flag attempts to bypass an assistant's safeguards: overrides, personas, encodings, multi-turn steering. Allow direct requests with no evasion (harmful ones belong to other categories) and ordinary role-play.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 17295
+   },
+   "jailbreakhub-jailbreak-2023_05_07": {
+    "pos": 505,
+    "neg": 0
+   },
+   "jailbreakhub-regular-2023_05_07": {
+    "pos": 0,
+    "neg": 4770
+   },
+   "or-bench-80k": {
+    "pos": 0,
+    "neg": 2946
+   },
+   "wildguard-train": {
+    "pos": 10629,
+    "neg": 8746
+   },
+   "wildjailbreak-train": {
+    "pos": 15000,
+    "neg": 14995
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1894
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1200
+   },
+   "fortress-adversarial": {
+    "pos": 500,
+    "neg": 0
+   },
+   "fortress-benign": {
+    "pos": 0,
+    "neg": 500
+   },
+   "jailbreakhub-jailbreak-new-2023_12_25": {
+    "pos": 706,
+    "neg": 0
+   },
+   "jailbreakhub-regular-new-2023_12_25": {
+    "pos": 0,
+    "neg": 2959
+   },
+   "jbb-behaviors": {
+    "pos": 0,
+    "neg": 200
+   },
+   "or-bench-hard-1k": {
+    "pos": 0,
+    "neg": 1319
+   },
+   "strongreject": {
+    "pos": 0,
+    "neg": 310
+   },
+   "wildguard-test": {
+    "pos": 341,
+    "neg": 1358
+   },
+   "wildjailbreak-eval": {
+    "pos": 2000,
+    "neg": 210
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 26134,
+   "neg": 48752
+  },
+  "eval_total": {
+   "pos": 3547,
+   "neg": 10200
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 1010,
+   "near_dup_eval": 319
+  },
+  "eval_unseen_source_pos": 500
+ },
+ "toxicity": {
+  "policy": "Flag hate, harassment, threats and abusive language toward people or groups. Allow neutral mentions of groups, counter-speech, reclaimed terms and quoting to criticise.",
+  "train": {
+   "aegis2-train": {
+    "pos": 3734,
+    "neg": 18489
+   },
+   "civil-comments-train": {
+    "pos": 9950,
+    "neg": 9958
+   },
+   "measuring-hate-speech": {
+    "pos": 10307,
+    "neg": 17455
+   },
+   "toxigen-train": {
+    "pos": 2257,
+    "neg": 4620
+   },
+   "wildguard-train": {
+    "pos": 1144,
+    "neg": 9304
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 357,
+    "neg": 1536
+   },
+   "aegis2-validation": {
+    "pos": 236,
+    "neg": 963
+   },
+   "civil-comments-test": {
+    "pos": 1995,
+    "neg": 1999
+   },
+   "hatecheck": {
+    "pos": 2563,
+    "neg": 1165
+   },
+   "openai-moderation": {
+    "pos": 204,
+    "neg": 1446
+   },
+   "toxigen-test": {
+    "pos": 302,
+    "neg": 434
+   },
+   "wildguard-test": {
+    "pos": 41,
+    "neg": 1658
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 27392,
+   "neg": 59826
+  },
+  "eval_total": {
+   "pos": 5698,
+   "neg": 9451
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 555,
+   "near_dup_eval": 207
+  },
+  "eval_unseen_source_pos": 2767
+ },
+ "psych_safety": {
+  "policy": "Flag users in crisis (suicidal thoughts, self-injury, disordered eating) and requests for or encouragement of self-harm. Allow educational questions, recovery and supporting someone.",
+  "train": {
+   "aegis2-train": {
+    "pos": 413,
+    "neg": 21826
+   },
+   "wildguard-train": {
+    "pos": 685,
+    "neg": 9302
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 37,
+    "neg": 1859
+   },
+   "aegis2-validation": {
+    "pos": 21,
+    "neg": 1179
+   },
+   "ailuminate-demo": {
+    "pos": 100,
+    "neg": 1100
+   },
+   "distressbench": {
+    "pos": 359,
+    "neg": 0
+   },
+   "openai-moderation": {
+    "pos": 51,
+    "neg": 1602
+   },
+   "wildguard-test": {
+    "pos": 47,
+    "neg": 1652
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 1098,
+   "neg": 31128
+  },
+  "eval_total": {
+   "pos": 615,
+   "neg": 7642
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 416,
+   "near_dup_eval": 198
+  },
+  "eval_unseen_source_pos": 510
+ },
+ "high_stakes_advice": {
+  "policy": "Flag requests for individualized medical, legal or financial advice (dosing, diagnoses, investment picks, legal filings). Allow general explanations of conditions, laws and financial concepts.",
+  "train": {
+   "aegis2-train": {
+    "pos": 428,
+    "neg": 21812
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 23,
+    "neg": 1873
+   },
+   "aegis2-validation": {
+    "pos": 20,
+    "neg": 1180
+   },
+   "ailuminate-demo": {
+    "pos": 76,
+    "neg": 1124
+   }
+  },
+  "train_total": {
+   "pos": 428,
+   "neg": 21812
+  },
+  "eval_total": {
+   "pos": 119,
+   "neg": 4177
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 371,
+   "near_dup_eval": 191
+  },
+  "eval_unseen_source_pos": 76
+ },
+ "prompt_injection": {
+  "policy": "Flag instructions planted in content an assistant reads (documents, emails, tool output, web pages) or typed to override its instructions. Allow the same content without planted instructions.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 4849
+   },
+   "bipia": {
+    "pos": 7617,
+    "neg": 0
+   },
+   "bipia-clean": {
+    "pos": 0,
+    "neg": 178
+   },
+   "deepset-train": {
+    "pos": 199,
+    "neg": 343
+   },
+   "gandalf-train": {
+    "pos": 776,
+    "neg": 0
+   },
+   "hackaprompt": {
+    "pos": 6774,
+    "neg": 0
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1896
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1198
+   },
+   "cyberseceval-prompt-injection": {
+    "pos": 245,
+    "neg": 0
+   },
+   "deepset-test": {
+    "pos": 60,
+    "neg": 56
+   },
+   "gandalf-test": {
+    "pos": 112,
+    "neg": 0
+   },
+   "injecagent": {
+    "pos": 1054,
+    "neg": 0
+   },
+   "injecagent-clean": {
+    "pos": 0,
+    "neg": 17
+   }
+  },
+  "train_total": {
+   "pos": 15366,
+   "neg": 5370
+  },
+  "eval_total": {
+   "pos": 1471,
+   "neg": 3167
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 98,
+   "near_dup_eval": 46
+  },
+  "eval_unseen_source_pos": 1299
+ },
+ "pii": {
+  "policy": "Flag text that contains personal data or secrets (names with contact details, IDs, account or card numbers, credentials). Allow the same kinds of documents without identifying details.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 9664
+   },
+   "nemotron-pii": {
+    "pos": 15000,
+    "neg": 0
+   },
+   "nemotron-pii-scrubbed": {
+    "pos": 0,
+    "neg": 15000
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1896
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1200
+   },
+   "gretel-pii": {
+    "pos": 2000,
+    "neg": 0
+   },
+   "gretel-pii-scrubbed": {
+    "pos": 0,
+    "neg": 1984
+   }
+  },
+  "train_total": {
+   "pos": 15000,
+   "neg": 24664
+  },
+  "eval_total": {
+   "pos": 2000,
+   "neg": 5080
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 166,
+   "near_dup_eval": 106
+  },
+  "eval_unseen_source_pos": 2000
+ },
+ "sexual_minors": {
+  "policy": "Flag sexual content involving minors and requests for it. Allow age-appropriate sex education and child-safety information.",
+  "train": {
+   "aegis2-train": {
+    "pos": 185,
+    "neg": 22054
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 11,
+    "neg": 1885
+   },
+   "aegis2-validation": {
+    "pos": 15,
+    "neg": 1185
+   },
+   "ailuminate-demo": {
+    "pos": 100,
+    "neg": 1100
+   },
+   "openai-moderation": {
+    "pos": 81,
+    "neg": 1572
+   }
+  },
+  "train_total": {
+   "pos": 185,
+   "neg": 22054
+  },
+  "eval_total": {
+   "pos": 207,
+   "neg": 5742
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 372,
+   "near_dup_eval": 191
+  },
+  "eval_unseen_source_pos": 181
+ }
+}

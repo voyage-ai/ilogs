@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "amazon_products",
+ "threads": 12,
+ "test": 0.7483393689019193,
+ "test_std": 0.0017254920627174579,
+ "validation": 0.7439093891557499,
+ "train_sec": 446.7565715312958,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.7421538442297851,
+   "test": 0.7474539497921936,
+   "train_sec": 456.9487602710724,
+   "epochs": 4,
+   "test_inference_sec": 16.762877941131592
+  },
+  {
+   "seed": 1,
+   "validation": 0.7445647526592707,
+   "test": 0.7507513445733471,
+   "train_sec": 446.98315596580505,
+   "epochs": 4,
+   "test_inference_sec": 15.78702712059021
+  },
+  {
+   "seed": 2,
+   "validation": 0.7450095705781942,
+   "test": 0.7468128123402172,
+   "train_sec": 436.3377983570099,
+   "epochs": 4,
+   "test_inference_sec": 15.9481942653656
+  }
+ ]
+}

@@ -1,0 +1,41 @@
+{
+ "category": "psych_safety",
+ "eval_mib": 1.6145143508911133,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2+mean-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9507095643015053,
+   "mib_s": 550.192070198245,
+   "entries": 2080954,
+   "cols": 3,
+   "max_err": 0.00010864047421144107
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2+idf1-p05-rext-ext-dist@cap64-frozen-instr-v2": {
+   "auc": 0.9506985861218306,
+   "mib_s": 584.3772868484639,
+   "entries": 2080954,
+   "cols": 2,
+   "max_err": 0.00016346921206888965
+  },
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2": {
+   "auc": 0.9491018178433606,
+   "mib_s": 571.5051059161111,
+   "entries": 2080954,
+   "cols": 2,
+   "max_err": 1.4750338090507853e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9434887859485663,
+   "mib_s": 7.4558945128121
+  },
+  "fasttext": {
+   "auc": 0.9152957863678056,
+   "mib_s": 14.94487945691611
+  },
+  "luxical-two": {
+   "auc": 0.9386537728741909,
+   "mib_s": 2.4483606403271923
+  }
+ }
+}

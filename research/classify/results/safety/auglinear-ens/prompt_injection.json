@@ -1,0 +1,22 @@
+{
+ "method": "auglinear-ens",
+ "category": "prompt_injection",
+ "cap_words": null,
+ "members": {
+  "I": "idf1-p05-resid-ext@full-4b-frozen-instr-v2",
+  "B": "idf1-p05-resid-ext@full-frozen-instr2-v2",
+  "Im": "mean-resid-ext@full-frozen-instr-v2"
+ },
+ "auroc": 0.9636056056498687,
+ "auprc": 0.9225758372090929,
+ "pos_rate": 0.31716257007330745,
+ "eval_sec": 0.009907007217407227,
+ "eval_mib": 1.2215585708618164,
+ "dict_entries": 1708650,
+ "lookup_max_abs_err": 7.714165581518273e-05,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-4B Instruct: Judge whether this text fragme": 1019.5717175006866,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Decide if this phrase comes fr": 326.8185324668884,
+  "Qwen/Qwen3-Embedding-0.6B Instruct: Judge whether this text fragme": 315.08162569999695
+ }
+}

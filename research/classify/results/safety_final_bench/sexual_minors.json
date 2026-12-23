@@ -1,0 +1,28 @@
+{
+ "category": "sexual_minors",
+ "eval_mib": 1.038309097290039,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.9347804533778963,
+   "mib_s": 110.28347134645091,
+   "entries": 2735817,
+   "cols": 2,
+   "max_err": 5.804006324439115e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9325125202692037,
+   "mib_s": 0.8018090203570024
+  },
+  "fasttext": {
+   "auc": 0.9189473189860636,
+   "mib_s": 2.4984977404432827
+  },
+  "luxical-two": {
+   "auc": 0.9610015954456094,
+   "mib_s": 2.8193419871157865
+  }
+ },
+ "baselines_version": "tuned"
+}

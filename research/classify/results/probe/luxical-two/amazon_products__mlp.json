@@ -1,0 +1,35 @@
+{
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6957852584050462,
+ "test_std": 0.006886364393116888,
+ "validation": 0.6988303873617833,
+ "runs": [
+  {
+   "test": 0.6873463672329402,
+   "validation": 0.6883147766804669,
+   "seed": 0,
+   "epochs": 15
+  },
+  {
+   "test": 0.7042144377916139,
+   "validation": 0.7037307481324263,
+   "seed": 1,
+   "epochs": 15
+  },
+  {
+   "test": 0.695794970190585,
+   "validation": 0.704445637272457,
+   "seed": 2,
+   "epochs": 15
+  }
+ ],
+ "emb": "luxical-two",
+ "task": "amazon_products",
+ "variant": "",
+ "l2norm": false,
+ "dim": 256,
+ "probe_sec": 59.39629054069519
+}

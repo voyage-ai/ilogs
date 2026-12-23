@@ -1,0 +1,35 @@
+{
+ "method": "sklearn-tfidf",
+ "task": "language_id",
+ "threads": 12,
+ "test": 0.9858484707907573,
+ "test_std": 0.00012952171329272118,
+ "validation": 0.9850723696959824,
+ "train_sec": 358.6296960512797,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.9848021837319634,
+   "test": 0.9856739743090202,
+   "train_sec": 358.64813685417175,
+   "vectorize_sec": 340.07049083709717,
+   "test_inference_sec": 12.566558837890625
+  },
+  {
+   "seed": 1,
+   "validation": 0.9851947593326529,
+   "test": 0.9859839584835033,
+   "train_sec": 358.61223459243774,
+   "vectorize_sec": 340.07049083709717,
+   "test_inference_sec": 12.504041194915771
+  },
+  {
+   "seed": 2,
+   "validation": 0.9852201660233311,
+   "test": 0.9858874795797486,
+   "train_sec": 358.6287167072296,
+   "vectorize_sec": 340.07049083709717,
+   "test_inference_sec": 12.54749059677124
+  }
+ ]
+}

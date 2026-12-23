@@ -1,0 +1,33 @@
+{
+ "head": "linear",
+ "lr": 0.003,
+ "norm": "len",
+ "standardize": true,
+ "emb": "qwen3-emb-4b-bag-pack",
+ "task": "amazon_products",
+ "test": 0.7097561465801059,
+ "test_std": 0.005557018129501712,
+ "validation": 0.710617405827653,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.702967924119469,
+   "test": 0.7022129869911458,
+   "epochs": 28
+  },
+  {
+   "seed": 1,
+   "validation": 0.7157281222465671,
+   "test": 0.7154372376468817,
+   "epochs": 28
+  },
+  {
+   "seed": 2,
+   "validation": 0.713156171116923,
+   "test": 0.7116182151022905,
+   "epochs": 47
+  }
+ ],
+ "via": "imodelsx",
+ "dim": 1024
+}

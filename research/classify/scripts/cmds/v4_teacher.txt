@@ -1,0 +1,20 @@
+# v4: fine-tuned Qwen3-Embedding-0.6B and 4B classifiers (plain, no synthetic pairs); sc.teacher saves the weights
+# to /data20/chandan.singh/models/sc_teacher_v4/<name>/<category>.pt and the eval scores that v4_members.txt distills from
+sc.run_round v4 sc.teacher --model 4b toxicity
+sc.run_round v4 sc.teacher --model 4b jailbreak
+sc.run_round v4 sc.teacher --model 4b pii
+sc.run_round v4 sc.teacher --model 4b phishing_scams
+sc.run_round v4 sc.teacher --model 4b cyber
+sc.run_round v4 sc.teacher --model 4b high_stakes_advice
+sc.run_round v4 sc.teacher --model 4b psych_safety
+sc.run_round v4 sc.teacher --model 4b prompt_injection
+sc.run_round v4 sc.teacher --model 4b sexual_minors
+sc.run_round v4 sc.teacher toxicity
+sc.run_round v4 sc.teacher jailbreak
+sc.run_round v4 sc.teacher pii
+sc.run_round v4 sc.teacher phishing_scams
+sc.run_round v4 sc.teacher cyber
+sc.run_round v4 sc.teacher high_stakes_advice
+sc.run_round v4 sc.teacher psych_safety
+sc.run_round v4 sc.teacher prompt_injection
+sc.run_round v4 sc.teacher sexual_minors

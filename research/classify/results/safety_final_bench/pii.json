@@ -1,0 +1,28 @@
+{
+ "category": "pii",
+ "eval_mib": 1.146108627319336,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.9933155511811024,
+   "mib_s": 118.6740069617597,
+   "entries": 3186925,
+   "cols": 2,
+   "max_err": 2.1066960107063437e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.9988133858267716,
+   "mib_s": 0.7641036311202364
+  },
+  "fasttext": {
+   "auc": 0.9961208169291338,
+   "mib_s": 2.934845956742243
+  },
+  "luxical-two": {
+   "auc": 0.9962681102362204,
+   "mib_s": 2.7776607368723343
+  }
+ },
+ "baselines_version": "tuned"
+}

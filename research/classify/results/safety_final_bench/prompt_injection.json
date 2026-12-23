@@ -1,0 +1,28 @@
+{
+ "category": "prompt_injection",
+ "eval_mib": 0.9457616806030273,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.7910690835132496,
+   "mib_s": 553.0970440602342,
+   "entries": 2807308,
+   "cols": 2,
+   "max_err": 2.0446018810460487e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.8304764891093752,
+   "mib_s": 0.7696015672911399
+  },
+  "fasttext": {
+   "auc": 0.8333293778135132,
+   "mib_s": 2.611091510357974
+  },
+  "luxical-two": {
+   "auc": 0.7263856665386517,
+   "mib_s": 1.6316808713679292
+  }
+ },
+ "baselines_version": "tuned"
+}

@@ -1,0 +1,18 @@
+{
+ "method": "xgboost_proc12",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 3.440748929977417,
+ "docs_s": 29063.43997632409,
+ "MiB_s": 85.70215736400263,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 1,
+ "processes": 12,
+ "repeats": 2,
+ "sec_all": [
+  3.444375991821289,
+  3.440748929977417
+ ]
+}

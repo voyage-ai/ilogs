@@ -1,0 +1,36 @@
+{
+ "method": "shimmer",
+ "task": "fineweb_edu",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.8615529545379328,
+ "test_std": 0.0017264254257285969,
+ "validation": 0.8701793161282702,
+ "runs": [
+  {
+   "test": 0.8622312525059674,
+   "validation": 0.8714550446369134,
+   "seed": 0,
+   "epochs": 12
+  },
+  {
+   "test": 0.8591826110713945,
+   "validation": 0.8684792448233498,
+   "seed": 1,
+   "epochs": 12
+  },
+  {
+   "test": 0.8632450000364362,
+   "validation": 0.8706036589245472,
+   "seed": 2,
+   "epochs": 11
+  }
+ ],
+ "model": "minishlab/shimmer",
+ "embed_sec": 8.570889472961426,
+ "probe_sec_3_seeds": 212.37706637382507,
+ "train_sec": 79.36324501037598
+}

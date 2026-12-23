@@ -1,0 +1,17 @@
+{
+ "method": "model2vec_cpu12",
+ "docs": 100000,
+ "MiB": 294.87960624694824,
+ "sec": 4.686131477355957,
+ "docs_s": 21339.56345083658,
+ "MiB_s": 62.92602067864458,
+ "host": "voyage-gpu-8.eu-iceland1-a.compute.internal",
+ "cpu": "Intel(R) Xeon(R) Platinum 8468V",
+ "corpus": "FineWeb sample-10BT, first 100,000 documents",
+ "threads": 12,
+ "repeats": 2,
+ "sec_all": [
+  4.9941627979278564,
+  4.686131477355957
+ ]
+}

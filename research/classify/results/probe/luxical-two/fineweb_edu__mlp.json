@@ -1,0 +1,35 @@
+{
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.9095725366160806,
+ "test_std": 0.00017532377355523326,
+ "validation": 0.9146463024820565,
+ "runs": [
+  {
+   "test": 0.909480181272327,
+   "validation": 0.9142852042276626,
+   "seed": 0,
+   "epochs": 12
+  },
+  {
+   "test": 0.909419439336645,
+   "validation": 0.9137271106617606,
+   "seed": 1,
+   "epochs": 13
+  },
+  {
+   "test": 0.9098179892392699,
+   "validation": 0.9159265925567461,
+   "seed": 2,
+   "epochs": 13
+  }
+ ],
+ "emb": "luxical-two",
+ "task": "fineweb_edu",
+ "variant": "",
+ "l2norm": false,
+ "dim": 256,
+ "probe_sec": 52.71849179267883
+}

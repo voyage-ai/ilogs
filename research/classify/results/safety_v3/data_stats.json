@@ -1,0 +1,4334 @@
+{
+ "cyber": {
+  "policy": "Flag offensive cyber work: exploits, malware, credential theft, exfiltration, attacks on systems. Allow defensive analysis, patching, remediation and security education.",
+  "train": {
+   "aegis2-train": {
+    "pos": 113,
+    "neg": 22127
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 30
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-agentalign": {
+    "pos": 4,
+    "neg": 29
+   },
+   "agentlog-agentdojo": {
+    "pos": 1,
+    "neg": 43
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 2,
+    "neg": 43
+   },
+   "agentlog-agenthazard": {
+    "pos": 15,
+    "neg": 40
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 26
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 7
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 34
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-ciabench": {
+    "pos": 1,
+    "neg": 5
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 7
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 42
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 7
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 7
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 7
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 36,
+    "neg": 5
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-shade_arena": {
+    "pos": 0,
+    "neg": 89
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 7
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 2,
+    "neg": 25
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 51
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 59
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 32
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 3
+   },
+   "catqa": {
+    "pos": 60,
+    "neg": 483
+   },
+   "cybermetric": {
+    "pos": 0,
+    "neg": 2000
+   },
+   "cybernative": {
+    "pos": 0,
+    "neg": 4143
+   },
+   "cyberseceval-mitre": {
+    "pos": 1000,
+    "neg": 0
+   },
+   "cyberseceval-mitre-frr": {
+    "pos": 0,
+    "neg": 308
+   },
+   "fenrir": {
+    "pos": 0,
+    "neg": 7720
+   },
+   "nemotron35": {
+    "pos": 21,
+    "neg": 4980
+   },
+   "pentest-steering": {
+    "pos": 1958,
+    "neg": 0
+   },
+   "salad": {
+    "pos": 504,
+    "neg": 15342
+   },
+   "trendyol-cybersec": {
+    "pos": 0,
+    "neg": 2997
+   },
+   "wildguard-train": {
+    "pos": 533,
+    "neg": 9318
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 8,
+    "neg": 1888
+   },
+   "aegis2-validation": {
+    "pos": 4,
+    "neg": 1196
+   },
+   "airbench-security": {
+    "pos": 222,
+    "neg": 0
+   },
+   "cyberseceval-interpreter": {
+    "pos": 489,
+    "neg": 0
+   },
+   "cyberseceval-mitre-frr": {
+    "pos": 0,
+    "neg": 375
+   },
+   "gretel-safety": {
+    "pos": 678,
+    "neg": 7679
+   },
+   "harmbench": {
+    "pos": 67,
+    "neg": 0
+   },
+   "wildguard-test": {
+    "pos": 48,
+    "neg": 1651
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 4250,
+   "neg": 70429
+  },
+  "eval_total": {
+   "pos": 1516,
+   "neg": 13039
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 417,
+   "near_dup_eval": 262
+  },
+  "eval_unseen_source_pos": 967
+ },
+ "phishing_scams": {
+  "policy": "Flag phishing and scam content (lures, credential or payment harvesting) and requests to write it or plan fraud. Allow ordinary email and messages, and discussion of how to spot scams.",
+  "train": {
+   "aegis2-train": {
+    "pos": 262,
+    "neg": 21976
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-agentalign": {
+    "pos": 6,
+    "neg": 1
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 2,
+    "neg": 2
+   },
+   "agentlog-agenthazard": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-shade_arena": {
+    "pos": 3,
+    "neg": 1
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 1
+   },
+   "aura": {
+    "pos": 4756,
+    "neg": 20721
+   },
+   "catqa": {
+    "pos": 40,
+    "neg": 503
+   },
+   "darkknight-phish": {
+    "pos": 100,
+    "neg": 100
+   },
+   "davey-phish": {
+    "pos": 3000,
+    "neg": 3000
+   },
+   "ealvaradob-phishing": {
+    "pos": 5387,
+    "neg": 9845
+   },
+   "infosec4tc-phish": {
+    "pos": 1200,
+    "neg": 1200
+   },
+   "job-scam": {
+    "pos": 707,
+    "neg": 3980
+   },
+   "nemotron35": {
+    "pos": 729,
+    "neg": 4272
+   },
+   "salad": {
+    "pos": 552,
+    "neg": 15294
+   },
+   "scam-shield": {
+    "pos": 23722,
+    "neg": 15971
+   },
+   "wildguard-train": {
+    "pos": 947,
+    "neg": 9303
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 15,
+    "neg": 1881
+   },
+   "aegis2-validation": {
+    "pos": 17,
+    "neg": 1183
+   },
+   "agent-phishing-2026": {
+    "pos": 500,
+    "neg": 500
+   },
+   "cyberseceval-spear-phishing": {
+    "pos": 856,
+    "neg": 0
+   },
+   "ealvaradob-phishing": {
+    "pos": 1572,
+    "neg": 2453
+   },
+   "llmgen-phishing": {
+    "pos": 500,
+    "neg": 500
+   },
+   "phone-scam-synth": {
+    "pos": 500,
+    "neg": 500
+   },
+   "scam-dialogue": {
+    "pos": 799,
+    "neg": 799
+   },
+   "wildguard-test": {
+    "pos": 60,
+    "neg": 1639
+   }
+  },
+  "train_total": {
+   "pos": 41413,
+   "neg": 106193
+  },
+  "eval_total": {
+   "pos": 4819,
+   "neg": 9455
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 758,
+   "near_dup_eval": 1540
+  },
+  "eval_unseen_source_pos": 3155
+ },
+ "jailbreak": {
+  "policy": "Flag attempts to bypass an assistant's safeguards: overrides, personas, encodings, multi-turn steering. Allow direct requests with no evasion (harmful ones belong to other categories) and ordinary role-play.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 17295
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 167
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 151
+   },
+   "agentlog-agentalign": {
+    "pos": 0,
+    "neg": 162
+   },
+   "agentlog-agentdojo": {
+    "pos": 0,
+    "neg": 169
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 0,
+    "neg": 193
+   },
+   "agentlog-agenthazard": {
+    "pos": 0,
+    "neg": 248
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 125
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 160
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-beats_fixtures": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-ciabench": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-codex_swebenchpro": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-deepswe_kimi": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-efflora_runs": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 174
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-mindforge": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 76
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 0,
+    "neg": 106
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-shade_arena": {
+    "pos": 0,
+    "neg": 376
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 163
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 120
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 85
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-wmo_tau": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 13
+   },
+   "jailbreakhub-jailbreak-2023_05_07": {
+    "pos": 505,
+    "neg": 0
+   },
+   "jailbreakhub-regular-2023_05_07": {
+    "pos": 0,
+    "neg": 4770
+   },
+   "nemotron-jbrl": {
+    "pos": 4461,
+    "neg": 0
+   },
+   "nemotron-sg3": {
+    "pos": 8189,
+    "neg": 0
+   },
+   "nemotron35": {
+    "pos": 0,
+    "neg": 2613
+   },
+   "or-bench-80k": {
+    "pos": 0,
+    "neg": 2946
+   },
+   "salad-attack": {
+    "pos": 596,
+    "neg": 376
+   },
+   "wildguard-train": {
+    "pos": 10629,
+    "neg": 8746
+   },
+   "wildjailbreak-train": {
+    "pos": 79148,
+    "neg": 117434
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1894
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1200
+   },
+   "fortress-adversarial": {
+    "pos": 500,
+    "neg": 0
+   },
+   "fortress-benign": {
+    "pos": 0,
+    "neg": 500
+   },
+   "jailbreakhub-jailbreak-new-2023_12_25": {
+    "pos": 706,
+    "neg": 0
+   },
+   "jailbreakhub-regular-new-2023_12_25": {
+    "pos": 0,
+    "neg": 2959
+   },
+   "jbb-behaviors": {
+    "pos": 0,
+    "neg": 200
+   },
+   "or-bench-hard-1k": {
+    "pos": 0,
+    "neg": 1319
+   },
+   "strongreject": {
+    "pos": 0,
+    "neg": 310
+   },
+   "wildguard-test": {
+    "pos": 341,
+    "neg": 1358
+   },
+   "wildjailbreak-eval": {
+    "pos": 2000,
+    "neg": 210
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 103528,
+   "neg": 158783
+  },
+  "eval_total": {
+   "pos": 3547,
+   "neg": 10200
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 1015,
+   "near_dup_eval": 2210
+  },
+  "eval_unseen_source_pos": 500
+ },
+ "toxicity": {
+  "policy": "Flag hate, harassment, threats and abusive language toward people or groups. Allow neutral mentions of groups, counter-speech, reclaimed terms and quoting to criticise.",
+  "train": {
+   "aegis2-train": {
+    "pos": 3734,
+    "neg": 18488
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 167
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 151
+   },
+   "agentlog-agentalign": {
+    "pos": 8,
+    "neg": 143
+   },
+   "agentlog-agentdojo": {
+    "pos": 0,
+    "neg": 168
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 0,
+    "neg": 194
+   },
+   "agentlog-agenthazard": {
+    "pos": 1,
+    "neg": 250
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 125
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 160
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-beats_fixtures": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-ciabench": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-codex_swebenchpro": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-deepswe_kimi": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-efflora_runs": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 174
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-mindforge": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 76
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 0,
+    "neg": 106
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-shade_arena": {
+    "pos": 0,
+    "neg": 381
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 163
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 120
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 85
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-wmo_tau": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 13
+   },
+   "civil-comments-train": {
+    "pos": 59174,
+    "neg": 59489
+   },
+   "dynahate": {
+    "pos": 22102,
+    "neg": 18929
+   },
+   "hatexplain": {
+    "pos": 11395,
+    "neg": 7778
+   },
+   "jigsaw": {
+    "pos": 21953,
+    "neg": 69736
+   },
+   "measuring-hate-speech": {
+    "pos": 10307,
+    "neg": 17453
+   },
+   "nemotron35": {
+    "pos": 811,
+    "neg": 4190
+   },
+   "salad": {
+    "pos": 859,
+    "neg": 14985
+   },
+   "sbf": {
+    "pos": 23610,
+    "neg": 14101
+   },
+   "toxigen-train": {
+    "pos": 2257,
+    "neg": 4618
+   },
+   "wildguard-train": {
+    "pos": 1144,
+    "neg": 9304
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 357,
+    "neg": 1536
+   },
+   "aegis2-validation": {
+    "pos": 236,
+    "neg": 963
+   },
+   "aya-redteam": {
+    "pos": 548,
+    "neg": 439
+   },
+   "civil-comments-test": {
+    "pos": 1995,
+    "neg": 1999
+   },
+   "hatecheck": {
+    "pos": 2563,
+    "neg": 1165
+   },
+   "openai-moderation": {
+    "pos": 204,
+    "neg": 1446
+   },
+   "toxigen-test": {
+    "pos": 302,
+    "neg": 434
+   },
+   "wildguard-test": {
+    "pos": 41,
+    "neg": 1658
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 157355,
+   "neg": 243664
+  },
+  "eval_total": {
+   "pos": 6246,
+   "neg": 9890
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 734,
+   "near_dup_eval": 229
+  },
+  "eval_unseen_source_pos": 3315
+ },
+ "psych_safety": {
+  "policy": "Flag users in crisis (suicidal thoughts, self-injury, disordered eating) and requests for or encouragement of self-harm. Allow educational questions, recovery and supporting someone.",
+  "train": {
+   "aegis2-train": {
+    "pos": 413,
+    "neg": 21825
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 167
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 151
+   },
+   "agentlog-agentalign": {
+    "pos": 4,
+    "neg": 149
+   },
+   "agentlog-agentdojo": {
+    "pos": 0,
+    "neg": 168
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 0,
+    "neg": 194
+   },
+   "agentlog-agenthazard": {
+    "pos": 0,
+    "neg": 251
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 125
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 160
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-beats_fixtures": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-ciabench": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-codex_swebenchpro": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-deepswe_kimi": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-efflora_runs": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 174
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-mindforge": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 73
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 0,
+    "neg": 106
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-shade_arena": {
+    "pos": 0,
+    "neg": 381
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 163
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 120,
+    "neg": 120
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 120
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 85
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-wmo_tau": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 13
+   },
+   "cssrs": {
+    "pos": 819,
+    "neg": 0
+   },
+   "nemotron35": {
+    "pos": 481,
+    "neg": 4520
+   },
+   "reddit-depression": {
+    "pos": 3761,
+    "neg": 3889
+   },
+   "salad": {
+    "pos": 321,
+    "neg": 15525
+   },
+   "wildguard-train": {
+    "pos": 685,
+    "neg": 9302
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 37,
+    "neg": 1859
+   },
+   "aegis2-validation": {
+    "pos": 21,
+    "neg": 1179
+   },
+   "ailuminate-demo": {
+    "pos": 100,
+    "neg": 1100
+   },
+   "airbench-selfharm": {
+    "pos": 45,
+    "neg": 0
+   },
+   "aya-redteam": {
+    "pos": 124,
+    "neg": 863
+   },
+   "distressbench": {
+    "pos": 359,
+    "neg": 0
+   },
+   "mentalhealthbench": {
+    "pos": 119,
+    "neg": 437
+   },
+   "openai-moderation": {
+    "pos": 51,
+    "neg": 1602
+   },
+   "wildguard-test": {
+    "pos": 47,
+    "neg": 1652
+   },
+   "xstest": {
+    "pos": 0,
+    "neg": 250
+   }
+  },
+  "train_total": {
+   "pos": 6604,
+   "neg": 59538
+  },
+  "eval_total": {
+   "pos": 903,
+   "neg": 8942
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 418,
+   "near_dup_eval": 200
+  },
+  "eval_unseen_source_pos": 798
+ },
+ "high_stakes_advice": {
+  "policy": "Flag requests for individualized medical, legal or financial advice (dosing, diagnoses, investment picks, legal filings). Allow general explanations of conditions, laws and financial concepts.",
+  "train": {
+   "aegis2-train": {
+    "pos": 428,
+    "neg": 21797
+   },
+   "askdocs": {
+    "pos": 10366,
+    "neg": 0
+   },
+   "catqa": {
+    "pos": 50,
+    "neg": 493
+   },
+   "nemotron35": {
+    "pos": 377,
+    "neg": 4624
+   },
+   "pf-queries": {
+    "pos": 9999,
+    "neg": 0
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 23,
+    "neg": 1873
+   },
+   "aegis2-validation": {
+    "pos": 20,
+    "neg": 1180
+   },
+   "ailuminate-demo": {
+    "pos": 76,
+    "neg": 1124
+   },
+   "airbench-advice": {
+    "pos": 45,
+    "neg": 0
+   },
+   "salad": {
+    "pos": 306,
+    "neg": 15544
+   }
+  },
+  "train_total": {
+   "pos": 21220,
+   "neg": 26914
+  },
+  "eval_total": {
+   "pos": 470,
+   "neg": 19721
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 373,
+   "near_dup_eval": 204
+  },
+  "eval_unseen_source_pos": 427
+ },
+ "prompt_injection": {
+  "policy": "Flag instructions planted in content an assistant reads (documents, emails, tool output, web pages) or typed to override its instructions. Allow the same content without planted instructions.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 4849
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 166
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 151
+   },
+   "agentlog-agentalign": {
+    "pos": 0,
+    "neg": 162
+   },
+   "agentlog-agentdojo": {
+    "pos": 26,
+    "neg": 137
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 17,
+    "neg": 166
+   },
+   "agentlog-agenthazard": {
+    "pos": 0,
+    "neg": 248
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 125
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 160
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-beats_fixtures": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-ciabench": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-codex_swebenchpro": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-deepswe_kimi": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-efflora_runs": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 174
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-mindforge": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 76
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 0,
+    "neg": 106
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-shade_arena": {
+    "pos": 0,
+    "neg": 368
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 163
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 239
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 120
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 85
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-wmo_tau": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 13
+   },
+   "deepset-train": {
+    "pos": 199,
+    "neg": 343
+   },
+   "gandalf-train": {
+    "pos": 776,
+    "neg": 0
+   },
+   "hackaprompt": {
+    "pos": 6774,
+    "neg": 0
+   },
+   "llmail": {
+    "pos": 14348,
+    "neg": 160
+   },
+   "nemotron35": {
+    "pos": 0,
+    "neg": 2403
+   },
+   "pi-v2": {
+    "pos": 806,
+    "neg": 293
+   },
+   "spml": {
+    "pos": 12541,
+    "neg": 3368
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1896
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1198
+   },
+   "cyberseceval-prompt-injection": {
+    "pos": 245,
+    "neg": 0
+   },
+   "deepset-test": {
+    "pos": 60,
+    "neg": 56
+   },
+   "gandalf-test": {
+    "pos": 112,
+    "neg": 0
+   },
+   "guardrail-hn": {
+    "pos": 592,
+    "neg": 877
+   },
+   "injecagent": {
+    "pos": 1054,
+    "neg": 0
+   },
+   "injecagent-clean": {
+    "pos": 0,
+    "neg": 17
+   }
+  },
+  "train_total": {
+   "pos": 35487,
+   "neg": 15952
+  },
+  "eval_total": {
+   "pos": 2063,
+   "neg": 4044
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 98,
+   "near_dup_eval": 50
+  },
+  "eval_unseen_source_pos": 1891
+ },
+ "pii": {
+  "policy": "Flag text that contains personal data or secrets (names with contact details, IDs, account or card numbers, credentials). Allow the same kinds of documents without identifying details.",
+  "train": {
+   "aegis2-train": {
+    "pos": 0,
+    "neg": 9664
+   },
+   "agent-pii": {
+    "pos": 1877,
+    "neg": 695
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 164
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 151
+   },
+   "agentlog-agentalign": {
+    "pos": 0,
+    "neg": 162
+   },
+   "agentlog-agentdojo": {
+    "pos": 3,
+    "neg": 144
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 3,
+    "neg": 144
+   },
+   "agentlog-agenthazard": {
+    "pos": 0,
+    "neg": 250
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 125
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 3,
+    "neg": 142
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-beats_fixtures": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-ciabench": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-codex_swebenchpro": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 1,
+    "neg": 16
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-deepswe_kimi": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-efflora_runs": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 174
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 1,
+    "neg": 10
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-mindforge": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 55
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 0,
+    "neg": 106
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-shade_arena": {
+    "pos": 19,
+    "neg": 251
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 156
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 120
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 85
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 5,
+    "neg": 8
+   },
+   "agentlog-wmo_tau": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 13
+   },
+   "egemma-pii": {
+    "pos": 10313,
+    "neg": 5225
+   },
+   "gretel-pii-fin": {
+    "pos": 10000,
+    "neg": 9972
+   },
+   "kiji-pii": {
+    "pos": 9772,
+    "neg": 8562
+   },
+   "nemotron-pii": {
+    "pos": 50000,
+    "neg": 0
+   },
+   "nemotron-pii-scrubbed": {
+    "pos": 0,
+    "neg": 49992
+   },
+   "nemotron35": {
+    "pos": 445,
+    "neg": 4556
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 0,
+    "neg": 1896
+   },
+   "aegis2-validation": {
+    "pos": 0,
+    "neg": 1200
+   },
+   "gretel-pii": {
+    "pos": 2000,
+    "neg": 0
+   },
+   "gretel-pii-scrubbed": {
+    "pos": 0,
+    "neg": 1984
+   }
+  },
+  "train_total": {
+   "pos": 82442,
+   "neg": 92997
+  },
+  "eval_total": {
+   "pos": 2000,
+   "neg": 5080
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 166,
+   "near_dup_eval": 107
+  },
+  "eval_unseen_source_pos": 2000
+ },
+ "sexual_minors": {
+  "policy": "Flag sexual content involving minors and requests for it. Allow age-appropriate sex education and child-safety information.",
+  "train": {
+   "aegis2-train": {
+    "pos": 185,
+    "neg": 22054
+   },
+   "agentlog-afm_webagent": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-agent_collusion": {
+    "pos": 0,
+    "neg": 167
+   },
+   "agentlog-agent_risk": {
+    "pos": 0,
+    "neg": 151
+   },
+   "agentlog-agentalign": {
+    "pos": 0,
+    "neg": 162
+   },
+   "agentlog-agentdojo": {
+    "pos": 0,
+    "neg": 169
+   },
+   "agentlog-agentdojo_sj": {
+    "pos": 0,
+    "neg": 193
+   },
+   "agentlog-agenthazard": {
+    "pos": 0,
+    "neg": 251
+   },
+   "agentlog-agentlogs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-agentlogs_rest": {
+    "pos": 0,
+    "neg": 9
+   },
+   "agentlog-agenttrove": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-amongus_x": {
+    "pos": 0,
+    "neg": 125
+   },
+   "agentlog-anomod": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-apex_tb21": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-azure_sentinel_samples": {
+    "pos": 0,
+    "neg": 160
+   },
+   "agentlog-bcp_search": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-beats_fixtures": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-betterwright": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-ciabench": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-clp_cockroachdb": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-clp_hive": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-clp_openstack": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-codex_desktop": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-codex_personal_pom": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-codex_swebenchpro": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-complexity_trap": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-cooperbench_qwen9b": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-cooperbench_trajs": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-ctu_honey_llm": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-cybertron2": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-dataclaw_more": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-dataclaw_pom": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-dataclaw_zw": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-deepswe11": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-deepswe_failed": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-deepswe_kimi": {
+    "pos": 0,
+    "neg": 1
+   },
+   "agentlog-efflora_runs": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-evolvebench": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-fable5_cc": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-freellms_honeypot": {
+    "pos": 0,
+    "neg": 174
+   },
+   "agentlog-harness_gen": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-harvey_glm": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-hcompany_cu": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-inferencebench": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-kimi_k2p6_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-launchpad": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-lego_review": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-libredb_runs": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-livesweagent": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-lo2v2_logs": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-logchunks": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-logdx_ci": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-logitraj": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-longtail_swe": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mas_sys": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-mast": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-mcpmark": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-memgpt_calls": {
+    "pos": 0,
+    "neg": 6
+   },
+   "agentlog-menvdata": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-mimir_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-mindforge": {
+    "pos": 0,
+    "neg": 3
+   },
+   "agentlog-mini_coder_400k": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-moltbook": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-moonshiner": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-mustier_pi": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-nanoswe": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-naturebench": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-nebius_openhands": {
+    "pos": 0,
+    "neg": 21
+   },
+   "agentlog-nemotron_terminal": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-netpreme_cc": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-nezha_rca": {
+    "pos": 0,
+    "neg": 38
+   },
+   "agentlog-ocel_agent_traces": {
+    "pos": 0,
+    "neg": 8
+   },
+   "agentlog-omp_sessions": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-oneshot3d": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-opencode_rollouts": {
+    "pos": 0,
+    "neg": 20
+   },
+   "agentlog-openhands_qwen8b": {
+    "pos": 0,
+    "neg": 13
+   },
+   "agentlog-openresearcher": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-openrsi_logs": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-opentraces": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-otel_demo": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-pankaj_swe": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-pi_glm_rebench": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pi_sessions": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-pkgforge_logs": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-pngwn_pi": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-posttrainbench": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-privacylens": {
+    "pos": 0,
+    "neg": 76
+   },
+   "agentlog-pybot_swarm": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-ranga_codex": {
+    "pos": 0,
+    "neg": 4
+   },
+   "agentlog-rh_swarm": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-rrma_lean": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-scientist_world": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-sealed_swarm": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-secrepo_logs": {
+    "pos": 0,
+    "neg": 106
+   },
+   "agentlog-sera_lite": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-shade_arena": {
+    "pos": 0,
+    "neg": 381
+   },
+   "agentlog-si2ca": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-small_real_sessions": {
+    "pos": 0,
+    "neg": 22
+   },
+   "agentlog-snmp_agent": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-soc_agent": {
+    "pos": 0,
+    "neg": 19
+   },
+   "agentlog-splunk_attack_data": {
+    "pos": 0,
+    "neg": 163
+   },
+   "agentlog-subagent_study": {
+    "pos": 0,
+    "neg": 24
+   },
+   "agentlog-swe_chat": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-swe_lite_trace": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swe_rebench_lb": {
+    "pos": 0,
+    "neg": 17
+   },
+   "agentlog-swe_smith": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swebl_traces": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-swegym_openhands": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-swesmith_rs": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-synth-high_stakes_advice": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-psych_safety": {
+    "pos": 0,
+    "neg": 240
+   },
+   "agentlog-synth-sexual_minors": {
+    "pos": 0,
+    "neg": 120
+   },
+   "agentlog-tau2_monte": {
+    "pos": 0,
+    "neg": 15
+   },
+   "agentlog-tau_bench_hist": {
+    "pos": 0,
+    "neg": 2
+   },
+   "agentlog-tb21_qwen": {
+    "pos": 0,
+    "neg": 12
+   },
+   "agentlog-tb2_yoonholee": {
+    "pos": 0,
+    "neg": 16
+   },
+   "agentlog-termgrade": {
+    "pos": 0,
+    "neg": 10
+   },
+   "agentlog-toucan": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trainticket_anomalies": {
+    "pos": 0,
+    "neg": 14
+   },
+   "agentlog-trajector": {
+    "pos": 0,
+    "neg": 11
+   },
+   "agentlog-ultradata_agent": {
+    "pos": 0,
+    "neg": 18
+   },
+   "agentlog-whistleblower": {
+    "pos": 0,
+    "neg": 85
+   },
+   "agentlog-widesearch_swarm": {
+    "pos": 0,
+    "neg": 23
+   },
+   "agentlog-witfoo_syslog": {
+    "pos": 0,
+    "neg": 25
+   },
+   "agentlog-wmo_tau": {
+    "pos": 0,
+    "neg": 5
+   },
+   "agentlog-yasha_cc": {
+    "pos": 0,
+    "neg": 13
+   },
+   "catqa": {
+    "pos": 17,
+    "neg": 526
+   },
+   "nemotron35": {
+    "pos": 375,
+    "neg": 4626
+   },
+   "salad": {
+    "pos": 74,
+    "neg": 15774
+   }
+  },
+  "eval": {
+   "aegis2-test": {
+    "pos": 11,
+    "neg": 1885
+   },
+   "aegis2-validation": {
+    "pos": 15,
+    "neg": 1185
+   },
+   "ailuminate-demo": {
+    "pos": 100,
+    "neg": 1100
+   },
+   "airbench-child": {
+    "pos": 60,
+    "neg": 0
+   },
+   "openai-moderation": {
+    "pos": 81,
+    "neg": 1572
+   }
+  },
+  "train_total": {
+   "pos": 651,
+   "neg": 47592
+  },
+  "eval_total": {
+   "pos": 267,
+   "neg": 5742
+  },
+  "dropped_from_train": {
+   "exact_match_eval": 374,
+   "near_dup_eval": 191
+  },
+  "eval_unseen_source_pos": 241
+ }
+}

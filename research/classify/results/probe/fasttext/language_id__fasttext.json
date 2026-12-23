@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "language_id",
+ "threads": 12,
+ "test": 0.9548726108561064,
+ "test_std": 5.909900505168505e-05,
+ "validation": 0.9528156988259688,
+ "train_sec": 437.3805349667867,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.9524597447656203,
+   "test": 0.9549090248378486,
+   "train_sec": 446.0625298023224,
+   "epochs": 8,
+   "test_inference_sec": 10.631691694259644
+  },
+  {
+   "seed": 1,
+   "validation": 0.9533817478340326,
+   "test": 0.9547892536154476,
+   "train_sec": 438.6634953022003,
+   "epochs": 8,
+   "test_inference_sec": 10.741429805755615
+  },
+  {
+   "seed": 2,
+   "validation": 0.9526056038782533,
+   "test": 0.9549195541150233,
+   "train_sec": 427.4155797958374,
+   "epochs": 8,
+   "test_inference_sec": 10.78416919708252
+  }
+ ]
+}

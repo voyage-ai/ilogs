@@ -1,0 +1,20 @@
+{
+ "task": "goemotions",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 29367,
+  "tokens": 583019,
+  "sec": 6.685984134674072
+ },
+ "validation": {
+  "docs": 6276,
+  "tokens": 124600,
+  "sec": 1.694166898727417
+ },
+ "test": {
+  "docs": 6283,
+  "tokens": 125340,
+  "sec": 2.1559383869171143
+ }
+}

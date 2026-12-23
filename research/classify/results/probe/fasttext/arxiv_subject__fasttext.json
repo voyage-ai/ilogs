@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "arxiv_subject",
+ "threads": 12,
+ "test": 0.7422795865633205,
+ "test_std": 0.0005356539798602567,
+ "validation": 0.7418465015822783,
+ "train_sec": 94.0754234790802,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.7426487388404073,
+   "test": 0.7426645363417339,
+   "train_sec": 91.38645839691162,
+   "epochs": 4,
+   "test_inference_sec": 4.3472490310668945
+  },
+  {
+   "seed": 1,
+   "validation": 0.7415521978032538,
+   "test": 0.7426521320545293,
+   "train_sec": 93.92713570594788,
+   "epochs": 4,
+   "test_inference_sec": 4.628751754760742
+  },
+  {
+   "seed": 2,
+   "validation": 0.7413385681031741,
+   "test": 0.7415220912936984,
+   "train_sec": 96.9126763343811,
+   "epochs": 4,
+   "test_inference_sec": 4.575151205062866
+  }
+ ]
+}

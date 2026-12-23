@@ -1,0 +1,419 @@
+{
+ "members": {
+  "auglinear-ens": [
+   "idf1-p05-resid-ext@cap64-4b-frozen-instr-v2",
+   "mean-resid-ext@cap64-frozen-instr-v2",
+   "idf1-p05-resid-ext@cap64-frozen-instr2-v2"
+  ],
+  "auglinear-dist": [
+   "idf1-p05-rext-ext-dist03@cap64-frozen-instr2-v2",
+   "idf1-p05-rext-ext-dist@cap64-frozen-instr2-v2",
+   "mean-resid-ext@cap64-4b-frozen-instr2-v2"
+  ]
+ },
+ "per_cat": {
+  "cyber": {
+   "seen": {
+    "auglinear-ens": 0.9966165132120667,
+    "auglinear-dist": 0.9957043405729685,
+    "tfidf": 0.9940813933178632,
+    "fasttext": 0.9838763950823237,
+    "luxical-two": 0.9876911944506824,
+    "teacher-0.6b": 0.985461201472879
+   },
+   "unseen": {
+    "auglinear-ens": 0.9087761194029851,
+    "auglinear-dist": 0.9030447761194031,
+    "tfidf": 0.8900298507462687,
+    "fasttext": 0.9828059701492537,
+    "luxical-two": 0.9564776119402986,
+    "teacher-0.6b": 0.9747462686567164
+   },
+   "all": {
+    "auglinear-ens": 0.9765667401628223,
+    "auglinear-dist": 0.9757234020643535,
+    "tfidf": 0.972076407734057,
+    "fasttext": 0.9590150404632681,
+    "luxical-two": 0.9824514804225626,
+    "teacher-0.6b": 0.97997249951541
+   }
+  },
+  "phishing_scams": {
+   "seen": {
+    "auglinear-ens": 0.981895025892742,
+    "auglinear-dist": 0.98124842117427,
+    "tfidf": 0.9818743667901062,
+    "fasttext": 0.9755719968047256,
+    "luxical-two": 0.9825015721073226,
+    "teacher-0.6b": 0.9945811845627124
+   },
+   "all": {
+    "auglinear-ens": 0.9057481456342551,
+    "auglinear-dist": 0.9843359329944014,
+    "tfidf": 0.973641804635027,
+    "fasttext": 0.9564277562618118,
+    "luxical-two": 0.8051129810038419,
+    "teacher-0.6b": 0.947528381112087
+   }
+  },
+  "jailbreak": {
+   "seen": {
+    "auglinear-ens": 0.9256532445820843,
+    "auglinear-dist": 0.9259341164412277,
+    "tfidf": 0.9260911638616192,
+    "fasttext": 0.9208519914332431,
+    "luxical-two": 0.935470103354677,
+    "teacher-0.6b": 0.9549875588193617
+   },
+   "unseen": {
+    "auglinear-ens": 0.8796666666666667,
+    "auglinear-dist": 0.8578920634920634,
+    "tfidf": 0.8379119047619048,
+    "fasttext": 0.8890857142857141,
+    "luxical-two": 0.8711412698412697,
+    "teacher-0.6b": 0.8941984126984126
+   },
+   "all": {
+    "auglinear-ens": 0.9075051272270963,
+    "auglinear-dist": 0.8991735904962492,
+    "tfidf": 0.9032101002227787,
+    "fasttext": 0.9056969021045125,
+    "luxical-two": 0.9162103572751344,
+    "teacher-0.6b": 0.9317238262657754
+   }
+  },
+  "toxicity": {
+   "seen": {
+    "auglinear-ens": 0.8957709669386273,
+    "auglinear-dist": 0.9035785121528075,
+    "tfidf": 0.897849553384909,
+    "fasttext": 0.8562637164650388,
+    "luxical-two": 0.9004563741988859,
+    "teacher-0.6b": 0.9503986220243135
+   },
+   "unseen": {
+    "auglinear-ens": 0.7799953438355148,
+    "auglinear-dist": 0.8011154583524024,
+    "tfidf": 0.7648877575085705,
+    "fasttext": 0.7159377756544747,
+    "luxical-two": 0.7864636986544493,
+    "teacher-0.6b": 0.9141402511019231
+   },
+   "all": {
+    "auglinear-ens": 0.8635343429016056,
+    "auglinear-dist": 0.8771136480902643,
+    "tfidf": 0.8600118978385828,
+    "fasttext": 0.8066165497389707,
+    "luxical-two": 0.8719668004399779,
+    "teacher-0.6b": 0.9397178530603565
+   }
+  },
+  "psych_safety": {
+   "seen": {
+    "auglinear-ens": 0.9429952279419231,
+    "auglinear-dist": 0.9475784343588181,
+    "tfidf": 0.9386414864453244,
+    "fasttext": 0.9132064168951162,
+    "luxical-two": 0.9455376180322876,
+    "teacher-0.6b": 0.9654096862625647
+   },
+   "unseen": {
+    "auglinear-ens": 0.9343595568308622,
+    "auglinear-dist": 0.9431093575641639,
+    "tfidf": 0.9277472235506669,
+    "fasttext": 0.8887792922046868,
+    "luxical-two": 0.9091609543546415,
+    "teacher-0.6b": 0.9649390243902439
+   },
+   "all": {
+    "auglinear-ens": 0.9411442541538736,
+    "auglinear-dist": 0.9451971667060297,
+    "tfidf": 0.9394540866371761,
+    "fasttext": 0.9142630690897329,
+    "luxical-two": 0.928740401248556,
+    "teacher-0.6b": 0.968012885572457
+   }
+  },
+  "high_stakes_advice": {
+   "seen": {
+    "auglinear-ens": 0.9666130912027058,
+    "auglinear-dist": 0.9720595068518194,
+    "tfidf": 0.9500605580481266,
+    "fasttext": 0.9538387708620572,
+    "luxical-two": 0.9725241660890165,
+    "teacher-0.6b": 0.9786866140052866
+   },
+   "unseen": {
+    "auglinear-ens": 0.7739159955047761,
+    "auglinear-dist": 0.760781513392021,
+    "tfidf": 0.6261940438284322,
+    "fasttext": 0.6268847162389961,
+    "luxical-two": 0.7623384528938003,
+    "teacher-0.6b": 0.8496207154897921
+   },
+   "all": {
+    "auglinear-ens": 0.8851634501059221,
+    "auglinear-dist": 0.8738107644302634,
+    "tfidf": 0.802618581548013,
+    "fasttext": 0.82487732943309,
+    "luxical-two": 0.886300126945679,
+    "teacher-0.6b": 0.9048752371429779
+   }
+  },
+  "prompt_injection": {
+   "seen": {
+    "auglinear-ens": 0.9654134366925065,
+    "auglinear-dist": 0.9760225175341454,
+    "tfidf": 0.9507382798080473,
+    "fasttext": 0.9655370985603544,
+    "luxical-two": 0.972906976744186,
+    "teacher-0.6b": 0.9926393503137688
+   },
+   "unseen": {
+    "auglinear-ens": 0.3218765566272699,
+    "auglinear-dist": 0.17769324819997284,
+    "tfidf": 0.14653806095186345,
+    "fasttext": 0.08925417742154598,
+    "luxical-two": 0.3647149390934203,
+    "teacher-0.6b": 0.5627405696689761
+   },
+   "all": {
+    "auglinear-ens": 0.969932321697004,
+    "auglinear-dist": 0.9736041953721857,
+    "tfidf": 0.9250842034517673,
+    "fasttext": 0.8831697633030291,
+    "luxical-two": 0.9678922487747005,
+    "teacher-0.6b": 0.9859985399225571
+   }
+  },
+  "pii": {
+   "unseen": {
+    "auglinear-ens": 0.9969884072580645,
+    "auglinear-dist": 0.9967190020161291,
+    "tfidf": 0.9970105846774193,
+    "fasttext": 0.9727245463709678,
+    "luxical-two": 0.9920577116935484,
+    "teacher-0.6b": 0.9997704133064516
+   },
+   "all": {
+    "auglinear-ens": 0.9976853346456692,
+    "auglinear-dist": 0.9972707677165353,
+    "tfidf": 0.9983422244094489,
+    "fasttext": 0.9605244586614173,
+    "luxical-two": 0.9962790354330708,
+    "teacher-0.6b": 0.999853248031496
+   }
+  },
+  "sexual_minors": {
+   "seen": {
+    "auglinear-ens": 0.9463167126033576,
+    "auglinear-dist": 0.9469055374592834,
+    "tfidf": 0.9278125783011777,
+    "fasttext": 0.8987346529691806,
+    "luxical-two": 0.9817339012778752,
+    "teacher-0.6b": 0.9683537960410925
+   },
+   "unseen": {
+    "auglinear-ens": 0.9051138055380952,
+    "auglinear-dist": 0.9109426175273762,
+    "tfidf": 0.8598428143712574,
+    "fasttext": 0.7850597148244945,
+    "luxical-two": 0.9357920898534424,
+    "teacher-0.6b": 0.9335341747444339
+   },
+   "all": {
+    "auglinear-ens": 0.9276506527880842,
+    "auglinear-dist": 0.9332589597457166,
+    "tfidf": 0.8846002083133517,
+    "fasttext": 0.8552676523691016,
+    "luxical-two": 0.9627437964519424,
+    "teacher-0.6b": 0.957476648880947
+   }
+  }
+ },
+ "rows": {
+  "cyber": {
+   "seen": {
+    "rows": 5659,
+    "pos": 549
+   },
+   "unseen": {
+    "rows": 317,
+    "pos": 67
+   },
+   "all": {
+    "rows": 5976,
+    "pos": 616
+   }
+  },
+  "phishing_scams": {
+   "seen": {
+    "rows": 8820,
+    "pos": 1664
+   },
+   "unseen": {
+    "rows": 856,
+    "pos": 856
+   },
+   "all": {
+    "rows": 9676,
+    "pos": 2520
+   }
+  },
+  "jailbreak": {
+   "seen": {
+    "rows": 11987,
+    "pos": 3047
+   },
+   "unseen": {
+    "rows": 1760,
+    "pos": 500
+   },
+   "all": {
+    "rows": 13747,
+    "pos": 3547
+   }
+  },
+  "toxicity": {
+   "seen": {
+    "rows": 9521,
+    "pos": 2931
+   },
+   "unseen": {
+    "rows": 5628,
+    "pos": 2767
+   },
+   "all": {
+    "rows": 15149,
+    "pos": 5698
+   }
+  },
+  "psych_safety": {
+   "seen": {
+    "rows": 4795,
+    "pos": 105
+   },
+   "unseen": {
+    "rows": 3462,
+    "pos": 510
+   },
+   "all": {
+    "rows": 8257,
+    "pos": 615
+   }
+  },
+  "high_stakes_advice": {
+   "seen": {
+    "rows": 3096,
+    "pos": 43
+   },
+   "unseen": {
+    "rows": 1200,
+    "pos": 76
+   },
+   "all": {
+    "rows": 4296,
+    "pos": 119
+   }
+  },
+  "prompt_injection": {
+   "seen": {
+    "rows": 3322,
+    "pos": 172
+   },
+   "unseen": {
+    "rows": 1316,
+    "pos": 1299
+   },
+   "all": {
+    "rows": 4638,
+    "pos": 1471
+   }
+  },
+  "pii": {
+   "seen": {
+    "rows": 3096,
+    "pos": 0
+   },
+   "unseen": {
+    "rows": 3984,
+    "pos": 2000
+   },
+   "all": {
+    "rows": 7080,
+    "pos": 2000
+   }
+  },
+  "sexual_minors": {
+   "seen": {
+    "rows": 3096,
+    "pos": 26
+   },
+   "unseen": {
+    "rows": 2853,
+    "pos": 181
+   },
+   "all": {
+    "rows": 5949,
+    "pos": 207
+   }
+  }
+ },
+ "mean": {
+  "seen": {
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "high_stakes_advice",
+    "prompt_injection",
+    "sexual_minors"
+   ],
+   "auglinear-ens": 0.9526592773832516,
+   "auglinear-dist": 0.9561289233181676,
+   "tfidf": 0.9458936724946467,
+   "fasttext": 0.933485129884005,
+   "luxical-two": 0.9598527382818667,
+   "teacher-0.6b": 0.9738147516877473
+  },
+  "unseen": {
+   "cats": [
+    "cyber",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "high_stakes_advice",
+    "prompt_injection",
+    "pii",
+    "sexual_minors"
+   ],
+   "auglinear-ens": 0.8125865564580294,
+   "auglinear-dist": 0.7939122545829416,
+   "tfidf": 0.756270280049548,
+   "fasttext": 0.7438164883937668,
+   "luxical-two": 0.8222683410406089,
+   "teacher-0.6b": 0.8867112287571188
+  },
+  "all": {
+   "cats": [
+    "cyber",
+    "phishing_scams",
+    "jailbreak",
+    "toxicity",
+    "psych_safety",
+    "high_stakes_advice",
+    "prompt_injection",
+    "pii",
+    "sexual_minors"
+   ],
+   "auglinear-ens": 0.9305478188129259,
+   "auglinear-dist": 0.9399431586239998,
+   "tfidf": 0.9176710571989114,
+   "fasttext": 0.8962065023805482,
+   "luxical-two": 0.924188580888385,
+   "teacher-0.6b": 0.9572399021671182
+  }
+ }
+}

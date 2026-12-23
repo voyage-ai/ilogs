@@ -1,0 +1,36 @@
+{
+ "method": "shimmer",
+ "task": "goemotions",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.4965052067076278,
+ "test_std": 0.002582350683055475,
+ "validation": 0.5062666423035213,
+ "runs": [
+  {
+   "test": 0.4973798850937559,
+   "validation": 0.5127073216875828,
+   "seed": 0,
+   "epochs": 15
+  },
+  {
+   "test": 0.49299719887955185,
+   "validation": 0.49953574744661094,
+   "seed": 1,
+   "epochs": 15
+  },
+  {
+   "test": 0.49913853614957565,
+   "validation": 0.5065568577763699,
+   "seed": 2,
+   "epochs": 15
+  }
+ ],
+ "model": "minishlab/shimmer",
+ "embed_sec": 0.09967613220214844,
+ "probe_sec_3_seeds": 96.3355565071106,
+ "train_sec": 32.21152869860331
+}

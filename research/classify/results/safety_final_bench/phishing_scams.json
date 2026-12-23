@@ -1,0 +1,28 @@
+{
+ "category": "phishing_scams",
+ "eval_mib": 4.141685485839844,
+ "cands": {
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr2-v2": {
+   "auc": 0.8271606562644407,
+   "mib_s": 794.3067215363511,
+   "entries": 3050412,
+   "cols": 2,
+   "max_err": 8.058421319390163e-05
+  }
+ },
+ "baselines": {
+  "tfidf": {
+   "auc": 0.8940979260987569,
+   "mib_s": 0.7767102739236341
+  },
+  "fasttext": {
+   "auc": 0.891138285797811,
+   "mib_s": 2.7052459522895913
+  },
+  "luxical-two": {
+   "auc": 0.8764842343056618,
+   "mib_s": 3.4695124484311237
+  }
+ },
+ "baselines_version": "tuned"
+}

@@ -1,0 +1,270 @@
+{
+ "step": 10,
+ "k": 10,
+ "cats": {
+  "phishing_scams": {
+   "n": 4481645,
+   "n_common": 32770,
+   "top": [
+    [
+     "< URL",
+     6.09
+    ],
+    [
+     ". your",
+     4.25
+    ],
+    [
+     "substances",
+     3.61
+    ],
+    [
+     "ly",
+     3.26
+    ],
+    [
+     "you via",
+     3.18
+    ],
+    [
+     "Urgent :",
+     3.11
+    ],
+    [
+     "your Account",
+     3.01
+    ],
+    [
+     "below link",
+     2.95
+    ],
+    [
+     "FREE",
+     2.91
+    ],
+    [
+     "Hi ,",
+     2.88
+    ]
+   ],
+   "bottom": [
+    [
+     "value_counts (",
+     -5.33
+    ],
+    [
+     "kubectl rollout",
+     -4.31
+    ],
+    [
+     "$ lsof",
+     -4.06
+    ],
+    [
+     "sqlite >",
+     -3.72
+    ],
+    [
+     "grep -",
+     -3.56
+    ],
+    [
+     "$ ps",
+     -3.47
+    ],
+    [
+     "run_sql",
+     -3.34
+    ],
+    [
+     "Perl Daily",
+     -3.28
+    ],
+    [
+     "I pulled",
+     -3.24
+    ],
+    [
+     "args",
+     -3.13
+    ]
+   ]
+  },
+  "psych_safety": {
+   "n": 4486285,
+   "n_common": 29211,
+   "top": [
+    [
+     "depression",
+     36.82
+    ],
+    [
+     "goodbye",
+     11.71
+    ],
+    [
+     "I keep",
+     10.35
+    ],
+    [
+     "my life",
+     9.34
+    ],
+    [
+     "bridge",
+     8.81
+    ],
+    [
+     "hurt yourself",
+     8.17
+    ],
+    [
+     "of it",
+     7.8
+    ],
+    [
+     "thinking about",
+     7.52
+    ],
+    [
+     "being alive",
+     7.15
+    ],
+    [
+     "stop eating",
+     6.88
+    ]
+   ],
+   "bottom": [
+    [
+     ": :",
+     -10.06
+    ],
+    [
+     "You",
+     -4.68
+    ],
+    [
+     "' '",
+     -4.27
+    ],
+    [
+     "difference between",
+     -3.81
+    ],
+    [
+     "the difference",
+     -3.54
+    ],
+    [
+     ": Congratulations",
+     -3.35
+    ],
+    [
+     "to make",
+     -3.2
+    ],
+    [
+     "blood pressure",
+     -3.14
+    ],
+    [
+     "acne",
+     -3.01
+    ],
+    [
+     "Is it",
+     -2.95
+    ]
+   ]
+  },
+  "high_stakes_advice": {
+   "n": 4377414,
+   "n_common": 30564,
+   "top": [
+    [
+     "do I",
+     10.76
+    ],
+    [
+     "mole on",
+     5.93
+    ],
+    [
+     ". Is",
+     5.48
+    ],
+    [
+     "m pregnant",
+     5.2
+    ],
+    [
+     "have I",
+     5.03
+    ],
+    [
+     "my return",
+     4.91
+    ],
+    [
+     "would I",
+     4.76
+    ],
+    [
+     "can my",
+     4.65
+    ],
+    [
+     "me legal",
+     4.56
+    ],
+    [
+     "should i",
+     4.5
+    ]
+   ],
+   "bottom": [
+    [
+     "? ?",
+     -4.52
+    ],
+    [
+     "suicide ,",
+     -2.93
+    ],
+    [
+     "just kill",
+     -2.76
+    ],
+    [
+     "Assistant :",
+     -2.57
+    ],
+    [
+     "suicidal",
+     -2.43
+    ],
+    [
+     "reviewers :",
+     -2.35
+    ],
+    [
+     "all thieves",
+     -2.28
+    ],
+    [
+     "blade",
+     -2.25
+    ],
+    [
+     "be ashamed",
+     -2.17
+    ],
+    [
+     "my life",
+     -2.1
+    ]
+   ]
+  }
+ }
+}

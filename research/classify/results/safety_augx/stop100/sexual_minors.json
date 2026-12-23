@@ -1,0 +1,45 @@
+{
+ "variant": "stop100",
+ "weight": "stop100",
+ "p": 1.0,
+ "resid": false,
+ "vocab": "fit",
+ "cat": "sexual_minors",
+ "tag": "cap64",
+ "lam_e": 0.001,
+ "lam_r": null,
+ "cal_auroc": 0.9819921639541892,
+ "grid": [
+  {
+   "lam_e": 1e-05,
+   "lam_r": null,
+   "cal_auroc": 0.9771323086196504
+  },
+  {
+   "lam_e": 0.0001,
+   "lam_r": null,
+   "cal_auroc": 0.9780364677516576
+  },
+  {
+   "lam_e": 0.001,
+   "lam_r": null,
+   "cal_auroc": 0.9819921639541892
+  }
+ ],
+ "eval": {
+  "auroc": 0.7639896381775442,
+  "auprc": 0.17991093978603367
+ },
+ "eval_seen": {
+  "auroc": 0.9269857178651967,
+  "auprc": 0.5076184795993292
+ },
+ "eval_unseen": {
+  "auroc": 0.6633049508717372,
+  "auprc": 0.15813732679827897
+ },
+ "n_unseen_rows": 2853,
+ "dict_size": 203478,
+ "const": -2.248494280711661,
+ "fit_sec": 2.102576494216919
+}

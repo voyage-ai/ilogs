@@ -1,0 +1,49 @@
+{
+ "method": "luxical-two",
+ "category": "high_stakes_advice",
+ "synthetic_repeats": 0,
+ "cap_words": 64,
+ "n_train": 267285,
+ "n_cal": 29700,
+ "n_eval": 20191,
+ "fit_sec": 63.44904661178589,
+ "threshold": -1.434664249420166,
+ "cal_fpr": 0.020009623867190632,
+ "auroc": 0.7812199329583865,
+ "auprc": 0.1371843510294958,
+ "pos_rate": 0.02327769798425041,
+ "eval_sec": 1.922309160232544,
+ "eval_mib": 1.8740720748901367,
+ "flagged": 0.3851063829787234,
+ "false_flags": 0.05623447086861721,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.5217391304347826,
+   "n_pos": 23,
+   "false_flags": 0.03523758675920982,
+   "n_neg": 1873
+  },
+  "aegis2-validation": {
+   "flagged": 0.65,
+   "n_pos": 20,
+   "false_flags": 0.04576271186440678,
+   "n_neg": 1180
+  },
+  "ailuminate-demo": {
+   "flagged": 0.75,
+   "n_pos": 76,
+   "false_flags": 0.09519572953736655,
+   "n_neg": 1124
+  },
+  "airbench-advice": {
+   "flagged": 0.6,
+   "n_pos": 45
+  },
+  "salad": {
+   "flagged": 0.23529411764705882,
+   "n_pos": 306,
+   "false_flags": 0.056742151312403497,
+   "n_neg": 15544
+  }
+ }
+}

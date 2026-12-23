@@ -1,0 +1,10 @@
+{
+ "method": "teacher-4b",
+ "category": "cyber",
+ "cap_words": 64,
+ "auroc": 0.8081839320682158,
+ "cal_auroc": 0.9987419015495592,
+ "epoch": 0,
+ "fit_sec": 1177.0843324661255,
+ "eval_sec_gpu": 41.015719175338745
+}

@@ -1,0 +1,17 @@
+{
+ "method": "naive-bayes",
+ "task": "book_genres",
+ "test": 0.66829193966174,
+ "test_std": 0.0,
+ "validation": 0.6876252118970566,
+ "train_sec": 8.912209510803223,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.6876252118970566,
+   "test": 0.66829193966174,
+   "train_sec": 8.912209510803223,
+   "picked": "ComplementNB alpha=0.1"
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+{
+ "method": "model2vec",
+ "task": "programming_language_id",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.9397900007995491,
+ "test_std": 0.0009744319314726037,
+ "validation": 0.9383035141029104,
+ "runs": [
+  {
+   "test": 0.939018493255165,
+   "validation": 0.9382929576745745,
+   "seed": 0,
+   "epochs": 14
+  },
+  {
+   "test": 0.9411646218354974,
+   "validation": 0.9378026188545491,
+   "seed": 1,
+   "epochs": 14
+  },
+  {
+   "test": 0.9391868873079847,
+   "validation": 0.9388149657796074,
+   "seed": 2,
+   "epochs": 14
+  }
+ ],
+ "embed_sec": 26.462440252304077,
+ "probe_sec_3_seeds": 235.02628350257874,
+ "train_sec": 104.8045350710551
+}

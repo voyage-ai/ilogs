@@ -1,0 +1,66 @@
+{
+ "note": "Sanity check of Table 3 against the Luxical 2.0 paper (Table 9 and Fig. 9, AMD EPYC 9654, 12 physical cores with SMT disabled, batches of 4,096, 100,000 FineWeb documents). The stage profile was measured on the login node (same Xeon 8468V model, idle cores 130-152, 8,192 FineWeb-Edu documents), not in the Table 3 job.",
+ "paper": {
+  "luxical-two": {
+   "cpu1": 3.08,
+   "cpu12": 26.2,
+   "fig9_us_per_doc_cpu1": 1097,
+   "fig9_featurize_share_cpu1": 0.69
+  },
+  "model2vec-potion-base-32M": {
+   "cpu1": 48.0,
+   "cpu12": 492.2
+  },
+  "fasttext-256d": {
+   "cpu1": 6.87,
+   "cpu12": 61.2
+  },
+  "minilm-l6-v2": {
+   "cpu1": 0.07,
+   "cpu12": 0.53
+  },
+  "fasttext-classifier-fig4": {
+   "cpu12": 90.0,
+   "note": "Fig. 4b, standalone fastText FineWeb-Edu classifier, 12-worker ProcessPoolExecutor, M = 1"
+  }
+ },
+ "luxical_stages_s": {
+  "featurize": [
+   7.45,
+   1.59
+  ],
+  "shard": [
+   0.19,
+   0.02
+  ],
+  "lookup_mlp": [
+   1.74,
+   0.17
+  ],
+  "tokenize": [
+   0.23,
+   0.06
+  ]
+ },
+ "torch_matmul_gflops": {
+  "cpu1": 190,
+  "cpu12": 1670,
+  "source": "Table 3 job 2697526 (4096x2128 @ 2128x2048 fp32)",
+  "cpu12_omp_passive_login_node": 163
+ },
+ "estimate_dict": "1 core: tokenizing and hashing at about 2.9 ns per byte (0.47 s for 161 MiB) plus 33M bigram lookups that miss cache (about 100 ns each, about 8-10 in flight with prefetch: 0.35-0.4 s) plus 34M mostly cached unigram lookups (about 0.05 s): about 0.9 s, so about 180 MiB/s. 12 cores: compute divides by 12 and the 2.1 GB of slot reads are far below socket bandwidth, so about 1.5-2.4 GB/s.",
+ "paper_m4max": {
+  "note": "Luxical 2.0 paper Table 9 and Fig. 4a, Apple M4 Max, 12 cores",
+  "luxical-two": {
+   "cpu1": 4.14,
+   "cpu12": 36.6
+  },
+  "fasttext-256d": {
+   "cpu1": 15.6,
+   "cpu12": 135.4
+  },
+  "fasttext-classifier-fig4": {
+   "cpu12": 190.0
+  }
+ }
+}

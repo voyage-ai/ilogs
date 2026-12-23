@@ -1,0 +1,10 @@
+{
+ "method": "teacher-0.6b",
+ "category": "toxicity",
+ "cap_words": 64,
+ "auroc": 0.9458679803810537,
+ "cal_auroc": 0.9769095981020763,
+ "epoch": 1,
+ "fit_sec": 3931.9561870098114,
+ "eval_sec_gpu": 14.910154819488525
+}

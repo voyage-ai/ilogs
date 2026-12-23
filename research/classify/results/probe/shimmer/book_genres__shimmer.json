@@ -1,0 +1,36 @@
+{
+ "method": "shimmer",
+ "task": "book_genres",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.6485754423006423,
+ "test_std": 0.008290144737228902,
+ "validation": 0.6570793610128615,
+ "runs": [
+  {
+   "test": 0.6584398413397973,
+   "validation": 0.6694548170276325,
+   "seed": 0,
+   "epochs": 18
+  },
+  {
+   "test": 0.6491304983194506,
+   "validation": 0.6554346205456986,
+   "seed": 1,
+   "epochs": 17
+  },
+  {
+   "test": 0.6381559872426791,
+   "validation": 0.6463486454652533,
+   "seed": 2,
+   "epochs": 17
+  }
+ ],
+ "model": "minishlab/shimmer",
+ "embed_sec": 0.15084028244018555,
+ "probe_sec_3_seeds": 18.198996543884277,
+ "train_sec": 6.217172622680664
+}

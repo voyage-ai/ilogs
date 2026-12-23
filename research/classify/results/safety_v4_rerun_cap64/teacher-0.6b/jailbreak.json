@@ -1,0 +1,10 @@
+{
+ "method": "teacher-0.6b",
+ "category": "jailbreak",
+ "cap_words": 64,
+ "auroc": 0.9402056418846083,
+ "cal_auroc": 0.9957407200286624,
+ "epoch": 0,
+ "fit_sec": 2518.3842747211456,
+ "eval_sec_gpu": 13.563840866088867
+}

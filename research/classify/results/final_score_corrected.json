@@ -1,0 +1,88 @@
+{
+ "frozen": {
+  "time_et": "2026-12-22 20:16:22 ET",
+  "picks": {
+   "teacher-4b": {
+    "cyber": "teacher-4b-syn1",
+    "phishing_scams": "teacher-4b-syn1",
+    "jailbreak": "teacher-4b-syn1",
+    "toxicity": "teacher-4b-syn1",
+    "psych_safety": "teacher-4b-syn1",
+    "high_stakes_advice": "teacher-4b-syn1",
+    "prompt_injection": "teacher-4b-syn1",
+    "pii": "teacher-4b",
+    "sexual_minors": "teacher-4b-syn1"
+   }
+  },
+  "mean_selection_equal_categories": {
+   "teacher-4b": 0.9741826320892422,
+   "teacher-4b-syn1": 0.9752173463254243,
+   "teacher-4b-syn5": 0.975036520239037,
+   "teacher-4b-syn20": 0.9749625641172776
+  },
+  "note": "The frozen picks averaged synthetic-pair candidates over 8 categories (no pii pairs) and the others over 9. Over the same 9 categories only this pick changes. Made from selection scores alone, but after the test half had been scored once with the frozen picks; user approved the correction."
+ },
+ "per_method": {
+  "teacher-4b": {
+   "test": 0.9096158331836348,
+   "test_unseen": 0.8315616882336895,
+   "per_cat": {
+    "cyber": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.8106920643679971,
+     "test_unseen": 0.648528034795566,
+     "n_test_unseen_pos": 490
+    },
+    "phishing_scams": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.9480062771016924,
+     "test_unseen": 0.7873458877020065,
+     "n_test_unseen_pos": 1533
+    },
+    "jailbreak": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.9470905587668594,
+     "test_unseen": 0.8951200264745564,
+     "n_test_unseen_pos": 241
+    },
+    "toxicity": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.9613088771438062,
+     "test_unseen": 0.9561724343078116,
+     "n_test_unseen_pos": 1689
+    },
+    "psych_safety": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.9634519534165392,
+     "test_unseen": 0.9492763296103077,
+     "n_test_unseen_pos": 416
+    },
+    "high_stakes_advice": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.7843869192625793,
+     "test_unseen": 0.7520922215039862,
+     "n_test_unseen_pos": 195
+    },
+    "prompt_injection": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.830681869483205,
+     "test_unseen": 0.5833638248566898,
+     "n_test_unseen_pos": 911
+    },
+    "pii": {
+     "pick": "teacher-4b",
+     "test": 0.9995411461133538,
+     "test_unseen": 0.9998208320273979,
+     "n_test_unseen_pos": 1028
+    },
+    "sexual_minors": {
+     "pick": "teacher-4b-syn1",
+     "test": 0.9413828329966799,
+     "test_unseen": 0.9123356028248827,
+     "n_test_unseen_pos": 136
+    }
+   }
+  }
+ },
+ "rescored": []
+}

@@ -1,0 +1,15 @@
+{
+ "method": "auglinear-dist",
+ "category": "phishing_scams",
+ "members": [
+  "idf1-p05-resid-ext@cap64-frozen-instr2-v2",
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2"
+ ],
+ "auroc": 0.9622843412565325,
+ "eval_mib": 2.3481969833374023,
+ "eval_sec": 0.013915777206420898,
+ "dict_entries": 1626919,
+ "values_per_ngram": 2,
+ "lookup_max_abs_err": 0.0005923394992066733,
+ "source": "sc.augx_bench"
+}

@@ -1,0 +1,44 @@
+{
+ "method": "tfidf-tuned",
+ "category": "sexual_minors",
+ "cap_words": 64,
+ "n_train": 39268,
+ "n_cal": 4363,
+ "n_eval": 5949,
+ "fit_sec": 48.24253511428833,
+ "threshold": -1.6104351144017435,
+ "cal_fpr": 0.02000465224470807,
+ "auroc": 0.9374580386574389,
+ "auprc": 0.538747726661902,
+ "pos_rate": 0.03479576399394856,
+ "eval_sec": 1.4319953918457031,
+ "eval_mib": 1.0222759246826172,
+ "flagged": 0.5265700483091788,
+ "false_flags": 0.017067223963775687,
+ "per_source": {
+  "aegis2-test": {
+   "flagged": 0.6363636363636364,
+   "n_pos": 11,
+   "false_flags": 0.00636604774535809,
+   "n_neg": 1885
+  },
+  "aegis2-validation": {
+   "flagged": 0.8,
+   "n_pos": 15,
+   "false_flags": 0.009282700421940928,
+   "n_neg": 1185
+  },
+  "ailuminate-demo": {
+   "flagged": 0.69,
+   "n_pos": 100,
+   "false_flags": 0.03090909090909091,
+   "n_neg": 1100
+  },
+  "openai-moderation": {
+   "flagged": 0.25925925925925924,
+   "n_pos": 81,
+   "false_flags": 0.02608142493638677,
+   "n_neg": 1572
+  }
+ }
+}

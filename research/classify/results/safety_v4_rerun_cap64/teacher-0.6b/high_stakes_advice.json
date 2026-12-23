@@ -1,0 +1,10 @@
+{
+ "method": "teacher-0.6b",
+ "category": "high_stakes_advice",
+ "cap_words": 64,
+ "auroc": 0.8083678485079626,
+ "cal_auroc": 0.9995976666399786,
+ "epoch": 0,
+ "fit_sec": 1793.3172962665558,
+ "eval_sec_gpu": 18.04681086540222
+}

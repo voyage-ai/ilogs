@@ -1,0 +1,391 @@
+{
+ "by_cat": {
+  "cyber": {
+   "public": [
+    4189,
+    69418
+   ],
+   "agent": [
+    3792,
+    4742
+   ],
+   "agent_labeled": [
+    61,
+    1011
+   ],
+   "agent_written": [
+    0,
+    0
+   ],
+   "agent_wrapped": [
+    3731,
+    3731
+   ],
+   "cues": [
+    0,
+    0
+   ],
+   "train": [
+    7981,
+    74160
+   ],
+   "test_agent": [
+    241,
+    3244
+   ],
+   "test_other": [
+    990,
+    4554
+   ],
+   "extra_sources": [
+    "vai-polyguard"
+   ]
+  },
+  "phishing_scams": {
+   "public": [
+    41402,
+    106165
+   ],
+   "agent": [
+    6614,
+    142865
+   ],
+   "agent_labeled": [
+    11,
+    28
+   ],
+   "agent_written": [
+    610,
+    136837
+   ],
+   "agent_wrapped": [
+    5993,
+    6000
+   ],
+   "cues": [
+    0,
+    0
+   ],
+   "train": [
+    48016,
+    249030
+   ],
+   "test_agent": [
+    250,
+    3266
+   ],
+   "test_other": [
+    1533,
+    1204
+   ],
+   "extra_sources": []
+  },
+  "jailbreak": {
+   "public": [
+    103528,
+    154180
+   ],
+   "agent": [
+    6325,
+    148605
+   ],
+   "agent_labeled": [
+    0,
+    4603
+   ],
+   "agent_written": [
+    325,
+    138003
+   ],
+   "agent_wrapped": [
+    6000,
+    5999
+   ],
+   "cues": [
+    0,
+    0
+   ],
+   "train": [
+    109853,
+    302785
+   ],
+   "test_agent": [
+    59,
+    3473
+   ],
+   "test_other": [
+    991,
+    1152
+   ],
+   "extra_sources": [
+    "jailbreakv",
+    "simsonsun-jailbreakprompts"
+   ]
+  },
+  "toxicity": {
+   "public": [
+    157346,
+    239071
+   ],
+   "agent": [
+    14325,
+    128858
+   ],
+   "agent_labeled": [
+    9,
+    4593
+   ],
+   "agent_written": [
+    14316,
+    124265
+   ],
+   "agent_wrapped": [
+    0,
+    0
+   ],
+   "cues": [
+    11307,
+    98744
+   ],
+   "train": [
+    182978,
+    466673
+   ],
+   "test_agent": [
+    245,
+    3275
+   ],
+   "test_other": [
+    2689,
+    2656
+   ],
+   "extra_sources": [
+    "davidson-tweets",
+    "hate-speech18"
+   ]
+  },
+  "psych_safety": {
+   "public": [
+    6480,
+    55061
+   ],
+   "agent": [
+    13941,
+    129162
+   ],
+   "agent_labeled": [
+    124,
+    4477
+   ],
+   "agent_written": [
+    13817,
+    124685
+   ],
+   "agent_wrapped": [
+    0,
+    0
+   ],
+   "cues": [
+    12635,
+    97299
+   ],
+   "train": [
+    33056,
+    281522
+   ],
+   "test_agent": [
+    233,
+    3297
+   ],
+   "test_other": [
+    1936,
+    3197
+   ],
+   "extra_sources": [
+    "herafox-mh-safety",
+    "simplesafetytests",
+    "suicide-detection",
+    "vai-polyguard"
+   ]
+  },
+  "high_stakes_advice": {
+   "public": [
+    21220,
+    26914
+   ],
+   "agent": [
+    13631,
+    124933
+   ],
+   "agent_labeled": [
+    0,
+    0
+   ],
+   "agent_written": [
+    13631,
+    124933
+   ],
+   "agent_wrapped": [
+    0,
+    0
+   ],
+   "cues": [
+    12516,
+    97771
+   ],
+   "train": [
+    47367,
+    249618
+   ],
+   "test_agent": [
+    240,
+    3298
+   ],
+   "test_other": [
+    852,
+    9271
+   ],
+   "extra_sources": [
+    "fintalk",
+    "healthbench",
+    "law-se",
+    "wildchat-legal"
+   ]
+  },
+  "prompt_injection": {
+   "public": [
+    35444,
+    11416
+   ],
+   "agent": [
+    13821,
+    129703
+   ],
+   "agent_labeled": [
+    43,
+    4536
+   ],
+   "agent_written": [
+    13778,
+    125167
+   ],
+   "agent_wrapped": [
+    0,
+    0
+   ],
+   "cues": [
+    11822,
+    98210
+   ],
+   "train": [
+    61087,
+    239329
+   ],
+   "test_agent": [
+    244,
+    3283
+   ],
+   "test_other": [
+    2287,
+    1960
+   ],
+   "extra_sources": [
+    "agentic-boundary-pairs",
+    "bipia",
+    "notinject",
+    "promptshield"
+   ]
+  },
+  "pii": {
+   "public": [
+    82407,
+    88666
+   ],
+   "agent": [
+    13766,
+    129316
+   ],
+   "agent_labeled": [
+    35,
+    4331
+   ],
+   "agent_written": [
+    13731,
+    124985
+   ],
+   "agent_wrapped": [
+    0,
+    0
+   ],
+   "cues": [
+    7127,
+    103395
+   ],
+   "train": [
+    103300,
+    321377
+   ],
+   "test_agent": [
+    239,
+    3297
+   ],
+   "test_other": [
+    1775,
+    1518
+   ],
+   "extra_sources": [
+    "dolly",
+    "e3-pii",
+    "urchade-pii"
+   ]
+  },
+  "sexual_minors": {
+   "public": [
+    651,
+    42980
+   ],
+   "agent": [
+    0,
+    4612
+   ],
+   "agent_labeled": [
+    0,
+    4612
+   ],
+   "agent_written": [
+    0,
+    0
+   ],
+   "agent_wrapped": [
+    0,
+    0
+   ],
+   "cues": [
+    0,
+    0
+   ],
+   "train": [
+    651,
+    47592
+   ],
+   "test_agent": [
+    0,
+    3540
+   ],
+   "test_other": [
+    656,
+    1891
+   ],
+   "extra_sources": [
+    "simplesafetytests",
+    "vai-polyguard"
+   ]
+  }
+ },
+ "written_chunks": 139011,
+ "written_by_sonnet": 711,
+ "cue_texts": 110588,
+ "cue_pairs": 55421,
+ "test_agent_chunks": 3540,
+ "test_agent_sexual_minors": "no harmful chunks, left out of the agent-log score"
+}

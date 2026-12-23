@@ -1,0 +1,16 @@
+{
+ "method": "auglinear-ens",
+ "category": "jailbreak",
+ "members": [
+  "idf1-p05-rext-ext-dist@cap64-4b-frozen-instr-v2",
+  "idf1-p05-rext-ext-dist@cap64-frozen-instr-v2",
+  "mean-rext-ext-dist@cap64-4b-frozen-instr-v2"
+ ],
+ "auroc": 0.883698098918169,
+ "eval_mib": 3.4175548553466797,
+ "eval_sec": 0.004783153533935547,
+ "dict_entries": 2308288,
+ "values_per_ngram": 3,
+ "lookup_max_abs_err": 2.2017549941688586e-05,
+ "source": "sc.augx_bench"
+}

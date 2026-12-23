@@ -1,0 +1,35 @@
+{
+ "method": "fasttext",
+ "task": "stackoverflow_tags",
+ "threads": 12,
+ "test": 0.643028901086383,
+ "test_std": 0.0004956121621933268,
+ "validation": 0.642860299630769,
+ "train_sec": 136.42327165603638,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.6427878561487435,
+   "test": 0.6426569760083889,
+   "train_sec": 131.97016787528992,
+   "epochs": 4,
+   "test_inference_sec": 7.655030012130737
+  },
+  {
+   "seed": 1,
+   "validation": 0.642711320663005,
+   "test": 0.6427003726874229,
+   "train_sec": 139.4276397228241,
+   "epochs": 4,
+   "test_inference_sec": 8.17715835571289
+  },
+  {
+   "seed": 2,
+   "validation": 0.6430817220805585,
+   "test": 0.6437293545633375,
+   "train_sec": 137.87200736999512,
+   "epochs": 4,
+   "test_inference_sec": 7.970517158508301
+  }
+ ]
+}

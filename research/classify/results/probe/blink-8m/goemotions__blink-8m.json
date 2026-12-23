@@ -1,0 +1,36 @@
+{
+ "method": "blink-8m",
+ "task": "goemotions",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.5030209882995719,
+ "test_std": 0.003090166454489603,
+ "validation": 0.49894516000100114,
+ "runs": [
+  {
+   "test": 0.4995879033791923,
+   "validation": 0.4939117199391172,
+   "seed": 0,
+   "epochs": 20
+  },
+  {
+   "test": 0.5023957068932473,
+   "validation": 0.5004158403173181,
+   "seed": 1,
+   "epochs": 21
+  },
+  {
+   "test": 0.507079354626276,
+   "validation": 0.502507919746568,
+   "seed": 2,
+   "epochs": 21
+  }
+ ],
+ "model": "minishlab/blink-8M",
+ "embed_sec": 0.12829947471618652,
+ "probe_sec_3_seeds": 98.03976011276245,
+ "train_sec": 32.80821967124939
+}

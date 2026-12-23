@@ -1,0 +1,36 @@
+{
+ "method": "shimmer",
+ "task": "programming_language_id",
+ "device": "cuda",
+ "head": "mlp",
+ "lr": 0.01,
+ "weight_decay": 0.0,
+ "standardize": false,
+ "test": 0.9730738585731643,
+ "test_std": 0.001732198252460044,
+ "validation": 0.9733606038015047,
+ "runs": [
+  {
+   "test": 0.9706568357337717,
+   "validation": 0.9725044023249738,
+   "seed": 0,
+   "epochs": 11
+  },
+  {
+   "test": 0.9746277199952196,
+   "validation": 0.9742529243143366,
+   "seed": 1,
+   "epochs": 12
+  },
+  {
+   "test": 0.9739370199905016,
+   "validation": 0.9733244847652033,
+   "seed": 2,
+   "epochs": 11
+  }
+ ],
+ "model": "minishlab/shimmer",
+ "embed_sec": 5.728179216384888,
+ "probe_sec_3_seeds": 606.9329524040222,
+ "train_sec": 208.0391636689504
+}

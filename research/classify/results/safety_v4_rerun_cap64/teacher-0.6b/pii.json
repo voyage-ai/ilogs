@@ -1,0 +1,10 @@
+{
+ "method": "teacher-0.6b",
+ "category": "pii",
+ "cap_words": 64,
+ "auroc": 0.9972463582677165,
+ "cal_auroc": 0.9997926648439316,
+ "epoch": 1,
+ "fit_sec": 2542.3557784557343,
+ "eval_sec_gpu": 6.757791042327881
+}

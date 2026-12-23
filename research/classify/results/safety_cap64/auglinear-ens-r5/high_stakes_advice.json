@@ -1,0 +1,21 @@
+{
+ "method": "auglinear-ens",
+ "category": "high_stakes_advice",
+ "cap_words": 64,
+ "members": {
+  "I": "idf1-p05-resid-ext@cap64-frozen-instr",
+  "B": "idf1-p05-resid-ext@cap64-4b-frozen",
+  "Im": "mean-resid-ext@cap64-frozen-instr"
+ },
+ "auroc": 0.870903688264868,
+ "auprc": 0.3017121748393825,
+ "pos_rate": 0.02770018621973929,
+ "eval_sec": 0.0013248920440673828,
+ "eval_mib": 0.5602779388427734,
+ "dict_entries": 1192441,
+ "lookup_max_abs_err": 8.647680928675072e-06,
+ "embed_sec": {
+  "Qwen/Qwen3-Embedding-0.6B +instruction": 222.2864534854889,
+  "Qwen/Qwen3-Embedding-4B": 132.8615379333496
+ }
+}

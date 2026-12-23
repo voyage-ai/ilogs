@@ -1,0 +1,20 @@
+{
+ "task": "stackoverflow_tags",
+ "max_len": 512,
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "train": {
+  "docs": 400000,
+  "tokens": 92414292,
+  "sec": 623.6688656806946
+ },
+ "validation": {
+  "docs": 50000,
+  "tokens": 11553630,
+  "sec": 73.0505485534668
+ },
+ "test": {
+  "docs": 50000,
+  "tokens": 11596789,
+  "sec": 73.53141331672668
+ }
+}

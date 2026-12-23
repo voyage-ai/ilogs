@@ -1,0 +1,10 @@
+{
+ "method": "teacher-4b",
+ "category": "sexual_minors",
+ "cap_words": 64,
+ "auroc": 0.9648930216539672,
+ "cal_auroc": 0.9876223082619043,
+ "epoch": 0,
+ "fit_sec": 727.0187475681305,
+ "eval_sec_gpu": 16.901248693466187
+}

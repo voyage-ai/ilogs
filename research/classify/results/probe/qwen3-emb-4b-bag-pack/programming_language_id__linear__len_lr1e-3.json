@@ -1,0 +1,33 @@
+{
+ "head": "linear",
+ "lr": 0.001,
+ "norm": "len",
+ "standardize": true,
+ "emb": "qwen3-emb-4b-bag-pack",
+ "task": "programming_language_id",
+ "test": 0.9797277462925345,
+ "test_std": 0.0002558767821268434,
+ "validation": 0.9793635783311337,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.9794115544787747,
+   "test": 0.9798100392813154,
+   "epochs": 33
+  },
+  {
+   "seed": 1,
+   "validation": 0.9790489883448201,
+   "test": 0.9793814272413085,
+   "epochs": 23
+  },
+  {
+   "seed": 2,
+   "validation": 0.9796301921698062,
+   "test": 0.9799917723549795,
+   "epochs": 31
+  }
+ ],
+ "via": "imodelsx",
+ "dim": 1024
+}

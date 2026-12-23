@@ -1,0 +1,35 @@
+{
+ "method": "sklearn-tfidf",
+ "task": "amazon_products",
+ "threads": 12,
+ "test": 0.707149729236532,
+ "test_std": 0.0019467543739548814,
+ "validation": 0.7019410926528549,
+ "train_sec": 373.557946284612,
+ "runs": [
+  {
+   "seed": 0,
+   "validation": 0.7040003364897729,
+   "test": 0.7091224016648395,
+   "train_sec": 373.29839181900024,
+   "vectorize_sec": 341.81428122520447,
+   "test_inference_sec": 25.5921413898468
+  },
+  {
+   "seed": 1,
+   "validation": 0.7011450779457876,
+   "test": 0.7078265831818956,
+   "train_sec": 373.35613226890564,
+   "vectorize_sec": 341.81428122520447,
+   "test_inference_sec": 26.41576647758484
+  },
+  {
+   "seed": 2,
+   "validation": 0.7006778635230042,
+   "test": 0.704500202862861,
+   "train_sec": 374.0193147659302,
+   "vectorize_sec": 341.81428122520447,
+   "test_inference_sec": 26.15599536895752
+  }
+ ]
+}
