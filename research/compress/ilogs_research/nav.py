@@ -1,5 +1,5 @@
 """The navbar shared by the blog posts, the posts index and the docs (user, 2026-12-23): one row with the logo, Blog, Docs and GitHub, and a
-quieter second row with the pages of the current section. Plain text links in the posts' theme; the current page is underlined in green.
+quieter second row with the pages of the current section (not on the posts index: user, 2026-12-23). Plain text links in the posts' theme; the current page is underlined in green.
 
     bar("classify", root="../..")      the classify post; root: relative path from the page's folder to the repo root
     bar("blog", root="..")             the posts index
@@ -62,4 +62,4 @@ def bar(page, root):
             f'<a class="sec" href="{root}/research/index.html"{"" if docs else cur if page == "blog" else here}>Blog</a>'
             f'<a class="sec" href="{root}/docs/index.html"{here if docs else ""}>Docs</a>'
             f'<a class="code" href="{REPO}">{MARK}GitHub</a></div></div>'
-            f'<div class="pages"><div class="in">{links}</div></div></nav>')
+            + ("" if page == "blog" else f'<div class="pages"><div class="in">{links}</div></div>') + "</nav>")
