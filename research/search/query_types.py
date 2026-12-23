@@ -27,9 +27,9 @@ Q = [
      "the rarest words and word pairs of one or several events become a weighted search", "finds similar wording, not the same meaning in other words"),
     ("Events of a kind", "ANN, kNN", "the most phishing-like Bash calls", "yes", [("", "highest classifier score", "new1"), ("tool = Bash", "highest score, tool = Bash", "new1")],
      "one byte per event and classifier, written when the logs are indexed (<a href=\"../../classify/index.html\">ilogs classifiers</a>); usable as a filter and to rank", "a new classifier has to read all logs once"),
-    ("New logs", "upsert, strong consistency", "the session that is running now", "yes", [], "a batch becomes a small segment of the open index in about a second; segments are merged later by building them again", "no log on disk yet that survives a crash"),
-    ("Delete, change", "delete, patch", "remove a user's session", "no", [], "a list of deleted events, subtracted from counts; the segment is built again later", "deleting for privacy needs the rebuild"),
-    ("Several searches in one", "RRF, rerank_by", "exact error text plus similar wording", "partly", [], "add the ranks of the parts", "simple; not built in"),
+    ("New logs", "upsert, strong consistency", "the session that is running now", "yes", [], "a batch becomes a small segment of the open index in about a second; segments are merged later by building them again", "a batch counts once its segment is built; no replicas"),
+    ("Delete, change", "delete, patch", "remove a user's session", "yes", [], "a list of deleted events that every search skips; stored counts are corrected by looking at the deleted events", "the text stays in the files until the segment is built again; slower counts from 20,000 deleted events per segment"),
+    ("Several searches in one", "RRF, rerank_by", "exact error text plus similar wording", "yes", [], "each search gives its best 100, and events high in several lists come first", "as slow as the sum of its parts"),
     ("Many separate data sets", "namespaces", "one per user or team", "partly", [], "one index each, or a filter on a field", "thousands of small indexes in one process are untested"),
 ]
 

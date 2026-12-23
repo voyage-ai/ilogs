@@ -14,6 +14,7 @@ struct Index {
     std::vector<Shard*> shards;
     std::vector<u64> doc_base;
     std::vector<std::shared_ptr<Shard>> own;
+    std::vector<std::shared_ptr<Dead>> dead;  // null: nothing deleted
     std::vector<std::shared_ptr<Cols>> cols;
     std::vector<std::shared_ptr<Words>> lists;
     std::vector<std::string> label;  // per shard, "" if the index was not split
@@ -33,11 +34,17 @@ struct Index {
     void attach(const std::string& dir, bool ram) {
         auto s = std::make_shared<Shard>(); s->open(dir, ram); auto c = std::make_shared<Cols>(); c->open(dir, ram, s->h.ndocs); auto w = std::make_shared<Words>(); w->open(dir, ram, s->h.ndocs);
         char buf[256] = {0}; if (FILE* f = fopen((dir + "/label.txt").c_str(), "r")) { if (fscanf(f, "%255s", buf) != 1) buf[0] = 0; fclose(f); }  // label.txt: the class every document of the segment has (split_key)
-        doc_base.push_back(shards.empty() ? 0 : doc_base.back() + shards.back()->h.ndocs); label.push_back(buf); shards.push_back(s.get()); own.push_back(s); cols.push_back(c); lists.push_back(w);
+        doc_base.push_back(shards.empty() ? 0 : doc_base.back() + shards.back()->h.ndocs); label.push_back(buf); shards.push_back(s.get()); own.push_back(s); dead.push_back(nullptr); cols.push_back(c); lists.push_back(w);
+    }
+    // the same index without these events (all that are deleted, not only new ones)
+    std::shared_ptr<Index> without(std::vector<u64> ids) const {
+        auto o = std::make_shared<Index>(*this); std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end()); size_t j = 0;
+        for (size_t i = 0; i < shards.size(); i++) { const u64 a = doc_base[i], n = shards[i]->h.ndocs; std::shared_ptr<Dead> x; for (; j < ids.size() && ids[j] < a + n; j++) { if (!x) { x = std::make_shared<Dead>(); x->bits.assign(n / 64 + 1, 0); } const u64 d = ids[j] - a; x->bits[d >> 6] |= 1ULL << (d & 63); x->list.push_back((u32)d); } o->dead[i] = x; }
+        if (j < ids.size()) throw std::runtime_error("no such event"); return o;
     }
     // the first n segments, shared with this index, and the segments in dirs: searches that run on this one are not disturbed
     std::shared_ptr<Index> with(size_t n, const std::vector<std::string>& dirs, bool ram) const {
-        auto o = std::make_shared<Index>(*this); n = std::min(n, shards.size()); o->shards.resize(n); o->own.resize(n); o->doc_base.resize(n); o->label.resize(n); o->cols.resize(n); o->lists.resize(n); for (auto& d : dirs) o->attach(d, ram); return o;
+        auto o = std::make_shared<Index>(*this); n = std::min(n, shards.size()); o->shards.resize(n); o->own.resize(n); o->dead.resize(n); o->doc_base.resize(n); o->label.resize(n); o->cols.resize(n); o->lists.resize(n); for (auto& d : dirs) o->attach(d, ram); return o;
     }
 
     std::vector<std::pair<u64, u64>> find(const std::string& q) const {
@@ -449,7 +456,7 @@ struct Index {
         for (size_t i = shards.size(); i-- > 0;) {
             const Shard& s = *shards[i]; Query q; q.none = none; q.re = re; q.fz = fz; if (fz) {
                 Strs c = fz->pieces(s); u64 rows = 0; for (auto& x : c) rows += count2(s, (const u8*)x.data(), x.size()); Strs v;  // few candidates: compare them; else the misspellings that occur
-                static const u64 few = getenv("ILOGS_TYPO_ROWS") ? strtoull(getenv("ILOGS_TYPO_ROWS"), nullptr, 10) : 2000; if (rows > few && fz->variants(s, typos == 1 ? 300000 : 4000000, v)) { q.fz = nullptr; if (v.empty()) v.push_back(std::string("\xff\xff\xff")); c = v; } q.all.push_back(c); } q.re_implies = implied; if (!filt.is_none()) q.f = filter(i, filt); q.f.finish(s.h.ndocs); q.k = k - std::min(k, top.size()); q.count = count; q.group = group; q.per = per; q.rank = rank; if (!rank.empty()) { q.k = k; if (!cols[i]->c.count(rank) || !cols[i]->c.at(rank).values.empty()) throw std::runtime_error("no number field " + rank); } q.T = std::max(1, T);
+                static const u64 few = getenv("ILOGS_TYPO_ROWS") ? strtoull(getenv("ILOGS_TYPO_ROWS"), nullptr, 10) : 2000; if (rows > few && fz->variants(s, typos == 1 ? 300000 : 4000000, v)) { q.fz = nullptr; if (v.empty()) v.push_back(std::string("\xff\xff\xff")); c = v; } q.all.push_back(c); } q.re_implies = implied; if (!filt.is_none()) q.f = filter(i, filt); q.f.dead = dead[i].get(); q.f.finish(s.h.ndocs); q.k = k - std::min(k, top.size()); q.count = count; q.group = group; q.per = per; q.rank = rank; if (!rank.empty()) { q.k = k; if (!cols[i]->c.count(rank) || !cols[i]->c.at(rank).values.empty()) throw std::runtime_error("no number field " + rank); } q.T = std::max(1, T);
             if (!group.empty() && !cols[i]->c.count(group)) throw std::runtime_error("no field " + group);
             Out o; bool never = false; { py::gil_scoped_release g;
                 for (auto& c : all) { if (!icase) { q.all.push_back(c); continue; } Strs v; bool fits = true; for (auto& x : c) if (!case_variants(s, x, 200000, v)) { fits = false; break; } if (!fits) throw std::runtime_error("too many spellings when case is ignored: use a longer string"); if (v.empty()) never = true; q.all.push_back(v); }
@@ -466,7 +473,7 @@ struct Index {
     // the k best events for weighted words (whole words in any case; exact: strings as typed, such as pairs of words), with the conditions of query()
     py::dict words(const Strs& ws, const std::vector<double>& weight, const std::vector<bool>& exact, const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, int T) const {
         typedef std::pair<double, u64> P; std::vector<P> best; std::vector<double> idf(ws.size()), df(ws.size(), 0); std::string plan; u64 N = 0; std::vector<Query> Q(shards.size());
-        for (size_t i = 0; i < shards.size(); i++) { N += shards[i]->h.ndocs; if (!filt.is_none()) Q[i].f = filter(i, filt); Q[i].f.finish(shards[i]->h.ndocs); Q[i].all = all; Q[i].none = none; Q[i].T = std::max(1, T); }
+        for (size_t i = 0; i < shards.size(); i++) { N += shards[i]->h.ndocs; if (!filt.is_none()) Q[i].f = filter(i, filt); Q[i].f.dead = dead[i].get(); Q[i].f.finish(shards[i]->h.ndocs); Q[i].all = all; Q[i].none = none; Q[i].T = std::max(1, T); }
         { py::gil_scoped_release g; std::vector<std::unique_ptr<Runner>> R; std::vector<std::unique_ptr<Ranker>> K;
           for (size_t i = 0; i < shards.size(); i++) { std::vector<Word> v(ws.size()); for (size_t x = 0; x < ws.size(); x++) { v[x].text = ws[x]; v[x].phrase = exact[x]; v[x].weight = weight[x]; } R.emplace_back(new Runner(*shards[i], *cols[i], Q[i])); K.emplace_back(new Ranker(*R[i], *lists[i], v)); for (size_t x = 0; x < ws.size(); x++) df[x] += K[i]->w[x].df; }
           for (size_t x = 0; x < ws.size(); x++) idf[x] = std::log(1 + (N - df[x] + 0.5) / (df[x] + 0.5));
@@ -606,6 +613,7 @@ PYBIND11_MODULE(fsx, m) {
         .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
         .def("expand", [](const Index& x, const Strs& sets, u64 most, size_t keep) -> py::object { std::set<std::string> u; bool ok = true; { py::gil_scoped_release g; for (auto* s : x.shards) { Strs o; if (!expand_sets(*s, sets, most, keep, o)) { ok = false; break; } u.insert(o.begin(), o.end()); } }
             if (!ok || u.size() > keep) return py::none(); py::list l; for (auto& y : u) l.append(py::bytes(y)); return l; })
+        .def("without", &Index::without, "events"_a, py::call_guard<py::gil_scoped_release>())
         .def("ndocs", [](const Index& x) { u64 n = 0; for (auto* s : x.shards) n += s->h.ndocs; return n; })
         .def("meta_line", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; const Shard& s = *x.shards[i]; d -= x.doc_base[i]; std::string m; s.meta.copy(s.M[d], s.M[d + 1] - s.M[d], m); return py::bytes(m); })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })

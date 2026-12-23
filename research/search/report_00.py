@@ -42,7 +42,7 @@ NEXT = [
     ("Common string, rare filter", "the slowest 1% of strings with a filter", "store the newest event per tool and result, not only per string, for the most common strings", "2"),
     ("Groups of common strings", "counts per tool or day for strings with millions of matches", "store counts per tool with the most common strings; sample the rest and state the error", "3"),
     ("Logs on disk", "today everything is in memory", "keep the newest segments in memory and the rest on local disk; compress the text of old segments with ilogs compress", "5"),
-    ("Deletes, crash safety", "needed for real use", "a list of deleted events per segment; a log file that is written before a batch is confirmed", "4"),
+    ("Deleting for privacy", "the text of deleted events stays in the files", "build the segment again without them, in the background", "2"),
     ("Better labels", "the reference labels of Sec. 2 come from a model", "people or an LLM judge 1,000 results; compare with vectors on the same events", "2"),
 ]
 NOT = [

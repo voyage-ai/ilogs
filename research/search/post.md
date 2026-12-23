@@ -79,7 +79,7 @@ Building the index takes {{fit_min:.0f}} minutes for {{gb:.0f}} GB, or about {{s
 ## 4. Conclusion {#sec-4}
 
 An index that spends space on the answers people need makes exact search over agent logs close to instant. This is early work, & much is missing.
-First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, events cannot be deleted yet, & some queries over very common strings still take a second or more. Third, search is not in the `ilogs` package yet.
+First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, some queries over very common strings still take a second or more. Third, search is not in the `ilogs` package yet.
 We plan to work on these next.
 
 ::: insert cite

@@ -10,6 +10,8 @@
     s.rank("flaky database tests", where=["role", "Eq", "assistant"])           # best matches for words (BM25), whatever the case
     s.like(123456); s.like([123456, 777, 4242])                                 # events with the rarest words and word pairs of one event, or those several examples share
     s.add("today.jsonl"); s.merge()                                             # new logs while searches go on; the segments added so far into one
+    s.delete([123456]); s.delete(where=["session", "Eq", "abc"])                # left out of every search and count from now on
+    s.fuse(("search", "connection refused", {}), ("rank", "database down", {})) # one list from several searches
     s.count("TimeoutError", by="time", step=86400)                              # events per day
     s.search(rank="phishing", where=["tool", "Eq", "Bash"])                      # highest score of a classifier first, with any other condition
     s.search("curl", where=["cyber", "Gte", 0.9])                              # scores are probabilities from 0 to 1
@@ -71,6 +73,7 @@ def typed_regex(p):
 BORDER = r"(?:\b|(?<=\\[nrt]))"  # the letter of an escape is no part of a word
 SPACE = r"(?:\s|\\{1,3}[nrt])"
 LINE, END = r"(?:^|(?<=[^\\]\\n)|(?<=\"))", r"(?:$|(?=\\{1,2}n|\\{0,3}\"))"
+words = lambda q: list(dict.fromkeys(x.lower() for x in re.findall(r"\w\w+", q)))
 CLS = []  # sets of bytes that a wildcard or class in a piece stands for; chr(0xE100 + i) in a piece means one byte of CLS[i]
 POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "space": r"\s", "word": r"\w", "xdigit": "0-9a-fA-F", "blank": r" \t", "punct": r"!-/:-@\[-`{-~"}
 
@@ -196,21 +199,43 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g13")))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g14")))
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
         self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
+        self.dead = set(); p = os.path.join(self.new_dir, "state.json")
+        if os.path.exists(p):
+            x = json.load(open(p)); self.new, self.dead = [(d, y) for d, y in x["segments"]], set(x["deleted"]); self.ix = self.ix.with_segments(self.ix.num_shards, [d for d, _ in self.new], ram)
+            if self.dead: self.ix = self.ix.without(sorted(self.dead))
+
+    def _state(self, ix):
+        """makes ix the index of the searches from now on, and writes down the added segments and deleted events, which the next Search on this index opens again"""
+        os.makedirs(self.new_dir, exist_ok=True); p = os.path.join(self.new_dir, "state.json"); json.dump({"segments": self.new, "deleted": sorted(self.dead)}, open(p + ".tmp", "w")); os.replace(p + ".tmp", p); self.ix = ix
 
     def add(self, files, threads=16):
         """New log files as a new segment, searchable when this returns; searches go on meanwhile. Returns the seconds of each step"""
         from add import build; os.makedirs(self.new_dir, exist_ok=True); out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build(files, out, threads)
-        self.new.append((out, parts)); self.ix = self.ix.with_segments(self.ix.num_shards, [out]); return took
+        self.new.append((out, parts)); self._state(self.ix.with_segments(self.ix.num_shards, [out])); return took
 
     def merge(self, threads=16):
-        """The segments added so far as one"""
+        """The segments added so far as one. Deleted events stay deleted, but their text stays in the files"""
         if len(self.new) < 2: return
-        from add import build; out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build([p for _, x in self.new for p in x], out, threads); old = self.ix  # old segments stay on disk until their last search ends
-        self.ix = old.with_segments(old.num_shards - len(self.new), [out]); self.new = [(out, parts)]; return took
+        import shutil; from add import build; out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build([p for _, x in self.new for p in x], out, threads); old = self.new
+        self.new = [(out, parts)]; self._state(self.ix.with_segments(self.ix.num_shards - len(old), [out]).without(sorted(self.dead)))
+        for d, _ in old: shutil.rmtree(d)  # running searches keep their open files; the text (.prep) belongs to the merged segment now
+        return took
+
+    def delete(self, events=(), **query):
+        """Leaves events out of all searches and counts from now on: event ids, or everything that a search finds. Their text stays in the files. Returns how many are new"""
+        ids = set(events) | (set(self.raw(limit=self.ix.ndocs(), **{"typed": True, **query})["top"]) if query else set()); n = len(self.dead); self.dead |= ids; self._state(self.ix.without(sorted(self.dead))); return len(self.dead) - n
+
+    def fuse(self, *parts, limit=10):
+        """Several searches as one list: events that are high in many of them first (reciprocal rank fusion). A part: ("search" | "rank" | "like", its argument, {options}, weight)"""
+        sc = collections.Counter()
+        for kind, arg, opt, *w in parts:
+            f = {"search": lambda a, **k: self.raw(a, **{"typed": True, **k}), "like": self.like_raw, "rank": lambda a, **k: self.rank_raw(words(a), **k)}[kind]
+            for n, d in enumerate(f(arg, limit=max(100, limit), **opt)["top"]): sc[d] += (w[0] if w else 1) / (60 + n + 1)
+        o = sorted(sc.items(), key=lambda x: (-x[1], -x[0]))[:limit]; return {"hits": self._hits({"top": [d for d, _ in o], "scores": [x for _, x in o]})}
 
     def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1, typed=False):
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them escaped; otherwise exactly the stored bytes"""
@@ -253,7 +278,7 @@ class Search:
 
     def rank(self, query, **kw):
         """Best events for the words of a query (BM25, whole words in any case)"""
-        return {"hits": self._hits(self.rank_raw(list(dict.fromkeys(x.lower() for x in re.findall(r"\w\w+", query))), **kw))}
+        return {"hits": self._hits(self.rank_raw(words(query), **kw))}
 
     def terms(self, events, most=25, sample=50):
         """(string, is a pair, weight): the words and pairs of neighboring words that say most about one or several events: in many of them, frequent there, rare in

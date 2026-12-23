@@ -43,10 +43,13 @@ struct Cols {
     }
 };
 // ---- filter: And / Or / Not over tests of one field
+struct Dead { std::vector<u64> bits; std::vector<u32> list; bool has(u64 d) const { return bits[d >> 6] >> (d & 63) & 1; } };  // deleted events of a segment
 struct Filt {
+    const Dead* dead = nullptr;  // only on the outermost filter
     enum K { ALL, AND, OR, NOT, SET, RANGE } k = ALL; std::vector<Filt> sub; const Col* col = nullptr; const std::vector<std::pair<u64, u64>>* zone = nullptr;
     std::vector<u8> lut; u64 zmask = 0, lo = 0, hi = ~0ULL; std::vector<u32> also; bool len = false; const u64* D = nullptr; u64 nd = 0, end = 0; u64 d0 = 0, d1 = ~0ULL; double est = 1;
     bool test(u64 d) const {
+        if (dead && dead->has(d)) return false;
         switch (k) {
             case ALL: return true;
             case AND: for (auto& s : sub) if (!s.test(d)) return false; return true;
@@ -148,6 +151,7 @@ struct Runner {
     }
     bool ok(u64 d, int skip, Th& t) const { return d >= q.f.d0 && d < q.f.d1 && q.f.test(d) && text_ok(d, skip, t); }
     const Strs& D() const { return q.all[drv]; }
+    u64 dead_with(const std::string& x) const { if (!q.f.dead) return 0; u64 c = 0; Th t; for (u32 d : q.f.dead->list) { u64 len; const u8* p = text(d, len, t); c += has(p, len, x); } return c; }  // deleted events that hold x: stored counts include them
     void pick() {  // the clause with the fewest matches drives
         std::vector<u64> o; for (int c = 0; c < (int)q.all.size(); c++) { u64 t = 0; o.clear(); for (auto& x : q.all[c]) { o.push_back(x.empty() ? s.h.n : count2(s, (const u8*)x.data(), x.size())); t += o.back(); } if (drv < 0 || t < total) { drv = c; total = t; occ = o; } }
     }
@@ -219,14 +223,14 @@ struct Runner {
         if (!q.rank.empty()) { pick(); if (drv >= 0 && !total) { o.docs = 0; return; } ranked(o); return; }
         const Col* gc = q.group.empty() ? nullptr : &C.c.at(q.group); const bool all = q.count || gc; const int T = q.T; if (q.f.d1 <= q.f.d0) { o.docs = 0; o.plan = "empty"; return; }
         pick(); if (drv >= 0 && !total) { o.docs = 0; o.plan = "no match"; return; }
-        const bool plain = q.f.k == Filt::ALL && !q.re && !q.fz && q.none.empty() && q.all.size() == 1 && q.all[0].size() == 1; Th t0;
+        const bool plain = q.f.k == Filt::ALL && (!q.f.dead || q.f.dead->list.size() <= 20000) && !q.re && !q.fz && q.none.empty() && q.all.size() == 1 && q.all[0].size() == 1; Th t0;
         if (drv >= 0 && total <= (all ? 4096 : 256)) {  // few matches: all of them
             const std::vector<u64> d = locate_docs(); long long c = 0; o.plan = "rare"; for (u64 x : d) if (ok(x, drv, t0)) { c++; if (o.top.size() < q.k) o.top.push_back(x); if (gc) o.groups[gc->at(x) / q.per]++; if (!all && o.top.size() >= q.k) return; } o.docs = c; return;
         }
         u64 from = q.f.d1;
-        if (plain && !gc) { u64 c; if (const EvRec* r = s.ht_events((const u8*)D()[0].data(), D()[0].size(), c)) { o.docs = r->docs; if (!q.k) { o.plan = "stored"; return; } } }  // the number of events is stored too
+        if (plain && !gc) { u64 c; if (const EvRec* r = s.ht_events((const u8*)D()[0].data(), D()[0].size(), c)) { o.docs = r->docs - (all ? dead_with(D()[0]) : 0); if (!all && q.f.dead) o.docs = -1; if (!q.k) { o.plan = "stored"; return; } } }  // the number of events is stored too
         if (drv >= 0 && q.k) {  // the newest 10 events stored with every common string
-            u64 hor = 0; std::vector<u64> d; for (size_t i = 0; i < D().size(); i++) if (occ[i]) { u64 c; const EvRec* r = s.ht_events((const u8*)D()[i].data(), D()[i].size(), c); if (plain && r) o.docs = r->docs; if (!r) { hor = n; break; } int m = 0; while (m < 10 && r->top[m] != ~0u) d.push_back(r->top[m++]); if (r->docs > 10) hor = std::max<u64>(hor, r->top[9]); }
+            u64 hor = 0; std::vector<u64> d; for (size_t i = 0; i < D().size(); i++) if (occ[i]) { u64 c; const EvRec* r = s.ht_events((const u8*)D()[i].data(), D()[i].size(), c); if (plain && r && !q.f.dead) o.docs = r->docs; if (!r) { hor = n; break; } int m = 0; while (m < 10 && r->top[m] != ~0u) d.push_back(r->top[m++]); if (r->docs > 10) hor = std::max<u64>(hor, r->top[9]); }
             if (hor < n) { std::sort(d.begin(), d.end(), std::greater<u64>()); d.erase(std::unique(d.begin(), d.end()), d.end()); for (u64 x : d) if (x >= hor && o.top.size() < q.k && ok(x, drv, t0)) o.top.push_back(x); from = std::min(from, hor); o.plan = "stored"; }
         }
         if (o.top.size() < q.k && from > q.f.d0) {

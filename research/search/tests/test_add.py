@@ -19,10 +19,20 @@ base = len(docs)
 def busy():  # one string of the first index keeps being found with at least its old count
     q = docs[5][:12]; n = S.raw(q, limit=5, count=True)["events"]
     while not stop:
-        if S.raw(q, limit=5, count=True)["events"] < n: bad.append(1)
+        if S.raw(q, limit=5, count=True)["events"] < n - 300: bad.append(1)
         done[0] += 1
 T = [threading.Thread(target=busy) for _ in range(4)]; [t.start() for t in T]
 for b in range(B):
     f = f"{W}/batch{b}.jsonl"; part = new[len(new) * b // B: len(new) * (b + 1) // B]; open(f, "wb").writelines(part); t = S.add(f); docs += [x for x in (json.loads(l)["text"].encode() for l in part)]
     print(f"batch {b}: {len(part)} events, {os.path.getsize(f) / 1e6:.1f} MB, {t}", flush=True); assert len(docs) == S.ix.ndocs() and texts(S.ix) == docs; check(60)
-t = S.merge(); assert texts(S.ix) == docs; check(100); print("merged", t["all"], "s, segments", S.ix.num_shards); stop = True; [t.join() for t in T]; assert not bad; print("ok,", done[0], "searches meanwhile")
+gone = set(r.sample(range(len(docs)), 300)); assert S.delete(gone) == 300 and S.delete(list(gone)[:5]) == 0
+def count(X, q): return X.raw(q, limit=0, count=True)["events"]
+def gone_ok(X):
+    for _ in range(60):
+        d = r.choice(docs); q = d[:r.randrange(3, 25)]; m = [i for i, x in enumerate(docs) if q in x and i not in gone]; a = X.raw(q, limit=20, count=True); assert list(a["top"]) == m[::-1][:20] and a["events"] == len(m), q
+        b = X.rank_raw(["error", "file"], limit=50)["top"]; assert not gone & set(b)
+gone_ok(S); t = S.merge(); assert texts(S.ix) == docs; gone_ok(S); print("merged", t["all"], "s, segments", S.ix.num_shards); stop = True; [t.join() for t in T]; assert not bad
+Y = Search(sys.argv[1], new_dir=W + "/new"); assert Y.ix.num_shards == S.ix.num_shards and Y.dead == gone and texts(Y.ix) == docs; gone_ok(Y); src = json.loads(Y.ix.meta_line(5))["metadata"]["session"]
+n = count(Y, docs[5][:4]); Y.delete(where=["session", "Eq", src]); assert not Y.raw(where=["session", "Eq", src])["top"]
+f = [h["id"] for h in Y.fuse(("search", "error", {}), ("rank", "error file", {}), limit=20)["hits"]]; assert len(f) == len(set(f)) == 20
+print("ok, deleted, merged, opened again;", done[0], "searches meanwhile")

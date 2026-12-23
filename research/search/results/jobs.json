@@ -900,5 +900,104 @@
   "hours": 0.12944444444444445,
   "cpus": 128,
   "gpus": 0
+ },
+ {
+  "id": "2716909",
+  "name": "ilal02-types",
+  "node": "voyage-gpu-9",
+  "state": "FAILED",
+  "start": "2026-12-22T23:13:01",
+  "end": "2026-12-22T23:19:39",
+  "hours": 0.11055555555555556,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2717058",
+  "name": "ilal02-types",
+  "node": "voyage-gpu-33",
+  "state": "COMPLETED",
+  "start": "2026-12-22T23:29:07",
+  "end": "2026-12-23T00:30:15",
+  "hours": 1.018888888888889,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2717615",
+  "name": "ilal02-types",
+  "node": "voyage-gpu-24",
+  "state": "COMPLETED",
+  "start": "2026-12-23T00:35:49",
+  "end": "2026-12-23T01:44:41",
+  "hours": 1.1477777777777778,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2717699",
+  "name": "ilal02-diet",
+  "node": "voyage-gpu-5",
+  "state": "FAILED",
+  "start": "2026-12-23T00:45:51",
+  "end": "2026-12-23T01:02:28",
+  "hours": 0.27694444444444444,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2717838",
+  "name": "ilal02-diet",
+  "node": "voyage-gpu-13",
+  "state": "COMPLETED",
+  "start": "2026-12-23T01:05:51",
+  "end": "2026-12-23T01:26:40",
+  "hours": 0.34694444444444444,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2718151",
+  "name": "ilal02-types",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-23T01:53:35",
+  "end": "2026-12-23T03:28:42",
+  "hours": 1.5852777777777778,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2718564",
+  "name": "ilal02-v7",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-23T03:39:01",
+  "end": "2026-12-23T03:53:15",
+  "hours": 0.23722222222222222,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2718613",
+  "name": "ilal02-ab",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-23T03:54:02",
+  "end": "2026-12-23T04:08:39",
+  "hours": 0.2436111111111111,
+  "cpus": 128,
+  "gpus": 0
+ },
+ {
+  "id": "2718617",
+  "name": "ilal02-v7fit",
+  "node": "voyage-gpu-5",
+  "state": "COMPLETED",
+  "start": "2026-12-23T04:09:21",
+  "end": "2026-12-23T04:23:43",
+  "hours": 0.23944444444444443,
+  "cpus": 128,
+  "gpus": 0
  }
 ]
