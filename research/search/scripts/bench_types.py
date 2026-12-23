@@ -22,6 +22,8 @@ have = S.ix.query([], [], None, False, False, None, 1, False, "", 1, 1, "")
 K["highest classifier score"] = [dict(rank=c) for c in SCORES] * 5
 K["highest score, tool = Bash"] = [dict(rank=c, where=W["tool = Bash"]) for c in SCORES] * 5
 K["text, by classifier score"] = [dict(text=q, rank=r.choice(SCORES)) for q in plain[:n]]
+typo = [q for q in plain if 9 <= len(q.encode()) <= 60][:n]; swap = lambda q: (lambda i: q[:i] + q[i + 1:])(r.randrange(1, len(q) - 1))
+K["one typo"] = [dict(fuzzy=swap(q), typos=1) for q in typo]; K["two typos"] = [dict(fuzzy=swap(swap(q)), typos=2) for q in typo if len(q.encode()) > 12]
 q50 = lambda v, p: sorted(v)[min(len(v) - 1, int(p * len(v)))] * 1e3; out = {}
 for k, qs in K.items():
     R = []

@@ -94,7 +94,20 @@ struct Regex {
 };
 // ---- the query on one shard
 typedef std::vector<std::string> Strs;
-struct Query { std::string rank; std::vector<Strs> all; Strs none; std::shared_ptr<Regex> re; bool re_implies = false; Filt f; size_t k = 10; bool count = false; std::string group; u64 per = 1; int T = 1; };
+// strings within k edits (a byte added, dropped or replaced) of p, at most 64 bytes. One of any k + 1 pieces of p occurs unchanged: the split with the fewest matches is looked up,
+// and the events are checked with Myers' bit-parallel comparison
+struct Fuzzy {
+    std::string p; int k; u64 eq[256] = {};
+    Fuzzy(const std::string& p, int k) : p(p), k(k) { if (k < 1 || p.size() > 64 || p.size() < 3 * (size_t)(k + 1)) throw std::runtime_error("strings with typos: 3 bytes per piece (typos + 1 pieces) to 64 bytes"); for (size_t i = 0; i < p.size(); i++) eq[(u8)p[i]] |= 1ULL << i; }
+    bool in(const u8* t, u64 n) const { u64 P = ~0ULL, M = 0; const u64 top = 1ULL << (p.size() - 1); int sc = (int)p.size(); for (u64 i = 0; i < n; i++) { const u64 E = eq[t[i]], V = E | M, H = (((E & P) + P) ^ P) | E; u64 a = M | ~(H | P), b = P & H; if (a & top) sc++; if (b & top) sc--; if (sc <= k) return true; a <<= 1; b <<= 1; P = b | ~(V | a); M = a & V; } return false; }
+    Strs pieces(const Shard& s) const {
+        const int m = (int)p.size(), q = k + 1; std::vector<std::vector<double>> c(m + 1, std::vector<double>(m + 1, 0)), f(q + 1, std::vector<double>(m + 1, 1e300)); std::vector<std::vector<int>> from(q + 1, std::vector<int>(m + 1, 0)); f[0][0] = 0;  // c: matches of p[i, j)
+        for (int j = 1; j <= m; j++) { u64 lo = 0, hi = s.h.n; for (int i = j - 1; i >= 0 && lo < hi; i--) { s.bstep((u8)p[i], lo, hi); c[i][j] = lo < hi ? hi - lo : 0; } }
+        for (int x = 1; x <= q; x++) for (int j = 2 * x; j <= m; j++) for (int i = 2 * (x - 1); i + 2 <= j; i++) if (f[x - 1][i] + c[i][j] < f[x][j]) { f[x][j] = f[x - 1][i] + c[i][j]; from[x][j] = i; }
+        Strs o; for (int x = q, j = m; x; x--) { const int i = from[x][j]; const std::string y = p.substr(i, j - i); if (std::find(o.begin(), o.end(), y) == o.end()) o.push_back(y); j = i; } return o;
+    }
+};
+struct Query { std::shared_ptr<Fuzzy> fz; std::string rank; std::vector<Strs> all; Strs none; std::shared_ptr<Regex> re; bool re_implies = false; Filt f; size_t k = 10; bool count = false; std::string group; u64 per = 1; int T = 1; };
 struct Out { std::vector<u64> score; std::vector<u64> top; long long docs = -1; std::map<u64, u64> groups; std::string plan; };
 struct Runner {
     const Shard& s; const Cols& C; const Query& q; int drv = -1; u64 n;
@@ -110,10 +123,11 @@ struct Runner {
     }
     // the conditions on the text; skip: clause known to hold
     bool text_ok(u64 d, int skip, Th& t) const {
-        const bool more = q.re || !q.none.empty() || (int)q.all.size() > (skip >= 0 ? 1 : 0); if (!more) return true;
+        const bool more = q.re || q.fz || !q.none.empty() || (int)q.all.size() > (skip >= 0 ? 1 : 0); if (!more) return true;
         u64 len; const u8* p = text(d, len, t);
         for (int c = 0; c < (int)q.all.size(); c++) { if (c == skip || (q.re && q.re_implies && skip >= 0)) continue; bool any = false; for (auto& x : q.all[c]) if (has(p, len, x)) { any = true; break; } if (!any) return false; }
         for (auto& x : q.none) if (memmem(p, len, x.data(), x.size())) return false;
+        if (q.fz && !q.fz->in(p, len)) return false;
         if (q.re) { if (!t.re) t.re.reset(new Regex::Th(*q.re)); if (!q.re->test(p, len, *t.re)) return false; }
         return true;
     }
@@ -190,7 +204,7 @@ struct Runner {
         if (!q.rank.empty()) { pick(); if (drv >= 0 && !total) { o.docs = 0; return; } ranked(o); return; }
         const Col* gc = q.group.empty() ? nullptr : &C.c.at(q.group); const bool all = q.count || gc; const int T = q.T; if (q.f.d1 <= q.f.d0) { o.docs = 0; o.plan = "empty"; return; }
         pick(); if (drv >= 0 && !total) { o.docs = 0; o.plan = "no match"; return; }
-        const bool plain = q.f.k == Filt::ALL && !q.re && q.none.empty() && q.all.size() == 1 && q.all[0].size() == 1; Th t0;
+        const bool plain = q.f.k == Filt::ALL && !q.re && !q.fz && q.none.empty() && q.all.size() == 1 && q.all[0].size() == 1; Th t0;
         if (drv >= 0 && total <= (all ? 4096 : 256)) {  // few matches: all of them
             const std::vector<u64> d = locate_docs(); long long c = 0; o.plan = "rare"; for (u64 x : d) if (ok(x, drv, t0)) { c++; if (o.top.size() < q.k) o.top.push_back(x); if (gc) o.groups[gc->at(x) / q.per]++; if (!all && o.top.size() >= q.k) return; } o.docs = c; return;
         }

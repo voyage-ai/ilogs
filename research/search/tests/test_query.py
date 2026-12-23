@@ -43,6 +43,13 @@ def cut(lo=1, hi=30):
         if q: return q
 RX = [r"error|failed|timeout", r"[A-Z][a-z]+Error", r'"role": ?"(user|tool)"', r"def \w+\(", r"\b(import|from) \w+", r"line \d+", r"(?:/\w+){3,}\.py", r"git (add|commit|push)", r"\d{4}-\d\d-\d\dT0[1-5]", r"File \\\"[^\"]+\\\", line", r"^\{", r"zzz\d", r"https?://[^ \"]+", r"(cat|ls) .*\.txt", r"error|^\{\"type\"", r"^\{\"role\": ?\"user|failed", r"\}$", r"\]\}$|timeout", r"^[a-z]", r"^\{\"type\":\"(user|system)\"", r"^$", r"(true|null)\}$", r"\bgit\b|^Error", r"foo|\bBash\b", r"^.{0,40}$", r"e^r", r"role$x|git", r"(^|\W)git"]
 plans = collections.Counter(); hits = 0
+def close(p, t, k):
+    """an occurrence of p in t with at most k edits: the plain table of edit distances, one row of numpy per byte of p; only on events with one of k + 1 equal pieces"""
+    m = len(p); c = [p[m * i // (k + 1): m * (i + 1) // (k + 1)] for i in range(k + 1)]
+    if not any(x in t for x in c): return False
+    a = np.frombuffer(t, np.uint8); D = np.zeros(len(a) + 1, int); J = np.arange(len(a) + 1)
+    for i, b in enumerate(p): E = np.empty(len(a) + 1, int); E[0] = i + 1; E[1:] = np.minimum(D[:-1] + (a != b), D[1:] + 1); D = np.minimum.accumulate(E - J) + J
+    return bool(D.min() <= k)
 for n in range(N):
     kw = dict(limit=r.choice([1, 10, 10, 37, 300]), threads=r.choice([1, 1, 4]), count=r.random() < .5); cl, no, rx, ic, f = [], [], None, False, None
     x = r.random()
@@ -50,14 +57,20 @@ for n in range(N):
     elif x < .6: d = r.choice(docs); cl = [[d[p:p + r.randrange(1, 14)]] for p in (r.randrange(max(1, len(d))) for _ in range(r.randrange(2, 4)))]; cl = [c for c in cl if c[0]]
     elif x < .75: cl = [[cut(2, 12) for _ in range(r.randrange(2, 6))]]
     elif x < .92: rx = r.choice(RX); cl = [[cut(1, 6)]] if r.random() < .2 else []
+    fz, ty = b"", 1
+    if not rx and r.random() < .15:
+        ty = r.choice([1, 1, 2]); fz = bytearray(cut(3 * ty + 5, 40))
+        for _ in range(r.randrange(ty + 2)): i = r.randrange(len(fz)); fz[i:i + r.randrange(2)] = r.choice([b"", b"x", b"e"])
+        fz = bytes(fz)[:60]; cl = cl[:1] if r.random() < .3 else []
+        if len(fz) < 3 * ty + 3: fz = b""
     if r.random() < .15: no = [cut(1, 8)]
-    if r.random() < .12 and (cl or rx): ic = True; cl = [[c[:14] for c in y] for y in cl]
+    if r.random() < .12 and (cl or rx) and not fz: ic = True; cl = [[c[:14] for c in y] for y in cl]
     if r.random() < .6: f = filt()
     by = r.choice(["", "", "", "source", "role", "tool", "session", "time"]); step = 3600 if by == "time" else 1
     lo = (lambda b: b.lower()) if ic else (lambda b: b); R = re.compile(rx.encode(), re.M | (re.I if ic else 0)) if rx else None
-    m = [i for i, d in enumerate(docs) if (f is None or ev(f, F[i])) and all(any(lo(c) in lo(d) for c in y) for y in cl) and not any(q in d for q in no) and (R is None or R.search(d))]
+    m = [i for i, d in enumerate(docs) if (f is None or ev(f, F[i])) and all(any(lo(c) in lo(d) for c in y) for y in cl) and not any(q in d for q in no) and (R is None or R.search(d)) and (not fz or close(fz, d, ty))]
     any_ = [y for y in cl if len(y) > 1]; one = [y[0] for y in cl if len(y) == 1]
-    q = dict(any=any_[0] if any_ else (), none=no, regex=rx, where=f, ignore_case=ic, by=by, step=step, **kw); a = S.raw(one, **q); w = m[::-1][:kw["limit"]]
+    q = dict(any=any_[0] if any_ else (), none=no, regex=rx, fuzzy=fz, typos=ty, where=f, ignore_case=ic, by=by, step=step, **kw); a = S.raw(one, **q); w = m[::-1][:kw["limit"]]
     assert list(a["top"]) == w, ("newest", n, q, one, a["plan"], len(a["top"]), len(w), list(a["top"])[:4], w[:4])
     rk = r.choice(["time"] + RANK)  # ranked by a number field, newest first among equals
     if n % 3 == 0:

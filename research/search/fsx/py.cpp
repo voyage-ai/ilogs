@@ -12,8 +12,9 @@ using namespace fsx;
 struct Index {
     std::vector<Shard*> shards;
     std::vector<u64> doc_base;
-    std::vector<std::unique_ptr<Cols>> cols;
-    std::vector<std::unique_ptr<Words>> lists;
+    std::vector<std::shared_ptr<Shard>> own;
+    std::vector<std::shared_ptr<Cols>> cols;
+    std::vector<std::shared_ptr<Words>> lists;
     std::vector<std::string> label;  // per shard, "" if the index was not split
     Index(const std::string& path, bool ram) {
         std::vector<std::string> dirs;
@@ -25,19 +26,18 @@ struct Index {
             closedir(d);
             std::sort(dirs.begin(), dirs.end());
         }
-        shards.resize(dirs.size());
-        for (size_t i = 0; i < dirs.size(); i++) { shards[i] = new Shard(); shards[i]->open(dirs[i], ram); }
-        label.resize(dirs.size());
-        for (size_t i = 0; i < dirs.size(); i++) {  // label.txt: the class every document of the shard has (split_key)
-            FILE* f = fopen((dirs[i] + "/label.txt").c_str(), "r");
-            char buf[256] = {0};
-            if (f) { if (fscanf(f, "%255s", buf) == 1) label[i] = buf; fclose(f); }
-        }
-        u64 b = 0;
-        for (auto* s : shards) { cols.emplace_back(new Cols()); cols.back()->open(s->dir, ram, s->h.ndocs); lists.emplace_back(new Words()); lists.back()->open(s->dir, ram, s->h.ndocs); }
-        for (auto* s : shards) { doc_base.push_back(b); b += s->h.ndocs; }
+        for (auto& d : dirs) attach(d, ram);
     }
-    ~Index() { for (auto* s : shards) delete s; }
+    // one more segment, after the others: its events count as newer
+    void attach(const std::string& dir, bool ram) {
+        auto s = std::make_shared<Shard>(); s->open(dir, ram); auto c = std::make_shared<Cols>(); c->open(dir, ram, s->h.ndocs); auto w = std::make_shared<Words>(); w->open(dir, ram, s->h.ndocs);
+        char buf[256] = {0}; if (FILE* f = fopen((dir + "/label.txt").c_str(), "r")) { if (fscanf(f, "%255s", buf) != 1) buf[0] = 0; fclose(f); }  // label.txt: the class every document of the segment has (split_key)
+        doc_base.push_back(shards.empty() ? 0 : doc_base.back() + shards.back()->h.ndocs); label.push_back(buf); shards.push_back(s.get()); own.push_back(s); cols.push_back(c); lists.push_back(w);
+    }
+    // the first n segments, shared with this index, and the segments in dirs: searches that run on this one are not disturbed
+    std::shared_ptr<Index> with(size_t n, const std::vector<std::string>& dirs, bool ram) const {
+        auto o = std::make_shared<Index>(*this); n = std::min(n, shards.size()); o->shards.resize(n); o->own.resize(n); o->doc_base.resize(n); o->label.resize(n); o->cols.resize(n); o->lists.resize(n); for (auto& d : dirs) o->attach(d, ram); return o;
+    }
 
     std::vector<std::pair<u64, u64>> find(const std::string& q) const {
         std::vector<std::pair<u64, u64>> r(shards.size());
@@ -441,11 +441,12 @@ struct Index {
         }
         return f;
     }
-    py::dict query(const std::vector<Strs>& all, const Strs& none, const py::object& regex, bool icase, bool implied, const py::object& filt, size_t k, bool count, const std::string& group, u64 per, int T, const std::string& rank) const {
+    py::dict query(const std::vector<Strs>& all, const Strs& none, const py::object& regex, bool icase, bool implied, const py::object& filt, size_t k, bool count, const std::string& group, u64 per, int T, const std::string& rank, const std::string& fuzzy, int typos) const {
+        std::shared_ptr<Fuzzy> fz; if (!fuzzy.empty()) fz = std::make_shared<Fuzzy>(fuzzy, typos);
         std::vector<std::pair<u64, u64>> best;
         std::vector<u64> top; long long docs = 0; std::map<std::string, u64> gv; std::map<u64, u64> gn; std::string plan; u64 gave_up = 0; std::shared_ptr<Regex> re; if (!regex.is_none()) re = std::make_shared<Regex>(py::cast<std::string>(regex), icase);
         for (size_t i = shards.size(); i-- > 0;) {
-            const Shard& s = *shards[i]; Query q; q.none = none; q.re = re; q.re_implies = implied; if (!filt.is_none()) q.f = filter(i, filt); q.f.finish(s.h.ndocs); q.k = k - std::min(k, top.size()); q.count = count; q.group = group; q.per = per; q.rank = rank; if (!rank.empty()) { q.k = k; if (!cols[i]->c.count(rank) || !cols[i]->c.at(rank).values.empty()) throw std::runtime_error("no number field " + rank); } q.T = std::max(1, T);
+            const Shard& s = *shards[i]; Query q; q.none = none; q.re = re; q.fz = fz; if (fz) q.all.push_back(fz->pieces(s)); q.re_implies = implied; if (!filt.is_none()) q.f = filter(i, filt); q.f.finish(s.h.ndocs); q.k = k - std::min(k, top.size()); q.count = count; q.group = group; q.per = per; q.rank = rank; if (!rank.empty()) { q.k = k; if (!cols[i]->c.count(rank) || !cols[i]->c.at(rank).values.empty()) throw std::runtime_error("no number field " + rank); } q.T = std::max(1, T);
             if (!group.empty() && !cols[i]->c.count(group)) throw std::runtime_error("no field " + group);
             Out o; bool never = false; { py::gil_scoped_release g;
                 for (auto& c : all) { if (!icase) { q.all.push_back(c); continue; } Strs v; bool fits = true; for (auto& x : c) if (!case_variants(s, x, 200000, v)) { fits = false; break; } if (!fits) throw std::runtime_error("too many spellings when case is ignored: use a longer string"); if (v.empty()) never = true; q.all.push_back(v); }
@@ -545,7 +546,7 @@ PYBIND11_MODULE(fsx, m) {
         else if (k == "kg_deep") g_kg_deep = (uint32_t)v;
         else throw std::invalid_argument("unknown parameter " + k);
     }, "name"_a, "value"_a);
-    py::class_<Index>(m, "Index")
+    py::class_<Index, std::shared_ptr<Index>>(m, "Index")
         .def(py::init<const std::string&, bool>(), py::call_guard<py::gil_scoped_release>())
         .def("find", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.find(s); })
         .def("count", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.count(s); })
@@ -593,12 +594,13 @@ PYBIND11_MODULE(fsx, m) {
             py::gil_scoped_release g; return x.count_many_il(qs, threads, G); })
         .def("events", [](const Index& x, py::bytes q, u64 most, size_t k) { std::string s = q; py::gil_scoped_release g; return x.events(s, most, k); })
         .def("events_any", [](const Index& x, std::vector<std::string> qs, u64 most, size_t k) { py::gil_scoped_release g; return x.events_any(qs, most, k); })
-        .def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a, "group"_a, "per"_a, "threads"_a, "rank"_a = "")
+        .def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a, "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0)
         .def("words", &Index::words, "words"_a, "weight"_a, "exact"_a, "all"_a, "none"_a, "filter"_a, "k"_a, "threads"_a)
         .def("icount", [](const Index& x, py::bytes q, u64 limit) { std::string s = q; py::gil_scoped_release g; return x.icount(s, limit); })
         .def("files", &Index::files)
         .def("text_slice", &Index::text_slice)
         .def("doc_text", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; Runner r(*x.shards[i], *x.cols[i], Query()); Runner::Th t; u64 n; const u8* p = r.text(d - x.doc_base[i], n, t); return py::bytes((const char*)p, n); })
+        .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
         .def("ndocs", [](const Index& x) { u64 n = 0; for (auto* s : x.shards) n += s->h.ndocs; return n; })
         .def("meta_line", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; const Shard& s = *x.shards[i]; d -= x.doc_base[i]; std::string m; s.meta.copy(s.M[d], s.M[d + 1] - s.M[d], m); return py::bytes(m); })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })

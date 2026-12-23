@@ -6,15 +6,17 @@
     s.search(any=["error", "failed"], none=["retry"], ignore_case=True)
     s.search(regex=r"File \\"[^\\"]+\\", line \\d+", count=True)                    # with the exact number of events
     s.count("TimeoutError", by="tool", where=["time", "Gte", 1782864000])       # events per tool
+    s.search(fuzzy="recieve_message", typos=2)                                   # strings at most 2 typos away (a byte added, dropped or replaced)
     s.rank("flaky database tests", where=["role", "Eq", "assistant"])           # best matches for words (BM25), whatever the case
     s.like(123456); s.like([123456, 777, 4242])                                 # events with the rarest words and word pairs of one event, or those several examples share
+    s.add("today.jsonl"); s.merge()                                             # new logs while searches go on; the segments added so far into one
     s.count("TimeoutError", by="time", step=86400)                              # events per day
     s.search(rank="phishing", where=["tool", "Eq", "Bash"])                      # highest score of a classifier first, with any other condition
     s.search("curl", where=["cyber", "Gte", 0.9])                              # scores are probabilities from 0 to 1
 Filters: [field, op, value] with fields source, session, role, tool, error (ok, error), model, time (seconds since 1970), bytes; ops Eq, NotEq, In, NotIn, Lt, Lte, Gt, Gte;
 ["And", [...]], ["Or", [...]], ["Not", f]. Text is matched as stored (JSON lines: a quote inside a string is stored as \\").
 """
-import collections, math, os, re, sys
+import collections, math, os, re, sys, time
 try:
     import re._parser as sre, re._constants as C
 except ImportError:
@@ -22,6 +24,23 @@ except ImportError:
 
 MAX = 64  # strings of one clause
 B, Z = "\ue000", "\ue001"  # start and end of an event inside such strings: the index can look up "starts with x" (events are separated by the byte 0xFF)
+
+
+def readable(p):
+    """The expression itself, or, when it does not parse: read as grep does without -E (a bare ( ) { } | + ? is a plain character, with a backslash it is an operator), or else as
+    plain text. Agents type both kinds"""
+    try: re.compile(p); return p
+    except re.error: pass
+    o, i, cls = [], 0, False
+    while i < len(p):
+        c = p[i]
+        if c == "\\" and i + 1 < len(p) and not cls: o.append(p[i + 1] if p[i + 1] in "(){}|+?" else p[i:i + 2]); i += 2; continue
+        if cls: cls = c != "]" or p[i - 1] == "["
+        elif c == "[": cls = True
+        o.append("\\" + c if c in "(){}|+?" and not cls else c); i += 1
+    q = "".join(o)
+    try: re.compile(q); return q
+    except re.error: return re.escape(p)
 
 
 def spell(x):
@@ -91,20 +110,33 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 
 
 class Search:
-    def __init__(self, index, ram=True, threads=16, build=None):
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g1")))
+    def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
+        """new_dir: where the segments of add() go, by default next to the index"""
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g10")))
+        sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
-        self.ix, self.threads = fsx.Index(index, ram), threads
+        self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
 
-    def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank=""):
+    def add(self, files, threads=16):
+        """New log files as a new segment, searchable when this returns; searches go on meanwhile. Returns the seconds of each step"""
+        from add import build; os.makedirs(self.new_dir, exist_ok=True); out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build(files, out, threads)
+        self.new.append((out, parts)); self.ix = self.ix.with_segments(self.ix.num_shards, [out]); return took
+
+    def merge(self, threads=16):
+        """The segments added so far as one"""
+        if len(self.new) < 2: return
+        from add import build; out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build([p for _, x in self.new for p in x], out, threads); old = self.ix  # old segments stay on disk until their last search ends
+        self.ix = old.with_segments(old.num_shards - len(self.new), [out]); self.new = [(out, parts)]; return took
+
+    def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1):
         enc = lambda x: x.encode() if isinstance(x, str) else x
         text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none)
         cl = [[enc(x)] for x in text] + ([[enc(x) for x in any]] if any else []); implied = False
         if regex is not None:
-            c, plain = literals(regex)
+            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); c, plain = literals(regex)
             if plain and c: cl += c; regex = None  # nothing but a choice of strings
             else: implied = not cl; cl += c
-        return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank)
+        return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos)
 
     def search(self, text=(), **kw):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}], newest first}"""
