@@ -9,6 +9,8 @@ Numbers: gb, size, fit_min, seg_fit_min, ev, ev99 (find events: median, 99%), cn
 
 # DRAFT: Way faster exact search over agent logs
 
+<div class="subtitle">WARNING: THERE IS AI-GENERATED TEXT IN HERE STILL</div>
+
 Finding every place a string occurs is a basic step in auditing agent logs, but scanning the logs again for each search is slow.
 To remedy this, we are building search into `ilogs`: an index that finds the events containing any string, newest first, in microseconds on a CPU.
 
