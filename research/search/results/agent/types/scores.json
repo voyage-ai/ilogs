@@ -1,0 +1,1 @@
+{"docs": 39063737, "bytes": 351573689, "seconds": 55.4, "share_flagged": {"prompt_injection": 0.01457, "jailbreak": 0.00056, "phishing": 0.00278, "cyber": 0.0003, "toxicity": 0.00122, "psych_safety": 0.00037, "high_stakes_advice": 0.00199, "pii": 0.01868, "sexual_minors": 0.00013}}
