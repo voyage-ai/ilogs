@@ -24,6 +24,7 @@ K["highest score, tool = Bash"] = [dict(rank=c, where=W["tool = Bash"]) for c in
 K["text, by classifier score"] = [dict(text=q, rank=r.choice(SCORES)) for q in plain[:n]]
 typo = [q for q in plain if 9 <= len(q.encode()) <= 60][:n]; swap = lambda q: (lambda i: q[:i] + q[i + 1:])(r.randrange(1, len(q) - 1))
 K["one typo"] = [dict(fuzzy=swap(q), typos=1) for q in typo]; K["two typos"] = [dict(fuzzy=swap(swap(q)), typos=2) for q in typo if len(q.encode()) > 12]
+K["text as typed"] = [dict(text=q, typed=True) for q in plain[:n]]; K["regular expression as typed"] = [dict(regex=x["q"], ignore_case=x["ic"], typed=True) for x in rx[:n]] if rx and isinstance(rx[0], dict) else []
 q50 = lambda v, p: sorted(v)[min(len(v) - 1, int(p * len(v)))] * 1e3; out = {}
 for k, qs in K.items():
     R = []

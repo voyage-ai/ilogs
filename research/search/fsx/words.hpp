@@ -13,8 +13,15 @@ struct WdBlock { u32 first, last; u64 at : 40, bits : 8, most : 8; };  // at: by
 static inline bool wchar(u8 c) { return isalnum(c) || c == '_' || c >= 128; }
 static inline u8 wfactor(double tf, double len, double mean) { return (u8)std::max(1.0, std::ceil(255.0 * tf / (tf + WK1 * (1 - WB + WB * len / mean)) - 1e-9)); }
 static inline u64 whash(const u8* p, u32 n) { return ht_hash(p, n) | 1; }
+// JSON escapes separate words: \\n, \\r, \\t and \\uXXXX. bytes of the escape at p (a backslash), 1 when it is none
+static inline u32 escape_len(const u8* p, u64 left) { if (left > 1 && (p[1] == 'n' || p[1] == 'r' || p[1] == 't')) return 2; if (left > 5 && p[1] == 'u' && isxdigit(p[2]) && isxdigit(p[3]) && isxdigit(p[4]) && isxdigit(p[5])) return 6; return 1; }
 // f(offset, length) for the words of a text
-template <class F> static inline void each_word(const u8* p, u64 n, F f) { u64 i = 0; while (i < n) { while (i < n && !wchar(p[i])) i++; const u64 a = i; while (i < n && wchar(p[i])) i++; if (i - a >= 2 && i - a <= 64) f(a, (u32)(i - a)); } }
+template <class F> static inline void each_word(const u8* p, u64 n, F f) { u64 i = 0; while (i < n) { while (i < n && !wchar(p[i])) i += p[i] == '\\' ? escape_len(p + i, n - i) : 1; const u64 a = i; while (i < n && wchar(p[i])) i++; if (i > a && i - a >= 2 && i - a <= 64) f(a, (u32)(i - a)); } }
+// a word can start at p[i]; p holds at least the 6 bytes before it, or starts with the event's separator
+static inline bool word_starts(const u8* p, u64 i, u64 n) {
+    if (!i) return true; if (p[i - 1] == '\\') return escape_len(p + i - 1, n - i + 1) == 1; if (!wchar(p[i - 1]) || p[i - 1] == 0xFF) return true;
+    return (i >= 2 && p[i - 2] == '\\' && escape_len(p + i - 2, 2) == 2) || (i >= 6 && p[i - 6] == '\\' && escape_len(p + i - 6, 6) == 6);
+}
 struct Words {
     Region r; const WdHeader* h = nullptr; const WdWord* w = nullptr; const u8* tx = nullptr; const WdBlock* b = nullptr; const u8* d = nullptr;
     void open(const std::string& dir, bool ram, u64 ndocs) { if (access((dir + "/words.bin").c_str(), F_OK)) return; r.open_file(dir + "/words.bin", ram); h = (const WdHeader*)r.p; if (h->magic != WD_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad words.bin " + dir);

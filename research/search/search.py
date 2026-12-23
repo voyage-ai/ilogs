@@ -14,9 +14,10 @@
     s.search(rank="phishing", where=["tool", "Eq", "Bash"])                      # highest score of a classifier first, with any other condition
     s.search("curl", where=["cyber", "Gte", 0.9])                              # scores are probabilities from 0 to 1
 Filters: [field, op, value] with fields source, session, role, tool, error (ok, error), model, time (seconds since 1970), bytes; ops Eq, NotEq, In, NotIn, Lt, Lte, Gt, Gte;
-["And", [...]], ["Or", [...]], ["Not", f]. Text is matched as stored (JSON lines: a quote inside a string is stored as \\").
+["And", [...]], ["Or", [...]], ["Not", f]. Text is found as typed and as
+the JSON of the events stores it (a quote as \\", a line break as \\n); typed=False: only the bytes as given.
 """
-import collections, math, os, re, sys, time
+import collections, json, math, os, re, sys, time
 try:
     import re._parser as sre, re._constants as C
 except ImportError:
@@ -44,6 +45,32 @@ def readable(p):
     except re.error: return re.escape(p)
 
 
+def forms(q):
+    """A typed string and how it looks inside the JSON of an event (quotes, line breaks, backslashes escaped once; twice when a tool result is stored inside a message)"""
+    if isinstance(q, bytes): q = q.decode("utf-8", "surrogateescape")
+    v = [q]
+    for ascii in (False, True):
+        a = json.dumps(q, ensure_ascii=ascii)[1:-1]; v += [a, json.dumps(a, ensure_ascii=ascii)[1:-1]]
+    return [x.encode("utf-8", "surrogateescape") for x in dict.fromkeys(v)]
+
+
+def typed_regex(p):
+    """^ and $ of an expression also at the lines of a string inside JSON: after \\n or an opening quote, before \\n or a closing quote"""
+    o, i, cls = [], 0, False
+    while i < len(p):
+        c = p[i]
+        if c == "\\" and i + 1 < len(p): o.append({"b": BORDER, "s": SPACE}.get(p[i + 1], p[i:i + 2]) if not cls else p[i:i + 2]); i += 2; continue
+        if cls: cls = c != "]" or p[i - 1] == "[" or p[i - 2:i] == "[^"
+        elif c == "[": cls = True
+        elif c == "^": c = LINE
+        elif c == "$": c = END
+        o.append(c); i += 1
+    return "".join(o)
+
+
+BORDER = r"(?:\b|(?<=\\[nrt]))"  # the letter of an escape is no part of a word
+SPACE = r"(?:\s|\\{1,3}[nrt])"
+LINE, END = r"(?:^|(?<=[^\\]\\n)|(?<=\"))", r"(?:$|(?=\\{1,2}n|\\{0,3}\"))"
 CLS = []  # sets of bytes that a wildcard or class in a piece stands for; chr(0xE100 + i) in a piece means one byte of CLS[i]
 POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "space": r"\s", "word": r"\w", "xdigit": "0-9a-fA-F", "blank": r" \t", "punct": r"!-/:-@\[-`{-~"}
 
@@ -169,7 +196,7 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g11")))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g12")))
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
         self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
@@ -185,12 +212,15 @@ class Search:
         from add import build; out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build([p for _, x in self.new for p in x], out, threads); old = self.ix  # old segments stay on disk until their last search ends
         self.ix = old.with_segments(old.num_shards - len(self.new), [out]); self.new = [(out, parts)]; return took
 
-    def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1):
+    def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1, typed=False):
+        """typed: strings and expressions as a person types them, also found where the JSON of an event has them escaped; otherwise exactly the stored bytes"""
         enc = lambda x: x.encode() if isinstance(x, str) else x
         text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none)
-        cl = [[enc(x)] for x in text] + ([[enc(x) for x in any]] if any else []); implied = False
+        if typed: cl = [forms(x) for x in text] + ([[y for x in any for y in forms(x)]] if any else []); none = [y for x in none for y in forms(x)]
+        else: cl = [[enc(x)] for x in text] + ([[enc(x) for x in any]] if any else [])
+        implied = False
         if regex is not None:
-            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); c, plain, ic = literals(regex, self.ix, ignore_case)
+            regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); regex = typed_regex(regex) if typed else regex; c, plain, ic = literals(regex, self.ix, ignore_case)
             if ic and not ignore_case and cl: c, plain = [], False  # (?i) in the expression, but not for the strings next to it
             elif ic: ignore_case = True
             if [] in c: c = [[b"\xff\xff\xff"]]  # a piece that occurs nowhere
@@ -198,18 +228,18 @@ class Search:
             else: implied = not cl; cl += c
         return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos)
 
-    def search(self, text=(), **kw):
+    def search(self, text=(), typed=True, **kw):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}], newest first}"""
         import json
-        r = self.raw(text, **kw); hits = []
+        r = self.raw(text, typed=typed, **kw); hits = []
         for d in r["top"]:
             m = json.loads(self.ix.meta_line(d)); hits.append({"id": d, **m["metadata"], "text": self.ix.doc_text(d).decode("utf-8", "replace")})
         for h, c in zip(hits, r["scores"]): h["score"] = c if kw.get("rank") not in SCORES else round(1 / (1 + math.exp(8 - c * 16 / 255)), 4)
         return {"events": r["events"] if r["events"] >= 0 else None, "hits": hits, "plan": r["plan"]}
 
-    def count(self, text=(), by="", **kw):
+    def count(self, text=(), by="", typed=True, **kw):
         """Exact number of matching events, or their numbers per value of a field"""
-        r = self.raw(text, limit=0, count=True, by=by, **kw); return dict(sorted(r["groups"].items(), key=lambda x: -x[1] if isinstance(x[0], str) else x[0])) if by else r["events"]
+        r = self.raw(text, limit=0, count=True, by=by, typed=typed, **kw); return dict(sorted(r["groups"].items(), key=lambda x: -x[1] if isinstance(x[0], str) else x[0])) if by else r["events"]
 
     def rank_raw(self, words, weights=None, exact=None, text=(), none=(), where=None, limit=10, threads=None):
         """words: whole words in any case, or with exact[i] a string as typed"""
@@ -230,7 +260,7 @@ class Search:
         the logs, and in at least one other event. Pairs with more than 20,000 matches are left out: their events are not stored and take long to look up"""
         ev = [events] if isinstance(events, int) else list(dict.fromkeys(events))[:sample]; N = self.ix.ndocs(); tf = collections.Counter(); own = collections.Counter(); v = []
         for d in ev:
-            t = self.ix.doc_text(d)[:200000]; m = list(re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,39}", t)); c = collections.Counter(x.group(0).lower() for x in m)
+            t = re.sub(rb"\\[nrt]|\\u[0-9a-fA-F]{4}", lambda y: b"\\" * len(y.group(0)), self.ix.doc_text(d)[:200000]); m = list(re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,39}", t)); c = collections.Counter(x.group(0).lower() for x in m)
             c.update({x: n for x, n in collections.Counter(t[a.start():b.end()] for a, b in zip(m, m[1:]) if 1 <= b.start() - a.end() <= 2 and b"\\" not in t[a.end():b.start()]).items()})
             for x, n in c.items(): tf[x] += n / (n + 1.2); own[x] += 1
         for x, w in sorted(tf.items(), key=lambda y: (-y[1], y[0]))[:600]:
