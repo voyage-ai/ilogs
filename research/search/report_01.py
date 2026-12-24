@@ -90,6 +90,7 @@ def green(h):
 # id, name, note
 BASELINES = [
     ("igm", "infini-gram mini", "FM-index, 1 thread"),
+    ("infinigram", "infini-gram 2.6", "whole tokens only, 1 thread"),
     ("grep", "grep", "no index, 1 process"),
     ("rg", "ripgrep 13", "no index, 128 threads"),
     ("scan", "scan in memory *", "no index, 128 threads"),
@@ -157,13 +158,13 @@ def load():
     )
     cold = jl(f"{B}/cold.json") or {}
     for e, name, note in BASELINES:
-        if e == "igm":
-            d, b = jl(f"{AG}/igm_ram.json"), jl(f"{B}/igm.json")
+        if e in ("igm", "infinigram"):
+            d, b = jl(f"{AG}/{e}_ram.json"), jl(f"{B}/{e}.json")
             rows[e] = dict(
                 size=d["index_bytes"] / tb,
-                fit=jl(f"{AG}/igm_fit.json")["igm_fit_s"],
+                fit=jl(f"{AG}/{e}_fit.json")[f"{e}_fit_s"],
                 count=med([d["rows"][i]["s"] for i in idx]),
-                cold=q([x["s"] for x in jl(f"{AG}/igm_cold.json")["rows"]], 0.5),
+                cold=q([x["s"] for x in jl(f"{AG}/{e}_cold.json")["rows"]], 0.5),
                 events=ev(b["rows"]) if b else (None, None),
             )
         else:
@@ -218,7 +219,7 @@ def the_table(R):
             a, b = (ref[k][k], r[k]) if i is None else (ref[k][k][i], r[k][i])
             return "" if ref[k] is r or a is None or b is None or INF in (a, b) else ratio(a, b)
 
-        t_ = lambda x: ("over 20 s" if k0 == "igm" else "not answered") if x == INF else t(x)
+        t_ = lambda x: ("over 20 s" if k0 in ("igm", "infinigram") else "not answered") if x == INF else t(x)
         size = "&ndash;" if r["size"] is None else f"{r['size']:.2f}x{d('size')}"
         return (
             f"<td>{size}</td><td>{'none' if not r['fit'] else fmt_t(r['fit']) + d('fit')}</td><td>{t(r['count'][0])}{d('count', 0)}</td><td>{t(r['count'][1])}{d('count', 1)}</td><td>{t(r['cold'])}{d('cold')}</td>"
@@ -289,6 +290,11 @@ def render():
         (y, z) for y, z in zip(jl(f"{AG}/base/{e}.json")["rows"], fr) if y["events"] is not None and y["events"] >= 0
     ]
     igd = (sum(y["events"] != z["events"] for y, z in done("igm")), len(done("igm")))
+    pairs = [(y, z, s) for y, z, s in zip(jl(f"{AG}/base/infinigram.json")["rows"], jl(f"{AG}/base/fsx.json")["rows"], jl(f"{AG}/base/sets.json")) if z["occ"]]
+    igt, igs = (
+        100 * sum(y["occ"] == z["occ"] for y, z, s in pairs if s == k) / sum(s == k for _, _, s in pairs)
+        for k in ("test strings", "agent searches")
+    )
     tag = 100 * sum(y["events"] == z["events"] for y, z in done("tantivy")) / len(done("tantivy"))
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Fast exact search in agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
@@ -317,14 +323,14 @@ the agents ran grep, rg and search tools {g["patterns"]:,} times in a 12 GB samp
 <h2 id=sec-2>2. How it is measured</h2>
 <ul>
 <li><b>Count.</b> Matches of 1,000 strings that were not used for tuning: 5 to 1,000 bytes cut at random places, paths, error lines and identifiers. grep, ripgrep, the scan, the trigram index and tantivy count matching events instead of matches, which is the same work.</li>
-<li><b>Find the events.</b> The number of matching events and the newest 10, for 1,000 plain searches of agents. grep and ripgrep only count the events; the newest 10 would take them longer. infini-gram mini returns matches one at a time and in no order of time, so all of them are fetched, for at most
+<li><b>Find the events.</b> The number of matching events and the newest 10, for 1,000 plain searches of agents. grep and ripgrep only count the events; the newest 10 would take them longer. Both infini-grams return matches one at a time and in no order of time, so all of them are fetched, for at most
 20 s per string. ilogs v1 to v3 only counted; v4 gave up on strings with more than a million matches, and the suffix array on more than 20 million; they count as slower than all others.</li>
-<li><b>Cold disk.</b> Files dropped from memory before every search, local NVMe: 600 strings for infini-gram mini and ilogs, 100 for tantivy, 20 for ripgrep, 5 for grep. The other engines only work in memory.</li>
+<li><b>Cold disk.</b> Files dropped from memory before every search, local NVMe: 600 strings for both infini-grams and ilogs, 100 for tantivy, 20 for ripgrep, 5 for grep. The other engines only work in memory.</li>
 <li><b>Fit time.</b> From the log files to a usable index on 128 threads, one build each. The same step can take 1.5 times as long on another node, so small differences mean nothing. Times of searches vary by about 10%.</li>
 <li><b>Written here.</b> The trigram index follows the published design of Google Code Search and zoekt, on which turbopuffer's globs and regular expressions also rest; it stops at the tenth match in {t(q([y["newest_s"] for y, s in zip([json.loads(l) for l in open(f"{AG}/base/trigram.jsonl")], jl(f"{AG}/base/sets.json")) if s == "agent searches"], 0.5))} (median) when only the
 newest 10 are wanted. The suffix array takes 5 bytes per byte of text. Neither is as refined as a product would be. The suffix array and trigram index are timed inside C++, the others from Python or as a command, which adds about 1 &micro;s to ilogs and infini-gram mini.</li>
 <li><b>Same answers.</b> ilogs, the trigram index, the suffix array, the scan, ripgrep, grep and DuckDB found the same number of events for every string they finished. infini-gram mini counted the matches of all 2,000 strings alike,
-but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finished; in the one we traced it placed two matches in the same event that lie in two (cause not found). tantivy matches whole words in any case, and agreed on {tag:.0f}% of the strings. infini-gram mini also cannot find the smallest byte of its text, here the space, so one document with a newline was added for all.</li>
+but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finished; in the one we traced it placed two matches in the same event that lie in two (cause not found). tantivy matches whole words in any case, and agreed on {tag:.0f}% of the strings. infini-gram searches tokens (GPT-2, one of its own settings), so it misses a string wherever the logs cut it into other tokens: it counted all matches of {igt:.0f}% of the 1,000 test strings that occur and of {igs:.0f}% of the searches of agents. Its times are for the fewer matches it finds, so they flatter it. Making the tokens of a search is not in its times, and its size is without the metadata of the events. infini-gram mini also cannot find the smallest byte of its text, here the space, so one document with a newline was added for all.</li>
 </ul>
 
 <h2 id=sec-3>3. What made it faster</h2>
@@ -362,7 +368,7 @@ REPRO = """In ~/misc/ilogs/research/search (data_root -> /data20/chandan.singh/f
 1. Corpus and strings: scripts/run_agent.sbatch (scripts/agent_corpus.py, agent_queries.py --seed 2); searches of agents: scripts/agent_greps.py --queries.
 2. ilogs (folder ilogs_search): make -C ilogs_search B=build_r6 (and build_r7 for results after the 10th); scripts/run_f3.sbatch builds v6 from scratch as six segments and one index and times counts, events, cold counts and throughput;
    scripts/dev_pages3.sbatch times the newest 100 and 1,000. Earlier versions: run_agent, dev_run, dev_htree, run_f1, run_f2 (.sbatch).
-3. Baselines: scripts/run_agent_igm.sbatch (infini-gram mini build), run_base.sbatch (trigram index, scan, suffix array: ilogs_search/base.cpp), run_grep.sbatch, run_rg.sbatch, run_duckdb.sbatch, run_base2.sbatch (infini-gram mini events,
+3. Baselines: scripts/run_agent_igm.sbatch (infini-gram mini build), run_infinigram.sbatch (infini-gram), run_base.sbatch (trigram index, scan, suffix array: ilogs_search/base.cpp), run_grep.sbatch, run_rg.sbatch, run_duckdb.sbatch, run_base2.sbatch (infini-gram mini events,
    cold runs, tantivy, size of DuckDB). All use the 2,000 strings of scripts/bench_base.py queries.
 4. scripts/job_costs.py, scripts/bench_base.py index, then .venv/bin/python report_01.py.
 v7: ilogs_search/fields.py, ilogs_search/words.cpp, ilogs_search/scores.py, ilogs_search/evunique.cpp on the index of v6, times in scripts/run_v7.sbatch; query types: scripts/dev_types.sbatch, search.py.

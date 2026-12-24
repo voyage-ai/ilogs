@@ -15,7 +15,7 @@ Finding every place a string occurs is a basic step in auditing agent logs, but 
 To remedy this, we are building search into `ilogs`: an index that finds the events containing any string, newest first, in microseconds on a CPU.
 
 - {{ev}} for a typical search over {{gb:.0f}} GB of agent logs, against {{g_ev}} for `grep` & {{rg_ev}} for [ripgrep](https://github.com/BurntSushi/ripgrep) on 128 threads
-- Filters, regular expressions, typos, ranking by words & search by [classifier](../classify/) score run on the same index, typically in {{q_tool}} to {{q_bm}}
+- Filters, regular expressions, typos & ranking by words run on the same index, typically in {{q_tool}} to {{q_bm}}
 - Results are exact & cover any string, not only whole words. The drawback is size: the index takes {{size:.1f}}x the space of the logs & has to fit in memory to be this fast
 
 ::: figure fig-1 speed
@@ -41,7 +41,7 @@ Searches with few matches are the slowest.
 
 ::: table tab-1 main
 Search over {{gb:.0f}} GB of agent logs. Parentheses: speedup over grep (green better). Size: index & logs, relative to the logs. Find events: count the events that contain a string & return the newest 10; grep & ripgrep only count them, & infini-gram mini
-was stopped after 20 s per search. Count: number of matches of a string. Everything is held in memory. ilogs & the indexes use 1 thread.
+& infini-gram were stopped after 20 s per search. infini-gram looks up whole tokens & finds all matches of only {{ig2:.0f}}% of the strings, so its times are for fewer matches. Count: number of matches of a string. Everything is held in memory. ilogs & the indexes use 1 thread.
 :::
 
 These numbers come with caveats. The trigram index & the suffix array are our own simple versions, so a polished product would do better. The slow tools ran fewer searches (100, & 40 for grep). `ilogs` stores the newest 10 events of common strings in advance, & asking for the newest 100 takes about {{p100}} instead.
@@ -53,7 +53,7 @@ With no logs in memory, counting a string takes {{cold}} from a local disk.
 The newest events with a string inside a `Bash` call take {{q_tool}}, a regular expression that an agent typed takes {{q_rx}}, a string with a typo {{q_typo}} & the best matches for three words {{q_bm}} (medians, 1 thread).
 Some queries are far slower: 1% of the regular expressions take over {{q_rx99}}, mostly those without any fixed text to look up. Counting the events that match {{rx_n}} of the expressions gave the same numbers as ripgrep, in {{rx_c}} instead of {{rx_rg}}.
 
-**Finding a kind of event.** Our [classifiers](../classify/) score every event while the logs are indexed, so the most phishing-like events are found in {{q_kind}}. For other kinds, a few descriptive words work reasonably well: over {{con_n}} kinds, {{con:.0f}}% of the first 10 results were right, judged by the classifiers rather than by people. This matches wording & not meaning, so we do not expect it to replace vector search everywhere.
+**Finding a kind of event.** Not solved yet. Our [classifiers](../classify/) can score every event while the logs are indexed, but on these logs almost everything they flag is a false alarm, such as progress bars & encoded data: of 507 flagged pieces of events, a language model that read them judged 10 to be right. Real cases are very rare here, and the classifiers were trained on other kinds of text.
 
 ::: details More on the measurements
 - *Same answers.* Six other engines for exact strings (the trigram index, the suffix array, a plain scan, ripgrep, grep & DuckDB) found the same number of events for every search they finished. infini-gram mini agreed on all counts of matches, but reported slightly fewer events for {{igd0}} of the {{igd1}} strings it finished. tantivy searches for whole words in any case, so it answers a different question.

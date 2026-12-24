@@ -43,6 +43,14 @@ M = {
         ],
         (-12, 4.5, "end"),
     ),
+    "infinigram": (
+        "infini-gram",
+        "whole tokens only, 1 thread",
+        "infinigram",
+        "https://infini-gram.io/",
+        ["Suffix array of the tokens (GPT-2); finds a string only where it is cut into the same tokens", "1 thread"],
+        (0, -12, "middle"),
+    ),
     "grep": (
         "grep",
         "no index, 1 process",
@@ -92,7 +100,7 @@ M = {
         (0, 22, "middle"),
     ),
 }
-ORDER = ["grep", "rg", "duckdb", "igm", "trigram", "sa", "tantivy", "v8/report"]
+ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", "v8/report"]
 DARK = ("infini-gram mini", "ripgrep", "grep", "tantivy")
 
 
@@ -208,7 +216,7 @@ def table(R):
     rows = []
     for k in ORDER:
         r, mine = R[k], k == "v8/report"
-        lim = lambda c, i: ("over 20 s" if k == "igm" else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
+        lim = lambda c, i: ("over 20 s" if k in ("igm", "infinigram") else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
         fit = "none" if not r["fit"] else f"{r['fit'] / 60:.0f} min"
         rows.append(
             f"<tr{' class=ref' if k == 'grep' else ''}><td>{'<strong>ilogs</strong>' if mine else E(M[k][0])}<span class=pick>{M[k][1]}</span></td><td class=num>{size(R, k):.2f}x</td><td class=num>{fit}</td>"
@@ -239,6 +247,11 @@ def main():
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
     me, P = R["v8/report"], points(R)
     fr = jl(f"{AG}/v8/agents.json")["rows"]
+    IG2 = [
+        (a, b)
+        for a, b, s in zip(jl(f"{AG}/base/infinigram.json")["rows"], jl(f"{AG}/base/fsx.json")["rows"], jl(f"{AG}/base/sets.json"))
+        if b["occ"] and s == "test strings"
+    ]
     ig = [(a, b) for a, b in zip(jl(f"{AG}/base/igm.json")["rows"], fr) if a["events"] is not None and a["events"] >= 0]
     nums = dict(
         gb=c["bytes"] / 1e9,
@@ -259,6 +272,7 @@ def main():
         n_test=1000,
         p100=T(r01.q([x["k100_t1"] for x in jl(f"{AG}/pages3/pages.json")], 0.5)),
         nodes_m=jl(f"{AG}/htree_256.json")["ht_nodes"] / 1e6,
+        ig2=100 * sum(a["occ"] == b["occ"] for a, b in IG2) / len(IG2),
         igd0=sum(a["events"] != b["events"] for a, b in ig),
         igd1=len(ig),
     )

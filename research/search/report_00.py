@@ -200,7 +200,7 @@ def render():
         f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression as typed', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
         f"The parts added for this take {sum(x[2] for x in parts) / gb:.1f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
         + (
-            f'. For kinds without a classifier, a description works best: {ds[0] * 100:.0f}% of its first 10 results are right, against {ex[0] * 100:.0f}% with 10 examples (<a href="#sec-2">Sec. 2</a>)'
+            '. The classifier scores are not accurate on these logs (<a href="#sec-2">Sec. 2</a>)'
             if ex
             else ""
         )
@@ -232,12 +232,13 @@ When all conditions are common, it reads events from the newest back, or opens t
 <h2 id=sec-2>2. Instead of vectors</h2>
 <p>Vector search finds events by meaning. It needs a model run and a vector for every event. We use two cheaper ways that work with words:</p>
 <ul>
-<li><b>Classifiers.</b> The <a href="../../classify/index.html">ilogs classifiers</a> read short pieces of words and are fast enough to score all logs while they are indexed ({sc["seconds"]:.0f} s for {gb / 1e9:.0f} GB on 120 threads). &quot;The most phishing-like Bash calls&quot; is then a lookup.</li>
+<li><b>Classifiers.</b> The <a href="../../classify/index.html">ilogs classifiers</a> read short pieces of words and are fast enough to score all logs while they are indexed ({sc["seconds"]:.0f} s for {gb / 1e9:.0f} GB on 120 threads). The lookup is fast, but the scores are not accurate on these logs: a language model read 507 pieces of events that they flag, and judged 10 to be right (at most 7 of 46 in one category, none in six of the nine). The rest are mostly progress bars, encoded data and code. Real cases are rare here, so it is unknown how many the classifiers miss.</li>
 <li><b>Words.</b> For anything without a classifier, describe it in a few words, or give example events: the words and word pairs that they share, and that are rare elsewhere, become a weighted search.</li>
 </ul>
+<p><b>The shares in this table are not a measure of quality.</b> They were scored with the classifiers above, before those were checked.</p>
 {con}
 <p>A short description beats examples for most kinds, probably because an example event is long and mostly about something else. It fails where there are no typical words: none of the first 10 results for jailbreaks were right, and 30% for personal data, where examples do better.
-The numbers favor words, because the classifiers that serve as reference read pieces of words too, and we wrote one description per kind. All of this finds wording, not meaning. Labels from people and a comparison with vectors are still missing.</p>
+The numbers favor words, because the classifiers that serve as reference read pieces of words too, and we wrote one description per kind. All of this finds wording, not meaning. Labels from people are still missing; a comparison with vectors is under way.</p>
 
 <h2 id=sec-3>3. Tools for agents that audit logs</h2>
 <p>Agents get the index as a set of tools, from Python, a shell or an MCP server (<code>audit.py</code>). They return short answers in which every line names its event:</p>

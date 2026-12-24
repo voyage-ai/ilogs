@@ -58,9 +58,10 @@ def main():
         save(sys.argv[4], {"engine": "ilogs", "bytes": sum(map(os.path.getsize, ix.files()))}, rows)
     # INDEX OUTDIR OUT NQ: count; then every match fetched to learn its event (the engine has no other way), at most 20
     # s per string
-    elif m == "igm":
-        sys.path.insert(0, H); from bench_query import IGM
-        e = IGM(sys.argv[2], "ram"); rows = []
+    elif m in ("igm", "infinigram"):
+        sys.path.insert(0, H); from bench_query import IGM, InfiniGram
+        e = (IGM if m == "igm" else InfiniGram)(sys.argv[2], "ram"); rows = []
+        if m == "infinigram": e.prepare(qs(sys.argv[3]))
         for i, q in enumerate(qs(sys.argv[3])):
             t = T(); c = e.count(q); a = T() - t; r = {"count_s": a, "events_s": None, "events": None, "occ": int(c)}
             if i < int(sys.argv[5]):
@@ -71,7 +72,7 @@ def main():
                         if T() - t > 20: done = False; break
                 top = sorted(d, reverse=True)[:10]; r.update(events_s=T() - t, events=len(d) if done else -1)
             rows.append(r)
-        save(sys.argv[4], {"engine": "igm", "bytes": sum(map(os.path.getsize, e.files))}, rows)
+        save(sys.argv[4], {"engine": m, "bytes": sum(map(os.path.getsize, e.files))}, rows)
     # LINES OUTDIR OUT: rg and grep on files dropped from memory before each search, the first 20 and 5 test strings
     elif m == "cold":
         fs = sorted(glob.glob(sys.argv[2] + "/*")); st = [x["q"] for x in json.load(open(sys.argv[3] + "/q.json")) if x["set"] == "test strings"]; os.sync(); env = {**os.environ, "LC_ALL": "C"}

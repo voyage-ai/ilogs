@@ -47,6 +47,34 @@ class IGM:
         return d.doc_ix, text, d.needle_offset, d.metadata
 
 
+class InfiniGram:
+    """infini-gram (the pip package as it is, GPT-2 tokens): finds a string where the logs have the tokens it has alone.
+    The tokens of the queries are made by prepare(), so that they are not in the times."""
+
+    def __init__(self, index_dir, mode):
+        from infini_gram.engine import InfiniGramEngine
+        from transformers import AutoTokenizer
+
+        self.tok = AutoTokenizer.from_pretrained("gpt2", add_bos_token=False, add_eos_token=False)
+        self.e = InfiniGramEngine(
+            index_dir=index_dir, eos_token_id=50256, version=4, token_dtype="u16", load_to_ram=mode == "ram"
+        )
+        self.files = [os.path.join(index_dir, f) for f in ("tokenized.0", "table.0", "offset.0")]
+
+    def prepare(self, qs):
+        self.ids = {q: self.tok.encode(q) for q in qs}
+
+    def count(self, q):
+        return self.e.count(self.ids[q])["count"]
+
+    def find(self, q):
+        return [tuple(x) for x in self.e.find(self.ids[q])["segment_by_shard"]]
+
+    def snippet(self, s, rank, qlen, ctx):  # ctx in bytes: about 4 a token
+        d = self.e.engine.get_doc_by_rank_2(s, rank, 1, ctx // 4)
+        return d.doc_ix, d.token_ids, d.needle_offset, d.metadata
+
+
 class Ilogs:
     fast = False
 

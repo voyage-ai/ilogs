@@ -105,10 +105,10 @@ Q = [
         "Events of a kind",
         "ANN, kNN",
         "the most phishing-like Bash calls",
-        "yes",
+        "partly",
         [("", "highest classifier score", "new1"), ("tool = Bash", "highest score, tool = Bash", "new1")],
         'one byte per event and classifier, written when the logs are indexed (<a href="../../classify/index.html">ilogs classifiers</a>); usable as a filter and to rank',
-        "a new classifier has to read all logs once",
+        "the lookup is fast, but on these logs the classifiers flag mostly wrong events",
     ),
     (
         "New logs",
