@@ -1,5 +1,5 @@
 """Agent-log corpus for the search benchmark (report 02): one document per event (non-empty line of a session), as jsonl
-{"text", "source", "session", "line"} that fsx and infini-gram mini both read. Whole sessions from the compression
+{"text", "source", "session", "line"} that ilogs and infini-gram mini both read. Whole sessions from the compression
 project's data/agent_logs corpus; sessions with a detected credential pattern are dropped; bytes are capped per source.
   python scripts/agent_corpus.py --out DIR [--scale 1.0] [--procs 32]
 """

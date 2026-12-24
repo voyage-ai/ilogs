@@ -16,7 +16,7 @@ A part has: kind, text, and for calls and results tool, args, command, path, key
   id       the id of the call, of a call and of its result; None if the format has none
   failed   of a result: it is an error. Of a call: None, until Linker sees its result
 
-The calls and results are those that the index counts (fsx/agents.py reads them), so numbers agree with the tools.
+The calls and results are those that the index counts (ilogs_search/agents.py reads them), so numbers agree with the tools.
 """
 
 import json
@@ -26,7 +26,7 @@ import sys
 
 import orjson
 
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ilogs_search"))
 import agents  # noqa: E402
 
 KINDS = ("said", "thought", "call", "result", "message", "system")

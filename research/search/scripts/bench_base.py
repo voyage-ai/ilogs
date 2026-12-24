@@ -1,7 +1,7 @@
 """Baselines on the agent logs: the same strings asked of every engine (results/agent/base/<engine>.json; no query text in the results).
   bench_base.py queries OUTDIR                     1,000 plain searches of agents and 1,000 strings of queries_report.json -> OUTDIR/q.bin, q.json
   bench_base.py lines PREP OUTDIR N                the events, one per line, in N files (order = document order) for rg and duckdb
-  bench_base.py fsx INDEX OUTDIR OUT | rg LINES OUTDIR OUT NQ | duckdb LINES OUTDIR OUT NQ | tantivy LINES OUTDIR OUT DIR"""
+  bench_base.py ilogs INDEX OUTDIR OUT | rg LINES OUTDIR OUT NQ | duckdb LINES OUTDIR OUT NQ | tantivy LINES OUTDIR OUT DIR"""
 import glob, json, os, random, struct, subprocess, sys, time
 H = os.path.dirname(os.path.abspath(__file__)); D = "/data20/chandan.singh/fast-search/data/alog/"
 T = time.perf_counter
@@ -50,12 +50,12 @@ def main():
                 if w > per: o.close(); k += 1; w = 0; o = open(f"{sys.argv[3]}/l{k:03d}.txt", "wb")
                 o.write(p.replace(b"\n", b" ") + b"\n"); w += len(p) + 1
         o.close(); print("files", k + 1)
-    elif m == "fsx":
-        sys.path.insert(0, os.path.join(H, "..", "fsx", os.environ["FSX_BUILD"])); import fsx
-        ix = fsx.Index(sys.argv[2], True); rows = []
+    elif m == "ilogs":
+        sys.path.insert(0, os.path.join(H, "..", "ilogs_search", os.environ["ILOGS_BUILD"])); import ilogs_search
+        ix = ilogs_search.Index(sys.argv[2], True); rows = []
         for q in qs(sys.argv[3]):
             q = q.encode(); t = T(); c = ix.count_il(q); a = T(); e = ix.events(q, 1000000, 10); b = T(); rows.append({"count_s": a - t, "events_s": b - a, "events": int(e[1]), "top": [int(x) for x in e[2]], "occ": int(c)})
-        save(sys.argv[4], {"engine": "fsx", "bytes": sum(map(os.path.getsize, ix.files()))}, rows)
+        save(sys.argv[4], {"engine": "ilogs", "bytes": sum(map(os.path.getsize, ix.files()))}, rows)
     # INDEX OUTDIR OUT NQ: count; then every match fetched to learn its event (the engine has no other way), at most 20
     # s per string
     elif m == "igm":

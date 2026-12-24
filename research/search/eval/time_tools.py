@@ -13,7 +13,7 @@ import statistics
 import sys
 import time
 
-sys.path[:0] = [sys.argv[1], sys.argv[1] + "/fsx"]
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/ilogs_search"]
 from audit import Audit, format  # noqa: E402
 from search import Search  # noqa: E402
 

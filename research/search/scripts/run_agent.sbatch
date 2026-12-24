@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Report 02: fsx v10 and infini-gram mini on 46 GB of agent logs (scripts/agent_corpus.py), built from scratch in this job on
+# Report 02: ilogs v10 and infini-gram mini on 46 GB of agent logs (scripts/agent_corpus.py), built from scratch in this job on
 # one CPU node and queried under the same conditions (both bound to one socket; scripts/bench_agent.py). Also counts the
-# repetition of the corpus: BWT runs (fsx_build2) and distinct 24-byte blocks (fsx_kgram).
+# repetition of the corpus: BWT runs (ilogs_build2) and distinct 24-byte blocks (ilogs_kgram).
 # Usage: sbatch -J ilal02-agent scripts/run_agent.sbatch     (SCALE=0.003 TAG=_smoke CPUS=16 bash ... for a small local run)
 #SBATCH -p P4
 #SBATCH --gres=gpu:0
@@ -28,21 +28,21 @@ cp -r "$D/chunks" "$W/chunks"
 echo "corpus ready $(TZ=America/New_York date)"
 
 t0=$(now)
-FSX_BUILD=$B $PY "$FS/scripts/fsx_build.py" --set alog --data_dir "$W/chunks" --work "$W/fsx" --builder v2 --backend cpu --threads $CPUS \
-    --concurrent 1 --chunk_bytes 2.5e8 --shard_bytes 6e10 --textref --mode 1 --sample 32 --arity 16 --tag _alog$TAG --fsx_build_dir $B > "$R/fsx_build.log"
-IDX=$W/fsx/index_alog$TAG
-FSX_Q8_T=256 "$FS/fsx/$B/fsx_qtab" "$IDX" $CPUS | tee "$R/qtab.json"
-"$FS/fsx/$B/fsx_kgram" "$IDX" $CPUS 24 | tee "$R/kgram.json"
+ILOGS_BUILD=$B $PY "$FS/scripts/build_text.py" --set alog --data_dir "$W/chunks" --work "$W/ilogs_search" --builder v2 --backend cpu --threads $CPUS \
+    --concurrent 1 --chunk_bytes 2.5e8 --shard_bytes 6e10 --textref --mode 1 --sample 32 --arity 16 --tag _alog$TAG --build_dir $B > "$R/fsx_build.log"
+IDX=$W/ilogs_search/index_alog$TAG
+ILOGS_Q8_T=256 "$FS/ilogs_search/$B/ilogs_qtab" "$IDX" $CPUS | tee "$R/qtab.json"
+"$FS/ilogs_search/$B/ilogs_kgram" "$IDX" $CPUS 24 | tee "$R/kgram.json"
 t1=$(now); echo "{\"fsx_fit_s\": $(echo "$t1 - $t0" | bc)}" | tee "$R/fsx_fit.json"
 mv "$FS/results/build/fsx_alog${TAG}_alog.json" "$R/fsx_build.json"
-echo "fsx built $(TZ=America/New_York date)"
-FSX_BUILD=$B TEST_MMAP_ONLY=1 FSX_SNIP_SCAN=4096 FSX_WILLNEED=1 $PY "$FS/tests/test_fsx.py" "$IDX" 200 | tail -n 1
-q() { local e=$1 i=$2 m=$3; shift 3; $BIND env "$@" FSX_BUILD=$B FSX_SNIP_SCAN=4096 $PY "$FS/scripts/bench_agent.py" --engine $e --index "$i" --queries "$D/queries.json" --mode $m \
+echo "ilogs built $(TZ=America/New_York date)"
+ILOGS_BUILD=$B TEST_MMAP_ONLY=1 ILOGS_SNIP_SCAN=4096 ILOGS_WILLNEED=1 $PY "$FS/tests/test_text_index.py" "$IDX" 200 | tail -n 1
+q() { local e=$1 i=$2 m=$3; shift 3; $BIND env "$@" ILOGS_BUILD=$B ILOGS_SNIP_SCAN=4096 $PY "$FS/scripts/bench_agent.py" --engine $e --index "$i" --queries "$D/queries.json" --mode $m \
     --out "$R/${e}_$m.json" $([ $m = cold ] && echo --per 50); }
-q fsx "$IDX" ram FSX_WILLNEED=0
-q fsx "$IDX" cold FSX_WILLNEED=1
-echo "fsx queried $(TZ=America/New_York date)"
-if [ "$SCALE" = 1.0 ]; then K=$ROOT/index/fsx_alog; mkdir -p "$K"; cp -r "$W/fsx/prep" "$IDX" "$K/"; find "$K" -name parts.txt -exec sed -i "s#$W/fsx/prep#$K/prep#g" {} +; touch "$K/.done"; fi
+q ilogs "$IDX" ram ILOGS_WILLNEED=0
+q ilogs "$IDX" cold ILOGS_WILLNEED=1
+echo "ilogs queried $(TZ=America/New_York date)"
+if [ "$SCALE" = 1.0 ]; then K=$ROOT/index/fsx_alog; mkdir -p "$K"; cp -r "$W/ilogs_search/prep" "$IDX" "$K/"; find "$K" -name parts.txt -exec sed -i "s#$W/ilogs_search/prep#$K/prep#g" {} +; touch "$K/.done"; fi
 
 G=$W/igm; mkdir -p "$G"; t0=$(now)
 timeout 5400 $PY "$IGM/src/indexing.py" --data_dir "$W/chunks" --save_dir "$G" --mem 300 --cpus $CPUS --ulimit "$(ulimit -Hn)" > "$R/igm_build.log" 2>&1 \
@@ -52,7 +52,7 @@ q igm "$G" ram X=1
 q igm "$G" cold X=1
 $PY - "$R" <<'PYEOF'
 import json, sys
-a, b = (json.load(open(f"{sys.argv[1]}/{e}_ram.json"))["rows"] for e in ("igm", "fsx"))
+a, b = (json.load(open(f"{sys.argv[1]}/{e}_ram.json"))["rows"] for e in ("igm", "ilogs"))
 bad = [(x["cls"], x["len"], x["count"], y["count"]) for x, y in zip(a, b) if x["count"] != y["count"]]
 print("COUNTS compared", len(a), "differ", len(bad), bad[:10])
 PYEOF

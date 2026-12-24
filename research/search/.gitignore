@@ -1,5 +1,5 @@
 # build outputs and links into /data20
-fsx/build*/
+ilogs_search/build*/
 data_root
 .venv
 slurm_logs

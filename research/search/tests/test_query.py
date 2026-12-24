@@ -4,7 +4,7 @@ field, groups; newest k, exact counts; one and several threads. python tests/tes
 import collections, json, os, random, re, sys
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H + "/../fsx"]
+sys.path[:0] = [H + "/..", H + "/../ilogs_search"]
 from search import Search
 from fields import fields
 

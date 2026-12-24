@@ -6,7 +6,7 @@
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script><style>a{color:#1864ab} a:hover{color:#145591} .dd.pos{color:#1c7ed6}</style></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
 <h1>00. Plan: search for agent logs</h1>
-<p class=box><b>Summary.</b> The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. 14 of the 15 query types in Table <a href="#tab-1">1</a> work now, all on one index. With a filter on the tool, the newest 10 events with a string take 33 &micro;s (median); a regular expression that agents typed takes 351 &micro;s, and the best matches for three words 99 &micro;s. The parts added for this take 3.1x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events. For kinds without a classifier, a description works best: 65% of its first 10 results are right, against 42% with 10 examples (Sec. <a href="#sec-2">2</a>). Generated 2026-12-24 04:57 ET.</p>
+<p class=box><b>Summary.</b> The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. 14 of the 15 query types in Table <a href="#tab-1">1</a> work now, all on one index. With a filter on the tool, the newest 10 events with a string take 33 &micro;s (median); a regular expression that agents typed takes 351 &micro;s, and the best matches for three words 99 &micro;s. The parts added for this take 3.1x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events. For kinds without a classifier, a description works best: 65% of its first 10 results are right, against 42% with 10 examples (Sec. <a href="#sec-2">2</a>). Generated 2026-12-24 08:57 ET.</p>
 <ul class=lead>
 <li><b>Rules:</b> one index; speed first, size second; CPU only. Size, fit time and speed against other engines are in <a href="01_exact_search.html">report 01</a>.</li>
 <li><b>Data:</b> 49.7 GB from 17 agent sources, 39 million events in 88,402 sessions.</li>
@@ -56,9 +56,9 @@ We expect the index to pay off for single questions, which take microseconds to 
 <p>Beyond one machine: about 1 TB of logs fits in the memory of three nodes at today's size. Above that, older segments have to go to disk or object storage, and a small summary per segment has to tell which ones can be skipped. None of this is tested.</p>
 
 <details id=sec-cost><summary>Computational cost</summary><p>Runs on one node with 128 threads, no GPU; the Slurm jobs are listed with those of report 01.</p></details>
-<details id=sec-repro><summary>Reproducibility</summary><pre>In /misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (fsx/, search.py), CPU only.
-1. make -C fsx -j 32; fsx/fields.py (columns), fsx/words.cpp (word lists), fsx/scores.py (classifier scores), fsx/evunique.cpp (each record of newest events once) on the index of report 01.
-2. fsx/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), fsx/add.py adds and merges new logs.
+<details id=sec-repro><summary>Reproducibility</summary><pre>In /misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (ilogs_search/, search.py), CPU only.
+1. make -C ilogs_search -j 32; ilogs_search/fields.py (columns), ilogs_search/words.cpp (word lists), ilogs_search/scores.py (classifier scores), ilogs_search/evunique.cpp (each record of newest events once) on the index of report 01.
+2. ilogs_search/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), ilogs_search/add.py adds and merges new logs.
 3. scripts/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).
    scripts/dev_diet.sbatch: table for long strings with wider windows.
 4. Tests against a plain scan: tests/test_query.py, test_words.py, test_regex.py, test_typed.py, test_add.py. Then .venv/bin/python report_00.py.</pre></details>

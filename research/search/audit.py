@@ -245,12 +245,12 @@ class Audit:
     def __init__(self, index, threads=16, keep=0, **search_options):
         """index: a path or an open Search. keep: how many earlier results stay usable by name ("@1", "@2", ...); 0 for
         none, which is right for a program. A server for agents sets it so that results need not be sent back."""
-        os.environ.setdefault("FSX_BUILD", "build_audit")
+        os.environ.setdefault("ILOGS_BUILD", "build_audit")
         self.search = index if isinstance(index, Search) else Search(index, threads=threads, **search_options)
         self.threads = threads
-        import fsx
+        import ilogs_search
 
-        self._tools = fsx.audit
+        self._tools = ilogs_search.audit
         self._kept = collections.OrderedDict()
         self._keep = keep
         self._names = 0
@@ -271,7 +271,7 @@ class Audit:
 
     # ---- queries
     def events(self, query, limit=ALL):
-        """The events of a query as fsx.audit.Events (ascending numbers in C++; .ids is a numpy view, .total the exact
+        """The events of a query as ilogs_search.audit.Events (ascending numbers in C++; .ids is a numpy view, .total the exact
         number). limit: only the newest so many."""
         if query is None:
             raise AuditError(
@@ -963,7 +963,7 @@ class Audit:
     def _need_patterns(self):
         if not self.has_patterns():
             raise AuditError(
-                "this index has no patterns (patterns.bin; fsx/build/fsx_patterns SEGMENT THREADS makes the file of a "
+                "this index has no patterns (patterns.bin; ilogs_search/build/ilogs_patterns SEGMENT THREADS makes the file of a "
                 'segment). Without them: group(by="kind"), near() and each()'
             )
 
@@ -2030,7 +2030,9 @@ class Audit:
             known = ", ".join(SESSION_NAMES + SESSION_FIELDS + SESSION_FILE_FIELDS)
             raise AuditError(f"no field {field} for sessions. There are: {known}")
         if field not in t:
-            raise AuditError(f"not in these logs: {field}. The index has no session files (fsx/sessions.py makes them)")
+            raise AuditError(
+                f"not in these logs: {field}. The index has no session files (ilogs_search/sessions.py makes them)"
+            )
         return t[field]
 
     def _session_test(self, t, where):

@@ -1,12 +1,12 @@
 """Anchor table against brute force: long patterns cut from the text (many across 4 MB borders of the builder) and altered ones, with the heavy-string tree on
-and off and with different limits. FSX_BUILD=... python tests/test_anchor.py INDEX [n]"""
+and off and with different limits. ILOGS_BUILD=... python tests/test_anchor.py INDEX [n]"""
 
 import os, random, sys
 
 import common  # noqa: F401 (the paths)
-import fsx
+import ilogs_search
 
-ix = fsx.Index(sys.argv[1], True)
+ix = ilogs_search.Index(sys.argv[1], True)
 n = int(sys.argv[2]) if len(sys.argv) > 2 else 300
 r = random.Random(11)
 ts = [ix.text_slice(s, 0, ix.shard_n(s) - 1) for s in range(ix.num_shards)]
@@ -38,16 +38,16 @@ for _ in range(n):
     b = brute(q)
     for ht in (0, 1):
         for few in (0, 24, 5000):
-            fsx.set_param("ht", ht)
-            fsx.set_param("an_few", few)
-            fsx.last_lookup()
+            ilogs_search.set_param("ht", ht)
+            ilogs_search.set_param("an_few", few)
+            ilogs_search.last_lookup()
             c = ix.count_il(q)
-            used += fsx.last_lookup()[0] == 1
+            used += ilogs_search.last_lookup()[0] == 1
             if c != b:
                 bad += 1
                 print("WRONG", len(q), ht, few, c, b)
-    fsx.set_param("ht", 1)
-    fsx.set_param("an_few", 24)
+    ilogs_search.set_param("ht", 1)
+    ilogs_search.set_param("an_few", 24)
     s = ix.snippets(q, 3, 20)
     bad += s[0] != b or len(s[1]) != min(3, b)
 print(

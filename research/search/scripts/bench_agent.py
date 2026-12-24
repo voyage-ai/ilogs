@@ -1,11 +1,11 @@
 """Per-query latency on the agent-log corpus: count and, for matches, one snippet (+-500 bytes), one query at a time from Python.
-Writes per query class, length, count, seconds (no query text), and for fsx the outcome of the 24-byte table
+Writes per query class, length, count, seconds (no query text), and for ilogs the outcome of the 24-byte table
 (0 not used, 1 answered, 2 over the candidate cap -> FM-index) and its candidates.
-  python scripts/bench_agent.py --engine fsx|igm --index DIR --queries FILE --mode ram|cold --out FILE [--per 50]
+  python scripts/bench_agent.py --engine ilogs|igm --index DIR --queries FILE --mode ram|cold --out FILE [--per 50]
 """
 
 import argparse, collections, json, os, time
-from bench_query import FSX, IGM, evict
+from bench_query import Ilogs, IGM, evict
 
 
 def main():
@@ -23,13 +23,13 @@ def main():
             if seen[k] <= a.per:
                 keep.append(q)
         qs = keep
-    eng = (IGM if a.engine == "igm" else FSX)(a.index, a.mode)
-    eng.fast = a.engine == "fsx"
+    eng = (IGM if a.engine == "igm" else Ilogs)(a.index, a.mode)
+    eng.fast = a.engine == "ilogs"
     last = None
     if eng.fast:
-        import fsx
+        import ilogs_search
 
-        last = fsx.last_lookup
+        last = ilogs_search.last_lookup
     cold, rows = a.mode == "cold", []
     for q in qs:
         s = q["q"]

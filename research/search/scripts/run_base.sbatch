@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Baselines on 50 GB of agent logs, one node, data and indexes in memory: fsx, scan with memmem, trigram index, suffix array (fsx_base), ripgrep, DuckDB,
+# Baselines on 50 GB of agent logs, one node, data and indexes in memory: ilogs, scan with memmem, trigram index, suffix array (ilogs_base), ripgrep, DuckDB,
 # tantivy (words). The same 2,000 strings; 100 for the engines that read everything. Answers are compared at the end. CPU only.
-# fsx answers a string with more than 1,000,000 matches with "not answered" (events = -1), the suffix array over 20,000,000.
+# ilogs answers a string with more than 1,000,000 matches with "not answered" (events = -1), the suffix array over 20,000,000.
 # SMALL=1: a small run on the test index, for checking.
 #SBATCH -p P3
 #SBATCH --gres=gpu:0
@@ -10,13 +10,13 @@
 #SBATCH --exclude=voyage-gpu-[1-2],voyage-gpu-41
 #SBATCH -o /data20/chandan.singh/fast-search/slurm_logs/%x-%j.out
 set -uo pipefail
-ROOT=/data20/chandan.singh/fast-search; FS=$HOME/misc/ilogs/research/search; PY=$ROOT/.venv/bin/python; PB=$ROOT/.venv_base/bin/python; X=$FS/fsx/build_ba/fsx_base
+ROOT=/data20/chandan.singh/fast-search; FS=$HOME/misc/ilogs/research/search; PY=$ROOT/.venv/bin/python; PB=$ROOT/.venv_base/bin/python; X=$FS/ilogs_search/build_ba/ilogs_base
 if [ "${SMALL:-0}" = 1 ]; then IDX=$SMALL_INDEX; PREP=$SMALL_PREP; W=$SMALL_W; R=$W/out; TH=16; else K=$ROOT/index/fsx_alog_f3; W=/scratch/$USER/fast-search/base; R=$FS/results/agent/base; TH=128; fi
 mkdir -p "$W" "$R" "$W/lines"; [ "${SMALL:-0}" = 1 ] || trap 'rm -rf "$W"' EXIT
 if [ "${SMALL:-0}" != 1 ]; then cp -r "$K/prep" "$K/index_f3_1" "$W/"; sed -i "s#$K/prep#$W/prep#g" "$W/index_f3_1/parts.txt"; IDX=$W/index_f3_1; PREP=$W/prep; fi
 $PY "$FS/scripts/bench_base.py" queries "$W"; echo "ready $(hostname -s) $(TZ=America/New_York date)"
 BIND="numactl --interleave=all"
-OMP_WAIT_POLICY=active FSX_BUILD=build_q1 numactl --cpunodebind=0 --membind=0 $PY "$FS/scripts/bench_base.py" fsx "$IDX" "$W" "$R/fsx.json"
+OMP_WAIT_POLICY=active ILOGS_BUILD=build_q1 numactl --cpunodebind=0 --membind=0 $PY "$FS/scripts/bench_base.py" ilogs "$IDX" "$W" "$R/fsx.json"
 $BIND "$X" trigram "$IDX" $TH "$W/q.bin" "$R/trigram.jsonl" | tee "$R/trigram.build.json"
 $BIND "$X" scan "$IDX" $TH "$W/q.bin" "$R/scan.jsonl" 100 | tee "$R/scan.build.json"
 $BIND "$X" sa "$IDX" $TH "$W/q.bin" "$R/sa.jsonl" | tee "$R/sa.build.json"

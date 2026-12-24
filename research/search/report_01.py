@@ -360,15 +360,15 @@ The price is size, {b["size"]:.1f}x the logs instead of {R["v7/report"]["size"]:
 
 REPRO = """In ~/misc/ilogs/research/search (data_root -> /data20/chandan.singh/fast-search, .venv -> data_root/.venv), compare engines for exact search on 50 GB of agent logs, CPU only.
 1. Corpus and strings: scripts/run_agent.sbatch (scripts/agent_corpus.py, agent_queries.py --seed 2); searches of agents: scripts/agent_greps.py --queries.
-2. ilogs (folder fsx): make -C fsx B=build_r6 (and build_r7 for results after the 10th); scripts/run_f3.sbatch builds v6 from scratch as six segments and one index and times counts, events, cold counts and throughput;
+2. ilogs (folder ilogs_search): make -C ilogs_search B=build_r6 (and build_r7 for results after the 10th); scripts/run_f3.sbatch builds v6 from scratch as six segments and one index and times counts, events, cold counts and throughput;
    scripts/dev_pages3.sbatch times the newest 100 and 1,000. Earlier versions: run_agent, dev_run, dev_htree, run_f1, run_f2 (.sbatch).
-3. Baselines: scripts/run_agent_igm.sbatch (infini-gram mini build), run_base.sbatch (trigram index, scan, suffix array: fsx/base.cpp), run_grep.sbatch, run_rg.sbatch, run_duckdb.sbatch, run_base2.sbatch (infini-gram mini events,
+3. Baselines: scripts/run_agent_igm.sbatch (infini-gram mini build), run_base.sbatch (trigram index, scan, suffix array: ilogs_search/base.cpp), run_grep.sbatch, run_rg.sbatch, run_duckdb.sbatch, run_base2.sbatch (infini-gram mini events,
    cold runs, tantivy, size of DuckDB). All use the 2,000 strings of scripts/bench_base.py queries.
 4. scripts/job_costs.py, scripts/bench_base.py index, then .venv/bin/python report_01.py.
-v7: fsx/fields.py, fsx/words.cpp, fsx/scores.py, fsx/evunique.cpp on the index of v6, times in scripts/run_v7.sbatch; query types: scripts/dev_types.sbatch, search.py.
-v8: scripts/run_v8.sbatch builds the whole index with fsx/add.py from the log files and measures everything in the tables, query types included.
-v6 and v7 in turns: scripts/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3.
-Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_fsx.py, test_events.py, test_anchor.py, test_batch.py."""
+v7: ilogs_search/fields.py, ilogs_search/words.cpp, ilogs_search/scores.py, ilogs_search/evunique.cpp on the index of v6, times in scripts/run_v7.sbatch; query types: scripts/dev_types.sbatch, search.py.
+v8: scripts/run_v8.sbatch builds the whole index with ilogs_search/add.py from the log files and measures everything in the tables, query types included.
+v6 and v7 in turns: scripts/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.
+Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_text_index.py, test_events.py, test_anchor.py, test_batch.py."""
 
 
 def main():

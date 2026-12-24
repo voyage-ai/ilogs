@@ -12,7 +12,7 @@ ix = S.ix
 r = random.Random(int(os.environ.get("SEED", 1)))
 n = int(sys.argv[3]) if len(sys.argv) > 3 else 300
 N = ix.ndocs()
-import fsx
+import ilogs_search
 
 Q = json.load(open(sys.argv[2]))
 docs = common.events(ix)
@@ -112,12 +112,12 @@ def old(p, ty, ic):
 own = tot = 0
 for p in [x["q"] for x in Q] + ["".join(r.choice(P) for _ in range(r.randrange(1, 9))) for _ in range(200 * n)]:
     ty, ic = r.random() < 0.6, r.random() < 0.4
-    a = fsx.front(p, ty, ic)
+    a = ilogs_search.front(p, ty, ic)
     tot += 1
     if a is not None:
         own += 1
         assert a == old(p, ty, ic), ("expression", p, ty, ic, a, old(p, ty, ic))
-real = sum(fsx.front(x["q"], True, x["ic"]) is not None for x in Q if x["cls"] == "regex") / max(
+real = sum(ilogs_search.front(x["q"], True, x["ic"]) is not None for x in Q if x["cls"] == "regex") / max(
     1, sum(x["cls"] == "regex" for x in Q)
 )
 for p in [x["q"] for x in Q] + [
@@ -127,7 +127,7 @@ for p in [x["q"] for x in Q] + [
     )
     for _ in range(3000)
 ]:
-    a = fsx.forms(p)
+    a = ilogs_search.forms(p)
     assert a is None or a == forms(p), ("forms", p)
 # bytes
 U = [
@@ -151,7 +151,7 @@ U = [
 ]
 for i in range(20 * n):
     b = b"".join(r.choice(U if i % 2 else U[:6] + U[13:16]) for _ in range(r.randrange(0, 12)))
-    s = fsx.to_str(b)
+    s = ilogs_search.to_str(b)
     t = b.decode("utf-8", "replace")
     assert (
         s == t
@@ -169,7 +169,7 @@ for i in range(3 * n):
         },
     }
     s = json.dumps(m, ensure_ascii=r.random() < 0.5, separators=r.choice([(",", ":"), (", ", ": ")])).encode()
-    a = fsx.meta(s)
+    a = ilogs_search.meta(s)
     if a is not None:
         assert {k.decode(): int(v) if z else v.decode() for k, v, z in a} == m["metadata"], ("metadata", s)
 

@@ -1,9 +1,9 @@
 """Counts per second: count_many over many distinct queries (scripts/agent_queries.py), after a warm-up on other queries.
   python scripts/bench_qps.py INDEX QUERIES OUT THREADS..."""
 import json, os, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fsx", os.environ.get("FSX_BUILD", "build")))
-import fsx
-ix = fsx.Index(sys.argv[1], True); q = [x["q"].encode() for x in json.load(open(sys.argv[2]))]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ilogs_search", os.environ.get("ILOGS_BUILD", "build")))
+import ilogs_search
+ix = ilogs_search.Index(sys.argv[1], True); q = [x["q"].encode() for x in json.load(open(sys.argv[2]))]
 warm, q, res = q[:20000], q[20000:], {"queries": len(q) - 0, "qps": {}}
 # two processes (one per socket) start each measurement together: BENCH_SYNC = directory, BENCH_N = processes
 def barrier(tag):
@@ -17,7 +17,7 @@ def barrier(tag):
 def run(name, fn, t):
     global ref
     fn(warm, t); n = len(q) if t >= 16 else len(q) // 8
-    part = q[:n]; barrier(f"{name}_{t}"); c = fn(part, t); dt = fsx.last_seconds()
+    part = q[:n]; barrier(f"{name}_{t}"); c = fn(part, t); dt = ilogs_search.last_seconds()
     if ref is None and n == len(q): ref = c
     assert ref is None or all(a == b for a, b in zip(ref, c)), "counts differ"
     res["qps"][f"{name}_{t}"] = n / dt; print(f"{name:10s} {t:4d} threads {n} queries {dt:.2f} s {n / dt:12,.0f} counts/s", flush=True)

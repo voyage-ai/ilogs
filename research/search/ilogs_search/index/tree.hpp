@@ -1,0 +1,121 @@
+// The tree of common strings (ht.bin, ilogs_heavy) with the events of its nodes (ev.bin), and the newest event of
+// every block of rows (mx.bin).
+#pragma once
+#include <unistd.h>
+#include "core/files.hpp"
+
+namespace ilogs_search {
+
+// ht.bin: every suffix-tree internal node with at least T rows (every string with >= T
+// occurrences has exactly one such node as its locus), found by hashing prefixes of the pattern. A node N spans the
+// lengths (pd, d]: strings of those lengths that are prefixes of N's string occur exactly cnt times. Two keys per node,
+// both prefixes in its span: length pd + 1 and the 2-fattest length (fat binary search of z-fast tries). 16-byte slots,
+// linear probing:
+//   a = fingerprint 30 | d 13 | pd 13 | cnt >> 28 (8)     b = (cnt & (2^28 - 1)) << 36 | text position 36
+constexpr u64 HT_MAGIC = 0x3165657274687366ULL;  // "fshtree1"
+struct HtHeader {
+    u64 magic = HT_MAGIC, nslots = 0, nnodes = 0, T = 0, maxd = 0, pad[3] = {};
+};
+struct HtSlot {
+    u64 a, b;
+};
+// mx.bin: the newest document of every 64 rows (n1 x u32), then of every 4096 rows (n2 x u32)
+constexpr u64 MX_MAGIC = 0x31786d636f647366ULL;
+struct MxHeader {
+    u64 magic = MX_MAGIC, n = 0, n1 = 0, n2 = 0;
+};
+// ev.bin: header, the record number of every slot of ht.bin (u32), the records. A record: distinct documents and
+// distinct groups (sessions) of the rows of a node, and its newest documents, newest first (0xFFFFFFFF: fewer than 10)
+struct EvRec {
+    uint32_t docs, groups, top[10];
+};
+constexpr u64 EV_MAGIC = 0x31767365766e6573ULL;
+struct EvHeader {
+    u64 magic = EV_MAGIC, nslots = 0, nnodes = 0, pad[5] = {};
+};
+constexpr uint32_t HT_MAXD = 4096;
+static inline u64 ht_mix(u64 h, u64 w) {
+    const unsigned __int128 m = (unsigned __int128)(h ^ w) * 0x9E3779B97F4A7C15ULL;
+    return (u64)m ^ (u64)(m >> 64) ^ 0xD6E8FEB86659FD93ULL;
+}
+static inline u64 ht_tail(u64 h, const u8* p, uint32_t f) {  // h = state after the f / 8 full words of the prefix
+    u64 w = 0;
+    memcpy(&w, p + (f & ~7u), f & 7);
+    h = ht_mix(h, w ^ ((u64)f << 48) ^ ((u64)f << 3));
+    return h ^ (h >> 29);
+}
+static inline u64 ht_hash(const u8* p, uint32_t f) {
+    u64 h = 0x243F6A8885A308D3ULL;
+    for (uint32_t i = 0; i + 8 <= f; i += 8) {
+        u64 w;
+        memcpy(&w, p + i, 8);
+        h = ht_mix(h, w);
+    }
+    return ht_tail(h, p, f);
+}
+// the number in (a, b], a < b, with the most zero bits at its end
+static inline uint32_t fattest(uint32_t a, uint32_t b) {
+    return b & (~0u << (31 - __builtin_clz(a ^ b)));
+}
+
+struct HeavyTree {
+    Region file, events_file;
+    const HtHeader* header = nullptr;
+    const HtSlot* slots = nullptr;
+    const uint32_t* record_of = nullptr;  // of every slot
+    const EvRec* records = nullptr;
+
+    void open(const std::string& dir, bool ram) {
+        if (access((dir + "/ht.bin").c_str(), F_OK) != 0)
+            return;
+        file.open_file(dir + "/ht.bin", ram);
+        header = (const HtHeader*)file.p;
+        if (header->magic != HT_MAGIC)
+            throw std::runtime_error("bad ht.bin " + dir);
+        slots = (const HtSlot*)(file.p + sizeof(HtHeader));
+        if (access((dir + "/ev.bin").c_str(), F_OK) != 0)
+            return;
+        events_file.open_file(dir + "/ev.bin", ram);
+        const EvHeader* eh = (const EvHeader*)events_file.p;
+        if (eh->magic != EV_MAGIC || eh->nslots != header->nslots || eh->nnodes != header->nnodes)
+            throw std::runtime_error("ev.bin does not belong to ht.bin " + dir);
+        record_of = (const uint32_t*)(events_file.p + sizeof(EvHeader));
+        records = (const EvRec*)(record_of + (eh->nslots + 1) / 2 * 2);
+    }
+    explicit operator bool() const { return header; }
+    // header->pad[0] = 1: table of any size (slot from the high bits of the hash, fingerprint from the low 30)
+    inline u64 slot_of(u64 h) const { return header->pad[0] ? reduce(h, header->nslots) : h & (header->nslots - 1); }
+    inline u64 fingerprint(u64 h) const { return header->pad[0] ? h & ((1ULL << 30) - 1) : h >> 34; }
+    // the slot of a key with this hash, or null. The caller compares the text: fingerprints can collide
+    inline const HtSlot* probe(u64 h) const {
+        const u64 fp = fingerprint(h), ns = header->nslots;
+        for (u64 x = slot_of(h);; x = x + 1 == ns ? 0 : x + 1) {
+            if (!slots[x].a)
+                return nullptr;
+            if (slots[x].a >> 34 == fp)
+                return &slots[x];
+        }
+    }
+    // the events of the node of a slot, or null (no slot, or the index has no ev.bin)
+    const EvRec* record(const HtSlot* z) const { return z && record_of ? records + record_of[z - slots] : nullptr; }
+};
+
+struct BlockNewest {
+    Region file;
+    const uint32_t* of64 = nullptr;    // newest document of rows [64 i, 64 i + 64)
+    const uint32_t* of4096 = nullptr;  // and of rows [4096 i, 4096 i + 4096)
+
+    void open(const std::string& dir, bool ram, u64 rows) {
+        if (access((dir + "/mx.bin").c_str(), F_OK) != 0)
+            return;
+        file.open_file(dir + "/mx.bin", ram);
+        const MxHeader* m = (const MxHeader*)file.p;
+        if (m->magic != MX_MAGIC || m->n != rows)
+            throw std::runtime_error("bad mx.bin " + dir);
+        of64 = (const uint32_t*)(file.p + sizeof(MxHeader));
+        of4096 = of64 + m->n1;
+    }
+    explicit operator bool() const { return of64; }
+};
+
+}  // namespace ilogs_search

@@ -3,10 +3,10 @@ parts (and segments) at once. bench_alts.py INDEX QUERIES_GREP OUT THREADS..."""
 
 import json, os, sys, time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fsx", os.environ["FSX_BUILD"]))
-import fsx
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ilogs_search", os.environ["ILOGS_BUILD"]))
+import ilogs_search
 
-ix = fsx.Index(sys.argv[1], True)
+ix = ilogs_search.Index(sys.argv[1], True)
 Q = [[a.encode() for a in x["alts"] if a] for x in json.load(open(sys.argv[2])) if x["cls"] == "alternatives"]
 Q = [q for q in Q if q]
 q = lambda v, p: sorted(v)[int(p * len(v))] * 1e6
@@ -14,7 +14,7 @@ T = time.perf_counter
 res = {"searches": len(Q), "parts": sum(map(len, Q)) / len(Q)}
 ref = None
 for name, th in [("one by one", 1)] + [("together", int(t)) for t in sys.argv[4:]]:
-    fsx.set_param("seg_threads", th)
+    ilogs_search.set_param("seg_threads", th)
     v, out = [], []
     for a in Q:
         t = T()

@@ -3,7 +3,7 @@
   python swarm_log.py OUT [--seed 1] [--runs 1] [--agents 14] [--tickets 60] [--wording 1] [--case-share 1] [--procs 1]
 
 All names and texts are made up here. OUT/files/RUN/AGENT.jsonl: one file per agent, as a tool for agents would leave them;
-OUT/logs.jsonl: the same events as input for fsx/add.py; OUT/truth.json: the answers. More runs, agents or tickets make
+OUT/logs.jsonl: the same events as input for ilogs_search/add.py; OUT/truth.json: the answers. More runs, agents or tickets make
 the log longer; the cases of a run stay the same in number, so they get harder to find.
 
 An event is a JSON object: run, agent, event (its id), timestamp, message (role and content blocks) and, for messages

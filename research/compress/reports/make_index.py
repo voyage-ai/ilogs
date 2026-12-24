@@ -29,8 +29,8 @@ CARDS = {
     "../../search/reports/00_plan.html": "Plan for a search engine for agent logs with the features of turbopuffer (vector, full text, "
         "filters, aggregations, object storage) and exact substring search, and the design choices that make it much faster.",
     "../../search/reports/01_exact_search.html": "Search a large text corpus for any byte string (count and surrounding "
-        "text), CPU only: infini-gram mini against fsx, an FM-index, on 46 GB of FineWeb-Edu; index size, fit time and query "
-        "latency, and the iterations that made fsx faster.",
+        "text), CPU only: infini-gram mini against ilogs, an FM-index, on 46 GB of FineWeb-Edu; index size, fit time and query "
+        "latency, and the iterations that made ilogs faster.",
 }
 SERIES = {"../../hutter_prize/reports": "Hutter Prize", "../../congruent_decoding/reports": "Congruent decoding",
           "../../classify/index.html": "Aug-Linear vs Luxical", "../../search/reports": "Fast search"}  # folder or single page (relative to reports/) -> heading on the index

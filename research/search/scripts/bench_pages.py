@@ -2,10 +2,10 @@
 
 import json, os, sys, time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fsx", os.environ["FSX_BUILD"]))
-import fsx
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ilogs_search", os.environ["ILOGS_BUILD"]))
+import ilogs_search
 
-ix = fsx.Index(sys.argv[1], True)
+ix = ilogs_search.Index(sys.argv[1], True)
 Q = json.load(open(sys.argv[2] + "/q.json"))
 q50 = lambda v, p: sorted(v)[int(p * len(v))] * 1e6
 rows = []
@@ -16,7 +16,7 @@ for x in Q:
         continue
     r = {"set": x["set"], "occ": o, "events": n}
     for th in (1, 16):
-        fsx.set_param("ev_threads", th)
+        ilogs_search.set_param("ev_threads", th)
         for k in (10, 100, 1000):
             t0 = time.perf_counter()
             u = ix.events(b, 10**6, k)[2]

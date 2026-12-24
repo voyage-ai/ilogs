@@ -268,9 +268,9 @@ We expect the index to pay off for single questions, which take microseconds to 
 </body></html>"""
 
 
-REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (fsx/, search.py), CPU only.
-1. make -C fsx -j 32; fsx/fields.py (columns), fsx/words.cpp (word lists), fsx/scores.py (classifier scores), fsx/evunique.cpp (each record of newest events once) on the index of report 01.
-2. fsx/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), fsx/add.py adds and merges new logs.
+REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (ilogs_search/, search.py), CPU only.
+1. make -C ilogs_search -j 32; ilogs_search/fields.py (columns), ilogs_search/words.cpp (word lists), ilogs_search/scores.py (classifier scores), ilogs_search/evunique.cpp (each record of newest events once) on the index of report 01.
+2. ilogs_search/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), ilogs_search/add.py adds and merges new logs.
 3. scripts/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).
    scripts/dev_diet.sbatch: table for long strings with wider windows.
 4. Tests against a plain scan: tests/test_query.py, test_words.py, test_regex.py, test_typed.py, test_add.py. Then .venv/bin/python report_00.py."""

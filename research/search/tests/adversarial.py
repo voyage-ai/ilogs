@@ -11,7 +11,7 @@ next to the index for as long as the runs last (OUT.json names cases by number o
 import collections, hashlib, json, math, os, pickle, random, re, select, signal, sys, threading, time
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H + "/../fsx"]
+sys.path[:0] = [H + "/..", H + "/../ilogs_search"]
 from search import Search, SCORES, readable, typed_regex
 
 T = time.perf_counter

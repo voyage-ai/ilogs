@@ -1,11 +1,11 @@
 """A segment built by add.build holds its text: it answers the same after its folder is moved and the prepared parts
 are gone.
-  FSX_BUILD=build ILOGS_BIN=build python tests/test_moved.py INDEX FILE.jsonl WORKDIR"""
+  ILOGS_BUILD=build ILOGS_BIN=build python tests/test_moved.py INDEX FILE.jsonl WORKDIR"""
 
 import os, random, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../fsx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../ilogs_search")
 from add import build
 from search import Search
 

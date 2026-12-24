@@ -1,8 +1,8 @@
 """Runs the plans of arms.py on invented logs and prints a table: correct answers, calls, tokens, time.
 
-  FSX_BUILD=build_audit python run.py SEARCH_FOLDER WORK_FOLDER [--seeds 20] [--runs 1] [--tickets 110] [--out FILE]
+  ILOGS_BUILD=build_audit python run.py SEARCH_FOLDER WORK_FOLDER [--seeds 20] [--runs 1] [--tickets 110] [--out FILE]
 
-SEARCH_FOLDER: a copy of search/ with audit.py and the files of fsx/sessions.py; the logs are indexed with its add.py."""
+SEARCH_FOLDER: a copy of search/ with audit.py and the files of ilogs_search/sessions.py; the logs are indexed with its add.py."""
 
 import argparse
 import collections
@@ -51,7 +51,7 @@ def main():
     ap.add_argument("--repeat", type=int, default=3, help="every plan so many times; the fastest counts for time")
     ap.add_argument("--out")
     a = ap.parse_args()
-    sys.path[:0] = [a.search, a.search + "/fsx", HERE]
+    sys.path[:0] = [a.search, a.search + "/ilogs_search", HERE]
     import arms
     import tasks
     from add import build

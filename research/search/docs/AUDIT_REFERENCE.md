@@ -64,7 +64,7 @@ Notes on the rules:
 
 `events.py` turns a parsed line of any log format into parts: `parts(d, error)`. `unit.events()` and
 `a.each(query, text="events")` call it and add `event`, `ref`, `session`, `agent`, `time` (from the index) and
-`inherited`. The calls and results are the ones that `fsx/agents.py` reads when the index is built, so counts agree
+`inherited`. The calls and results are the ones that `ilogs_search/agents.py` reads when the index is built, so counts agree
 with `sessions()` and `rule`.
 
 | kind | what it is | from |
@@ -94,7 +94,7 @@ the last of them.
 
 ## Copied history (forks)
 
-`fsx/forks.py` finds it when the index is built and writes `forks.bin` into the segment (`python fsx/forks.py
+`ilogs_search/forks.py` finds it when the index is built and writes `forks.bin` into the segment (`python ilogs_search/forks.py
 SEGMENT [--out DIR]` for a segment that exists). An event is inherited if another session made it:
 
 1. Markers. Claude Code writes `forkedFrom` (session and message id) into every copied line. Codex writes
@@ -128,7 +128,7 @@ sessions with a marker have inherited events; 169 sessions have them without a m
 
 ## Fields that logs may not have
 
-Three kinds of files are optional in an index (`fsx/sessions.py` writes them when logs are indexed):
+Three kinds of files are optional in an index (`ilogs_search/sessions.py` writes them when logs are indexed):
 
 - **Calls** (`calls.bin`): `group(by="call")`, and `read(links=True)` gives the results of the calls an event makes,
   which of them failed, the call whose result it is, and the parent it names.
@@ -195,12 +195,12 @@ On an invented log of 4.8 M events (1,200 runs, 1.3 GB), one script that calls `
 
 ## Files
 
-- `fsx/audit/*.hpp`: the tools in C++, and `python.hpp`, the module `fsx.audit`.
+- `ilogs_search/audit/*.hpp`: the tools in C++, and `python.hpp`, the module `ilogs_search.audit`.
 - `audit.py`: class `Audit`, budgets, errors, `format`. `audit_values.py`: the rules for values and ids.
-- `events.py`: events in one form, `Linker`, `retry_key`, `storms`. `fsx/forks.py`: copied history.
+- `events.py`: events in one form, `Linker`, `retry_key`, `storms`. `ilogs_search/forks.py`: copied history.
 - `tests/test_normal.py WORK_DIR [seed]`: six invented log formats and forks against the steps they were written from.
 - `audit_cli.py`, `audit_mcp.py`: command line (with scripts) and MCP server.
 - `tests/test_audit.py WORK_DIR [seed] [rounds] [scale]`: every tool against a loop in Python on invented logs, and
   the survey, links, `each` and scripts on an invented swarm with planted cases, in two wordings.
 - `eval/`: the scripted evaluation (`run.py`, `arms.py`, `tasks.py`), the generator `swarm_log.py`, `time_tools.py`.
-- Build: `make -C fsx B=build_audit build_audit/fsx.cpython-311-x86_64-linux-gnu.so` (or `make -C fsx -j 20`: the module holds `fsx.audit`).
+- Build: `make -C ilogs_search B=build_audit build_audit/ilogs_search.cpython-311-x86_64-linux-gnu.so` (or `make -C ilogs_search -j 20`: the module holds `ilogs_search.audit`).

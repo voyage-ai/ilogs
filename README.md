@@ -105,7 +105,7 @@ This is still very rough, but if you want to look at it, [here is an early write
 - **Fast CPU classifiers** ([`research/classify/`](https://github.com/voyage-ai/ilogs/tree/main/research/classify/)): the
   benchmarks and safety classifiers behind [Step 2](#step-2-classification).
 - **Fast CPU corpus search** ([`research/search/`](https://github.com/voyage-ai/ilogs/tree/main/research/search/)): groundwork for
-  [Step 3](#step-3-search). fsx, an FM-index with GPU suffix-array builds, indexes FineWeb text 9x (CPU) to 38x (GPU)
+  [Step 3](#step-3-search). ilogs search, an FM-index with GPU suffix-array builds, indexes FineWeb text 9x (CPU) to 38x (GPU)
   faster than [infini-gram mini](https://infini-gram-mini.io/) and 1 TB in 24 min on one node; counts are 6x faster and
   snippets 27x faster, at 3.9x the index size.
 - **Congruent decoding** ([`research/congruent_decoding/`](https://github.com/voyage-ai/ilogs/tree/main/research/congruent_decoding)): steering an agent's

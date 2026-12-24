@@ -1,8 +1,8 @@
 // Random fields and sets against brute force: runs.hpp (events per value, ranges of numbers and lengths) and the zones
-// of sets.hpp. test_runs SEED. Build: as fsx_sets in fsx/Makefile
-#include "../fsx/query.hpp"
+// of sets.hpp. test_runs SEED. Build: as ilogs_sets in ilogs_search/Makefile
+#include "../ilogs_search/query.hpp"
 #include <random>
-using namespace fsx;
+using namespace ilogs_search;
 int main(int argc, char** argv) {
     std::mt19937_64 r(argc > 1 ? atoi(argv[1]) : 1);
     u64 checks = 0;

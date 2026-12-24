@@ -1,6 +1,6 @@
-"""Tests of calls.bin, sess.bin and the swarm columns (fsx/sessions.py, fsx/sessions.hpp). All logs here are invented.
+"""Tests of calls.bin, sess.bin and the swarm columns (ilogs_search/sessions.py, ilogs_search/index/sessions.hpp). All logs here are invented.
 
-  python tests/test_sessions.py [SEED] [SMALL_INDEX_SHARD ..]     from search/, with ILOGS_BIN and FSX_BUILD as for add.py
+  python tests/test_sessions.py [SEED] [SMALL_INDEX_SHARD ..]     from search/, with ILOGS_BIN and ILOGS_BUILD as for add.py
 
 1. every log format gives the calls, results and agents it should;  2. files against plain loops over the events, on
 random logs and on the shards given;  3. a log in one segment and the same log in several give the same table;
@@ -18,7 +18,7 @@ import numpy as np
 import orjson
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, ".."), os.path.join(HERE, "..", "fsx")]
+sys.path[:0] = [os.path.join(HERE, ".."), os.path.join(HERE, "..", "ilogs_search")]
 import agents
 import arrays
 import fields
@@ -504,7 +504,7 @@ def check_shard(shard, folder):
     out = f"{folder}/shard"
     shutil.copytree(shard, out)
     subprocess.run(
-        [sys.executable, os.path.join(HERE, "..", "fsx", "sessions.py"), out, "--procs", "4"],
+        [sys.executable, os.path.join(HERE, "..", "ilogs_search", "sessions.py"), out, "--procs", "4"],
         check=True,
         stdout=subprocess.DEVNULL,
     )

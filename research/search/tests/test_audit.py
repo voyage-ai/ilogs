@@ -18,8 +18,8 @@ import subprocess
 import sys
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H + "/../fsx"]
-os.environ.setdefault("FSX_BUILD", "build_audit")
+sys.path[:0] = [H + "/..", H + "/../ilogs_search"]
+os.environ.setdefault("ILOGS_BUILD", "build_audit")
 os.environ.setdefault("ILOGS_BIN", "build")
 
 import audit  # noqa: E402
@@ -591,9 +591,9 @@ def check_contrast(a, m, r):
 
 def check_without_files(a, m, r, work, rounds):
     """An index without calls.bin, sess.bin and swarm.*: the tools answer from the events and say what is missing."""
-    import fsx
+    import ilogs_search
 
-    for folder, _, _ in fsx.audit.segments(a.ix):
+    for folder, _, _ in ilogs_search.audit.segments(a.ix):
         for name in ("calls.bin", "sess.bin", "swarm.txt", "swarm.bin", "swarm.vals"):
             if os.path.exists(f"{folder}/{name}"):
                 os.remove(f"{folder}/{name}")  # the open index keeps its maps; a new one does not see the files

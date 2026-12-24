@@ -71,12 +71,12 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx")
-        sys.path.insert(0, os.path.join(here, build or os.environ.get("FSX_BUILD", "build")))
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ilogs_search")
+        sys.path.insert(0, os.path.join(here, build or os.environ.get("ILOGS_BUILD", "build")))
         sys.path.append(here)
-        import fsx
+        import ilogs_search
 
-        self.ix = fsx.Index(index, ram)
+        self.ix = ilogs_search.Index(index, ram)
         self.threads = threads
         self.new = []  # (folder, prepared parts) of every added segment
         self.new_dir = new_dir or index.rstrip("/") + ".new"

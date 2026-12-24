@@ -2,7 +2,7 @@
 
 readable: an expression that does not parse, read as grep would. forms, typed_regex: a string or an expression as typed
 and as the JSON of the events stores it. literals: strings that every match of an expression holds, for the lists of
-the index. program: the parsed expression for the automata of fsx/query/regex. search.py is the only user.
+the index. program: the parsed expression for the automata of ilogs_search/query/regex. search.py is the only user.
 """
 
 import json, re

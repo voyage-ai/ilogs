@@ -3,9 +3,9 @@
 import os, random, sys
 
 import common  # noqa: F401 (the paths)
-import fsx
+import ilogs_search
 
-ix = fsx.Index(sys.argv[1], True)
+ix = ilogs_search.Index(sys.argv[1], True)
 r = random.Random(4)
 ts = [ix.text_slice(s, 0, ix.shard_n(s) - 1) for s in range(ix.num_shards)]
 

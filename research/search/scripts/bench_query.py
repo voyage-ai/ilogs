@@ -1,7 +1,7 @@
 """Query latency benchmark, same queries (results/queries.json) for every engine, index and mode.
 
-Engines: igm (infini-gram mini's pybind engine, sdsl csa_wt<wt_huff<rrr_vector<127>>,32,64>) and fsx (ours, fsx/).
-Modes:   ram  = index loaded into process memory (igm load_to_ram=True; fsx reads its files into RAM)
+Engines: igm (infini-gram mini's pybind engine, sdsl csa_wt<wt_huff<rrr_vector<127>>,32,64>) and ilogs (ours, ilogs_search/).
+Modes:   ram  = index loaded into process memory (igm load_to_ram=True; ilogs reads its files into RAM)
          mmap = index mmapped from local NVMe, page cache warm (after one untimed pass over the queries)
          cold = index mmapped, every index file unmapped (madvise DONTNEED on its mappings) and dropped from the page cache
                 (posix_fadvise DONTNEED) before each timed call,
@@ -9,7 +9,7 @@ Modes:   ram  = index loaded into process memory (igm load_to_ram=True; fsx read
 Measured per query (wall time of the engine call from Python, seconds; one call per query, mean and median over 100 queries):
   count(q); snippet(q, ctx) = find the occurrence range, then document id, metadata and +-ctx bytes around the first occurrence;
   snip10(q) = snippets (ctx 100) of up to 10 occurrences (the first rows of each shard's range).
-With --fast (fsx v2), count = count_fast and the snippet calls go through snippets(q, k, ctx): backward search that
+With --fast (ilogs v2), count = count_fast and the snippet calls go through snippets(q, k, ctx): backward search that
 stops once few rows remain and checks the rest of the query against the stored text.
 Writes results/query/<engine>_<set>_<mode>.json.
 """
@@ -47,14 +47,14 @@ class IGM:
         return d.doc_ix, text, d.needle_offset, d.metadata
 
 
-class FSX:
+class Ilogs:
     fast = False
 
     def __init__(self, index_dir, mode):
-        sys.path.insert(0, os.path.join(HERE, "..", "fsx", os.environ.get("FSX_BUILD", "build")))
-        import fsx
+        sys.path.insert(0, os.path.join(HERE, "..", "ilogs_search", os.environ.get("ILOGS_BUILD", "build")))
+        import ilogs_search
 
-        self.e = fsx.Index(index_dir, mode == "ram")
+        self.e = ilogs_search.Index(index_dir, mode == "ram")
         self.files = (
             self.e.files()
             if hasattr(self.e, "files")
@@ -72,7 +72,7 @@ class FSX:
     def find(self, q):
         return self.e.find(q.encode())
 
-    def snippets(self, q, k, ctx):  # early-verification search, then up to k snippets (fsx >= v2)
+    def snippets(self, q, k, ctx):  # early-verification search, then up to k snippets (ilogs >= v2)
         return self.e.snippets(q.encode(), k, ctx)[1]
 
     def snippet(self, s, rank, qlen, ctx):
@@ -167,7 +167,7 @@ def run(eng, queries, cold, nq=100, squeries=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--engine", choices=["igm", "fsx"], required=True)
+    ap.add_argument("--engine", choices=["igm", "ilogs"], required=True)
     ap.add_argument("--index", required=True)
     ap.add_argument("--set", required=True)
     ap.add_argument("--mode", choices=["ram", "mmap", "cold"], required=True)
@@ -176,13 +176,13 @@ def main():
     ap.add_argument("--snip_queries", default="", help="separate queries for the snippet timings (default: --queries)")
     ap.add_argument("--nq", type=int, default=100, help="first N queries per length (fewer for slow cold runs)")
     ap.add_argument(
-        "--fast", action="store_true", help="fsx: count_fast and snippets() (early verification in the text)"
+        "--fast", action="store_true", help="ilogs: count_fast and snippets() (early verification in the text)"
     )
     a = ap.parse_args()
     queries = json.load(open(a.queries))
     sq = json.load(open(a.snip_queries)) if a.snip_queries else None
     t = time.perf_counter()
-    eng = (IGM if a.engine == "igm" else FSX)(a.index, a.mode)
+    eng = (IGM if a.engine == "igm" else Ilogs)(a.index, a.mode)
     eng.fast = a.fast
     load_s = time.perf_counter() - t
     if a.mode == "mmap":

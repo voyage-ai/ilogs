@@ -5,7 +5,7 @@ processes, with deleted events, and from copies of the index in which optional f
 import collections, json, os, random, re, shutil, signal, sys, tempfile, threading, time
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H + "/../fsx"]
+sys.path[:0] = [H + "/..", H + "/../ilogs_search"]
 import numpy as np
 from search import Search, forms, typed_regex, readable
 from fields import fields

@@ -1,7 +1,7 @@
-"""Tests of patterns.bin (fsx/patterns.cpp), the view over all segments (fsx/audit/patterns.hpp) and the pattern tools
+"""Tests of patterns.bin (ilogs_search/patterns.cpp), the view over all segments (ilogs_search/audit/patterns.hpp) and the pattern tools
 of audit.py. All logs are invented.
 
-  python tests/test_patterns.py [SEED]        from search/, with ILOGS_BIN and FSX_BUILD as for add.py
+  python tests/test_patterns.py [SEED]        from search/, with ILOGS_BIN and ILOGS_BUILD as for add.py
 
 1. the patterns of single events: what is masked, what a frame holds;  2. the pattern of every event against a plain
 loop, in one segment, in three, with deleted events and after a merge;  3. every tool against a plain loop in each
@@ -19,12 +19,12 @@ import tempfile
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(HERE, ".."), os.path.join(HERE, "..", "fsx")]
+sys.path[:0] = [os.path.join(HERE, ".."), os.path.join(HERE, "..", "ilogs_search")]
 from add import build
 from audit import Audit, AuditError
 from search import Search
 
-TOOLS = None  # fsx.audit, set in main()
+TOOLS = None  # ilogs_search.audit, set in main()
 NONE = 0xFFFFFFFF
 NO_EVENT = 0xFFFFFFFFFFFFFFFF
 LEAST = 3  # PATTERN_MIN of the builder
