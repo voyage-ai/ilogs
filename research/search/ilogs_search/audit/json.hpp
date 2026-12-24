@@ -153,11 +153,14 @@ private:
                 return true;
             if (at_ >= end_)
                 return false;
+            const char* item = at_;
             if (!value(key, depth))
                 return false;
             skip_space();
             if (at_ < end_ && *at_ == ',')
                 at_++;
+            if (at_ == item)
+                return false;  // a closing brace where an item should be: no JSON, and the walk would never end
         }
     }
 };

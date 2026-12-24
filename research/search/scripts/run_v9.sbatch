@@ -35,7 +35,7 @@ import glob, json, sys
 sys.path[:0] = ["ilogs_search"]
 from add import build
 work, index, out = sys.argv[1:]
-scores = [x.split()[0] for x in open("/data20/chandan.singh/fast-search/index/fsx_alog_f3/index_f3_1/scores.txt") if x.strip()]
+scores = [x.split()[0] for x in open("/data20/chandan.singh/fast-search/data/alog/scores.txt") if x.strip()]
 parts, took = build(sorted(glob.glob(work + "/chunks/*.jsonl")), index, 128, scores=scores)
 json.dump(took, open(out, "w"), indent=1)
 print(took)

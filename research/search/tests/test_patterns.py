@@ -13,6 +13,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import sys
 import tempfile
 
@@ -170,6 +171,21 @@ def check_texts():
 
 
 # ---- 2. the file against a loop
+def check_broken(rng, n=200000):
+    """events of damaged JSON get patterns too; an endless loop inside C++ ends the test by the alarm"""
+    whole = '{"type":"a","input":{"command":["x\\"y",{"k":[1,true,null]},[]]},"content":[{"text":"hi [}"}],"arguments":"{\\"a\\":[}"}'
+    signal.alarm(60)
+    for raw in ('{"a":[}', '{"a":[1}', '{"a":[{"b":2}}]', '{"a":[}]}', '{"input":"{\\"a\\":[}"}'):
+        assert TOOLS.pattern_texts(raw.encode(), [])[0], raw
+    for _ in range(n):
+        text = whole
+        for _ in range(rng.randint(1, 6)):
+            at = rng.randrange(len(text) + 1)
+            text = text[:at] + rng.choice(["", *'{}[]",:\\ 1a']) + text[at + rng.randint(0, 3) :]
+        TOOLS.pattern_texts(text.encode(), [])
+    signal.alarm(0)
+
+
 def reference(events, names):
     """every event's finest pattern that LEAST events share, by a plain loop: (key per event, table by key)"""
     keys = []
@@ -466,6 +482,7 @@ def main():
         audit = Audit(Search(one, ram=False, threads=4), threads=4)
         TOOLS = audit._tools
         check_texts()
+        check_broken(rng)
         whole = check_state(rng, audit)
         # the same log in three segments, then with deleted events, then with the added segments merged
         base = os.path.join(folder, "base")
