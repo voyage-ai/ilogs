@@ -24,7 +24,7 @@ def mod(name, path):
 
 # id in report_01 -> name here, note in the table, key, link, hover text; label place in Fig. 1 (dx, dy, anchor)
 M = {
-    "v7/report": (
+    "v8/report": (
         "ilogs-search",
         "1 thread",
         "ilogs",
@@ -92,7 +92,7 @@ M = {
         (0, 22, "middle"),
     ),
 }
-ORDER = ["grep", "rg", "duckdb", "igm", "trigram", "sa", "tantivy", "v7/report"]
+ORDER = ["grep", "rg", "duckdb", "igm", "trigram", "sa", "tantivy", "v8/report"]
 DARK = ("infini-gram mini", "ripgrep", "grep", "tantivy")
 
 
@@ -147,7 +147,7 @@ def fig(P, R, small=False):
         f'<text transform="translate({10 if small else 14} {(Tp + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" fill="var(--text-2)">Size relative to the logs</text>'
     )
     for n, y, t, k in P:
-        mine, cx, cy, r = k == "v7/report", X(t), Y(y), 5 if small else 6
+        mine, cx, cy, r = k == "v8/report", X(t), Y(y), 5 if small else 6
         num = f"{n} \u00b7 {T(R[k]['events'][0])} per search \u00b7 {y:.2f}x the size of the logs"
         c = "#495057" if n in DARK else "#b4b9be"
         mk = (
@@ -207,7 +207,7 @@ def table(R):
 
     rows = []
     for k in ORDER:
-        r, mine = R[k], k == "v7/report"
+        r, mine = R[k], k == "v8/report"
         lim = lambda c, i: ("over 20 s" if k == "igm" else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
         fit = "none" if not r["fit"] else f"{r['fit'] / 60:.0f} min"
         rows.append(
@@ -227,7 +227,7 @@ def cards(tmpl):  # compress's hover cards with this post's text
     return (
         m[:i]
         + json.dumps(
-            {v[2]: [v[0] + (" (ours)" if k == "v7/report" else ""), v[3], v[4]] for k, v in M.items()},
+            {v[2]: [v[0] + (" (ours)" if k == "v8/report" else ""), v[3], v[4]] for k, v in M.items()},
             ensure_ascii=False,
         )
         + m[i + end :]
@@ -237,14 +237,13 @@ def cards(tmpl):  # compress's hover cards with this post's text
 def main():
     R, jl, AG = r01.load(), r01.jl, r01.AG
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
-    me, P = R["v7/report"], points(R)
-    fr = jl(f"{AG}/v7/agents.json")["rows"]
+    me, P = R["v8/report"], points(R)
+    fr = jl(f"{AG}/v8/agents.json")["rows"]
     ig = [(a, b) for a, b in zip(jl(f"{AG}/base/igm.json")["rows"], fr) if a["events"] is not None and a["events"] >= 0]
     nums = dict(
         gb=c["bytes"] / 1e9,
         size=me["size"],
         fit_min=me["fit"] / 60,
-        seg_fit_min=(R["report_f3_6"]["fit"] + sum(jl(f"{AG}/v7/fit_added.json").values())) / 60,
         ev=T(me["events"][0]),
         ev99=T(me["events"][1]),
         cnt=T(me["count"][0]),
@@ -263,9 +262,9 @@ def main():
         igd0=sum(a["events"] != b["events"] for a, b in ig),
         igd1=len(ig),
     )
-    ty = {**jl(f"{AG}/types/types.json"), **jl(f"{AG}/types/types_part.json")}
+    ty = jl(f"{AG}/v8/types.json")
     m1 = lambda k, x="new1", p=0.5: T(r01.q([y[x] for y in ty[k] if x in y], p))
-    rg = jl(f"{AG}/types/regex_rg.json")
+    rg = jl(f"{AG}/v8/regex_rg.json")
     con = jl(f"{AG}/types/concept.json")
     av = lambda v: sum(v) / len(v)
     nums.update(

@@ -44,7 +44,7 @@ SPECIAL = {
         "leave out for the lay of the land",
     },
 }
-TOOL_NAMES = ("find", "group", "near", "outline", "read", "sessions", "contrast")
+TOOL_NAMES = ("find", "group", "near", "rule", "outline", "read", "sessions", "storms", "contrast")
 
 
 def schema_of(method):

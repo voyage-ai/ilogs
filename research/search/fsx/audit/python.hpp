@@ -10,6 +10,7 @@
 #include "audit/show.hpp"
 #include "audit/contrast.hpp"
 #include "audit/links.hpp"
+#include "audit/patterns.hpp"
 #include <pybind11/numpy.h>
 namespace fsx::audit {
 using Ids = py::array_t<u64, py::array::c_style | py::array::forcecast>;
@@ -273,6 +274,10 @@ inline std::shared_ptr<EventSet> events_prepared(const Index& ix, const std::vec
     py::gil_scoped_release release;
     return run_query(ix, ask, find, limit);
 }
+
+}  // namespace fsx::audit
+#include "audit/pattern_bindings.hpp"  // needs the helpers above
+namespace fsx::audit {
 
 inline void bind(py::module_& m) {
     py::module_ a = m.def_submodule("audit", "sequences, groups, outlines and rendering over the events of an index");
@@ -607,5 +612,6 @@ inline void bind(py::module_& m) {
         const std::string text = event;
         return py::bytes(gist_of(text, width));
     });
+    bind_patterns(a);
 }
 }  // namespace fsx::audit

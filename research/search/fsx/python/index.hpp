@@ -67,7 +67,8 @@ struct Index {
     std::vector<u64> doc_base;
     std::vector<std::shared_ptr<Shard>> own;
     std::vector<std::shared_ptr<Shapes>> shapes;
-    std::vector<std::shared_ptr<Dead>> dead;  // null: nothing deleted
+    std::vector<std::shared_ptr<Dead>> dead;     // null: nothing deleted
+    mutable std::shared_ptr<void> pattern_view;  // audit/patterns.hpp: patterns.bin of all segments, made on first use
     // The few events with line breaks (as a rule none): regular expressions run on the other events, where ^ and $ are
     // the ends of the event, and on these one by one. d: deleted events and these. tiny: also the events of one or two
     // bytes, for expressions with pieces that short
@@ -153,41 +154,61 @@ struct Index {
     }
     // one more segment, after the others: its events count as newer
     void attach(const std::string& dir, bool ram) {
+        double open_t = now();
+        const bool open_times = getenv("FSX_OPEN_TIMES") != nullptr;
+        const auto took = [&](const char* what) {
+            if (open_times)
+                fprintf(stderr, "open %s: %.3f s\n", what, now() - open_t);
+            open_t = now();
+        };
         auto s = std::make_shared<Shard>();
         s->open(dir, ram);
+        took("s");
         auto c = std::make_shared<Cols>();
         c->open(dir, ram, s->h.ndocs);
+        took("c");
         auto w = std::make_shared<Words>();
         w->open(dir, ram, s->h.ndocs);
+        took("w");
         auto gr = std::make_shared<Grams>();
         gr->open(dir, ram, s->h.ndocs);
+        took("gr");
         if (gr->h) {
             s->grams = gr.get();
             s->narrow = Grams::places;
         }
         auto sp = std::make_shared<Shapes>();
         sp->open(dir, ram, *s);
+        took("sp");
         if (sp->h) {
             s->shapes = sp.get();
             shapes.push_back(sp);
         }
         c->tops = std::make_shared<Best>();
         c->tops->open(dir, ram, *c, s->h.ndocs);
+        took("c->tops");
         auto se = std::make_shared<Sets>();
         se->open(dir, ram, *s);
+        took("se");
         c->counts = std::make_shared<Counts>();
         c->counts->open(dir, ram, *s);
+        took("c->counts");
         c->typos = std::make_shared<Typos>();
         c->typos->open(dir, ram, s->h.n);
+        took("c->typos");
         c->runs = std::make_shared<Runs>();
         c->runs->open(*c, s->doc_start, s->h.n - 1);
+        took("c->runs");
         if (c->runs->len.empty())
             c->runs = nullptr; /* no fields */
         c->session_files = std::make_shared<SessionFiles>();
         c->session_files->open(dir, ram, *c);
+        took("c->session_files");
         if (s->row_events)
             Marks::warm(s->h.ndocs, 4);
+        took("Marks");
         Scratch::warm(s->h.ndocs);
+        took("Scratch");
         doc_base.push_back(shards.empty() ? 0 : doc_base.back() + shards.back()->h.ndocs);
         shards.push_back(s.get());
         own.push_back(s);

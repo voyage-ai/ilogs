@@ -14,6 +14,7 @@ import zlib
 
 import agents
 import arrays
+import forks
 import numpy as np
 import orjson
 
@@ -36,14 +37,20 @@ class Collector:
         self.value = {k: [] for k in agents.FIELDS}  # (event, code)
         self.session = []  # (event, {field: value}), what holds for the whole session of this event
         self.spawned = []  # (event, agent, call, sure)
+        self.copy = []  # (event, key, mark) for forks.py: what tells copied history
 
     def add(self, j, d, raw, meta, error, seconds):
-        for c in agents.calls(d, seconds, raw):
+        made, held = agents.calls(d, seconds, raw), agents.results(d, error)
+        for c in made:
             ident = agents.number(c.ident.encode()) if c.ident else 0
             self.call.append((j, agents.call_hash(c.name, c.arguments), ident, c.outcome, zlib.crc32(c.name.encode())))
-        for ident, failed in agents.results(d, error):
+        for ident, failed in held:
             self.result.append((j, agents.number(ident.encode()) if ident else 0, failed))
-        self._swarm(j, agents.swarm(d, meta))
+        facts = agents.swarm(d, meta)
+        self._swarm(j, facts)
+        key, mark = forks.key(d, raw, facts.ident if facts else None, seconds, forks.made(d, made, held))
+        if key or mark & (forks.COPIED | forks.FORK_HEAD):
+            self.copy.append((j, key, mark))
 
     def plain(self, j, meta):
         """an event that is no JSON: only the metadata of its line can say something"""
@@ -66,6 +73,7 @@ class Collector:
         self.call = _columns(self.call, (np.int64, np.uint64, np.uint64, np.uint8, np.uint32))
         self.result = _columns(self.result, (np.int64, np.uint64, np.uint8))
         self.ident, self.parent = (_columns(x, (np.int64, np.uint64)) for x in (self.ident, self.parent))
+        self.copy = _columns(self.copy, (np.int64, np.uint64, np.uint8))
         self.value = {k: _columns(v, (np.int64, np.uint32)) for k, v in self.value.items() if v}
         self.code = {k: list(self.code[k]) for k in self.value}
         return self
@@ -574,12 +582,15 @@ def write(index, parts, counts, session, names, role, roles, error, errors, seco
     size["calls"] = arrays.write(os.path.join(index, "calls.bin"), {**calls.arrays(ndocs), **links}, ndocs, stamp)
     table = sessions(calls, session, bounds, role, roles, error, errors, seconds, sizes, swarm, spawn_event)
     size["sess"] = arrays.write(os.path.join(index, "sess.bin"), table, ndocs, stamp)
+    copied = forks.write(index, session, seconds, *_joined(parts, base, "copy"), names, stamp)
     return {
         "calls": len(calls.event),
         "echoes": calls.logged - len(calls.event),
         "linked": int((calls.result != NONE).sum()),
         "parents": named,
         "parents_found": found,
+        "inherited": copied["inherited"],
+        "forks": copied["sessions"],
         "bytes": size,
     }
 

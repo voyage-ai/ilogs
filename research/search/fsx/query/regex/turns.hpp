@@ -583,8 +583,15 @@ private:
             return false;
         R.complete();
         Runner::Rows S;
-        if (R.total)
-            R.from_rows(S, R.found, from, o.top, q.T, 1e9);
+        if (R.total && !R.from_rows(S, R.found, from, o.top, q.T, 1e9)) {  // no mx.bin: the events of all rows
+            Runner::Th t;
+            for (u64 d : R.locate_docs()) {
+                if (o.top.size() >= q.k)
+                    break;
+                if (d < from && R.ok(d, R.drv, t))
+                    o.top.push_back(d);
+            }
+        }
         o.plan += "+all rows";
         return true;
     }

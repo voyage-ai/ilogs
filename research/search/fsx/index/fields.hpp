@@ -96,7 +96,10 @@ struct Cols {
     }
     void open(const std::string& dir, bool ram, u64 ndocs) {
         read(dir, ram, ndocs);
+        const double t = now();
         find_best();
+        if (getenv("FSX_OPEN_TIMES"))
+            fprintf(stderr, "  fields best: %.3f s\n", now() - t);
     }
     // columns run, agent, .. (swarm.hpp), absent if the logs name none
     void read_swarm(const std::string& dir, u64 ndocs) {
@@ -127,6 +130,11 @@ struct Cols {
         }
     }
     void read(const std::string& dir, bool ram, u64 ndocs) {
+        double took_t = now();
+#define FSX_TOOK(what)                                                                                                 \
+    if (getenv("FSX_OPEN_TIMES"))                                                                                      \
+        fprintf(stderr, "  fields %s: %.3f s\n", what, now() - took_t);                                                \
+    took_t = now();
         {
             std::ifstream f(dir + "/scores.txt");
             std::string nm, ty;
@@ -186,9 +194,11 @@ struct Cols {
                 throw std::runtime_error("cols.bin does not belong to the index " + dir);
             c.emplace(name, std::move(k));
         }
+        FSX_TOOK("values");
         read_swarm(dir, ndocs);
         for (u64 i = 0; i < nx; i++)
             extra[xt[i]] = std::vector<u32>(xd + xo[i], xd + xo[i + 1]);
+        FSX_TOOK("swarm");
         for (auto& [nm, k] : c) {
             auto& z = zone[nm];
             z.assign((n + Z - 1) / Z, {0, 0});
@@ -235,6 +245,7 @@ struct Cols {
                     w[d] = (u32)o[d];
             }
         }
+        FSX_TOOK("zones");
         std::vector<std::pair<Col*, u32>> todo;
         for (auto& [nm, k] : c)
             if (!k.values.empty() && k.values.size() <= 65536) {
@@ -247,30 +258,68 @@ struct Cols {
                         k.ls[i].reserve(k.count[i]);
                 todo.push_back({&k, 0});
             }
+        FSX_TOOK("alloc");
+        // The events of every value: a bitmap for the frequent values, a list for the others. The events are cut
+        // into PIECES stretches that threads take; a first pass counts where the events of each stretch go in the
+        // lists, so that a second one can write them in parallel and in ascending order.
+        constexpr int PIECES = 16;
+        const u64 per_piece = ((n + PIECES - 1) / PIECES + 65535) / 65536 * 65536;  // whole words of the bitmaps
         for (auto& [k, _] : todo) {
             Col& x = *k;
-#pragma omp parallel for schedule(static) num_threads(16)
-            for (u64 b = 0; b < n; b += 65536)
-                for (u64 d = b; d < std::min(n, b + 65536); d++) {
+            const size_t values = x.values.size();
+            std::vector<std::vector<u64>> start(PIECES, std::vector<u64>(values, 0));
+#pragma omp parallel for schedule(static, 1) num_threads(PIECES)
+            for (int piece = 0; piece < PIECES; piece++) {
+                for (u64 d = piece * per_piece; d < std::min(n, (piece + 1) * per_piece); d++) {
+                    const u32 y = x.at(d);
+                    if (x.bm[y].empty())
+                        start[piece][y]++;
+                }
+            }
+            for (size_t y = 0; y < values; y++) {
+                u64 at = 0;
+                for (int piece = 0; piece < PIECES; piece++) {
+                    const u64 here = start[piece][y];
+                    start[piece][y] = at;
+                    at += here;
+                }
+                if (x.bm[y].empty())
+                    x.ls[y].resize(at);
+            }
+#pragma omp parallel for schedule(static, 1) num_threads(PIECES)
+            for (int piece = 0; piece < PIECES; piece++) {
+                for (u64 d = piece * per_piece; d < std::min(n, (piece + 1) * per_piece); d++) {
                     const u32 y = x.at(d);
                     if (!x.bm[y].empty())
                         x.bm[y][d >> 6] |= 1ULL << (d & 63);
+                    else
+                        x.ls[y][start[piece][y]++] = (u32)d;
                 }
-            for (u64 d = 0; d < n; d++) {
-                const u32 y = x.at(d);
-                if (x.bm[y].empty())
-                    x.ls[y].push_back((u32)d);
             }
         }
+        FSX_TOOK("bits");
         if (c.count("session")) {
             const Col& s = c.at("session");
-            ses.assign(s.values.size(), {~0u, 0});
-            for (u64 d = 0; d < n; d++) {
-                auto& x = ses[s.at(d)];
-                x.first = std::min(x.first, (u32)d);
-                x.second = (u32)d + 1;
+            const size_t values = s.values.size();
+            std::vector<std::vector<std::pair<u32, u32>>> part(PIECES);
+#pragma omp parallel for schedule(static, 1) num_threads(PIECES)
+            for (int piece = 0; piece < PIECES; piece++) {
+                part[piece].assign(values, {~0u, 0});
+                for (u64 d = piece * per_piece; d < std::min(n, (piece + 1) * per_piece); d++) {
+                    auto& x = part[piece][s.at(d)];
+                    x.first = std::min(x.first, (u32)d);
+                    x.second = (u32)d + 1;
+                }
+            }
+            ses.assign(values, {~0u, 0});
+            for (int piece = 0; piece < PIECES; piece++) {
+                for (size_t y = 0; y < values; y++) {
+                    ses[y].first = std::min(ses[y].first, part[piece][y].first);
+                    ses[y].second = std::max(ses[y].second, part[piece][y].second);
+                }
             }
         }
+        FSX_TOOK("ses");
         for (auto& [t, l] : extra) {
             Col& x = c.at("tool");
             if (x.bm.empty())

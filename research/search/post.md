@@ -37,7 +37,7 @@ It needs the matching events, starting with the newest. We build on the same ide
 
 We index {{gb:.0f}} GB of logs from {{sources}} agent sources ({{events_m:.0f}} million events) & replay {{n_test:,}} searches that agents ran in them.
 Table [1](#tab-1) compares `ilogs` with common tools & indexes. The typical search takes {{ev}}, & 99% take less than {{ev99}}.
-Searches with few matches are the slowest, since each match is looked up one by one.
+Searches with few matches are the slowest.
 
 ::: table tab-1 main
 Search over {{gb:.0f}} GB of agent logs. Parentheses: speedup over grep (green better). Size: index & logs, relative to the logs. Find events: count the events that contain a string & return the newest 10; grep & ripgrep only count them, & infini-gram mini
@@ -66,20 +66,21 @@ All versions & settings are in the [internal report](reports/01_exact_search.htm
 
 ## 3. Methods {#sec-3}
 
-`ilogs` keeps the logs as they are & adds five structures.
+`ilogs` keeps the logs as they are & adds six structures.
 
 - *A text index.* An FM-index finds how often any string occurs, one character at a time. Logs repeat a lot, so we store it as runs of equal characters, which makes it 3x smaller.
 - *A table of common strings.* Every string with at least 256 matches belongs to one of {{nodes_m:.0f}} million entries, found with a few lookups. Each entry holds the number of events & sessions with that string & its 10 newest events, so searching for `error` takes a few microseconds however often it occurs.
 - *Anchors for long strings.* We pick positions in the text by its content ([minimizers](https://en.wikipedia.org/wiki/Minimizer_(bioinformatics))). A long string always contains the same picks wherever it occurs, so a few lookups lead to all of its matches.
-- *Positions for rare strings.* The index stores every 16th position in the text. The rest are found by walking back a few steps.
+- *Events of rare strings.* For every place in the sorted text we store the event it belongs to, so even strings with few matches need no further search.
+- *Sets of events.* Very common strings & every piece of three characters come with compressed lists of their events. Filters, regular expressions & counts combine these lists instead of reading the logs.
 - *Fields, words & scores.* Each event has its tool, role, session, time, error status & classifier scores in small columns. Common words have a list of the events that contain them, which is used for ranking.
 
-Building the index takes {{fit_min:.0f}} minutes for {{gb:.0f}} GB, or about {{seg_fit_min:.0f}} minutes when it is split into six parts that are built side by side. Searches over the parts are slower, but new logs can be added as a new part.
+Building the index takes {{fit_min:.0f}} minutes for {{gb:.0f}} GB. New logs are added as a small separate part in seconds, & parts can be merged later.
 
 ## 4. Conclusion {#sec-4}
 
 An index that spends space on the answers people need makes exact search over agent logs close to instant. This is early work, & much is missing.
-First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, some queries over very common strings still take a second or more. Third, search is not in the `ilogs` package yet.
+First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, a few regular expressions still take seconds, such as looking for any word that occurs twice in a row. Third, search is not in the `ilogs` package yet.
 We plan to work on these next.
 
 ::: insert cite

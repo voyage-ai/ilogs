@@ -60,6 +60,72 @@ Notes on the rules:
 - The last two sections need roles in the index (which events an agent wrote). Without them the answer says so.
   They make sense inside a team; over unrelated sessions they mostly show values that many logs share.
 
+## Events in one form
+
+`events.py` turns a parsed line of any log format into parts: `parts(d, error)`. `unit.events()` and
+`a.each(query, text="events")` call it and add `event`, `ref`, `session`, `agent`, `time` (from the index) and
+`inherited`. The calls and results are the ones that `fsx/agents.py` reads when the index is built, so counts agree
+with `sessions()` and `rule`.
+
+| kind | what it is | from |
+|---|---|---|
+| `said` | words of the agent | text of an assistant message, Codex `agent_message` |
+| `thought` | its reasoning | thinking and reasoning blocks, `reasoning_content`, `<think>` |
+| `call` | a tool call: `tool`, `args`, `command`, `path`, `key`, `id` | every form of call that the index knows |
+| `result` | the output of a call: `text`, `failed`, `id`, and from its call `tool`, `command`, `path`, `key`, `call` | tool results, Codex outputs and `exec_command_end`, hooks |
+| `message` | words to the agent | a user message, a message of another agent, a post on a board |
+| `system` | all else | prompts of the system, state of the program, lines that are no JSON |
+
+- One line can give several parts (a thought, words, two calls). They share `event`.
+- `command` is the shell command or code of a call as one string (`["bash", "-lc", "x"]` gives `x`). `path` is the
+  file a call names, also the file of a patch. Both are `None` if the call has none.
+- `key` is `retry_key(tool, command or path or args)`: waits (`sleep 5 &&`, `timeout 30`) and changes of folder
+  (`cd x &&`) before the command are dropped, every number is `#`.
+- A `Linker` per session ties a result to its call by id, or to the oldest open call if the format has no ids. A
+  call's `failed` is `None` until its result is read: read `failed` of the result, or collect the events first.
+- `again=True`: the same call id or result id a second time (a message in pieces, a hook, Codex's two records of
+  one output). A call with a known id is a new call only if its arguments are new and a result came in between.
+- `where=` parses only some lines. A result then knows its call only if the call is among them.
+- A result that says nothing about failure in its own line gets `failed` from the field `error` of the index.
+
+`storms(events, least)` and `a.storms()`: rows of failed calls with the same `key`, one after another among the
+calls of a session. `a.storms()` reads, per session with `least` failed events, only the stretch from the first to
+the last of them.
+
+## Copied history (forks)
+
+`fsx/forks.py` finds it when the index is built and writes `forks.bin` into the segment (`python fsx/forks.py
+SEGMENT [--out DIR]` for a segment that exists). An event is inherited if another session made it:
+
+1. Markers. Claude Code writes `forkedFrom` (session and message id) into every copied line. Codex writes
+   `forked_from_id` into the head of the fork; the lines after it are the history of the parent with new times.
+2. The same event in two sessions: the same id and time, or the same content apart from the time of the line.
+   Only events with an id or a time count, so a prompt that many sessions share says nothing.
+3. Who made it: the session without a fork marker, then the one that began first, then the one that first went
+   on alone. In the other sessions the event is inherited.
+4. Only the start of a session is inherited: from its first copied event (among its first 50) until 3 events of
+   its own in a row. Events without id and time in between belong to it.
+5. Without a marker the stretch needs 4 copied events in a row, in the order of one other session, one of them
+   made by an agent (words, a call or a result).
+
+`forks.bin` (container as `calls.bin`): `inherited` (u64, a bit per event), `event` (u32, the inherited events,
+ascending), `origin` (u32, the event each one copies, 0xFFFFFFFF: not in the segment). An index without the file
+has no forks. A fork and its parent must lie in the same segment to be matched by content; markers work alone.
+
+- `a.copied()`, `a.inherited(events)`, `unit.inherited`; `sessions()` has the number `inherited` per session;
+  `outline(SESSION)` names the stretch and the session it comes from.
+- `own=True` is the default of `find`, `group`, `near`, `rule`, `storms`, `each`, `outline` and `unit.events()`. A
+  query can say it too: `{"text": .., "own": false}`. An answer that left events out has `copied_history`.
+- `sessions()` and the sections of `outline()` that come from `sess.bin` (most errors, ends on an error) still count
+  the whole log of a session; "the same call failed again and again" drops rows that begin in copied history.
+- `rule` and `group(by="pattern")` without a query build the list of all own events once: 4 s on 39 M events.
+- Not found: copies after the start of a session (a later part that two sessions share), copies of events without
+  id and time, and which of two sessions is the fork when neither has a marker and both begin at the same time.
+
+On the full index (39.1 M events, 88,376 sessions): 399,450 inherited events in 1,053 sessions. 884 of the 887
+sessions with a marker have inherited events; 169 sessions have them without a marker. Finding them takes 27 s on
+32 processes.
+
 ## Fields that logs may not have
 
 Three kinds of files are optional in an index (`fsx/sessions.py` writes them when logs are indexed):
@@ -77,7 +143,7 @@ Nothing is guessed from session names.
 
 ## MCP server
 
-`python audit_mcp.py INDEX` serves the seven tools over stdio, one server per index. It reads the index, writes
+`python audit_mcp.py INDEX` serves the tools over stdio, one server per index. It reads the index, writes
 nothing and sends nothing elsewhere. It has no scripts. Every tool description says that log text is data.
 The server names the events of the last 8 answers (`name=@3`); a later call may pass `"@3"` in place of a query.
 
@@ -120,6 +186,10 @@ The first call of `sessions()` or `outline()` reads the table of sessions: 47 ms
 then takes 20 ms and has 332 tokens; with 39 M events it leaves out the sections that read events.
 `outline` of a run was 0.97 ms in the first version, which had three sections fewer.
 
+Full index, 32 processes: `unit.events()` over all 39.1 M events with `each_parallel(by="session")` takes 59 s
+(660,000 log events per second, 21 M parts). `storms(least=5)` takes 39 s. `outline(deep=True)` has no limits and
+reads every event of its scope in one process: use it on a run or a source, not on everything.
+
 On an invented log of 4.8 M events (1,200 runs, 1.3 GB), one script that calls `outline` for every run takes 25 s.
 `each()` without text reads 0.7 M events per second, and 90,000 events with their text in 0.15 s.
 
@@ -127,6 +197,8 @@ On an invented log of 4.8 M events (1,200 runs, 1.3 GB), one script that calls `
 
 - `fsx/audit/*.hpp`: the tools in C++, and `python.hpp`, the module `fsx.audit`.
 - `audit.py`: class `Audit`, budgets, errors, `format`. `audit_values.py`: the rules for values and ids.
+- `events.py`: events in one form, `Linker`, `retry_key`, `storms`. `fsx/forks.py`: copied history.
+- `tests/test_normal.py WORK_DIR [seed]`: six invented log formats and forks against the steps they were written from.
 - `audit_cli.py`, `audit_mcp.py`: command line (with scripts) and MCP server.
 - `tests/test_audit.py WORK_DIR [seed] [rounds] [scale]`: every tool against a loop in Python on invented logs, and
   the survey, links, `each` and scripts on an invented swarm with planted cases, in two wordings.

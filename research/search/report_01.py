@@ -106,12 +106,13 @@ VERSIONS = [
     ("report_f1_1", "fsx", "f1_1", "v4: + runs, anchor table", "text index 3x smaller"),
     ("report_f2_1", "fsx_f2_1", "f2_1", "v5: + stored events", "number and newest 10"),
     ("report_f3_1", "fsx_f3_1", "f3_1", "v6: + faster rare strings", "positions every 16 bytes"),
-    ("v7/report", "../v7/agents", "f3_1", "v7: + fields, words, classifiers", "newest version; Table 2"),
+    ("v7/report", "../v7/agents", "f3_1", "v7: + fields, words, classifiers", "more kinds of queries"),
+    ("v8/report", "../v8/agents", "f3_1", "v8: + stored event sets, shapes", "newest version; Table 2"),
     ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads"),
 ]
 
 
-NEW = "v7/report"
+NEW = "v8/report"
 
 
 def q(v, p):
@@ -190,6 +191,7 @@ def load():
     fits = {"report_old": first, "report_new": first, "report_ht": first + jl(f"{AG}/htree_256.json")["seconds"]}
     added = jl(f"{AG}/v7/fit_added.json")
     fits["v7/report"] = seg("f3_1") + sum(added.values())
+    fits["v8/report"] = jl(f"{AG}/v8/fit.json")["all"]
     for c, e, f, name, note in VERSIONS:
         d, b = jl(f"{AG}/{c}.json"), jl(f"{B}/{e}.json") if e else None
         rows[c] = dict(
@@ -201,7 +203,8 @@ def load():
             name=name,
             note=note,
         )
-    rows["v7/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/v7/files.txt")) / tb
+    for v in ("v7", "v8"):
+        rows[v + "/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/{v}/files.txt")) / tb
     return rows
 
 
@@ -260,6 +263,8 @@ def render():
     pk = lambda k, p: t(q([x[k] for x in pg], p))
     x = lambda a, z: f"{a / z:,.0f}x"
     slow = ">20 s" if gm["events"][0] == INF else t(gm["events"][0])
+    sizes = dict(l.split() for l in open(f"{AG}/v8/files.txt"))
+    gbf = lambda f: f"{int(sizes[f]) / 1e9:.1f} GB"
     qs = jl(f"{AG}/f3_qps_interleave.json")
     qps = (
         f"<li><b>Many searches at once.</b> One thread answers {qs['qps']['one_1'] / 1e3:.0f},000 counts per second and 64 threads {qs['qps']['one_64'] / 1e6:.1f} million (460,000 distinct strings; runs of about 0.1 s, so approximate).</li>"
@@ -330,9 +335,12 @@ but reported slightly fewer events for {igd[0]} of the {igd[1]} strings it finis
 <li><b>v5, stored events.</b> The matches of a string are not in order of time in the index, so finding the newest meant locating all of them. Every node of the tree now holds the number of events and sessions with its string and its newest 10 events.</li>
 <li><b>v6, faster lookups of rare strings.</b> Their matches, up to 255, are still located one by one. Positions are stored every 16 bytes instead of 32, next to the data that is read anyway, and matches with the same text before them are followed together. More than ten results: the newest event of every
 64 entries is stored, so the newest 100 events of a common string take {pk("k100_t1", 0.5)} (median) and {pk("k100_t1", 0.99)} (slowest 1%) on one thread, {pk("k100_t16", 0.5)} and {pk("k100_t16", 0.99)} on 16.</li>
-<li><b>v7, more kinds of queries.</b> Fields of the events, lists of events for frequent words, and one byte per classifier add {fmt_t(b["fit"] - R["report_f3_1"]["fit"])} of fit time and 0.12x of size. In return, records of newest events that are equal are stored once (56% of them were copies), which saves 0.11x.
+<li><b>v7, more kinds of queries.</b> Fields of the events, lists of events for frequent words, and one byte per classifier add {fmt_t(R["v7/report"]["fit"] - R["report_f3_1"]["fit"])} of fit time and 0.12x of size. In return, records of newest events that are equal are stored once (56% of them were copies), which saves 0.11x.
 Counts and plain searches take as long as before: in three rounds in turns on one node, the median count took {ab[0]} with v6 and {ab[1]} with v7.</li>
-<li><b>Six segments</b> are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
+<li><b>v8, slow queries made fast.</b> The slowest filters, regular expressions, typos and groups took from 0.1 to 100 seconds with v7, because they read many events. Now more answers are stored: the event of every row of the text index ({gbf("rows.bin")}), the events of every
+piece of 3 bytes ({gbf("grams.bin")}), the exact set of events of each very common string ({gbf("sets.bin")}), the newest events per value of a field ({gbf("near.bin")}), and the events of each shape of word, such as a date or an id ({gbf("shapes.bin")}). A query estimates what each way costs, and takes several ways in turns when it cannot tell.
+The price is size, {b["size"]:.1f}x the logs instead of {R["v7/report"]["size"]:.1f}x, and a fit time of {fmt_t(b["fit"])} instead of {fmt_t(R["v7/report"]["fit"])}, {fmt_t(jl(f"{AG}/v8/fit.json")["index"])} of it for sorting the text.</li>
+<li><b>Six segments</b> (measured with v6) are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
 <details><summary>Tried and dropped</summary><ul>
@@ -341,7 +349,7 @@ Counts and plain searches take as long as before: in three rounds in turns on on
 <li>Earlier versions were developed on web text (46 GB of FineWeb-Edu), where v1 counted 138 times faster than infini-gram mini; those runs are in the history of this file.</li></ul></details>
 
 <h2 id=sec-4>4. Next steps</h2>
-<ul><li>Common strings with a filter that few of their events pass, the slowest kind of query now.</li><li>Many segments: skip those that cannot hold a string.</li><li>Part of the index on disk, for logs larger than memory. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
+<ul><li>Expressions that compare a match with itself, such as the same word twice in a row, still read the logs and take seconds to count.</li><li>A smaller index at the same speed: the event of every row alone takes 1.2x the logs.</li><li>Many segments: skip those that cannot hold a string.</li><li>Part of the index on disk, for logs larger than memory. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
 
 <details id=sec-cost><summary>Computational cost</summary>
 <p>{len(jobs)} Slurm jobs for the agent logs, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU.</p></details>
@@ -358,7 +366,8 @@ REPRO = """In ~/misc/ilogs/research/search (data_root -> /data20/chandan.singh/f
    cold runs, tantivy, size of DuckDB). All use the 2,000 strings of scripts/bench_base.py queries.
 4. scripts/job_costs.py, scripts/bench_base.py index, then .venv/bin/python report_01.py.
 v7: fsx/fields.py, fsx/words.cpp, fsx/scores.py, fsx/evunique.cpp on the index of v6, times in scripts/run_v7.sbatch; query types: scripts/dev_types.sbatch, search.py.
-v6 and v7 in turns: scripts/dev_ab.sbatch.
+v8: scripts/run_v8.sbatch builds the whole index with fsx/add.py from the log files and measures everything in the tables, query types included.
+v6 and v7 in turns: scripts/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3.
 Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_fsx.py, test_events.py, test_anchor.py, test_batch.py."""
 
 

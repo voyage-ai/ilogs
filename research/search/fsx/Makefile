@@ -10,9 +10,9 @@ B ?= build
 CXXFLAGS = -DLIBSAIS_OPENMP $(EXTRA) -O3 -march=native -std=c++17 -fopenmp -Wall -Wno-unused-result -I. \
            -I$(LIBSAIS)/include -I$(ZSTD)
 SUFFIX := $(shell $(PY) -c "import sysconfig;print(sysconfig.get_config_var('EXT_SUFFIX'))")
-HEADERS := $(wildcard *.hpp core/*.hpp index/*.hpp query/*.hpp query/*/*.hpp python/*.hpp)
+HEADERS := $(wildcard *.hpp audit/*.hpp core/*.hpp index/*.hpp query/*.hpp query/*/*.hpp python/*.hpp)
 # fsx_build2 writes the text index; the others add one index file each (fsx/add.py runs them in order)
-PROGRAMS := build2 qtab anchor heavy compact embed ztext words grams rows near starts sets shapes counts typos evunique base
+PROGRAMS := build2 qtab anchor heavy compact embed ztext words grams rows near starts sets shapes counts typos patterns evunique base
 SAIS := $(B)/libsais.o $(B)/libsais64.o
 
 all: module $(PROGRAMS:%=$(B)/fsx_%)

@@ -10,7 +10,9 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
 - `search.py`: the Python API (`Search`): arguments, segments, results. `rxparse.py`: strings and expressions as typed
   (the forms of a typed string, an expression to the program of the engine, an expression that does not parse).
 - `audit.py`: tools for an agent that audits logs (`Audit`), with `audit_values.py`, `audit_cli.py` and
-  `audit_mcp.py`; `docs/AUDIT.md` is their guide. `eval/` invents the log of a swarm and measures the tools.
+  `audit_mcp.py`; `docs/AUDIT.md` is their guide. `events.py` gives
+  scripts the same events for every log format; `fsx/forks.py` finds copied history and `fsx_patterns` groups events by
+  message pattern. `eval/` invents the log of a swarm and measures the tools.
 - `fsx/`: the engine (C++17, one Python module `fsx`) and the builders.
   - `core/`: what everything uses. `types.hpp`, `switches.hpp` (every `ILOGS_*` and `FSX_*` switch of the engine, and
     the parameters tests set), `costs.hpp` (the planner's time estimates), `files.hpp` (files in memory), `crew.hpp`

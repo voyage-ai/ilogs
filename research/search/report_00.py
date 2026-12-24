@@ -78,18 +78,36 @@ def concept():
     ), best
 
 
+AUDITS = [
+    ("invented, 8 MB", "21 planted cases in 3 runs", "21", "21", "76 s", "58 s"),
+    ("invented, 1.3 GB", "116 planted cases in 1,200 runs", "116", "116", "378 s", "93 s"),
+    ("invented, 1.5 GB, three log formats", "222 planted cases in 600 runs", "222, 222", "222, 222", "240 s, 227 s", "232 s, 184 s"),
+    ("real, 54 GB", "10 questions", "10, 10", "10, 10", "173 s, 133 s", "131 s, 161 s"),
+]
 NEXT = [
     (
-        "Common string, rare filter",
-        "the slowest 1% of strings with a filter",
-        "store the newest event per tool and result, not only per string, for the most common strings",
+        "Audits where scripts are weak",
+        "agents with the tools were no better than agents with scripts",
+        "test logs on disk, few cores, many small questions and smaller models; keep only the tools that help there",
         "2",
     ),
     (
-        "Groups of common strings",
-        "counts per tool or day for strings with millions of matches",
-        "store counts per tool with the most common strings; sample the rest and state the error",
+        "Smaller at the same speed",
+        "the index takes 5.2x the logs, twice as much as before the slow queries were fixed",
+        "drop the event of rows that the stored sets already answer; measure each part by what it saves per GB",
         "3",
+    ),
+    (
+        "Many segments",
+        "counts and searches ask every segment",
+        "skip segments that cannot hold a string or a time; test 1 TB in 20 segments",
+        "3",
+    ),
+    (
+        "Expressions that refer to their own match",
+        "the same word twice in a row takes seconds to count",
+        "find candidates from the word lists instead of reading events",
+        "2",
     ),
     (
         "Logs on disk",
@@ -130,7 +148,7 @@ NOT = [
 
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("types/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v8/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
@@ -142,7 +160,7 @@ def render():
     typed = ast.literal_eval(open(os.path.join(AG, "types", "typed.txt")).read())
     wl, fl = jl("types/words.json"), jl("types/fields.json")
     sc = jl("types/scores.json")
-    rg = jl("types/regex_rg.json")
+    rg = jl("v8/regex_rg.json")
     same = sum(x["events"] == x["rg_events"] for x in rg)
     st = lambda s: {"yes": "works", "partly": "partly", "no": "not yet"}[s]
     n_yes = sum(q[3] == "yes" for q in QUERIES)
@@ -155,12 +173,24 @@ def render():
         ["query", "example", "state", "time", "how", "limit"],
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v8", "files.txt")))}
     parts = [
+        ("Event of every row", "for each place in the sorted text, the event it is in", fs["rows.bin"], "every query with a string: no search for places"),
+        ("Pieces of 3 bytes", "for each piece, the 4 KB blocks of events that hold it", fs["grams.bin"], "regular expressions, common strings that must occur together"),
+        ("Event sets", "the exact events of each very common string, compressed", fs["sets.bin"], "counts, filters, combinations"),
+        ("First steps", "where the search for each short string begins", fs["starts.bin"], "expressions and typos, which look up many strings"),
+        ("Newest per value", "for 64 common values of the fields, the newest event in every 1,024 rows", fs["near.bin"], "string and filter"),
+        ("Best scores", "the same lists of pieces, over the best events of each classifier", fs["best.bin"], "strings ordered by score"),
+        ("Counts per class", "for common strings, events per tool, role, source, result and day", fs["counts.bin"], "groups"),
+        ("Typo tables", "helper tables for looking up misspellings", fs["typos.bin"], "typos"),
+        ("Word shapes", "events of each shape, such as digits-digits-digits", fs["shapes.bin"], "expressions for dates, ids and addresses"),
+        ("Sessions and calls", "calls with their results, sessions, runs, agents and messages", sum(fs[x] for x in ("calls.bin", "sess.bin", "swarm.bin", "swarm.vals", "swarm.txt")), "tools for auditing"),
+        ("Message patterns and copies", "which message pattern each event has; which events a session copied from another. Added after the size in report 01 was measured", 283015902 + 8078888, "tools for auditing"),
         ("Columns of fields", f"source, session, role, tool, error, model, time, size", fl["bytes"], "filters, groups"),
         (
             "Word lists",
             f"events of the {wl['words'] / 1e6:.1f} million words that occur in 64 events or more",
-            wl["bytes"],
+            fs["words.bin"],
             "best match, events like this one",
         ),
         ("Classifier scores", "9 classifiers, one byte each", sc["bytes"], "events of a kind"),
@@ -168,7 +198,7 @@ def render():
     summary = (
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now, all on one index. '
         f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression as typed', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
-        f"The parts added for this take {(fl['bytes'] + wl['bytes'] + sc['bytes']) / gb:.2f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
+        f"The parts added for this take {sum(x[2] for x in parts) / gb:.1f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
         + (
             f'. For kinds without a classifier, a description works best: {ds[0] * 100:.0f}% of its first 10 results are right, against {ex[0] * 100:.0f}% with 10 examples (<a href="#sec-2">Sec. 2</a>)'
             if ex
@@ -209,14 +239,26 @@ When all conditions are common, it reads events from the newest back, or opens t
 <p>A short description beats examples for most kinds, probably because an example event is long and mostly about something else. It fails where there are no typical words: none of the first 10 results for jailbreaks were right, and 30% for personal data, where examples do better.
 The numbers favor words, because the classifiers that serve as reference read pieces of words too, and we wrote one description per kind. All of this finds wording, not meaning. Labels from people and a comparison with vectors are still missing.</p>
 
-<h2 id=sec-3>3. Size</h2>
+<h2 id=sec-3>3. Tools for agents that audit logs</h2>
+<p>Agents get the index as a set of tools, from Python, a shell or an MCP server (<code>audit.py</code>). They return short answers in which every line names its event:</p>
+<ul>
+<li><b>Look around:</b> <i>outline</i> summarizes the index, a run or a session: kinds of failures, repeated calls, what one agent lacks and its siblings have, files that agents overwrote. <i>sessions</i> lists sessions by errors, repeats or length.</li>
+<li><b>Find and read:</b> <i>find</i>, <i>near</i> (one event close to another) and <i>read</i>, which follows messages and spawned agents.</li>
+<li><b>Compare:</b> <i>group</i> by session, tool or message pattern, <i>contrast</i> (what is typical for one set of events), <i>rule</i> (a failure with no fix after it) and <i>storms</i> (the same failing call again and again).</li>
+<li><b>Scripts:</b> a script over the index gets the same clean events for every log format, and knows which part of a session was copied from another one.</li>
+</ul>
+{table("tab-7", "<b>Table 7.</b> Agents that audit logs with these tools, against the same kind of agent with grep and scripts of its own. Neither knew the answers. Time: from start to final answer, one or two agents each.", ["logs", "task", "found, tools", "found, scripts", "time, tools", "time, scripts"], AUDITS)}
+<p><b>Agents with the tools did not do better.</b> Both sides found everything, and took about as long. A capable agent writes one script that reads all logs, which takes 10 to 30 seconds for 54 GB in memory on 32 threads. The tools were also changed between the tests, and the first three logs are invented.
+We expect the index to pay off for single questions, which take microseconds to milliseconds instead of seconds, and when logs do not fit in memory or there are few cores; the second part is untested. Less capable agents are untested too.</p>
+
+<h2 id=sec-4>4. Size</h2>
 <ul>
 <li><b>Newest events of common strings.</b> Of 199 million records, 87 million are different, because many strings always occur together. Storing each once saves 5.4 GB (0.11x the text) and changes no search.</li>
 <li><b>Table for long strings</b> (22 GB, 0.44x). Without it, counting a string of the benchmark takes 15 &micro;s instead of 3 (median). Thinner tables of 4 to 15 GB take 4.5 to 6.3 &micro;s. The searches of agents hardly use it. It stays, since speed comes first; the thinnest one would make the index 0.35x smaller.</li>
 <li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. It is an option for old segments.</li>
 </ul>
 
-<h2 id=sec-4>4. Next</h2>
+<h2 id=sec-5>5. Next</h2>
 {table("tab-5", "<b>Table 5.</b> Next steps, most useful first. Days are guesses.", ["step", "why", "how", "days"], NEXT)}
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
 <p>Beyond one machine: about 1 TB of logs fits in the memory of three nodes at today's size. Above that, older segments have to go to disk or object storage, and a small summary per segment has to tell which ones can be skipped. None of this is tested.</p>
@@ -227,7 +269,7 @@ The numbers favor words, because the classifiers that serve as reference read pi
 
 
 REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (fsx/, search.py), CPU only.
-1. make -C fsx B=build_g13; fsx/fields.py (columns), fsx/words.cpp (word lists), fsx/scores.py (classifier scores), fsx/evunique.cpp (each record of newest events once) on the index of report 01.
+1. make -C fsx -j 32; fsx/fields.py (columns), fsx/words.cpp (word lists), fsx/scores.py (classifier scores), fsx/evunique.cpp (each record of newest events once) on the index of report 01.
 2. fsx/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), fsx/add.py adds and merges new logs.
 3. scripts/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).
    scripts/dev_diet.sbatch: table for long strings with wider windows.

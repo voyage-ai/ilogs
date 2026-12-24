@@ -318,6 +318,8 @@ for i in range(n):
                 continue
             y, z = h["match"]
             assert R.search(t), ("no match", kw)
+            # parts that do not decide are not shown: of a whole line only what it has to hold
+            core = R.pattern.replace("^.*", "").replace(".*$", "")
             assert y <= z <= len(t) and (
                 find["prog"] == b""
                 or any(k in R.pattern for k in ("(?=", "(?!", "(?<", "$", "\\b", "\\B"))
@@ -325,6 +327,8 @@ for i in range(n):
                 or R.search(t[:z])
                 and not (z and R.search(t[: z - 1]))
                 and R.fullmatch(t, y, z)
+                or core != R.pattern
+                and re.compile(core, R.flags).fullmatch(t, y, z)
             ), ("place", R.pattern, y, z)
             places += 1
         elif "fuzzy" in kw:
@@ -339,7 +343,7 @@ for i in range(n):
             and (
                 h["match"] is None
                 or h["snippet"][slice(*h["match"])] == u["text"][slice(*u["match"])][: h["match"][1] - h["match"][0]]
-                and h["match"][1] - h["match"][0] >= min(50, u["match"][1] - u["match"][0])
+                and len(h["snippet"][slice(*h["match"])].encode()) >= min(50, u["match"][1] - u["match"][0])  # bytes
             )
         ), ("cut", kw, h["match"], u["match"])
 m = S.many(asked, threads=4)

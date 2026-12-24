@@ -78,6 +78,7 @@ def build(files, out, threads=16, mean=0, scores=()):
     step("embed", X + "/fsx_embed", out, threads, 16)
     step("metadata", X + "/fsx_ztext", out, 9, 1024, 0 if small else 64, threads, "meta")
     step("fields", sys.executable, H + "/fields.py", out, "--procs", threads)
+    step("patterns", X + "/fsx_patterns", out, threads)  # the pattern of every event, for audits
     step("words", X + "/fsx_words", out, threads, WD_MEAN=repr(mean))
     step("pieces", X + "/fsx_grams", out, threads)
     if scores:

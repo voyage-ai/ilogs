@@ -1,5 +1,5 @@
 """Query types to support, from turbopuffer's docs (query, filtering, fts, vector, limits; read December 2026), how ilogs answers them on agent logs, and what was measured.
-Read by report_00.py (all fields) and report_01.py (short table). Times come from results/agent/types/types.json (scripts/bench_types.py, full index in RAM): the newest or best 10
+Read by report_00.py (all fields) and report_01.py (short table). Times come from results/agent/v8/types.json (scripts/bench_types.py, full index in RAM): the newest or best 10
 results on one thread, or the exact count on 16 threads ("count" keys).
 Fields: name, turbopuffer operators, example on agent logs, state (yes / partly / no), rows of types.json, how, what limits it"""
 
@@ -151,11 +151,9 @@ Q = [
 
 def times(rows, us):
     """'label: median / slowest 1%' lines for the rows of types.json that exist"""
-    p = os.path.join(AG, "types", "types.json")
+    p = os.path.join(AG, "v8", "types.json")
     d = json.load(open(p)) if os.path.exists(p) else {}
     o = []
-    if os.path.exists(p.replace("types.json", "types_part.json")):
-        d.update(json.load(open(p.replace("types.json", "types_part.json"))))  # rows measured again later
     for label, name, key in rows:
         v = sorted(x[key] for x in d.get(name, []) if key in x)
         if v:
