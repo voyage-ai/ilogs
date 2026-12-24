@@ -1,21 +1,62 @@
-# Fast corpus search
+# Search over agent logs
 
-Search a large text corpus for any byte string and return its count and the text around each match, as
-[infini-gram mini](https://infini-gram-mini.io/) does. This folder runs infini-gram mini from its code on FineWeb text
-(1 GB to 1 TB) and compares it with fsx, an FM-index written here for faster builds (GPU suffix arrays) and faster
-queries (cache-line rank, raw text for snippets, early verification, interleaved searches).
-Results: `reports/01_exact_search.html` (rendered by `report_01.py`).
+ilogs search: an exact index over the events of AI-agent logs, on CPUs only. It finds any byte string, regular
+expressions, strings with typos and whole words, with filters on the fields of an event, and returns the newest
+events, their exact number, or numbers per value of a field. `search.py` is the API; its docstring lists the queries.
+Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_01.py`) and `post.md` (`post.py`).
 
 ## Layout
-- `fsx/`: the engine. `fsx.hpp` (index format, search, locate, snippets), `build.cpp` (v1 builder, libsais),
-  `build2.cpp` (v2/v3 builder: CPU libsais or GPU libcubwt, shards of at most 2.2 GB), `cubwt_ext.cu` (BWT and SA
-  samples on the GPU), `py.cpp` (Python module `fsx.Index`), `prepare.py` (jsonl/parquet to text, offsets, metadata),
-  `Makefile` (`make -C fsx B=build_dev2`).
-- `scripts/`: data download and conversion, benchmarks (`bench_query.py`, `bench_throughput.py`), the build driver
-  `fsx_build.py`, and Slurm jobs: `run_set.sbatch` (infini-gram mini + fsx v1, CPU), `run_v2.sbatch` (fsx v2, GPU),
-  `run_v3.sbatch` (fsx v3 at 1 TB, in phases), `run_cmp.sbatch` (both engines in one job). `job_costs.py` records
-  node-hours from sacct.
-- `tests/test_fsx.py`: fsx against brute force (sets up to 2 GB) and against the stored text.
-- `results/`: JSON per engine and set (`build/`, `query/`, `throughput/`), `queries.json`, `jobs.json`.
-- `data_root` -> `/data20/chandan.singh/fast-search` (sources of infini-gram mini, libsais, libcubwt; data; saved
-  infini-gram mini indexes; venv). `.venv` and `slurm_logs` link into it. Indexes are built on node-local `/scratch`.
+
+- `search.py`: the Python API (`Search`): arguments, segments, results. `rxparse.py`: strings and expressions as typed
+  (the forms of a typed string, an expression to the program of the engine, an expression that does not parse).
+- `audit.py`: tools for an agent that audits logs (`Audit`), with `audit_values.py`, `audit_cli.py` and
+  `audit_mcp.py`; `docs/AUDIT.md` is their guide. `eval/` invents the log of a swarm and measures the tools.
+- `fsx/`: the engine (C++17, one Python module `fsx`) and the builders.
+  - `core/`: what everything uses. `types.hpp`, `switches.hpp` (every `ILOGS_*` and `FSX_*` switch of the engine, and
+    the parameters tests set), `costs.hpp` (the planner's time estimates), `files.hpp` (files in memory), `crew.hpp`
+    (the threads of a query), `cache.hpp`.
+  - `index/`: one header per index file, each with the layout of its file. `shard.hpp` is the text index of a segment
+    (rows of a string, their places and events, text of an event) on top of `header.hpp`, `bwt.hpp`, `marks.hpp`,
+    `text.hpp`, `tables.hpp`, `starts.hpp`, `tree.hpp`, `anchors.hpp` and `rows.hpp`; `strings.hpp` searches many
+    strings at a time. `grams.hpp`, `sets.hpp`, `shapes.hpp`, `near.hpp`, `words.hpp` and `typos.hpp` are the further
+    tables of a segment; `fields.hpp`, `runs.hpp`, `swarm.hpp` and `sessions.hpp` read the fields of the events and
+    the tables of sessions and calls.
+  - `query.hpp` and `query/`: queries on one segment. `query.hpp` only includes the parts:
+    - `ask.hpp` (`Query`, `Out`), `filter.hpp` (the filter on fields, deleted events), `needle.hpp`, `classes.hpp`
+      (numbers of events per class, `counts.bin`), `scratch.hpp` (memory of a query), `variants.hpp` (spellings).
+    - `runner.hpp`: `Runner`, one query on one segment: its state and the declaration of every step. `run.hpp`: which
+      way a query takes, as stages that each may give the answer.
+    - `routes/`: ways to the events of the text condition. `rows.hpp` (the rows of the strings), `lists.hpp` with
+      `gate.hpp` and `newest.hpp` (the lists of 3-byte pieces, newest first, in turns with the rows), `typos.hpp`
+      with `fuzzy.hpp` (strings with typos).
+    - `answers/`: ways from events to the answer. `counts.hpp` (exact numbers and numbers per value, from sets and
+      classes), `scored.hpp` (highest score first). `rank.hpp` and `terms.hpp` rank by words.
+    - `regex/`: expressions. `front.hpp` (as typed), `pcre.hpp` (PCRE2 with a time limit), `automata.hpp`,
+      `cover.hpp` (the rows of every string an expression can match), `rows.hpp` and `order.hpp` (Runner's steps
+      for them), `zones.hpp` and `turns.hpp` (candidates zone by zone, the ways in turns), `looks.hpp`
+      (lookarounds), `shapes.hpp` and `scan.hpp` (shapes of words, where a match can start), `literals.hpp`,
+      `fixed.hpp`.
+  - `audit/`: the module `fsx.audit`, the audit tools in C++ (sets of events, groups, outlines, links between
+    agents); see `docs/AUDIT_REFERENCE.md`.
+  - `python/` and `py.cpp`: the Python module. `index.hpp` (the segments of an index), `strings.hpp` (plain strings),
+    `filters.hpp`, `queries.hpp`, `args.hpp`, `results.hpp`, `hits.hpp` (a hit that reads its text when asked).
+  - Builders: one program per index file (`build2.cpp` the text index, then `qtab`, `anchor`, `heavy`, `compact`,
+    `embed`, `ztext`, `words`, `grams`, `rows`, `near`, `starts`, `sets`, `counts`, `typos`), with `builders.hpp` and
+    `events.hpp` shared. `add.py` is the recipe: it runs them in order on new log files, with `prepare.py` (jsonl to
+    text, offsets and metadata), `fields.py` and `scores.py`. A segment built by it holds its text (`text.bin`) and can
+    be moved; the prepared parts are only read again by a merge. `base.cpp` and `evunique.cpp` are for the report.
+- `tests/`: every test compares with brute force over the stored text. `test_query.py`, `test_counts.py`,
+  `test_words.py`, `test_regex.py`, `test_front.py`, `test_rxorder.py`, `test_break.py` and `test_add.py` test the
+  API; `test_fsx.py`, `test_anchor.py`, `test_batch.py`, `test_events.py`, `test_htree.py` and `test_typed.py` the
+  plain string functions.
+- `scripts/`: benchmarks (`bench_*.py`), evaluations (`eval_*.py`, `rx_*.py`), the corpus (`agent_*.py`) and the Slurm
+  jobs of the reports (`run_*.sbatch`, `dev_*.sbatch`); the reports name the ones that made each number.
+- `results/`, `reports/`: measured and generated.
+
+## Build, test, format
+
+    make -C fsx -j 20                      # fsx/build: the module and the builders
+    FSX_BUILD=build ILOGS_BIN=build python tests/test_query.py INDEX 150
+
+The Makefile names the checkouts of libsais and zstd it needs. C++ is formatted with `fsx/.clang-format`, Python with
+`ruff.toml` (both 120 columns).

@@ -37,7 +37,9 @@ def main():
         json.dump(o, open(sys.argv[2] + "/q.json", "w"))
         with open(sys.argv[2] + "/q.bin", "wb") as f:
             for x in o: b = x["q"].encode(); f.write(struct.pack("<I", len(b)) + b)
-    elif m == "index":  # DIR OUT: place of every test string in queries_report.json, in order (no text), so that counts of all engines are over the same strings
+    # DIR OUT: place of every test string in queries_report.json, in order (no text), so that counts of all engines are
+    # over the same strings
+    elif m == "index":
         at = {}
         for i, x in enumerate(json.load(open(D + "queries_report.json"))): at.setdefault(x["q"], i) if x["cls"] != "miss" else None
         json.dump([at[x["q"]] for x in json.load(open(sys.argv[2] + "/q.json")) if x["set"] == "test strings"], open(sys.argv[3], "w"))
@@ -54,7 +56,9 @@ def main():
         for q in qs(sys.argv[3]):
             q = q.encode(); t = T(); c = ix.count_il(q); a = T(); e = ix.events(q, 1000000, 10); b = T(); rows.append({"count_s": a - t, "events_s": b - a, "events": int(e[1]), "top": [int(x) for x in e[2]], "occ": int(c)})
         save(sys.argv[4], {"engine": "fsx", "bytes": sum(map(os.path.getsize, ix.files()))}, rows)
-    elif m == "igm":  # INDEX OUTDIR OUT NQ: count; then every match fetched to learn its event (the engine has no other way), at most 20 s per string
+    # INDEX OUTDIR OUT NQ: count; then every match fetched to learn its event (the engine has no other way), at most 20
+    # s per string
+    elif m == "igm":
         sys.path.insert(0, H); from bench_query import IGM
         e = IGM(sys.argv[2], "ram"); rows = []
         for i, q in enumerate(qs(sys.argv[3])):
@@ -68,7 +72,8 @@ def main():
                 top = sorted(d, reverse=True)[:10]; r.update(events_s=T() - t, events=len(d) if done else -1)
             rows.append(r)
         save(sys.argv[4], {"engine": "igm", "bytes": sum(map(os.path.getsize, e.files))}, rows)
-    elif m == "cold":  # LINES OUTDIR OUT: rg and grep on files dropped from memory before each search, the first 20 and 5 test strings
+    # LINES OUTDIR OUT: rg and grep on files dropped from memory before each search, the first 20 and 5 test strings
+    elif m == "cold":
         fs = sorted(glob.glob(sys.argv[2] + "/*")); st = [x["q"] for x in json.load(open(sys.argv[3] + "/q.json")) if x["set"] == "test strings"]; os.sync(); env = {**os.environ, "LC_ALL": "C"}
         r = {"rg": cold(fs, lambda q: subprocess.run(["rg", "-c", "-F", "-a", "--no-filename", "--no-config", "-j", "128", "--", q, sys.argv[2]], capture_output=True), st),
              "grep": cold(fs, lambda q: subprocess.run(["grep", "-c", "-F", "-a", "-h", "--", q] + fs, capture_output=True, env=env), st, 5)}
@@ -78,7 +83,8 @@ def main():
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:
             t = T(); r = subprocess.run(["rg", "-c", "-F", "-a", "--no-filename", "--no-config", "-j", "128", "--", q, sys.argv[2]], capture_output=True, text=True); rows.append({"events_s": T() - t, "events": sum(map(int, r.stdout.split()))})
         save(sys.argv[4], {"engine": "ripgrep", "build_s": 0, "bytes": sum(map(os.path.getsize, glob.glob(sys.argv[2] + "/*")))}, rows)
-    elif m == "grep":  # one process of GNU grep, as typed on a command line: matching events only (grep has no newest first)
+    # one process of GNU grep, as typed on a command line: matching events only (grep has no newest first)
+    elif m == "grep":
         rows, fs, env = [], sorted(glob.glob(sys.argv[2] + "/*")), {**os.environ, "LC_ALL": "C"}
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:
             t = T(); r = subprocess.run(["grep", "-c", "-F", "-a", "-h", "--", q] + fs, capture_output=True, text=True, env=env); rows.append({"events_s": T() - t, "events": sum(map(int, r.stdout.split()))})
@@ -88,7 +94,8 @@ def main():
         t = T(); c = duckdb.connect(); c.execute("set threads=128"); c.execute("set preserve_insertion_order=true")
         fs = sorted(glob.glob(sys.argv[2] + "/*")); c.execute("create table e (id bigint, t varchar)"); import pyarrow as pa; from concurrent.futures import ProcessPoolExecutor
         off = 0
-        with ProcessPoolExecutor(32) as ex:  # lines split outside the engine, handed over as Arrow tables, in document order
+        # lines split outside the engine, handed over as Arrow tables, in document order
+        with ProcessPoolExecutor(32) as ex:
             for a in ex.map(lines_table, fs): c.register("a", a); c.execute("insert into e select i + ?, t from a", [off]); c.unregister("a"); off += a.num_rows; b = T() - t
         rows = []
         for q in qs(sys.argv[3])[:int(sys.argv[5])]:

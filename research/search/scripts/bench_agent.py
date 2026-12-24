@@ -3,6 +3,7 @@ Writes per query class, length, count, seconds (no query text), and for fsx the 
 (0 not used, 1 answered, 2 over the candidate cap -> FM-index) and its candidates.
   python scripts/bench_agent.py --engine fsx|igm --index DIR --queries FILE --mode ram|cold --out FILE [--per 50]
 """
+
 import argparse, collections, json, os, time
 from bench_query import FSX, IGM, evict
 
@@ -27,7 +28,8 @@ def main():
     last = None
     if eng.fast:
         import fsx
-        last = fsx.kg_last
+
+        last = fsx.last_lookup
     cold, rows = a.mode == "cold", []
     for q in qs:
         s = q["q"]
@@ -35,7 +37,9 @@ def main():
             last()
         if cold:
             evict(eng.files)
-        t = time.perf_counter(); c = eng.count(s); dt = time.perf_counter() - t
+        t = time.perf_counter()
+        c = eng.count(s)
+        dt = time.perf_counter() - t
         r = {"cls": q["cls"], "len": q["len"], "count": int(c), "s": dt}
         if last:
             r["kg"], r["cands"] = last()
@@ -50,13 +54,28 @@ def main():
         if eng.fast:
             eng.snippets(s, 1, 500)
         else:
-            seg = eng.find(s); i = next(i for i, (lo, hi) in enumerate(seg) if hi > lo)
+            seg = eng.find(s)
+            i = next(i for i, (lo, hi) in enumerate(seg) if hi > lo)
             eng.snippet(i, seg[i][0], len(s.encode()), 500)
         r["snip_s"] = time.perf_counter() - t
-    json.dump({"engine": a.engine, "mode": a.mode, "host": os.uname().nodename, "index_bytes": sum(map(os.path.getsize, eng.files)),
-               "rows": rows}, open(a.out, "w"))
+    json.dump(
+        {
+            "engine": a.engine,
+            "mode": a.mode,
+            "host": os.uname().nodename,
+            "index_bytes": sum(map(os.path.getsize, eng.files)),
+            "rows": rows,
+        },
+        open(a.out, "w"),
+    )
     v = sorted(r["s"] for r in rows)
-    print(a.engine, a.mode, len(v), "count mean %.1f p50 %.1f p99 %.1f us" % (sum(v) / len(v) * 1e6, v[len(v) // 2] * 1e6, v[int(.99 * len(v))] * 1e6))
+    print(
+        a.engine,
+        a.mode,
+        len(v),
+        "count mean %.1f p50 %.1f p99 %.1f us"
+        % (sum(v) / len(v) * 1e6, v[len(v) // 2] * 1e6, v[int(0.99 * len(v))] * 1e6),
+    )
 
 
 if __name__ == "__main__":

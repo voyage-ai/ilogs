@@ -13,6 +13,7 @@ With --fast (fsx v2), count = count_fast and the snippet calls go through snippe
 stops once few rows remain and checks the rest of the query against the stored text.
 Writes results/query/<engine>_<set>_<mode>.json.
 """
+
 import argparse, ctypes, glob, json, os, statistics, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +27,7 @@ class IGM:
     def __init__(self, index_dir, mode):
         sys.path.insert(0, IGM_ENGINE)
         import cpp_engine
+
         self.e = cpp_engine.Engine([index_dir], mode == "ram", True)
         self.files = [os.path.join(index_dir, f) for f in ("data.fm9", "meta.fm9", "data_offset", "meta_offset")]
 
@@ -37,7 +39,8 @@ class IGM:
 
     def snippet(self, s, rank, qlen, ctx):
         d = self.e.get_doc_by_rank(s, rank, qlen, ctx)
-        try:  # pybind decodes to str; a window that cuts a UTF-8 character fails here, after the C++ work (as engine.py)
+        # pybind decodes to str; a window that cuts a UTF-8 character fails here, after the C++ work (as engine.py)
+        try:
             text = d.text
         except UnicodeDecodeError:
             text = None
@@ -50,14 +53,20 @@ class FSX:
     def __init__(self, index_dir, mode):
         sys.path.insert(0, os.path.join(HERE, "..", "fsx", os.environ.get("FSX_BUILD", "build")))
         import fsx
+
         self.e = fsx.Index(index_dir, mode == "ram")
-        self.files = self.e.files() if hasattr(self.e, "files") else \
-            sorted(glob.glob(os.path.join(index_dir, "**", "*.bin"), recursive=True))
+        self.files = (
+            self.e.files()
+            if hasattr(self.e, "files")
+            else sorted(glob.glob(os.path.join(index_dir, "**", "*.bin"), recursive=True))
+        )
 
     def count(self, q):
         if not self.fast:
             return self.e.count(q.encode())
-        f = getattr(self.e, "count_il", None) or self.e.count_fast  # v3: interleaved shards; v2: early verification only
+        f = (
+            getattr(self.e, "count_il", None) or self.e.count_fast
+        )  # v3: interleaved shards; v2: early verification only
         return f(q.encode())
 
     def find(self, q):
@@ -101,43 +110,55 @@ def timed(fn, files, cold):
 
 
 def summary(ts):
-    return {"mean": statistics.mean(ts), "median": statistics.median(ts), "p90": sorted(ts)[int(0.9 * len(ts))], "n": len(ts)}
+    return {
+        "mean": statistics.mean(ts),
+        "median": statistics.median(ts),
+        "p90": sorted(ts)[int(0.9 * len(ts))],
+        "n": len(ts),
+    }
 
 
 def run(eng, queries, cold, nq=100, squeries=None):
     queries = {L: qs[:nq] for L, qs in queries.items()}
-    squeries = {L: qs[:nq] for L, qs in (squeries or queries).items()}  # snippets: other queries, so counts warm nothing
+    squeries = {
+        L: qs[:nq] for L, qs in (squeries or queries).items()
+    }  # snippets: other queries, so counts warm nothing
     out = {"count": {}, "snippet": {}, "snip10": {}, "counts": {}}
     for L in COUNT_LENS:
         qs = queries[str(L)]
         ts, cs = [], []
         for q in qs:
             t, c = timed(lambda: eng.count(q), eng.files, cold)
-            ts.append(t); cs.append(c)
+            ts.append(t)
+            cs.append(c)
         out["count"][L] = summary(ts)
         out["counts"][L] = cs
     for ctx in CTX:
         for L in SNIP_LENS:
             ts = []
             for q in squeries[str(L)]:
+
                 def f():
                     if getattr(eng, "fast", False):
                         return eng.snippets(q, 1, ctx)
                     segs = eng.find(q)
                     s = next((i for i, (lo, hi) in enumerate(segs) if hi > lo), None)
                     return None if s is None else eng.snippet(s, segs[s][0], len(q.encode()), ctx)
+
                 t, _ = timed(f, eng.files, cold)
                 ts.append(t)
             out["snippet"][f"{L}_{ctx}"] = summary(ts)
     for L in SNIP_LENS:
         ts = []
         for q in squeries[str(L)]:
+
             def f():
                 if getattr(eng, "fast", False):
                     return eng.snippets(q, 10, 100)
                 rows = [(s, r) for s, (lo, hi) in enumerate(eng.find(q)) for r in range(lo, min(hi, lo + 10))]
                 pick = rows[:: max(1, len(rows) // 10)][:10]  # first rows of every shard, up to 10 occurrences
                 return [eng.snippet(s, r, len(q.encode()), 100) for s, r in pick]
+
             t, _ = timed(f, eng.files, cold)
             ts.append(t)
         out["snip10"][L] = summary(ts)
@@ -154,7 +175,9 @@ def main():
     ap.add_argument("--queries", default=os.path.join(HERE, "..", "results", "queries.json"))
     ap.add_argument("--snip_queries", default="", help="separate queries for the snippet timings (default: --queries)")
     ap.add_argument("--nq", type=int, default=100, help="first N queries per length (fewer for slow cold runs)")
-    ap.add_argument("--fast", action="store_true", help="fsx: count_fast and snippets() (early verification in the text)")
+    ap.add_argument(
+        "--fast", action="store_true", help="fsx: count_fast and snippets() (early verification in the text)"
+    )
     a = ap.parse_args()
     queries = json.load(open(a.queries))
     sq = json.load(open(a.snip_queries)) if a.snip_queries else None
@@ -165,14 +188,26 @@ def main():
     if a.mode == "mmap":
         run(eng, queries, False, a.nq, sq)  # warm the page cache
     res = run(eng, queries, a.mode == "cold", a.nq, sq)
-    res.update(engine=a.engine + a.tag, set=a.set, mode=a.mode, nq=a.nq, load_s=load_s, host=os.uname().nodename,
-               index_bytes=sum(os.path.getsize(f) for f in eng.files),
-               date=time.strftime("%Y-%m-%d %H:%M"))
+    res.update(
+        engine=a.engine + a.tag,
+        set=a.set,
+        mode=a.mode,
+        nq=a.nq,
+        load_s=load_s,
+        host=os.uname().nodename,
+        index_bytes=sum(os.path.getsize(f) for f in eng.files),
+        date=time.strftime("%Y-%m-%d %H:%M"),
+    )
     os.makedirs(os.path.join(HERE, "..", "results", "query"), exist_ok=True)
     p = os.path.join(HERE, "..", "results", "query", f"{a.engine}{a.tag}_{a.set}_{a.mode}.json")
     json.dump(res, open(p, "w"), indent=1)
-    print(p, "load", round(load_s, 2), {L: round(v["mean"] * 1e3, 3) for L, v in res["count"].items()},
-          {k: round(v["mean"] * 1e3, 3) for k, v in res["snippet"].items()})
+    print(
+        p,
+        "load",
+        round(load_s, 2),
+        {L: round(v["mean"] * 1e3, 3) for L, v in res["count"].items()},
+        {k: round(v["mean"] * 1e3, 3) for k, v in res["snippet"].items()},
+    )
 
 
 if __name__ == "__main__":

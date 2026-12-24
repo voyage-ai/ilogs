@@ -6,6 +6,7 @@ one process per input file. A file whose text exceeds --chunk_bytes is split int
 or row number in the input file), .moff = u64 offsets of the lines. Prints the wall time.
 Usage: python fsx/prepare.py --data_dir DIR --out OUT [--procs N] [--chunk_bytes B]
 """
+
 import argparse, glob, os, time
 import multiprocessing as mp
 import numpy as np
@@ -15,6 +16,7 @@ import orjson
 def records(path):
     if path.endswith(".parquet"):
         import pyarrow.parquet as pq
+
         pf = pq.ParquetFile(path)
         for batch in pf.iter_batches(batch_size=4096):
             cols = batch.to_pydict()
@@ -35,13 +37,20 @@ class Writer:
         self.t = self.m = 0
 
     def add(self, b, r):
-        self.doff.append(self.t); self.moff.append(self.m)
-        self.text.append(b); self.meta.append(r)
-        self.t += len(b); self.m += len(r)
+        self.doff.append(self.t)
+        self.moff.append(self.m)
+        self.text.append(b)
+        self.meta.append(r)
+        self.t += len(b)
+        self.m += len(r)
 
     def close(self):
-        for ext, data in ((".text", b"".join(self.text)), (".meta", b"".join(self.meta)),
-                          (".doff", np.array(self.doff, np.uint64).tobytes()), (".moff", np.array(self.moff, np.uint64).tobytes())):
+        for ext, data in (
+            (".text", b"".join(self.text)),
+            (".meta", b"".join(self.meta)),
+            (".doff", np.array(self.doff, np.uint64).tobytes()),
+            (".moff", np.array(self.moff, np.uint64).tobytes()),
+        ):
             with open(self.base + ext + ".tmp", "wb") as g:
                 g.write(data)
         for ext in (".text", ".meta", ".doff", ".moff"):  # .moff last: its presence marks a finished part
@@ -59,12 +68,14 @@ def one(path, rel, out, chunk_bytes, delete_input, split_key=""):
         lab = str(meta.get(split_key)) if split_key else None
         w = cur.get(lab)
         if w is None:
-            k = nparts.get(lab, 0); nparts[lab] = k + 1
+            k = nparts.get(lab, 0)
+            nparts[lab] = k + 1
             w = cur[lab] = Writer(f"{name}_k{lab}_p{k:02d}" if split_key else f"{name}_p{k:02d}")
             parts.append(w)
         w.add(b"\xff" + text.encode("utf-8"), orjson.dumps({"path": rel, "linenum": i, "metadata": meta}) + b"\n")
         if w.t >= chunk_bytes:
-            w.close(); cur[lab] = None
+            w.close()
+            cur[lab] = None
     for w in cur.values():
         if w is not None:
             w.close()
@@ -87,14 +98,19 @@ def main():
     ap.add_argument("--split_key", default="", help="metadata field (e.g. int_score): separate parts per value")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    paths = sorted(glob.glob(os.path.join(a.data_dir, "**", "*.jsonl"), recursive=True) +
-                   glob.glob(os.path.join(a.data_dir, "**", "*.parquet"), recursive=True))
+    paths = sorted(
+        glob.glob(os.path.join(a.data_dir, "**", "*.jsonl"), recursive=True)
+        + glob.glob(os.path.join(a.data_dir, "**", "*.parquet"), recursive=True)
+    )
     if a.limit:
-        paths = paths[:a.limit]
+        paths = paths[: a.limit]
     t = time.time()
     with mp.Pool(min(a.procs, len(paths))) as p:
-        p.starmap(one, [(x, os.path.relpath(x, a.data_dir), a.out, a.chunk_bytes, a.delete_input, a.split_key) for x in paths],
-                  chunksize=1)
+        p.starmap(
+            one,
+            [(x, os.path.relpath(x, a.data_dir), a.out, a.chunk_bytes, a.delete_input, a.split_key) for x in paths],
+            chunksize=1,
+        )
     print(f"[step] prepare: {time.time() - t:.3f} s ({len(paths)} files)")
 
 

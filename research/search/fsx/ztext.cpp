@@ -1,18 +1,18 @@
 // fsx_ztext INDEX LEVEL BLOCK DICT_KB THREADS [text|meta|both]
 // Re-stores the text and/or metadata of every shard of an fsx index (INDEX = a shard dir or a dir of shard_*) as
 // independent zstd blocks of BLOCK raw bytes (NAME.zst + NAME.zix, see ZBlocks in fsx.hpp), optionally with a zstd
-// dictionary of DICT_KB KiB trained on blocks of the shard (NAME.zdict). The index then reads them instead of text.bin /
-// meta.bin / the prepare parts (those are left in place; delete them to save the space). Prints one JSON line per
+// dictionary of DICT_KB KiB trained on blocks of the shard (NAME.zdict). The index then reads them instead of text.bin
+// / meta.bin / the prepare parts (those are left in place; delete them to save the space). Prints one JSON line per
 // shard and kind: raw and stored bytes, compress and dictionary-training seconds.
-#include "fsx.hpp"
+#include "builders.hpp"
 #include "zdict.h"
 #include <dirent.h>
 #include <random>
 
 using namespace fsx;
 
-
-static void store(const std::string& dir, const char* kind, const TextStore& src, int level, u64 B, u64 dict_kb, int threads) {
+static void store(const std::string& dir, const char* kind, const TextStore& src, int level, u64 B, u64 dict_kb,
+                  int threads) {
     const u64 n = src.end(), nb = (n + B - 1) / B;
     std::string raw;
     raw.reserve(n);
@@ -26,12 +26,17 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
         u64 take = std::min<u64>(nb, 4000), sb = std::min<u64>(B, 128 << 10);
         for (u64 i = 0; i < take; i++) {
             u64 b = nb <= take ? i : rng() % nb, a = b * B, len = std::min(sb, n - a);
-            samples.append(raw, a, len); sizes.push_back(len);
+            samples.append(raw, a, len);
+            sizes.push_back(len);
         }
         dict.resize(dict_kb << 10);
-        size_t r = ZDICT_trainFromBuffer(dict.data(), dict.size(), samples.data(), sizes.data(), (unsigned)sizes.size());
-        if (ZDICT_isError(r)) { fprintf(stderr, "dict: %s\n", ZDICT_getErrorName(r)); dict.clear(); }
-        else dict.resize(r);
+        size_t r =
+            ZDICT_trainFromBuffer(dict.data(), dict.size(), samples.data(), sizes.data(), (unsigned)sizes.size());
+        if (ZDICT_isError(r)) {
+            fprintf(stderr, "dict: %s\n", ZDICT_getErrorName(r));
+            dict.clear();
+        } else
+            dict.resize(r);
     }
     double t1 = now();
     ZSTD_CDict* cd = dict.empty() ? nullptr : ZSTD_createCDict(dict.data(), dict.size(), level);
@@ -45,41 +50,58 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
             out[b].resize(ZSTD_compressBound(len));
             size_t r = cd ? ZSTD_compress_usingCDict(cc, out[b].data(), out[b].size(), raw.data() + a, len, cd)
                           : ZSTD_compressCCtx(cc, out[b].data(), out[b].size(), raw.data() + a, len, level);
-            if (ZSTD_isError(r)) abort();
+            if (ZSTD_isError(r))
+                abort();
             out[b].resize(r);
         }
         ZSTD_freeCCtx(cc);
     }
-    if (cd) ZSTD_freeCDict(cd);
+    if (cd)
+        ZSTD_freeCDict(cd);
     double t2 = now();
     std::string base = dir + "/" + kind;
     std::vector<u64> ix = {B, n, nb, (u64)dict.size()};
     u64 o = 0;
-    for (u64 b = 0; b < nb; b++) { ix.push_back(o); o += out[b].size(); }
+    for (u64 b = 0; b < nb; b++) {
+        ix.push_back(o);
+        o += out[b].size();
+    }
     ix.push_back(o);
     FILE* f = fopen((base + ".zst").c_str(), "wb");
-    for (auto& x : out) fwrite(x.data(), 1, x.size(), f);
+    for (auto& x : out)
+        fwrite(x.data(), 1, x.size(), f);
     fclose(f);
-    if (!dict.empty()) { f = fopen((base + ".zdict").c_str(), "wb"); fwrite(dict.data(), 1, dict.size(), f); fclose(f); }
+    if (!dict.empty()) {
+        f = fopen((base + ".zdict").c_str(), "wb");
+        fwrite(dict.data(), 1, dict.size(), f);
+        fclose(f);
+    }
     f = fopen((base + ".zix").c_str(), "wb");  // written last: its presence switches the index to the blocks
     fwrite(ix.data(), 8, ix.size(), f);
     fclose(f);
     printf("{\"shard\": \"%s\", \"kind\": \"%s\", \"raw\": %llu, \"stored\": %llu, \"blocks\": %llu, \"dict\": %zu, "
-           "\"train_s\": %.3f, \"compress_s\": %.3f}\n", dir.c_str(), kind, (unsigned long long)n,
-           (unsigned long long)(o + ix.size() * 8 + dict.size()), (unsigned long long)nb, dict.size(), t1 - t0, t2 - t1);
+           "\"train_s\": %.3f, \"compress_s\": %.3f}\n",
+           dir.c_str(), kind, (unsigned long long)n, (unsigned long long)(o + ix.size() * 8 + dict.size()),
+           (unsigned long long)nb, dict.size(), t1 - t0, t2 - t1);
     fflush(stdout);
 }
 
 int main(int argc, char** argv) {
-    if (argc < 6) { fprintf(stderr, "usage: fsx_ztext INDEX LEVEL BLOCK DICT_KB THREADS [text|meta|both]\n"); return 1; }
+    if (argc < 6) {
+        fprintf(stderr, "usage: fsx_ztext INDEX LEVEL BLOCK DICT_KB THREADS [text|meta|both]\n");
+        return 1;
+    }
     std::string idx = argv[1], what = argc > 6 ? argv[6] : "both";
     int level = atoi(argv[2]), threads = atoi(argv[5]);
     u64 B = strtoull(argv[3], nullptr, 10), dict_kb = strtoull(argv[4], nullptr, 10);
     std::vector<std::string> dirs;
-    if (access((idx + "/hdr.bin").c_str(), F_OK) == 0) dirs.push_back(idx);
+    if (access((idx + "/hdr.bin").c_str(), F_OK) == 0)
+        dirs.push_back(idx);
     else {
         DIR* d = opendir(idx.c_str());
-        for (dirent* e; (e = readdir(d));) if (!strncmp(e->d_name, "shard_", 6)) dirs.push_back(idx + "/" + e->d_name);
+        for (dirent* e; (e = readdir(d));)
+            if (!strncmp(e->d_name, "shard_", 6))
+                dirs.push_back(idx + "/" + e->d_name);
         closedir(d);
         std::sort(dirs.begin(), dirs.end());
     }
@@ -90,13 +112,17 @@ int main(int argc, char** argv) {
     for (size_t di = 0; di < dirs.size(); di++) {
         const std::string& dir = dirs[di];
         for (const char* k : {"text", "meta"}) {  // remove earlier blocks so the shard opens its uncompressed source
-            if (what != "both" && what != k) continue;
-            for (const char* ext : {".zix", ".zst", ".zdict"}) unlink((dir + "/" + k + ext).c_str());
+            if (what != "both" && what != k)
+                continue;
+            for (const char* ext : {".zix", ".zst", ".zdict"})
+                unlink((dir + "/" + k + ext).c_str());
         }
         Shard s;
         s.open(dir, false);
-        if (what == "both" || what == "text") store(dir, "text", s.text, level, B, dict_kb, inner);
-        if (what == "both" || what == "meta") store(dir, "meta", s.meta, level, B, dict_kb, inner);
+        if (what == "both" || what == "text")
+            store(dir, "text", s.text, level, B, dict_kb, inner);
+        if (what == "both" || what == "meta")
+            store(dir, "meta", s.meta, level, B, dict_kb, inner);
     }
     return 0;
 }

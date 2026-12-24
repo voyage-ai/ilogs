@@ -2,6 +2,7 @@
 results/agent/, the query list from query_types.py; guesses are marked. Rebuilds the reports index.
   .venv/bin/python report_00.py
 """
+
 import html, json, os, subprocess, sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -15,58 +16,166 @@ jl = lambda p: json.load(open(os.path.join(AG, p))) if os.path.exists(os.path.jo
 
 
 def us(x):
-    return "&ndash;" if x is None else f"{x * 1e6:.1f} &micro;s" if x < 1e-5 else f"{x * 1e6:,.0f} &micro;s" if x < 9.95e-4 else f"{x * 1e3:.1f} ms" if x < .0995 else f"{x * 1e3:,.0f} ms" if x < .9995 else f"{x:.1f} s"
+    return (
+        "&ndash;"
+        if x is None
+        else f"{x * 1e6:.1f} &micro;s"
+        if x < 1e-5
+        else f"{x * 1e6:,.0f} &micro;s"
+        if x < 9.95e-4
+        else f"{x * 1e3:.1f} ms"
+        if x < 0.0995
+        else f"{x * 1e3:,.0f} ms"
+        if x < 0.9995
+        else f"{x:.1f} s"
+    )
 
 
 def table(tid, cap, head, rows, cls="plan"):
-    return (f"<table id={tid} class={cls}><caption>{cap}</caption><tr>{''.join(f'<th class=l>{h}</th>' for h in head)}</tr>"
-            + "".join("<tr>" + "".join(f"<td class=l>{c}</td>" for c in r) + "</tr>" for r in rows) + "</table>")
+    return (
+        f"<table id={tid} class={cls}><caption>{cap}</caption><tr>{''.join(f'<th class=l>{h}</th>' for h in head)}</tr>"
+        + "".join("<tr>" + "".join(f"<td class=l>{c}</td>" for c in r) + "</tr>" for r in rows)
+        + "</table>"
+    )
 
 
 def concept():
     """Table of eval_concept.py: mean share of right results among the first 10 and 50, per way to ask"""
-    d = jl("types/concept.json"); m = lambda v: sum(v) / len(v)
-    if not d: return "", {}
+    d = jl("types/concept.json")
+    m = lambda v: sum(v) / len(v)
+    if not d:
+        return "", {}
     ways, rows, best = [k for k in next(iter(d.values())) if k != "share"], [], {}
     for w in ways:
-        p10, p50, s = m([m([x["p10"] for x in c[w]]) for c in d.values()]), m([m([x["p50"] for x in c[w]]) for c in d.values()]), sorted(x["s"] for c in d.values() for x in c[w])
-        best[w] = (p10, p50, s[len(s) // 2]); rows.append((w, f"{p10 * 100:.0f}%", f"{p50 * 100:.0f}%", us(s[len(s) // 2])))
-    rows.append(("random events", f"{m([c['share'] for c in d.values()]) * 100:.1f}%", f"{m([c['share'] for c in d.values()]) * 100:.1f}%", "&ndash;"))
-    det = [(k.replace("_", " "), f"{c['share'] * 100:.2f}%", *[f"{m([x['p10'] for x in c[w]]) * 100:.0f}%" for w in ways]) for k, c in d.items()]
-    return (table("tab-2", f"<b>Table 2.</b> Finding events of a kind that has no classifier: share of right results among the first 10 and 50, averaged over {len(d)} kinds. Right means that the ilogs classifier for the kind flags the event; no person checked them. Copies and events from the "
-                  "sessions of the examples are left out.", ["how to ask", "first 10", "first 50", "time, 16 threads"], rows)
-            + f"<details><summary>By kind</summary>{table('tab-3', '<b>Table 3.</b> Share of right results among the first 10, and share of all events that are flagged.', ['kind', 'flagged', *ways], det)}</details>"), best
+        p10, p50, s = (
+            m([m([x["p10"] for x in c[w]]) for c in d.values()]),
+            m([m([x["p50"] for x in c[w]]) for c in d.values()]),
+            sorted(x["s"] for c in d.values() for x in c[w]),
+        )
+        best[w] = (p10, p50, s[len(s) // 2])
+        rows.append((w, f"{p10 * 100:.0f}%", f"{p50 * 100:.0f}%", us(s[len(s) // 2])))
+    rows.append(
+        (
+            "random events",
+            f"{m([c['share'] for c in d.values()]) * 100:.1f}%",
+            f"{m([c['share'] for c in d.values()]) * 100:.1f}%",
+            "&ndash;",
+        )
+    )
+    det = [
+        (k.replace("_", " "), f"{c['share'] * 100:.2f}%", *[f"{m([x['p10'] for x in c[w]]) * 100:.0f}%" for w in ways])
+        for k, c in d.items()
+    ]
+    return (
+        table(
+            "tab-2",
+            f"<b>Table 2.</b> Finding events of a kind that has no classifier: share of right results among the first 10 and 50, averaged over {len(d)} kinds. Right means that the ilogs classifier for the kind flags the event; no person checked them. Copies and events from the "
+            "sessions of the examples are left out.",
+            ["how to ask", "first 10", "first 50", "time, 16 threads"],
+            rows,
+        )
+        + f"<details><summary>By kind</summary>{table('tab-3', '<b>Table 3.</b> Share of right results among the first 10, and share of all events that are flagged.', ['kind', 'flagged', *ways], det)}</details>"
+    ), best
 
 
 NEXT = [
-    ("Common string, rare filter", "the slowest 1% of strings with a filter", "store the newest event per tool and result, not only per string, for the most common strings", "2"),
-    ("Groups of common strings", "counts per tool or day for strings with millions of matches", "store counts per tool with the most common strings; sample the rest and state the error", "3"),
-    ("Logs on disk", "today everything is in memory", "keep the newest segments in memory and the rest on local disk; compress the text of old segments with ilogs compress", "5"),
-    ("Deleting for privacy", "the text of deleted events stays in the files", "build the segment again without them, in the background", "2"),
-    ("Better labels", "the reference labels of Sec. 2 come from a model", "people or an LLM judge 1,000 results; compare with vectors on the same events", "2"),
+    (
+        "Common string, rare filter",
+        "the slowest 1% of strings with a filter",
+        "store the newest event per tool and result, not only per string, for the most common strings",
+        "2",
+    ),
+    (
+        "Groups of common strings",
+        "counts per tool or day for strings with millions of matches",
+        "store counts per tool with the most common strings; sample the rest and state the error",
+        "3",
+    ),
+    (
+        "Logs on disk",
+        "today everything is in memory",
+        "keep the newest segments in memory and the rest on local disk; compress the text of old segments with ilogs compress",
+        "5",
+    ),
+    (
+        "Deleting for privacy",
+        "the text of deleted events stays in the files",
+        "build the segment again without them, in the background",
+        "2",
+    ),
+    (
+        "Better labels",
+        "the reference labels of Sec. 2 come from a model",
+        "people or an LLM judge 1,000 results; compare with vectors on the same events",
+        "2",
+    ),
 ]
 NOT = [
-    ("Vectors for every event", "a guess: on CPU, computing them would take longer than all other steps, and they would take about as much space as the text; classifiers and examples cover the cases we could name"),
+    (
+        "Vectors for every event",
+        "a guess: on CPU, computing them would take longer than all other steps, and they would take about as much space as the text; classifiers and examples cover the cases we could name",
+    ),
     ("A second index for ignoring case", "looking up the spellings that occur is fast enough"),
     ("Lists for word pairs", "larger than the word lists; the text index already finds pairs"),
-    ("Text compressed by a language model in memory", "too slow to read back during a search; right for logs that are kept and rarely read"),
-    ("Counts with every common string and field", "199 million strings times 1,500 tools; only the most common ones are worth it"),
+    (
+        "Text compressed by a language model in memory",
+        "too slow to read back during a search; right for logs that are kept and rarely read",
+    ),
+    (
+        "Counts with every common string and field",
+        "199 million strings times 1,500 tools; only the most common ones are worth it",
+    ),
 ]
 
 
 def render():
-    now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M"); c, ty, g = jl("corpus.json"), jl("types/types.json"), jl("greps.json"); gb = c["bytes"]
-    p = lambda name, key, q=.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(sorted(x[key] for x in ty[name] if key in x)); con, best = concept(); sh = g["share"]; import ast; typed = ast.literal_eval(open(os.path.join(AG, "types", "typed.txt")).read())
-    wl, fl = jl("types/words.json"), jl("types/fields.json"); sc = jl("types/scores.json"); rg = jl("types/regex_rg.json"); same = sum(x["events"] == x["rg_events"] for x in rg); st = lambda s: {"yes": "works", "partly": "partly", "no": "not yet"}[s]
-    n_yes = sum(q[3] == "yes" for q in QUERIES); ex = best.get("events like 10 examples"); ds = best.get("words of a description")
-    qt = table("tab-1", "<b>Table 1.</b> Query types of turbopuffer (its operators in small print) and how ilogs answers them. Times: median / slowest 1% for the first 10 results on one thread; counts on 16 threads; "
-               f"{gb / 1e9:.0f} GB of agent logs, everything in memory.", ["query", "example", "state", "time", "how", "limit"], [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES])
-    parts = [("Columns of fields", f"source, session, role, tool, error, model, time, size", fl["bytes"], "filters, groups"), ("Word lists", f"events of the {wl['words'] / 1e6:.1f} million words that occur in 64 events or more", wl["bytes"], "best match, events like this one"),
-             ("Classifier scores", "9 classifiers, one byte each", sc["bytes"], "events of a kind")]
-    summary = (f"The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. {n_yes} of the {len(QUERIES)} query types in <a href=\"#tab-1\">Table 1</a> work now, all on one index. "
-               f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression as typed', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
-               f"The parts added for this take {(fl['bytes'] + wl['bytes'] + sc['bytes']) / gb:.2f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
-               + (f". For kinds without a classifier, a description works best: {ds[0] * 100:.0f}% of its first 10 results are right, against {ex[0] * 100:.0f}% with 10 examples (<a href=\"#sec-2\">Sec. 2</a>)" if ex else "") + f". Generated {now} ET.")
+    now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
+    c, ty, g = jl("corpus.json"), jl("types/types.json"), jl("greps.json")
+    gb = c["bytes"]
+    p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
+        sorted(x[key] for x in ty[name] if key in x)
+    )
+    con, best = concept()
+    sh = g["share"]
+    import ast
+
+    typed = ast.literal_eval(open(os.path.join(AG, "types", "typed.txt")).read())
+    wl, fl = jl("types/words.json"), jl("types/fields.json")
+    sc = jl("types/scores.json")
+    rg = jl("types/regex_rg.json")
+    same = sum(x["events"] == x["rg_events"] for x in rg)
+    st = lambda s: {"yes": "works", "partly": "partly", "no": "not yet"}[s]
+    n_yes = sum(q[3] == "yes" for q in QUERIES)
+    ex = best.get("events like 10 examples")
+    ds = best.get("words of a description")
+    qt = table(
+        "tab-1",
+        "<b>Table 1.</b> Query types of turbopuffer (its operators in small print) and how ilogs answers them. Times: median / slowest 1% for the first 10 results on one thread; counts on 16 threads; "
+        f"{gb / 1e9:.0f} GB of agent logs, everything in memory.",
+        ["query", "example", "state", "time", "how", "limit"],
+        [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
+    )
+    parts = [
+        ("Columns of fields", f"source, session, role, tool, error, model, time, size", fl["bytes"], "filters, groups"),
+        (
+            "Word lists",
+            f"events of the {wl['words'] / 1e6:.1f} million words that occur in 64 events or more",
+            wl["bytes"],
+            "best match, events like this one",
+        ),
+        ("Classifier scores", "9 classifiers, one byte each", sc["bytes"], "events of a kind"),
+    ]
+    summary = (
+        f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now, all on one index. '
+        f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression as typed', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
+        f"The parts added for this take {(fl['bytes'] + wl['bytes'] + sc['bytes']) / gb:.2f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
+        + (
+            f'. For kinds without a classifier, a description works best: {ds[0] * 100:.0f}% of its first 10 results are right, against {ex[0] * 100:.0f}% with 10 examples (<a href="#sec-2">Sec. 2</a>)'
+            if ex
+            else ""
+        )
+        + f". Generated {now} ET."
+    )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>table.plan td{{white-space:normal;vertical-align:top;font-size:.8rem}} table.plan td:first-child{{font-weight:600;min-width:110px}} td.l,th.l{{text-align:left}} pre{{white-space:pre-wrap}} .op{{font-weight:400;font-size:.7rem;color:var(--text-2);margin-top:3px;overflow-wrap:anywhere}}
@@ -78,8 +187,8 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
 <li><b>Rules:</b> one index; speed first, size second; CPU only. Size, fit time and speed against other engines are in <a href="01_exact_search.html">report 01</a>.</li>
-<li><b>Data:</b> {gb / 1e9:.1f} GB from {len(c['per_source'])} agent sources, {c['docs'] / 1e6:.0f} million events in {c['sessions']:,} sessions.</li>
-<li><b>Searches:</b> strings and expressions that agents typed in these logs. Their median length is {g['median_length']} bytes and {sh['alternation'] * 100:.0f}% are alternatives such as a|b|c.</li>
+<li><b>Data:</b> {gb / 1e9:.1f} GB from {len(c["per_source"])} agent sources, {c["docs"] / 1e6:.0f} million events in {c["sessions"]:,} sessions.</li>
+<li><b>Searches:</b> strings and expressions that agents typed in these logs. Their median length is {g["median_length"]} bytes and {sh["alternation"] * 100:.0f}% are alternatives such as a|b|c.</li>
 </ul>
 
 <h2 id=sec-1>1. Queries</h2>
@@ -93,7 +202,7 @@ When all conditions are common, it reads events from the newest back, or opens t
 <h2 id=sec-2>2. Instead of vectors</h2>
 <p>Vector search finds events by meaning. It needs a model run and a vector for every event. We use two cheaper ways that work with words:</p>
 <ul>
-<li><b>Classifiers.</b> The <a href="../../classify/index.html">ilogs classifiers</a> read short pieces of words and are fast enough to score all logs while they are indexed ({sc['seconds']:.0f} s for {gb / 1e9:.0f} GB on 120 threads). &quot;The most phishing-like Bash calls&quot; is then a lookup.</li>
+<li><b>Classifiers.</b> The <a href="../../classify/index.html">ilogs classifiers</a> read short pieces of words and are fast enough to score all logs while they are indexed ({sc["seconds"]:.0f} s for {gb / 1e9:.0f} GB on 120 threads). &quot;The most phishing-like Bash calls&quot; is then a lookup.</li>
 <li><b>Words.</b> For anything without a classifier, describe it in a few words, or give example events: the words and word pairs that they share, and that are rare elsewhere, become a weighted search.</li>
 </ul>
 {con}
@@ -128,8 +237,10 @@ REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer t
 def main():
     page = render()
     from report_01 import green, number_links, renumber
+
     page = green(number_links(renumber(page)))  # before the file is opened: an error must not leave an empty page
-    open(OUT, "w").write(page); print("wrote", OUT)
+    open(OUT, "w").write(page)
+    print("wrote", OUT)
     subprocess.run([sys.executable, os.path.join(HERE, "..", "compress", "reports", "make_index.py")], check=True)
 
 

@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import fsx
 ix = fsx.Index(sys.argv[1], True); q = [x["q"].encode() for x in json.load(open(sys.argv[2]))]
 warm, q, res = q[:20000], q[20000:], {"queries": len(q) - 0, "qps": {}}
-def barrier(tag):  # two processes (one per socket) start each measurement together: BENCH_SYNC = directory, BENCH_N = processes
+# two processes (one per socket) start each measurement together: BENCH_SYNC = directory, BENCH_N = processes
+def barrier(tag):
     d = os.environ.get("BENCH_SYNC")
     if d:
         open(f"{d}/{tag}.{os.getpid()}", "w").close()
