@@ -33,6 +33,7 @@
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 #include <vector>
 #include <omp.h>
@@ -478,26 +479,33 @@ static inline void big_free(void* p, u64 n) {
     if (p) munmap(p, std::max<u64>(n, 1));
 }
 
-// A read-only region: file mmapped (ram=false) or read into anonymous memory (ram=true)
+// A read-only region. ram: the whole file is in memory when open_file returns. It is mapped, not copied: its pages are those that the system keeps of files, which several processes share. Copied:
+// where they cannot be mapped at once (file systems over a network, old kernels), and all if there are huge pages. ram = false: only mapped, read when used
 struct Region {
     u8* p = nullptr;
-    u64 n = 0;
+    u64 n = 0; bool mapped = false;
+    static bool remote(int fd) { struct statfs s; return fstatfs(fd, &s) || s.f_type == 0x6969 || s.f_type == 0x65735546 || (u32)s.f_type == 0xFF534D42u || s.f_type == 0x0BD00BD0; }  // NFS, FUSE, CIFS, Lustre: their pages can vanish when the file changes elsewhere
+    // memory of this process may have huge pages (random reads take half the time), those of files may not: then copying pays
+    static bool huge() { char b[64] = {}; const int fd = ::open("/sys/kernel/mm/transparent_hugepage/enabled", O_RDONLY); if (fd < 0) return false; const bool r = read(fd, b, 63) > 0 && !strstr(b, "[never]"); ::close(fd); return r; }
+    // all pages of a mapped file into memory and into the page table; false: not possible here
+    static bool fill(int fd, u8* p, u64 n, int threads) {
+        constexpr u64 C = 16 << 20; std::atomic<bool> bad{false};
+#pragma omp parallel for schedule(dynamic, 1) num_threads((int)std::min<u64>(threads, (n + C - 1) / C))
+        for (u64 a = 0; a < n; a += C) { const u64 m = std::min(C, n - a); if (bad) continue; static thread_local std::vector<u8> in; in.resize(C / 4096); if (mincore(p + a, m, in.data())) { bad = true; continue; }
+            if (std::count_if(in.begin(), in.begin() + (m + 4095) / 4096, [](u8 x) { return !(x & 1); })) { static thread_local std::vector<u8> b; b.resize(1 << 20); for (u64 x = a; x < a + m;) { const ssize_t r = pread(fd, b.data(), std::min<u64>(b.size(), a + m - x), x); if (r <= 0) { bad = true; break; } x += r; } }  // from the disk: in large reads
+            if (!bad && madvise(p + a, m, 22 /* MADV_POPULATE_READ */)) bad = true; }
+        return !bad; }
     void open_file(const std::string& path, bool ram, int threads = 32) {
-        n = file_size(path);
-        if (ram) {
-            p = big_alloc(n);
-            pread_all(path, p, n, threads);
-        } else {
-            int fd = ::open(path.c_str(), O_RDONLY);
-            if (fd < 0) throw std::runtime_error("open " + path);
-            void* q = mmap(nullptr, std::max<u64>(n, 1), PROT_READ, MAP_SHARED, fd, 0);
+        n = file_size(path); static const bool copy = getenv("ILOGS_COPY") || huge();
+        if (n && (!ram || !copy)) {
+            int fd = ::open(path.c_str(), O_RDONLY); if (fd < 0) throw std::runtime_error("open " + path);
+            if (!ram || !remote(fd)) { void* q = mmap(nullptr, n, PROT_READ, MAP_SHARED, fd, 0); if (q == MAP_FAILED) { ::close(fd); throw std::runtime_error("mmap " + path); }
+                if (!ram) madvise(q, n, MADV_RANDOM); if (!ram || fill(fd, (u8*)q, n, threads)) { p = (u8*)q; mapped = true; } else munmap(q, n); }
             ::close(fd);
-            if (q == MAP_FAILED) throw std::runtime_error("mmap " + path);
-            madvise(q, n, MADV_RANDOM);
-            p = (u8*)q;
         }
+        if (!p) { p = big_alloc(n); pread_all(path, p, n, threads); }
     }
-    ~Region() { big_free(p, n); }
+    ~Region() { if (mapped) munmap(p, n); else big_free(p, n); }
 };
 
 
@@ -1241,7 +1249,9 @@ struct Shard {
                 if (!zt && !tcf) tx.push_back({tb, std::string(path) + ".text"});
                 if (!zm) me.push_back({mb, std::string(path) + ".meta"});
             }
-            text.add_all(tx, ram); meta.add_all(me, ram);
+            const std::string one = d + "/text.bin";  // the texts of all parts in one file: mapped at once, where the parts must be copied to follow each other in memory
+            if (tx.size() > 1 && !tx[0].first && access(one.c_str(), F_OK) == 0 && file_size(one) == tx.back().first + file_size(tx.back().second)) text.add(one, 0, ram); else text.add_all(tx, ram);
+            meta.add_all(me, ram);
             fclose(pf);
         } else {
             if (!zt && !tcf) text.add(d + "/text.bin", 0, ram);

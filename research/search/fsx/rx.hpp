@@ -37,9 +37,9 @@ struct RxTree {
         Node x = t[n]; switch (x.k) {
             case SET: x.s = x.s & P; return x.s.none() ? never() : add(x);
             case AT: if (!nl) { if (x.at == '^') x.at = 'A'; if (x.at == '$') x.at = 'Z'; } return add(x);
-            case CAT: { std::vector<int> v; for (int c : x.v) { const int y = simple(c); if (is_never(y)) return y; if (t[y].k == CAT) v.insert(v.end(), t[y].v.begin(), t[y].v.end()); else v.push_back(y); } return cat(v); }
+            case CAT: { std::vector<int> v; for (int c : x.v) { const int y = simple(c); if (is_never(y)) return y; for (int z : t[y].k == CAT ? std::vector<int>(t[y].v) : std::vector<int>{y}) { bool old = false; if (t[z].k == AT) for (size_t i = v.size(); i-- > 0 && t[v[i]].k == AT;) old |= t[v[i]].at == t[z].at; if (!old) v.push_back(z); } } return cat(v); }  // $$ is $
             case ALT: { std::vector<int> v; for (int c : x.v) { const int y = simple(c); if (t[y].k == ALT) v.insert(v.end(), t[y].v.begin(), t[y].v.end()); else v.push_back(y); } return alt(v); }
-            case REP: { x.v[0] = simple(x.v[0]); if (!x.hi || is_empty(x.v[0])) return empty(); if (is_never(x.v[0])) return x.lo ? never() : empty(); if (x.lo == 1 && x.hi == 1) return x.v[0]; return add(x); }
+            case REP: { x.v[0] = simple(x.v[0]); if (!x.hi || is_empty(x.v[0])) return empty(); if (is_never(x.v[0])) return x.lo ? never() : empty(); if (t[x.v[0]].k == AT) return x.lo ? x.v[0] : empty(); if (x.lo == 1 && x.hi == 1) return x.v[0]; return add(x); }
             default: { const int y = simple(x.v[0]); if (is_never(y)) return y; if (nullable(y) && !holds(y, AT) && !holds(y, BEHIND) && !holds(y, AHEAD)) return empty(); if (t[y].k == ALT) { std::vector<int> v; for (int c : std::vector<int>(t[y].v)) v.push_back(add({x.k, {c}})); return alt(v); } x.v[0] = y; return add(x); } }
     }
     // assertions that their neighbors decide. prev: sets of the bytes before (nearest first, as far as known), next: of the byte after (known: there is one)
@@ -162,14 +162,16 @@ struct RxDfa {
         while (i < e && !t[p[i]]) i++; return i;
 #endif
     }
-    // does [a, e) of the event p with n bytes hold a match? (one that only ends or starts outside may be missed)
-    bool run(const u8* p, u64 a, u64 e, u64 n) { return find(p, a, e, n) != ~0ULL; }
+    // does [a, e) of the event p with n bytes hold a match, or one that begins there and ends before z? (one that only ends or starts outside may be missed)
+    bool run(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) { return find(p, a, e, n, z) != ~0ULL; }
     // where the first match to end does, or ~0
-    u64 find(const u8* p, u64 a, u64 e, u64 n) {
+    u64 find(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) {
         if (st.size() > 20000) { tr.clear(); st.clear(); co.clear(); pool.clear(); ids.clear(); luts.clear(); for (u32& x : begin) x = NEW; }
         u32 s = first(a ? N.kind(p[a - 1]) : RxNfa::EDGE); u64 i = a; const u8* cls = N.cls;
-        for (;;) {
-            if (s & FAST) { s &= ~FAST; const u32 c = st[s / S].core; const u64 j = skip(co[c], p, i, e); if (j > i) { i = j; s = with(c, ctx(N.kind(p[i - 1]))) & ~FAST; } } if (i >= e) break;
+        bool past = false; for (;;) {
+            if (past && !co[st[(s & ~FAST) / S].core].n) return ~0ULL;  // behind the last place where a match may begin, and none has
+            if (s & FAST) { s &= ~FAST; const u32 c = st[s / S].core; const u64 j = skip(co[c], p, i, e); if (j > i) { i = j; s = with(c, ctx(N.kind(p[i - 1]))) & ~FAST; } } if (i >= e) { if (e >= z) break; e = z; past = true; }
+           
             const u64 stop = std::min(e, i + 64); const u32* T = tr.data(); const u32 was = s; u32 t = s; while (i < stop && (t = T[s + cls[p[i]]]) < FAST) { s = t; i++; }
             if (t >= FAST && i < stop) { if (t == NEW) t = step(s, cls[p[i]]); if (t == MATCH) return i; s = t; i++; continue; }
             const u32 c = st[s / S].core; if (c == st[was / S].core && st[s / S].ctx != RxNfa::EDGE && co[c].seen < 255 && ++co[c].seen == 16) { study(s); if (co[c].how) s |= FAST; } }
@@ -189,11 +191,13 @@ static inline bool rx_rows(const Shard& s, const RxNfa& N, u64 most, std::vector
 struct RxRun { std::vector<BSet> s; u64 before = 0, after = 0; };  // most bytes of a match before the run, and from its first byte to the end of the match
 struct RxChain { std::vector<RxRun> r; int alt = 0; };  // alt: which of the alternatives at the top
 struct RxChains { const RxTree& T; size_t most; struct Item { bool gap; BSet s; u64 len; }; typedef std::vector<Item> Items;
+    // a = a b. The byte that ^ or $ stands at is one byte, also when both ask for it
+    static void join(Items& a, const Items& b) { size_t i = a.size(), j = 0; while (i && a[i - 1].gap && !a[i - 1].len) i--; while (j < b.size() && b[j].gap && !b[j].len) j++; const bool one = i && j < b.size() && !a[i - 1].gap && !a[i - 1].len && !b[j].gap && !b[j].len && a[i - 1].s == b[j].s; a.insert(a.end(), b.begin() + (one ? j + 1 : 0), b.end()); }
     std::vector<Items> of(int n, size_t lim) const { const auto& x = T.t[n]; const auto gap = [](u64 l) { return Item{true, BSet(), l}; }; switch (x.k) {
             case RxTree::SET: return {{{false, x.s, 1}}}; case RxTree::ALT: { std::vector<Items> r; for (int c : x.v) { if (r.size() >= lim) return {{gap(T.longest(n))}}; auto y = of(c, lim); r.insert(r.end(), y.begin(), y.end()); } if (r.size() > lim) return {{gap(T.longest(n))}}; return r; }
-            case RxTree::CAT: { std::vector<Items> r(1); for (int c : x.v) { auto y = of(c, std::max<size_t>(1, lim / r.size())); std::vector<Items> z; for (auto& a : r) for (auto& b : y) { z.push_back(a); z.back().insert(z.back().end(), b.begin(), b.end()); } r = std::move(z); } return r; }
+            case RxTree::CAT: { std::vector<Items> r(1); for (int c : x.v) { auto y = of(c, std::max<size_t>(1, lim / r.size())); std::vector<Items> z; for (auto& a : r) for (auto& b : y) { z.push_back(a); join(z.back(), b); } r = std::move(z); } return r; }
             case RxTree::REP: { const u64 l = T.longest(x.v[0]), rest = x.hi == 0xFFFF ? RXINF : std::min(RXINF, l * (x.hi - x.lo)); if (!x.lo) { if (x.hi == 1 && lim >= 8) { auto y = of(x.v[0], lim - 1); y.push_back({}); return y; } return {{gap(l ? rest : 0)}}; }
-                auto y = of(x.v[0], lim); if (y.size() > 1 || x.lo > 64) { if (x.lo == 1 && x.hi == 1) return y; return {{gap(T.longest(n))}}; } Items r; for (u32 i = 0; i < x.lo; i++) r.insert(r.end(), y[0].begin(), y[0].end()); if (x.hi > x.lo) { r.push_back(gap(l ? rest : 0)); bool solid = true; for (auto& i : y[0]) solid &= !i.gap; if (solid) r.insert(r.end(), y[0].begin(), y[0].end()); } return {r}; }  // the last one stands before what follows; it may be the first one too
+                auto y = of(x.v[0], lim); if (y.size() > 1 || x.lo > 64) { if (x.lo == 1 && x.hi == 1) return y; return {{gap(T.longest(n))}}; } Items r; for (u32 i = 0; i < x.lo; i++) join(r, y[0]); if (x.hi > x.lo) { r.push_back(gap(l ? rest : 0)); bool solid = true; for (auto& i : y[0]) solid &= !i.gap; if (solid) join(r, y[0]); } return {r}; }  // the last one stands before what follows; it may be the first one too
             case RxTree::AT: if (x.at == 'A' || x.at == 'Z') { BSet b; b.add(0xFF); if (x.at == 'Z') b.add(0xFA); return {{{false, b, 0}}}; } return {{}};  // the bytes between events
             default: return {{}}; } }  // other assertions take no bytes
     static void bare(RxRun& r) { while (!r.s.empty() && r.s[0].has(0xFF)) r.s.erase(r.s.begin()); while (!r.s.empty() && r.s.back().has(0xFF)) r.s.pop_back(); }  // without them
@@ -239,10 +243,10 @@ struct RxGate {
     static u32 last(const Map& m, u32 u, u32 z) { while (z > u) { const u32 v = z - 1; const u64 x = m[v >> 6] << (63 - (v & 63)); if (x) { const u32 l = v - __builtin_clzll(x); return l >= u ? l : ~0u; } z = v & ~63u; } return ~0u; }
     // the bytes of the event with parts [u, z) and len bytes where a match can be; empty: none
     typedef std::vector<std::pair<u64, u64>> Spans;
-    void spans(u64 d, u32 u, u32 z, u64 len, u64 part, Spans& o) const {
-        o.clear(); if (z == u + 1 || (plus && (*plus)[d >> 6] >> (d & 63) & 1)) { o.push_back({0, len}); return; } u32 n; u64 step; gparts(len, part, n, step); const auto end = [&](u32 v) { return v - u + 1 >= n ? len : std::min(len, (v - u + 1) * step + OVER); };
-        for (auto& x : w) { if (!x.on) continue; u32 v = u; if (x.g.size() == 1) { while ((v = next(x.g[0].m, v, z)) < z) { const u64 a = (v - u) * step, b = x.before + behind; o.push_back({a > b ? a - b : 0, std::min(len, end(v) + x.after + 1)}); v++; } continue; }
-            u32 a = ~0u; bool good = true; for (auto& g : x.g) { v = next(g.m, v, z); if (v >= z) { good = false; break; } if (a == ~0u) a = v; } if (!good) continue; const u64 s = (a - u) * step, b = x.before + behind; o.push_back({s > b ? s - b : 0, std::min(len, end(last(x.g.back().m, u, z)) + x.after + 1)}); }
+    void spans(u64 d, u32 u, u32 z, u64 len, u64 part, Spans& o, u64* to = nullptr) const {  // to: a match begins in one of the spans and ends before *to
+        o.clear(); if (to) *to = 0; if (z == u + 1 || (plus && (*plus)[d >> 6] >> (d & 63) & 1)) { o.push_back({0, len}); return; } u32 n; u64 step; gparts(len, part, n, step); const auto end = [&](u32 v) { return v - u + 1 >= n ? len : std::min(len, (v - u + 1) * step + OVER); };
+        for (auto& x : w) { if (!x.on) continue; u32 v = u; if (x.g.size() == 1) { while ((v = next(x.g[0].m, v, z)) < z) { const u64 a = (v - u) * step, b = x.before + behind, z = std::min(len, end(v) + x.after + 1); if (to) *to = std::max(*to, z); o.push_back({a > b ? a - b : 0, to ? end(v) : z}); v++; } continue; }
+            u32 a = ~0u; bool good = true; for (auto& g : x.g) { v = next(g.m, v, z); if (v >= z) { good = false; break; } if (a == ~0u) a = v; } if (!good) continue; const u64 s = (a - u) * step, b = x.before + behind; if (to) { const u32 l = last(x.g.back().m, u, z); *to = std::max(*to, std::min(len, end(l) + x.after + 1)); for (v = a; v <= l; v = next(x.g[0].m, v + 1, z)) { const u64 r = (v - u) * step; o.push_back({r > b ? r - b : 0, end(v)}); if (v + 1 >= z) break; } continue; } o.push_back({s > b ? s - b : 0, std::min(len, end(last(x.g.back().m, u, z)) + x.after + 1)}); }
         if (o.size() > 1) { std::sort(o.begin(), o.end()); size_t k = 0; for (auto& x : o) if (k && o[k - 1].second >= x.first) o[k - 1].second = std::max(o[k - 1].second, x.second); else o[k++] = x; o.resize(k); } }
 };
 // the expression on one segment

@@ -10,6 +10,13 @@ for x in Q[:int(sys.argv[3]) if len(sys.argv) > 3 else 300]:
     m = [i for i, d in enumerate(docs) if R.search(d)]
     if a["events"] == len(m) and list(a["top"]) == m[::-1][:5]: ok += 1
     else: bad += 1; print("DIFFERENT", a["events"], len(m), repr(p[:80]), literals(p, ix, x["ic"])[1:])
+import numpy as np
+SC = {}  # classifier scores, when the index has them
+for s in range(ix.num_shards):
+    p = sys.argv[1] + "/" + sorted(x for x in os.listdir(sys.argv[1]) if x.startswith("shard_"))[s] if os.path.isdir(sys.argv[1] + "/shard_000") or os.path.isdir(sys.argv[1] + "/shard_00") else sys.argv[1]
+    if os.path.exists(p + "/scores.txt"):
+        for l in open(p + "/scores.txt"): nm, ty, off, c, _ = l.split(); SC.setdefault(nm, []).extend(np.fromfile(p + "/scores.bin", ty, int(c), offset=int(off)).tolist())
+RANK = list(SC)
 # random expressions made of pieces of the events, also ignoring case, as typed, with a filter, a string or an excluded string next to them; ILOGS_RX=1, 2, 3 forces the other routes
 r = random.Random(int(os.environ.get("SEED", 7))); esc = lambda b: re.escape(b.decode("latin-1")); BYTES = [["tool", "Eq", "Bash"], ["bytes", "Gt", 300]]
 def lit(a, b):
@@ -25,7 +32,7 @@ def piece(d):
     if x < .75: return r.choice(CL) + r.choice(REP)
     if x < .8: return "(?:" + lit(1, 4) + ")" + r.choice(REP)
     if x < .88: return ".*"
-    if x < .92: return r.choice([r"\b", r"\b", r"\B", "^", "$"])
+    if x < .92: return r.choice([r"\b", r"\b", r"\B", "^", "$", "^", "$", "$$", "(?:^)^", "(?:$){2}", "(?:^|a)^", "(?:$|e$)$"])
     if x < .95: return r.choice([r"(?<=\w)", r"(?<=[,:] )", r"(?<=\\n)", r'(?=")', r"(?=[a-z]\d)", r"(?!\w)", r"(?<!\w)", r"(?=\w)", r"[a-z]*+", r"(?![a-z\"])", r"(?<![ ,:])"])
     return "(" + "|".join(chain(d + 1) for _ in range(r.randrange(2, 4))) + ")" + r.choice(["", "", "", "?", "+"]) if d < 2 else lit(2, 5)
 def chain(d): return "".join(piece(d) for _ in range(r.choice([1, 2, 2, 3, 3, 4, 6]) if d == 0 else r.choice([1, 1, 2, 3])))
@@ -54,6 +61,9 @@ for n in range(int(os.environ.get("RND", sys.argv[3] if len(sys.argv) > 3 else 3
         rest = set(S.raw(limit=len(docs), typed=ty, ignore_case=ic, **kw)["top"]); m = [i for i in m if i in rest]
     plans[a["plan"].split(";")[-1]] += 1; plans[b["plan"].split(";")[-1]] += 1
     if a["regex_gave_up"] or b["regex_gave_up"]: skip += 1; continue
+    if RANK:  # the same in the order of a classifier's score
+        c = r.choice(RANK); z = S.raw(regex=p, ignore_case=ic, typed=ty, limit=k, rank=c, threads=r.choice([1, 4]), **kw); plans["score: " + z["plan"].split(";")[-1]] += 1; w = sorted(m, key=lambda i: (-int(SC[c][i]), -i))[:k]
+        if list(z["top"]) != w or list(z["scores"]) != [int(SC[c][i]) for i in w]: bad += 1; print("DIFFERENT by score", c, len(m), list(z["top"])[:3], w[:3], z["plan"], repr(p[:200]), ic, ty, kw); continue
     if a["events"] == len(m) and list(a["top"]) == m[::-1][:k] == list(b["top"]): ok += 1
     else: bad += 1; print("DIFFERENT", a["events"], len(m), list(a["top"])[:3], list(b["top"])[:3], m[::-1][:3], a["plan"], b["plan"], a["regex_gave_up"], repr(p[:200]), ic, ty, kw)
 print(plans.most_common(12)); print("ok" if not bad else "FAILED", ok, "different", bad, "skipped", skip); sys.exit(bad > 0)

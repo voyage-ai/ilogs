@@ -5,7 +5,8 @@ int main(int argc, char** argv) {
     if (argc < 3) return 1;
     const std::string dir = argv[1]; const int T = atoi(argv[2]); omp_set_num_threads(T); double t0 = now(); Shard s; s.open(dir, false); Cols C; C.read(dir, false, s.h.ndocs); if (!s.RT || !C.n) { fprintf(stderr, "near: needs rows.bin and cols.bin\n"); return 1; }
     const u64 n = s.h.n, nd = s.h.ndocs; std::vector<NearValue> v; std::vector<u64> has(nd, 0);
-    { std::vector<std::pair<u64, std::pair<const std::string*, u32>>> o; for (auto& [nm, k] : C.c) for (u32 i = 0; i < k.bm.size(); i++) if (nm.size() < 24 && !k.bm[i].empty() && Near::common(k.count[i], nd, k.bm.size())) o.push_back({k.count[i], {&nm, i}}); std::sort(o.begin(), o.end(), [](auto& a, auto& b) { return a.first > b.first; }); if (o.size() > 64) o.resize(64);
+    // the 64 most frequent values; not of session: events of one session are found by its range, and in a small segment sessions would take the places of the others
+    { std::vector<std::pair<u64, std::pair<const std::string*, u32>>> o; for (auto& [nm, k] : C.c) for (u32 i = 0; i < k.bm.size(); i++) if (nm != "session" && nm.size() < 24 && !k.bm[i].empty() && Near::common(k.count[i], nd, k.bm.size())) o.push_back({k.count[i], {&nm, i}}); std::sort(o.begin(), o.end(), [](auto& a, auto& b) { return a.first > b.first; }); if (o.size() > 64) o.resize(64);
       for (auto& x : o) { NearValue y = {}; memcpy(y.field, x.second.first->data(), x.second.first->size()); y.code = x.second.second; const auto& b = C.c.at(*x.second.first).bm[y.code]; y.hash = Near::hash(b, nd); const int j = (int)v.size(); v.push_back(y);
 #pragma omp parallel for schedule(static)
           for (u64 w = 0; w < (nd + 63) / 64; w++) for (u64 z = b[w]; z; z &= z - 1) has[64 * w + __builtin_ctzll(z)] |= 1ULL << j; } }

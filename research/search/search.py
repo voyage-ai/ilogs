@@ -14,6 +14,8 @@
     s.fuse(("search", "connection refused", {}), ("rank", "database down", {})) # one list from several searches
     s.count("TimeoutError", by="time", step=86400)                              # events per day
     s.search(rank="phishing", where=["tool", "Eq", "Bash"])                      # highest score of a classifier first, with any other condition
+    s.search("connection refused", snippet=200)                                 # each hit also with 200 bytes around the match ("snippet") and the place of the match in them ("match")
+    s.many([dict(text="error"), dict(regex="time.?out", limit=5)])              # many searches at the same time
     s.search("curl", where=["cyber", "Gte", 0.9])                              # scores are probabilities from 0 to 1
 Filters: [field, op, value] with fields source, session, role, tool, error (ok, error), model, time (seconds since 1970), bytes; ops Eq, NotEq, In, NotIn, Lt, Lte, Gt, Gte;
 ["And", [...]], ["Or", [...]], ["Not", f]. Text is found as typed and as
@@ -190,7 +192,7 @@ def literals(pattern, ix=None, icase=False):
 
 def program(p, icase):
     """The parsed expression for rx.hpp, which finds matches without PCRE2; b"" when it has something that is not regular or that Python and PCRE2 read differently"""
-    if re.search(rb"\\v|\{\s*,|\{[\d,]* [\d, ]*\}|\[:", p): return b""
+    if re.search(rb"(?<!\\)(?:\\\\)*\\v|\{\s*,|\{[\d,]* [\d, ]*\}|\[:(?s:.)*:\]", p): return b""  # ([:=] is a set of two bytes, only [:..:] may be a class)
     t = sre.parse(p); fl = t.state.flags
     if fl & ~(re.I | re.S | re.M): return b""
     icase = icase or bool(fl & re.I); n2 = lambda x: x.to_bytes(2, "little"); out = []
@@ -251,7 +253,7 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g18")))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g19")))
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
         self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
@@ -266,13 +268,13 @@ class Search:
 
     def add(self, files, threads=16):
         """New log files as a new segment, searchable when this returns; searches go on meanwhile. Returns the seconds of each step"""
-        from add import build; os.makedirs(self.new_dir, exist_ok=True); out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build(files, out, threads)
+        from add import build; os.makedirs(self.new_dir, exist_ok=True); out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build(files, out, threads, self.ix.mean, self.ix.scored)
         self.new.append((out, parts)); self._state(self.ix.with_segments(self.ix.num_shards, [out])); return took
 
     def merge(self, threads=16):
         """The segments added so far as one. Deleted events stay deleted, but their text stays in the files"""
         if len(self.new) < 2: return
-        import shutil; from add import build; out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build([p for _, x in self.new for p in x], out, threads); old = self.new
+        import shutil; from add import build; out = os.path.join(self.new_dir, f"new_{time.time_ns()}"); parts, took = build([p for _, x in self.new for p in x], out, threads, self.ix.mean, self.ix.scored); old = self.new
         self.new = [(out, parts)]; self._state(self.ix.with_segments(self.ix.num_shards - len(old), [out]).without(sorted(self.dead)))
         for d, _ in old: shutil.rmtree(d)  # running searches keep their open files; the text (.prep) belongs to the merged segment now
         return took
@@ -291,9 +293,11 @@ class Search:
 
     def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1, typed=False):
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them escaped; otherwise exactly the stored bytes"""
-        if where is None and regex is None and not (any or none or by or ignore_case or rank or fuzzy) and (type(text) is str and (not typed or text.isascii() and text.isprintable() and '"' not in text and "\\" not in text) or type(text) is bytes and not typed and b"\xff" not in text and b"\xfa" not in text):
-            r = self.ix.text(text.encode() if type(text) is str else text, limit, count)  # one string with one form
-            if r is not None: return r
+        r = self.ix.ask(False, text, any, none, regex, where, limit, count, by, step, ignore_case, threads or self.threads, rank, fuzzy, typos, typed, _where, None)  # front.hpp and py.cpp; None: something that they leave to the lines below
+        return self._raw(text, any, none, regex, where, limit, count, by, step, ignore_case, threads, rank, fuzzy, typos, typed)[0] if r is None else r
+
+    def _raw(self, text, any, none, regex, where, limit, count, by, step, ignore_case, threads, rank, fuzzy, typos, typed):
+        """raw() for all arguments, and what a snippet of its events shows"""
         if step < 1: raise ValueError("step: at least 1")
         if fuzzy and ignore_case: raise ValueError("strings with typos are compared as they are: ignore_case does not go with them")
         enc = lambda x: x.encode() if isinstance(x, str) else x
@@ -312,16 +316,24 @@ class Search:
                 if [] in c: c = [[NEVER]]  # a piece that occurs nowhere
                 if plain and c: cl += c; regex = None  # nothing but a choice of strings
                 else: implied = not cl; cl += c
-        return self.ix.query(cl, none, enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog)
+        find = dict(regex=enc(regex) if regex is not None else b"", prog=prog, icase=ignore_case, any=cl[0] if cl and regex is None and not fuzzy else [], fuzzy=enc(fuzzy) if regex is None else b"", typos=typos)
+        return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog), find
 
-    def search(self, text=(), typed=True, **kw):
-        """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}], newest first}"""
-        import json
-        r = self.raw(text, typed=typed, **kw); hits = []
-        for d in r["top"]:
-            m = json.loads(self.ix.meta_line(d)); hits.append({"id": d, **m["metadata"], "text": self.ix.doc_text(d).decode("utf-8", "replace")})
-        for h, c in zip(hits, r["scores"]): h["score"] = c if kw.get("rank") not in SCORES else round(1 / (1 + math.exp(8 - c * 16 / 255)), 4)
-        return {"events": r["events"] if r["events"] >= 0 else None, "hits": hits, "plan": r["plan"]}
+    def search(self, text=(), typed=True, any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1, snippet=None):
+        """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}], newest first}. A hit is a dict that reads "text" when it is first asked for (events have
+        up to many MB). snippet: about so many bytes around the match as "snippet", and "match": from where to where it is in them (None: no condition on the text, or an expression that matches everywhere). The match of the expression, or else
+        of the string with typos, or else of the first string; for an expression the first one to end, without parts that do not decide (such as .* at its end)"""
+        a = (True, text, any, none, regex, where, limit, count, by, step, ignore_case, threads or self.threads, rank, fuzzy, typos, typed, _where, snippet); r = self.ix.ask(*a); return self._shown(a) if r is None else r
+
+    def _shown(self, a):
+        """search() by way of _raw()"""
+        (_, *q, threads, rank, fuzzy, typos, typed, _, snippet) = a; r, find = self._raw(*q, threads, rank, fuzzy, typos, typed); sc = r["scores"]
+        return {"events": r["events"] if r["events"] >= 0 else None, "hits": self.ix.hits(r["top"], [round(1 / (1 + math.exp(8 - c * 16 / 255)), 4) for c in sc] if rank in SCORES else sc, width=snippet or 0, **find), "plan": r["plan"]}
+
+    def many(self, queries, threads=None, raw=False):
+        """search() (raw: raw()) for a list of queries, dicts of its arguments, at the same time on `threads` threads (each query on one): the answers in the same order"""
+        one = lambda text=(), typed=not raw, any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, rank="", fuzzy="", typos=1, snippet=None: (not raw, text, any, none, regex, where, limit, count, by, step, ignore_case, 1, rank, fuzzy, typos, typed, _where, snippet)
+        q = [one(**x) for x in queries]; return [r if r is not None else self._raw(*a[1:-2])[0] if raw else self._shown(a) for r, a in zip(self.ix.asks(q, threads or self.threads), q)]
 
     def count(self, text=(), by="", typed=True, **kw):
         """Exact number of matching events, or their numbers per value of a field"""
@@ -334,8 +346,7 @@ class Search:
         return self.ix.words(w, list(weights or [1.0] * len(w)), list(exact or [False] * len(w)), [[x if _can(x) else NEVER] for x in map(enc, text)], [x for x in map(enc, none) if _can(x)], _where(where), limit, threads or self.threads)
 
     def _hits(self, r):
-        import json
-        return [{"id": d, "score": round(c, 3), **json.loads(self.ix.meta_line(d))["metadata"], "text": self.ix.doc_text(d).decode("utf-8", "replace")} for d, c in zip(r["top"], r["scores"])]
+        return self.ix.hits(r["top"], [round(c, 3) for c in r["scores"]], first=True)
 
     def rank(self, query, **kw):
         """Best events for the words of a query (BM25, whole words in any case)"""

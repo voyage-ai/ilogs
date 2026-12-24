@@ -8,7 +8,9 @@
 #include "grams.hpp"
 #include "sets.hpp"
 #include "near.hpp"
+#include "typos.hpp"
 #include "crew.hpp"
+#include "scratch.hpp"
 #include <mutex>
 #include <array>
 #include <functional>
@@ -34,16 +36,17 @@ struct Needle { std::string x; size_t a = 0, b = 0; Needle() {}
 // ---- fields of the events
 struct Col { std::string type; const u8* p = nullptr; std::vector<std::string> values; std::unordered_map<std::string, u32> code; std::vector<u64> count; int w = 0;
     std::vector<std::vector<u64>> bm; std::vector<std::vector<u32>> ls;  // the events of every value (fields with names, without sessions): a bitmap, or a list for values of less than 1/256 of the events in fields with many
+    mutable std::shared_ptr<void> names;  // of the values, as objects of Python (py.cpp), made for the first query that counts per value
     std::vector<const u32*> near;  // of a value: the newest event in every 1024 rows of the text index (near.hpp), or null
     u32 at(u64 d) const { return w == 1 ? p[d] : w == 2 ? ((const uint16_t*)p)[d] : ((const uint32_t*)p)[d]; } };
-struct Best; struct Counts;
-struct Cols {
+struct Best; struct Counts; struct Runs;
+struct Cols { std::vector<std::string> scored; /* fields of scores.bin */
     Region r, r2, r3; const NearHeader* nh = nullptr; std::map<std::string, Col> c; u64 n = 0; std::vector<std::pair<u32, u32>> ses;  // first and last + 1 document of every session number
     std::map<u32, std::vector<u32>> extra;  // tool code -> events that call it after another one
     static constexpr u64 Z = 4096; std::map<std::string, std::vector<std::pair<u64, u64>>> zone; std::map<std::string, std::vector<u32>> some, by;  // some: values of a number field at 65536 places, sorted; by: the events in the order of their values (then of their numbers)
     double share(const std::string& f, u64 lo, u64 hi) const { const auto i = some.find(f); if (i == some.end() || i->second.empty()) return 1; const auto& v = i->second; if (lo > hi) return 0.5 / v.size(); const auto a = std::lower_bound(v.begin(), v.end(), lo), b = std::upper_bound(a, v.end(), hi); return std::max(0.5, (double)(b - a)) / v.size(); }
      // per 4096 documents: which codes occur (code mod 64), or least and greatest number
-    std::shared_ptr<Best> tops; std::shared_ptr<Counts> counts; std::map<std::string, std::vector<u32>> best;  // the most() events with the highest score of each classifier, newest first among equals
+    std::shared_ptr<Best> tops; std::shared_ptr<Counts> counts; std::shared_ptr<Runs> runs; std::shared_ptr<Typos> typos; std::map<std::string, std::vector<u32>> best;  // the most() events with the highest score of each classifier, newest first among equals
     u64 most() const { return std::max<u64>(65536, n / 512); }
     void find_best() {
         const u64 BEST = most(); std::vector<std::pair<const Col*, std::vector<u32>*>> v; for (auto& [nm, k] : c) if (k.w == 1 && k.values.empty()) v.push_back({&k, &best[nm]});
@@ -53,7 +56,7 @@ struct Cols {
     void open(const std::string& dir, bool ram, u64 ndocs) { read(dir, ram, ndocs); find_best(); }
     void read(const std::string& dir, bool ram, u64 ndocs) {
         {   std::ifstream f(dir + "/scores.txt"); std::string nm, ty; u64 off, cnt, nv; if (f) r2.open_file(dir + "/scores.bin", ram);  // classifier scores (scores.py)
-            while (f >> nm >> ty >> off >> cnt >> nv) { if (cnt != ndocs) throw std::runtime_error("scores.bin does not belong to the index " + dir); Col k; k.type = ty; k.p = r2.p + off; k.w = 1; c.emplace(nm, std::move(k)); n = ndocs; } }
+            while (f >> nm >> ty >> off >> cnt >> nv) { if (cnt != ndocs) throw std::runtime_error("scores.bin does not belong to the index " + dir); Col k; k.type = ty; k.p = r2.p + off; k.w = 1; c.emplace(nm, std::move(k)); scored.push_back(nm); n = ndocs; } }
         std::ifstream f(dir + "/cols.txt"); if (!f && !n) return;  // name type offset n nvalues
         if (f) r.open_file(dir + "/cols.bin", ram);
         n = ndocs; std::ifstream v(dir + "/cols.vals", std::ios::binary);
@@ -68,7 +71,13 @@ struct Cols {
         for (u64 i = 0; i < nx; i++) extra[xt[i]] = std::vector<u32>(xd + xo[i], xd + xo[i + 1]);
         for (auto& [nm, k] : c) {
             auto& z = zone[nm]; z.assign((n + Z - 1) / Z, {0, 0}); const bool num = k.values.empty(); k.count.assign(k.values.size(), 0);
-            for (u64 b = 0; b < z.size(); b++) { u64 m = 0, lo = ~0ULL, hi = 0; for (u64 d = b * Z; d < std::min(n, (b + 1) * Z); d++) { const u32 x = k.at(d); if (num) { lo = std::min<u64>(lo, x); hi = std::max<u64>(hi, x); } else { m |= 1ULL << (x & 63); k.count[x]++; } } z[b] = num ? std::make_pair(lo, hi) : std::make_pair(m, (u64)0); } if (num && k.w == 4) { auto& v = some[nm]; for (u64 d = 0; d < n; d += n / 65536 + 1) v.push_back(k.at(d)); std::sort(v.begin(), v.end()); std::vector<u64> o(n); u32* w = nullptr; by[nm].resize(n); w = by[nm].data();
+#pragma omp parallel num_threads(16)
+            {   std::vector<u64> cnt(k.count.size());
+#pragma omp for schedule(static)
+                for (u64 b = 0; b < z.size(); b++) { u64 m = 0, lo = ~0ULL, hi = 0; for (u64 d = b * Z; d < std::min(n, (b + 1) * Z); d++) { const u32 x = k.at(d); if (num) { lo = std::min<u64>(lo, x); hi = std::max<u64>(hi, x); } else { m |= 1ULL << (x & 63); cnt[x]++; } } z[b] = num ? std::make_pair(lo, hi) : std::make_pair(m, (u64)0); }
+#pragma omp critical
+                for (size_t i = 0; i < cnt.size(); i++) k.count[i] += cnt[i]; }
+            if (num && k.w == 4) { auto& v = some[nm]; for (u64 d = 0; d < n; d += n / 65536 + 1) v.push_back(k.at(d)); std::sort(v.begin(), v.end()); std::vector<u64> o(n); u32* w = nullptr; by[nm].resize(n); w = by[nm].data();
 #pragma omp parallel for schedule(static) num_threads(16)
                 for (u64 d = 0; d < n; d++) o[d] = (u64)k.at(d) << 32 | d;
                 if (!std::is_sorted(o.begin(), o.end())) __gnu_parallel::sort(o.begin(), o.end(), __gnu_parallel::default_parallel_tag(16));
@@ -87,12 +96,15 @@ struct Cols {
             for (u64 i = 0; i < nh->m; i++) { const auto x = c.find(v[i].field); if (x == c.end()) continue; Col& k = x->second; if (v[i].code >= k.bm.size() || k.bm[v[i].code].empty() || Near::hash(k.bm[v[i].code], n) != v[i].hash) continue; k.near.resize(k.bm.size(), nullptr); k.near[v[i].code] = (const u32*)(r3.p + Near::at(*nh, i)); } }
     }
 };
+}  // namespace fsx
+#include "runs.hpp"
+namespace fsx {
 // ---- filter: And / Or / Not over tests of one field
 struct Dead { std::vector<u64> bits; std::vector<u32> list; bool has(u64 d) const { return bits[d >> 6] >> (d & 63) & 1; } };  // deleted events of a segment
 struct Filt {
     const Dead* dead = nullptr;  // only on the outermost filter
     enum K { ALL, AND, OR, NOT, SET, RANGE } k = ALL; std::vector<Filt> sub; const Col* col = nullptr; const std::vector<std::pair<u64, u64>>* zone = nullptr;
-    std::vector<u8> lut; u64 zmask = 0, lo = 0, hi = ~0ULL; std::vector<u32> also; bool len = false; const u64* D = nullptr; u64 nd = 0, end = 0; u64 d0 = 0, d1 = ~0ULL; double est = 1; std::vector<u32> codes /* those of lut */; const u64* one = nullptr;
+    std::vector<u8> lut; u64 zmask = 0, lo = 0, hi = ~0ULL; std::vector<u32> also; bool len = false; const Runs* runs = nullptr; const Runs::List* list = nullptr; const u64* D = nullptr; u64 nd = 0, end = 0; u64 d0 = 0, d1 = ~0ULL; double est = 1; std::vector<u32> codes /* those of lut */; const u64* one = nullptr;
     bool test(u64 d) const {
         if (dead && dead->has(d)) return false;
         switch (k) {
@@ -109,13 +121,13 @@ struct Filt {
             case AND: for (auto& s : sub) if (!s.zone_may(b)) return false; return true;
             case OR: for (auto& s : sub) if (s.zone_may(b)) return true; return false;
             case SET: return (*zone)[b].first & zmask;
-            case RANGE: return len || ((*zone)[b].second >= lo && (*zone)[b].first <= hi);
+            case RANGE: return len ? !runs || runs->may(b, lo, hi) : ((*zone)[b].second >= lo && (lo && list ? list->low[b] : (*zone)[b].first) <= hi);
             default: return true;
         }
     }
     bool zone_all(u64 b) const {  // do all of them match? false: not known
         if (dead) return false; switch (k) { case ALL: return true; case AND: for (auto& s : sub) if (!s.zone_all(b)) return false; return true; case OR: for (auto& s : sub) if (s.zone_all(b)) return true; return false; case NOT: return !sub[0].zone_may(b);
-            case RANGE: return !len && (*zone)[b].first >= lo && (*zone)[b].second <= hi; default: return false; } }
+            case RANGE: return len ? runs && runs->all(b, lo, hi) : (*zone)[b].first >= lo && (*zone)[b].second <= hi; default: return false; } }
     // the 4096 documents of zone b at once: keeps in m those that match. false: none left
     bool mask(u64 b, u64* m) const {
         constexpr int W = Cols::Z / 64; const u64 a = b * Cols::Z; const auto any = [&] { u64 x = 0; for (int i = 0; i < W; i++) x |= m[i]; return x != 0; }; const auto each = [&](auto f) { for (int i = 0; i < W; i++) for (u64 x = m[i]; x; x &= x - 1) { const int j = __builtin_ctzll(x); if (!f(a + 64 * i + j)) m[i] &= ~(1ULL << j); } };
@@ -134,8 +146,9 @@ struct Filt {
                 else for (int i = 0; i < W; i++) for (u64 x = m[i]; x; x &= x - 1) { const int j = __builtin_ctzll(x); o[i] |= (u64)(lut[col->at(a + 64 * i + j)] != 0) << j; }
                 for (auto e = std::lower_bound(also.begin(), also.end(), (u32)a); e != also.end() && *e < a + Cols::Z; e++) o[(*e - a) >> 6] |= 1ULL << (*e & 63); for (int i = 0; i < W; i++) m[i] &= o[i]; break; }
             default:
-                if (!zone_may(b)) { memset(m, 0, W * 8); return false; } if (len) { if (a + Cols::Z < nd) { const __m512i one = _mm512_set1_epi64(1), l = _mm512_set1_epi64((long long)lo), h = _mm512_set1_epi64((long long)hi); for (int i = 0; i < W; i++) if (m[i]) { const u64* p = D + a + 64 * i; u64 y = 0; for (int j = 0; j < 64; j += 8) { const __m512i v = _mm512_sub_epi64(_mm512_sub_epi64(_mm512_loadu_si512(p + j + 1), _mm512_loadu_si512(p + j)), one); y |= (u64)_mm512_mask_cmple_epu64_mask(_mm512_cmpge_epu64_mask(v, l), v, h) << j; } m[i] &= y; } break; }
+                if (!zone_may(b)) { memset(m, 0, W * 8); return false; } if (len) { if (runs && runs->all(b, lo, hi)) break; if (runs && a + Cols::Z < nd) { const Runs::Range r(*runs, lo, hi); u16 e[Cols::Z]; u32 k = 0; for (int i = 0; i < W; i++) if (m[i]) { const __m512i v = _mm512_loadu_si512(&runs->len[a + 64 * i]); const u64 y = r.yes(v); u64 z = m[i] & r.may(v) & ~y; m[i] &= y; for (; z; z &= z - 1) __builtin_prefetch(D + a + (e[k++] = (u16)(64 * i + __builtin_ctzll(z)))); } for (u32 j = 0; j < k; j++) m[e[j] >> 6] |= (u64)test_len(a + e[j]) << (e[j] & 63); break; } if (a + Cols::Z < nd) { const __m512i one = _mm512_set1_epi64(1), l = _mm512_set1_epi64((long long)lo), h = _mm512_set1_epi64((long long)hi); for (int i = 0; i < W; i++) if (m[i]) { const u64* p = D + a + 64 * i; u64 y = 0; for (int j = 0; j < 64; j += 8) { const __m512i v = _mm512_sub_epi64(_mm512_sub_epi64(_mm512_loadu_si512(p + j + 1), _mm512_loadu_si512(p + j)), one); y |= (u64)_mm512_mask_cmple_epu64_mask(_mm512_cmpge_epu64_mask(v, l), v, h) << j; } m[i] &= y; } break; }
                     each([&](u64 d) { const u64 x = (d + 1 < nd ? D[d + 1] : end) - D[d] - 1; return x >= lo && x <= hi; }); break; } if ((*zone)[b].first >= lo && (*zone)[b].second <= hi) break;
+                if (list && Runs::stretches(*list, b) < 256) { Runs::range(*list, b, m, lo, hi, (const u32*)col->p); break; }
                 if (col->w == 4) { const u64 lim = nd > a ? std::min<u64>(nd - a, Cols::Z) : 0; const __m512i l = _mm512_set1_epi32((int)(u32)std::min<u64>(lo, ~0u)), h = _mm512_set1_epi32((int)(u32)std::min<u64>(hi, ~0u)); if (lo > ~0u) { memset(m, 0, W * 8); return false; }
                     for (u64 i = 0; i < lim; i += 16) { u64& x = m[i / 64]; const u32 y = x >> (i & 63) & 0xFFFF; if (!y) continue; const __m512i v = _mm512_maskz_loadu_epi32((__mmask16)y, col->p + 4 * (a + i)); x &= ~((u64)(y & (u32) ~(_mm512_mask_cmpge_epu32_mask((__mmask16)y, v, l) & _mm512_mask_cmple_epu32_mask((__mmask16)y, v, h))) << (i & 63)); } }
                 else { const int w = col->w; const u64 lim = nd > a ? std::min<u64>(nd - a, Cols::Z) : 0, top = w == 1 ? 255 : 65535; if (lo > top) { memset(m, 0, W * 8); return false; } const u8* p = col->p + a * w; const u32 l = (u32)lo, h = (u32)std::min(hi, top);
@@ -160,7 +173,7 @@ struct Filt {
                 if (!also.empty()) for (auto x = std::lower_bound(also.begin(), also.end(), (u32)a); x != also.end() && *x < a + n; ++x) o[(*x - a) >> 6] |= 1ULL << ((*x - a) & 63);
                 break;
             default: if (zone) { bool some = false, full = true; for (u64 b = a / 4096; b <= (a + n - 1) / 4096; b++) { const auto& z = (*zone)[b]; some |= z.second >= lo && z.first <= hi; full &= z.first >= lo && z.second <= hi; } if (!some) return false; if (full) { for (u32 i = 0; i < W; i++) o[i] = ~0ULL; break; } }
-                if (len) for (u32 i = 0; i < W; i++) o[i] = lens(a + 64 * i); else { const u64 L = lo, H = hi; const auto in = [L, H](u64 x) { return x >= L && x <= H; };
+                if (len && runs) { const Runs::Range r(*runs, lo, hi); for (u32 i = 0; i < W; i++) { const u32 k = std::min(64u, n - 64 * i); const u64 in = k == 64 ? ~0ULL : (1ULL << k) - 1; const __m512i v = _mm512_loadu_si512(&runs->len[a + 64 * i]); u64 y = r.yes(v) & in; for (u64 z = r.may(v) & in & ~y; z; z &= z - 1) y |= (u64)test_len(a + 64 * i + __builtin_ctzll(z)) << __builtin_ctzll(z); o[i] = y; } } else if (len) for (u32 i = 0; i < W; i++) o[i] = lens(a + 64 * i); else { const u64 L = lo, H = hi; const auto in = [L, H](u64 x) { return x >= L && x <= H; };
                 if (col->w == 4) { const u32 l = (u32)std::min<u64>(L, ~0u), h = (u32)std::min<u64>(H, ~0u); if (L > ~0u) { for (u32 i = 0; i < W; i++) o[i] = 0; } else each<u32>((const u32*)col->p + a, n, o, [l, h](u32 x) { return (x >= l) & (x <= h); }); } else if (col->w == 1) each<u8>(col->p + a, n, o, in); else each<uint16_t>((const uint16_t*)col->p + a, n, o, in); }
         }
         last(); if (dead) for (u32 i = 0; i < W; i++) o[i] &= ~from(dead->bits.data(), i);
@@ -182,6 +195,7 @@ struct Filt {
 #include "counts.hpp"
 #include "regex.hpp"
 #include "rx.hpp"
+#include "rxk.hpp"
 namespace fsx {
 // ---- the query on one shard
 typedef std::vector<std::string> Strs;
@@ -192,27 +206,28 @@ namespace fsx {
 #include "gate.hpp"
 #include "newest.hpp"
 #include "rxset.hpp"
+#include "rxpos.hpp"
 namespace fsx {
 // own: the clause of `all` that is made of pieces of the expression
 struct Query { std::shared_ptr<Fuzzy> fz; std::string rank; std::vector<Strs> all; Strs none; std::shared_ptr<Regex> re; std::shared_ptr<Rx> rx; bool re_implies = false; int own = -1; Filt f; size_t k = 10; bool count = false; std::string group; u64 per = 1; int T = 1; };
 // numbers per value of a field: an array, or for more than 2^20 different values (times by a small step) a table of those that occur
 struct Tally { static constexpr u64 most = 1ULL << 20; std::vector<u64> v; std::unordered_map<u64, u64> m; u64 last = 0, c = 0; Tally(u64 n = 0) { if (n <= most) v.assign(n, 0); }
     void add(u64 x) { if (!v.empty()) { v[x]++; return; } if (x != last) { if (c) m[last] += c; last = x; c = 0; } c++; }
-    static void merge(const std::vector<std::unique_ptr<Tally>>& v, std::map<u64, u64>& o) {  // of several threads: sorted first, as every step in a large map takes long
-        std::vector<std::pair<u64, u64>> a; for (auto& t : v) if (t) { if (!t->v.empty()) { t->into(o); continue; } if (t->c) t->m[t->last] += t->c, t->c = 0; a.insert(a.end(), t->m.begin(), t->m.end()); } std::sort(a.begin(), a.end()); for (auto& x : a) { if (!o.empty() && o.rbegin()->first == x.first) o.rbegin()->second += x.second; else o.emplace_hint(o.end(), x); } }
-    void into(std::map<u64, u64>& o) { if (c) { m[last] += c; c = 0; } for (u64 i = 0; i < v.size(); i++) if (v[i]) o[i] += v[i]; for (auto& x : m) o[x.first] += x.second; } };
-struct Out { std::vector<u64> score; std::vector<u64> top; long long docs = -1; std::map<u64, u64> groups; std::string plan; };
+    static void merge(const std::vector<std::unique_ptr<Tally>>& v, Groups& o) {  // of several threads: sorted first, as every step in a large map takes long
+        std::vector<std::pair<u64, u64>> a; for (auto& t : v) if (t) { if (!t->v.empty()) { t->into(o); continue; } if (t->c) t->m[t->last] += t->c, t->c = 0; a.insert(a.end(), t->m.begin(), t->m.end()); } std::sort(a.begin(), a.end()); for (auto& x : a) { o[x.first] += x.second; } }
+    void into(Groups& o) { if (c) { m[last] += c; c = 0; } for (u64 i = 0; i < v.size(); i++) if (v[i]) o[i] += v[i]; for (auto& x : m) o[x.first] += x.second; } };
+struct Out { std::vector<u64> score; std::vector<u64> top; long long docs = -1; Groups groups; std::string plan; };
 inline const Grams NOGRAMS; inline const Sets NOSETS;
 struct Runner {
     const Shard& s; const Cols& C; const Query& q; int drv = -1; u64 n; const Grams* G = nullptr; const Sets* E = &NOSETS; std::vector<std::vector<Needle>> all_n; std::vector<Needle> none_n;
     std::vector<u64> occ; std::vector<One> got; u64 total = 0;  // of the driving clause: matches and stored events per string
     Runner(const Shard& s, const Cols& C, const Query& q, const Grams* G = nullptr, const Sets* E = nullptr) : s(s), C(C), q(q), n(s.h.ndocs), G(G), E(E ? E : &NOSETS) { for (auto& c : q.all) { all_n.emplace_back(); for (auto& x : c) all_n.back().push_back(needle(x)); } for (auto& x : q.none) none_n.push_back(Needle(x, s.h.C)); }
     Needle needle(const std::string& x) const { return !x.empty() && ((u8)x[0] == 0xFF || (u8)x.back() == 0xFF || (u8)x.back() == 0xFA) ? Needle(x, nullptr) : Needle(x, s.h.C); }
-    struct Th { std::string own; std::unique_ptr<Regex::Th> re; std::unique_ptr<RxDfa> dfa; RxGate::Spans at; };
+    struct Th { std::string own; std::unique_ptr<Regex::Th> re; Shared<RxDfa>::P dfa; RxGate::Spans at; }; const std::shared_ptr<Shared<RxDfa>> dfas = std::make_shared<Shared<RxDfa>>();
     static constexpr int ROWS = 1 << 20; std::vector<std::pair<u64, u64>> found;  // the driving clause can be the rows of all matches of the regular expression (rx_rows)
     bool matches(const u8* p, u64 len, Th& t, const Gate* g = nullptr, u32 u = 0, u64 d = 0) const {  // the regular expression; g, u: only where the lists allow a match
-        if (!q.rx) { if (!t.re) t.re.reset(new Regex::Th(*q.re)); return q.re->test(p, len, *t.re); } if (q.rx->one || q.rx->any || q.rx->never) return q.rx->any || (q.rx->one && len > 0); if (!t.dfa) t.dfa.reset(new RxDfa(*q.rx->fw)); if (!g || !g->rx.on) return t.dfa->run(p, 0, len, len);
-        g->rx.spans(d, u, g->end(u), len, g->G->h->part, t.at); for (auto& x : t.at) if (t.dfa->run(p, x.first, x.second, len)) return true; return false; }
+        if (!q.rx) { if (!t.re) t.re.reset(new Regex::Th(*q.re)); return q.re->test(p, len, *t.re); } if (q.rx->one || q.rx->any || q.rx->never) return q.rx->any || (q.rx->one && len > 0); if (!t.dfa) t.dfa = Shared<RxDfa>::take(dfas, q.T, *q.rx->fw); if (!g || !g->rx.on) return t.dfa->run(p, 0, len, len);
+        u64 to; g->rx.spans(d, u, g->end(u), len, g->G->h->part, t.at, &to); for (auto& x : t.at) if (t.dfa->run(p, x.first, x.second, len, to)) return true; return false; }
     const u8* text(u64 d, u64& len, Th& t) const { const u64 a = s.D[d] + 1, e = d + 1 < n ? s.D[d + 1] : s.text.end() - (s.text.end() == s.h.n ? 1 : 0); len = e - a; const auto& B = s.text.base;
         if (!s.text.z && !s.text.tc) { const size_t j = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1; if (e <= B[j + 1]) return s.text.addr(a); } t.own.clear(); s.text.copy(a, len, t.own); return (const u8*)t.own.data(); }
     // x occurs in the event; a first byte 0xFF or last byte 0xFF / 0xFA stands for the start or end of the event
@@ -249,6 +264,10 @@ struct Runner {
     // newest matches before document `from`: reading events back, checking the fields first. false: budget (bytes of text, or fields at 16 bytes each) used up
     bool back(u64& from, std::vector<u64>& out, int most, double budget) const {
         double used = 0; const u64 stop = q.f.d0;
+        if (C.n && q.all.empty() && q.none.empty() && !q.re && !q.fz) {  // only fields: 4096 events at once
+            for (u64 z = from > stop ? (from - 1) / Cols::Z + 1 : 0; z-- > stop / Cols::Z && out.size() < q.k;) { if (!q.f.zone_may(z)) continue; u64 m[64]; every(z, m); if (!q.f.mask(z, m)) continue;
+                for (int i = 63; i >= 0; i--) for (u64 x = m[i]; x && out.size() < q.k;) { const int j = 63 - __builtin_clzll(x); x ^= 1ULL << j; const u64 d = z * Cols::Z + 64 * i + j; if (d < from && d >= stop && d < q.f.d1) out.push_back(d); } }
+            from = stop; return true; }
         while (from > stop && out.size() < q.k) {
             if (used > budget) return false; const int T = used > 1e5 ? most : 1;  // threads only after about 50 us
             const int pieces = T == 1 ? 1 : used > 1e6 ? 8 * T : T;  // small pieces, so that no thread waits long for the last one
@@ -365,7 +384,7 @@ struct Runner {
             Direct D(s.RT, q.f, s.X1, s.X2, ranges(q.all[0]), T); Scan S(g, q.f, C.n); double tl = 0, td = 0, rl = 0, rd = 0; const u64 d0 = q.f.d0; size_t w = 4; bool l = false, d = false; double ex = force ? exact_only() ? 0 : 1e300 : -1;  // tl, td: seconds so far; rl, rd: seconds per event in the last turn; w: place in the sample
             while (from > d0 && o.top.size() < q.k) { const u64 was = from; const double t0 = now(), all = 5e-5 + tl + td; u64 cut = d0; size_t a = 0; /* of the sample, newer than from: these rows are read too */ if (ex < 0 && all > 3e-4) ex = exact_cost(T); if (ex >= 0 && all > ex) { if (l) o.plan += "+lists"; if (d) o.plan += "+direct"; exact(o, from); return; }
                 if (force != 4 && force != 3 && D.cost() > all) { if (D.some.empty()) D.sample(); a = std::partition_point(D.some.begin(), D.some.end(), [&](u32 x) { return x >= from; }) - D.some.begin(); if (a + w < D.some.size()) cut = std::max<u64>(D.some[a + w], d0); if (cut >= from) cut = from - 1; if (cut == d0) w = D.some.size(); }
-                const double open = (cut == d0 ? D.blocks : (a + w) * D.each) * Direct::OPEN; const bool turn = force == 4 || (force != 3 && (open > 2 * all || (tl < td / 3 ? true : td < tl / 4 ? false : rl < std::min(rd, D.cost() / (from - d0 + 1)))));
+                const double open = (cut == d0 ? D.blocks : std::min<double>(D.blocks, (a + w) * D.each)) * D.open();  /* all blocks with an event after the cut, also the newer ones */ const bool turn = force == 4 || (force != 3 && (open > 2 * all || (tl < td / 3 ? true : td < tl / 4 ? false : rl < std::min(rd, D.cost() / (from - d0 + 1)))));
                 if (turn) { newest(S, g, from, d0, o.top, T, force == 4 ? 1e9 : std::max(5e-5, (tl + td) / 2), force ? 1 : tl + td); l = true; const double t = now() - t0; tl += t; rl = t / (was - from + 1); }
                 else { D.window(cut, from, q.k - o.top.size(), o.top); from = cut; w *= 4; d = true; const double t = now() - t0; td += t; rd = t / (was - from + 1); } }
             if (l) o.plan += "+lists"; if (d) o.plan += "+direct"; return; }
@@ -477,8 +496,8 @@ struct Runner {
             Query r = q; r.k = 0; r.rank.clear(); r.count = true; Out x; Runner(s, C, r, G, E).by_sets(x, nullptr, 0, nullptr, [&](EvSet& a, std::string&) { zones(&a, false, q.T, take); }); std::vector<P> best; for (auto& h : own) best.insert(best.end(), h.begin(), h.end()); std::sort(best.rbegin(), best.rend()); if (best.size() > q.k) best.resize(q.k); for (auto& x : best) { o.top.push_back(x.second); o.score.push_back(x.first); } o.plan = "rank exact" + x.plan; }; if (ex < 1e299 && (!lists || ex == 0)) { exact(); return; }
         if (lists) {  // the lists: the highest score of a candidate in every zone, then the zones from the highest
             typedef std::pair<u64, u64> P; const u64 z0 = G->zone_of(q.f.d0), z1 = G->zone_of(q.f.d1 - 1); std::vector<std::pair<u32, u32>> ord(z1 - z0 + 1); std::vector<P> best; std::atomic<size_t> nx{0}; std::atomic<u64> bar{0}; const int T = q.T; const bool sure = gate.sure(); o.plan = "rank lists"; const double late = now() + 1e-3 + 2 * ex; std::atomic<bool> cut{false};  // late: few of the candidates match, so the exact set takes less
-            std::atomic<u64> zx{z0}; parallel(T, [&](int) { Gate g = gate; std::vector<Cand> v; for (u64 a; (a = zx.fetch_add(16)) <= z1;) for (u64 z = a; z <= std::min(z1, a + 15); z++) { u32 m = 0; if (cands(g, z, 0, n, v)) for (auto& x : v) m = std::max(m, c.at(x.d) + 1); ord[z - z0] = {m, (u32)z}; } });
-            std::sort(ord.rbegin(), ord.rend()); std::mutex mu; parallel(T, [&](int) { Gate g = gate; std::vector<Cand> v; Th t; std::vector<P> h; std::vector<std::pair<u64, size_t>> w;
+            std::atomic<u64> zx{z0}; parallel(threads_for((z1 - z0 + 1) * 1e-6, T), [&](int) { Gate g = gate; std::vector<Cand> v; for (u64 a; (a = zx.fetch_add(16)) <= z1;) for (u64 z = a; z <= std::min(z1, a + 15); z++) { u32 m = 0; if (cands(g, z, 0, n, v)) for (auto& x : v) m = std::max(m, c.at(x.d) + 1); ord[z - z0] = {m, (u32)z}; } });
+            std::sort(ord.rbegin(), ord.rend()); while (!ord.empty() && !ord.back().first) ord.pop_back(); std::mutex mu; parallel((int)std::min<size_t>(T, ord.size()), [&](int) { Gate g = gate; std::vector<Cand> v; Th t; std::vector<P> h; std::vector<std::pair<u64, size_t>> w;
               for (size_t i; (i = nx++) < ord.size();) { if (!ord[i].first || ord[i].first - 1 < bar.load() || cut) break; if (now() > late) { cut = true; break; } cands(g, ord[i].second, 0, n, v); w.clear(); const u64 b0 = bar.load(); for (size_t j = 0; j < v.size(); j++) if (c.at(v[j].d) >= b0) w.push_back({(u64)c.at(v[j].d) << 32 | v[j].d, j}); std::sort(w.rbegin(), w.rend());
                   for (auto& x : w) { const P y{x.first >> 32, v[x.second].d}; if (y.first < bar.load() || (h.size() >= q.k && y < h.back())) break; if (now() > late) { cut = true; break; } if (!gate_ok(g, v[x.second], -1, sure, t)) continue; h.insert(std::upper_bound(h.begin(), h.end(), y, std::greater<P>()), y); if (h.size() > q.k) h.pop_back(); if (h.size() == q.k) { u64 b = bar.load(); while (h.back().first > b && !bar.compare_exchange_weak(b, h.back().first)) {} } } }
               std::lock_guard<std::mutex> l(mu); best.insert(best.end(), h.begin(), h.end()); });
@@ -489,7 +508,7 @@ struct Runner {
         if (have) { Th t; std::vector<P> v; for (u64 d : cand) if (d >= q.f.d0 && d < q.f.d1) v.push_back({c.at(d), d}); std::sort(v.rbegin(), v.rend()); for (auto& x : v) { if (best.size() >= q.k) break; if (ok(x.second, drv, t)) best.push_back(x); } o.plan = "rank rare"; }
         else {
             for (u64 b = q.f.d0 / 4096; b <= (q.f.d1 - 1) / 4096; b++) if (q.f.zone_may(b)) ord.push_back({z[b].second, b}); std::sort(ord.rbegin(), ord.rend()); o.plan = "rank zones"; std::atomic<size_t> nx{0}; std::atomic<u64> bar{0}; const int T = q.T; std::mutex mu;
-            parallel(T, [&](int) { Th t; std::vector<P> h, v; for (size_t i; (i = nx++) < ord.size();) { const u64 lim = bar.load(); if (ord[i].first < lim) break; v.clear(); for (u64 d = std::max(q.f.d0, ord[i].second * 4096); d < std::min(q.f.d1, ord[i].second * 4096 + 4096); d++) { const u64 x = c.at(d); if (x >= lim && q.f.test(d)) v.push_back({x, d}); }
+            parallel((int)std::min<size_t>(T, ord.size()), [&](int) { Th t; std::vector<P> h, v; for (size_t i; (i = nx++) < ord.size();) { const u64 lim = bar.load(); if (ord[i].first < lim) break; v.clear(); for (u64 d = std::max(q.f.d0, ord[i].second * 4096); d < std::min(q.f.d1, ord[i].second * 4096 + 4096); d++) { const u64 x = c.at(d); if (x >= lim && q.f.test(d)) v.push_back({x, d}); }
                   std::sort(v.rbegin(), v.rend()); for (auto& x : v) { if (h.size() >= q.k && x < h.front()) break; if (text_ok(x.second, -1, t)) put(h, x); }
                   if (h.size() >= q.k) { u64 b = bar.load(); while (h.front().first > b && !bar.compare_exchange_weak(b, h.front().first)) {} } }
               std::lock_guard<std::mutex> l(mu); for (auto& x : h) put(best, x); });
@@ -517,7 +536,7 @@ struct Runner {
         const Filt& f = q.f; const u64 z0 = filter ? f.d0 / Cols::Z : 0, z1 = filter ? (f.d1 - 1) / Cols::Z : (n - 1) / Cols::Z; const bool test = filter && (f.k != Filt::ALL || f.dead), old = (bool)a; std::vector<u32> v; if (f.d1 <= f.d0) return 0; std::vector<const Op*> yes, no; size_t views = 0; for (auto* o : ops) { (o->no ? no : yes).push_back(o); views += o->v.size(); }
         const EvSet* in = old ? a.get() : nullptr; for (auto* o : yes) if (!in && o->v.empty()) in = o->s.get(); const auto put = [&](u64 b) { if (test && !f.zone_may(b)) return; for (auto* o : yes) if (!o->may(b)) return; v.push_back((u32)b); };
         if (in) { for (u64 b = z0; b <= z1; b++) if (in->z[b]) put(b); } else for (u64 b = z0; b <= z1; b++) put(b); if (old) { u64 k = 0; std::vector<u32> out; for (u64 b = 0; b < a->zones(); b++) if (a->z[b]) { while (k < v.size() && v[k] < b) k++; if (k >= v.size() || v[k] != b) { memset(&a->w[b * 64], 0, 512); a->z[b] = 0; } } }
-        if (!old && !last) a = EvSet::get(n); const bool plain = !old && last && !g && no.empty() && yes.size() == 1 && yes[0]->v.size() == 1 && !yes[0]->s; std::vector<const Col*> use; if (in) { if (test) fields(f, use); if (g) use.push_back(gc); } std::atomic<u64> left{0}; constexpr size_t AHEAD = 4, JOB = 64;
+        const Slots S = g ? slots(*gc) : Slots(); if (S.shared) (*g)[0].assign(g->back().size(), 0); if (!old && !last) a = EvSet::get(n); const bool plain = !old && last && !g && no.empty() && yes.size() == 1 && yes[0]->v.size() == 1 && !yes[0]->s; std::vector<const Col*> use; if (in) { if (test) fields(f, use); if (g && (!S.l || (S.time && S.per % Runs::HOUR))) use.push_back(gc); } std::atomic<u64> left{0}; constexpr size_t AHEAD = 4, JOB = 64;
         par(v.size() * (views + 1) < 512 ? 1 : q.T, (v.size() + JOB - 1) / JOB, [&](size_t job, int who) { static thread_local std::vector<Sets::View::At> ring; if (ring.size() < views * 8) ring.resize(views * 8); u64 sum = 0; const size_t e = std::min(v.size(), job * JOB + JOB); 
             const auto look = [&](size_t i) { if (i >= e) return; const u64 b = v[i]; if (plain && (!filter || (f.zone_all(b) && b * Cols::Z >= f.d0 && b * Cols::Z + Cols::Z <= f.d1))) return; Sets::View::At* at = &ring[(i & 7) * views]; for (auto* o : ops) { for (auto& y : o->v) y.find(b, *at++); if (o->s && o->s.get() != in) __builtin_prefetch(&o->s->w[b * 64]); }
                 if (in) { const u64* m = &in->w[b * 64]; if (use.empty()) __builtin_prefetch(m); else for (u64 y = nonzero(m); y; y &= y - 1) { const u64 d = b * Cols::Z + 64 * __builtin_ctzll(y); const int j = __builtin_ctzll(m[__builtin_ctzll(y)]); for (const Col* c : use) __builtin_prefetch(c->p + (d + j) * c->w); } } };
@@ -527,12 +546,20 @@ struct Runner {
                 for (auto* o : ops) { if (!any) break; u64* w = full && !o->no ? m : t; bool have = false; for (auto& y : o->v) { const auto& p = *at++; if (!p.n) continue; if (!have) { y.get(p, b, w); have = true; } else { y.get(p, b, u); for (int j = 0; j < 64; j++) w[j] |= u[j]; } } if (o->s && o->s->z[b]) { const u64* x = &o->s->w[b * 64]; if (!have) { memcpy(w, x, 512); have = true; } else for (int j = 0; j < 64; j++) w[j] |= x[j]; }
                     if (o->no) { if (!have) continue; if (full) { every(b, m); full = false; } for (int j = 0; j < 64; j++) m[j] &= ~t[j]; } else if (!have) { any = false; break; } else if (full) { full = false; continue; } else for (int j = 0; j < 64; j++) m[j] &= t[j]; any = nonzero(m); }
                 if (any && full) every(b, m); if (any && filter && (b == z0 || b == z1)) for (u64 j = 0; j < 64; j++) { const u64 d = lo + 64 * j; if (d + 64 <= f.d0 || d >= f.d1) m[j] = 0; else { if (d < f.d0) m[j] &= ~0ULL << (f.d0 - d); if (d + 64 > f.d1) m[j] &= ~0ULL >> (d + 64 - f.d1); } }
-                if (any && test && !f.zone_all(b)) any = f.mask(b, m); const u32 k = any ? ones(m) : 0; if (old) { if (!k) { memset(m, 0, 512); a->z[b] = 0; } } else if (!last && k) { memcpy(&a->w[b * 64], m, 512); a->z[b] = 1; } if (!k) continue; sum += k; if (g) { Nums& h = (*g)[who]; if (h.empty()) h.assign(g->back().size(), 0); add_groups(h, b, m, *gc); } }
+                if (any && test && !f.zone_all(b)) any = f.mask(b, m); const u32 k = any ? ones(m) : 0; if (old) { if (!k) { memset(m, 0, 512); a->z[b] = 0; } } else if (!last && k) { memcpy(&a->w[b * 64], m, 512); a->z[b] = 1; } if (!k) continue; sum += k; if (g) { Nums& h = (*g)[S.shared ? 0 : who]; if (h.empty()) h.assign(g->back().size(), 0); add_groups(h, b, m, *gc, S); } }
             left.fetch_add(sum, std::memory_order_relaxed); }); return left; }
     void every(u64 b, u64* m) const { memset(m, 255, 512); if (b * 4096 + 4096 > n) for (u64 i = 0; i < 64; i++) { const u64 d = b * 4096 + 64 * i; m[i] = d + 64 <= n ? ~0ULL : d >= n ? 0 : ~0ULL >> (64 - (n & 63)); } }  // all events of a zone
+    // Places of the values in the numbers per group. Times (a list of hours): 0 comes first, then from the least on
+    struct Slots { const Runs::List* l = nullptr; bool time = false, shared = false; u64 per = 1, lo = 0; u64 at(u64 x) const { return !time ? x / per : x ? x / per - lo + 1 : 0; } u64 value(u64 i) const { return !time ? i : i ? i - 1 + lo : 0; } };
+    Slots slots(const Col& c) const { Slots s; s.per = q.per; s.l = C.runs ? C.runs->list(c) : nullptr; if (s.l && c.values.empty()) { s.time = true; s.lo = s.l->lo / q.per; } s.shared = s.l && !s.time && q.T > 1; return s; }
     // events of a zone per value of a field
-    void add_groups(Nums& g, u64 b, const u64* m, const Col& c) const {
-        const u64 a = b * Cols::Z; if (c.values.empty() && q.per >> 32 == 0) { const auto& z = C.zone.at(q.group)[b]; const u32 per = (u32)q.per; if (z.first / per == z.second / per) { g[z.first / per] += ones(m); return; } for (int i = 0; i < 64; i++) for (u64 x = m[i]; x; x &= x - 1) g[c.at(a + 64 * i + __builtin_ctzll(x)) / per]++; return; }
+    void add_groups(Nums& g, u64 b, const u64* m, const Col& c, const Slots& S) const {
+        const u64 a = b * Cols::Z; if (S.l) { const Runs::List& l = *S.l; const u32 k = Runs::stretches(l, b); const auto all = [&](auto f) { for (u64 y = nonzero(m); y; y &= y - 1) { const int i = __builtin_ctzll(y); for (u64 x = m[i]; x; x &= x - 1) f(c.at(a + 64 * i + __builtin_ctzll(x))); } }; const bool few = k >= 32 && k >= 4 * ones(m);  // few events in many stretches
+            if (!S.time) { const auto put = [&](u64 v, u64 e) { if (S.shared) __atomic_fetch_add(&g[v], (long long)e, __ATOMIC_RELAXED); else g[v] += e; }; if (few || S.per != 1) all([&](u64 v) { put(v / S.per, 1); }); else Runs::each(l, b, m, put); return; }
+            u64 t[64], none = 0; for (int i = 0; i < 64; i++) { t[i] = m[i] & (b * 64 + i < l.some.size() ? l.some[b * 64 + i] : 0); none += __builtin_popcountll(m[i] ^ t[i]); } g[0] += none; if (few || S.per % Runs::HOUR) { u64 at = 0, from = 1, k = 0; const u32* p = (const u32*)c.p + a;  // neighbors mostly are of the same group
+                for (int i = 0; i < 64; i++) for (u64 x = t[i]; x; x &= x - 1) { const u64 v = p[64 * i + __builtin_ctzll(x)]; if (v - from >= S.per || !k) { g[at] += k; k = 0; at = S.at(v); from = v / S.per * S.per; } k++; } g[at] += k; return; }
+            const u64 per = S.per / Runs::HOUR; Runs::each(l, b, t, [&](u32 v, u64 e) { g[v / per - S.lo + 1] += e; }); return; }
+        if (c.values.empty() && q.per >> 32 == 0) { const auto& z = C.zone.at(q.group)[b]; const u32 per = (u32)q.per; if (z.first / per == z.second / per) { g[z.first / per] += ones(m); return; } for (int i = 0; i < 64; i++) for (u64 x = m[i]; x; x &= x - 1) g[c.at(a + 64 * i + __builtin_ctzll(x)) / per]++; return; }
         if (q.per != 1 || c.w > 2) { for (u64 y = nonzero(m); y; y &= y - 1) { const int i = __builtin_ctzll(y); for (u64 x = m[i]; x; x &= x - 1) add_group(g, a + 64 * i + __builtin_ctzll(x), c); } return; }
         const u64 some = nonzero(m); u32 left = ones(m); if (left <= 200) { for (u64 y = some; y; y &= y - 1) { const int i = __builtin_ctzll(y); for (u64 x = m[i]; x; x &= x - 1) g[c.at(a + 64 * i + __builtin_ctzll(x))]++; } return; }
         u64 r[64]; memcpy(r, m, sizeof r); int at = 0; const u64 lim = std::min<u64>(Cols::Z, n - a);
@@ -589,41 +616,72 @@ struct Runner {
         const u64 gn = gc ? groups_of(*gc) : 0; ByClass k; const int in = force > 6 ? force - 4 : force; Nums t; EvSet::P a; if (!given && !last && !q.k && !wide && (!force || force > 6) && by_class(gc, k)) t = tally(v, gc, gn, k, in, o.plan); else t = meet(v, last ? nullptr : gc, last ? 0 : gn, in, o.plan, q.k || last || wide ? &a : nullptr, std::move(given));  // tests: 3 to 6: without the numbers per class, 7, 8: with them
         if (last) { t.assign(gn + 1, 0); if (a) { last(*a, o.plan); std::vector<Op> none; EvSet::P e = std::move(a); t = meet(none, gc, gn, in, o.plan, q.k || wide ? &a : nullptr, std::move(e)); } }
         if (wide && a) { std::vector<std::unique_ptr<Tally>> per(std::max(1, q.T)); zones(a.get(), false, q.T, [&](u64 b, const u64* m, int who) { auto& g = per[who]; if (!g) g.reset(new Tally(~0ULL)); for (int i = 0; i < 64; i++) for (u64 x = m[i]; x; x &= x - 1) add_group(*g, b * Cols::Z + 64 * i + __builtin_ctzll(x), *wide); }, wide); Tally::merge(per, o.groups); }
-        o.docs = t[0]; for (u64 i = 0; i < gn; i++) if (t[i + 1]) o.groups.emplace_hint(o.groups.end(), i, t[i + 1]); if (!q.k) return; o.top.clear(); if (a) for (u64 b = a->zones(); b-- > 0 && o.top.size() < q.k;) if (a->z[b]) for (int i = 63; i >= 0; i--) for (u64 x = a->w[b * 64 + i]; x && o.top.size() < q.k;) { const int j = 63 - __builtin_clzll(x); x ^= 1ULL << j; o.top.push_back(b * 4096 + 64 * i + j); }
+        o.docs = t[0]; if (gc) { const Slots S = slots(*gc); for (u64 i = 0; i < gn; i++) if (t[i + 1]) o.groups[S.value(i)] += t[i + 1]; } if (!q.k) return; o.top.clear(); if (a) for (u64 b = a->zones(); b-- > 0 && o.top.size() < q.k;) if (a->z[b]) for (int i = 63; i >= 0; i--) for (u64 x = a->w[b * 64 + i]; x && o.top.size() < q.k;) { const int j = 63 - __builtin_clzll(x); x ^= 1ULL << j; o.top.push_back(b * 4096 + 64 * i + j); }
     }
     // pieces of an expression with any bytes between them: found one after the other, each only in the parts of an event that can hold it
-    struct Seg { std::shared_ptr<Rx> rx; u64 gap = 0; Gate g; };
+    struct Seg { std::shared_ptr<Rx> rx; u64 gap = 0; Gate g; std::string name; std::shared_ptr<RxLit> lit; };
     bool segments(const RxAlts& A, const RxAlts::Alt& a, std::vector<Seg>& o) const {
-        for (auto& [x, gap] : a.segs) { Seg y; y.gap = gap; y.rx = std::make_shared<Rx>(*q.rx, A.T, x, s.h.C); if (!y.rx->fw || y.rx->behind) return false; RxGate r; r.open(*G, y.rx->T, 0, y.rx->pairs); y.g = Gate(s, *G, {}, {}); if (r.never || (r.on && r.rest.empty())) { y.g.on = true; y.g.rx = std::move(r); } o.push_back(std::move(y)); } return !o.empty(); }
+        for (auto& [x, gap] : a.segs) { Seg y; y.gap = gap; A.name(x, y.name); y.rx = std::make_shared<Rx>(*q.rx, A.T, x, s.h.C); if (!y.rx->fw || y.rx->behind) return false; y.lit = std::make_shared<RxLit>(); if (!y.lit->open(y.rx->T, y.rx->T.root, s.h.C)) y.lit = nullptr; RxGate r; r.open(*G, y.rx->T, 0, y.rx->pairs); y.g = Gate(s, *G, {}, {}); if (r.never || (r.on && r.rest.empty())) { y.g.on = true; y.g.rx = std::move(r); } o.push_back(std::move(y)); } return !o.empty(); }
     static std::vector<u32> list(const EvSet& a) { std::vector<u32> d; for (u64 b = 0; b < a.zones(); b++) if (a.z[b]) for (u64 j = b * 64; j < b * 64 + 64; j++) for (u64 y = a.w[j]; y; y &= y - 1) d.push_back((u32)(j * 64 + __builtin_ctzll(y))); return d; }
     // those of the events d (ascending) whose text holds the pieces in this order
-    struct Work { struct Own { std::vector<Gate> g; std::vector<std::unique_ptr<RxDfa>> f; Th t; std::vector<Cand> c; std::vector<u32> good; }; std::vector<Own> own; Query r; std::unique_ptr<Runner> R; Gate gate; bool made = false; };  // kept from call to call
+    struct Work { struct Own { std::vector<Gate> g; std::unique_ptr<RxWalk> f; std::vector<RxWalk::Next> next; Th t; std::vector<Cand> c; std::vector<u32> good; }; std::vector<Own> own; std::shared_ptr<RxWalk::Tally> tally = std::make_shared<RxWalk::Tally>(); Query r; std::unique_ptr<Runner> R; Gate gate; bool made = false; };  // kept from call to call
     static std::vector<u32> gather(Work& w) { std::vector<u32> o; for (auto& x : w.own) { o.insert(o.end(), x.good.begin(), x.good.end()); x.good.clear(); } std::sort(o.begin(), o.end()); return o; }
     std::vector<std::pair<u32, u32>> zones_of(const std::vector<u32>& d) const { std::vector<std::pair<u32, u32>> zs; for (size_t i = 0; i < d.size(); i++) if (!i || d[i] >= G->first[zs.back().first + 1]) zs.push_back({(u32)G->zone_of(d[i]), (u32)i}); return zs; }  // zones of the lists and the first event in each
-    std::vector<u32> in_order(const std::vector<Seg>& segs, const std::vector<u32>& d, Work& W) const {
-        for (auto& x : segs) if (x.g.rx.never) return {}; const auto zs = zones_of(d); const int U = d.size() < 16 ? 1 : q.T; if (W.own.size() < (size_t)U) W.own.resize(U); const bool raw = !s.text.z && !s.text.tc;
-        par(U, zs.size(), [&](size_t j, int who) { auto& o = W.own[who]; if (o.g.empty()) for (auto& x : segs) { o.g.push_back(x.g); o.f.emplace_back(new RxDfa(*x.rx->fw)); } const u64 z = zs[j].first, *st = G->starts + z * GW; const size_t i0 = zs[j].second, i1 = j + 1 < zs.size() ? zs[j + 1].second : d.size();
-            Gate::Map m{}; auto& c = o.c; c.clear(); { u64 at = G->first[z]; u32 w = 0; for (size_t i = i0; i < i1; i++) { for (u32 k; d[i] >= at + (k = __builtin_popcountll(st[w])); w++) at += k; const u32 u = 64 * w + __builtin_ctzll(_pdep_u64(1ULL << (d[i] - at), st[w])); c.push_back({d[i], u}); m[u >> 6] |= 1ULL << (u & 63); } }
-            for (auto& g : o.g) { g.st = st; if (g.on && !g.zone(z, m.data())) return; } size_t k = 0; for (auto& x : c) if (m[x.u >> 6] >> (x.u & 63) & 1) c[k++] = x; c.resize(k); if (raw) for (size_t i = 0; i < std::min<size_t>(k, 24); i++) __builtin_prefetch(&s.D[c[i].d]);
-            for (size_t i = 0; i < k; i++) { if (raw) { if (i + 24 < k) __builtin_prefetch(&s.D[c[i + 24].d]); if (i + 6 < k) { const u8* p = s.text.addr(s.D[c[i + 6].d] + 1); for (int l = 0; l < 10; l++) __builtin_prefetch(p + 64 * l); } }
-                u64 len, at = 0; const u8* p = text(c[i].d, len, o.t); const u32 e = o.g[0].end(c[i].u); bool ok = true;
-                for (size_t y = 0; y < segs.size() && ok; y++) { at += segs[y].gap; ok = false; if (at > len) break; if (!o.g[y].on) o.t.at.assign(1, {0, len}); else o.g[y].rx.spans(c[i].d, c[i].u, e, len, G->h->part, o.t.at); for (auto& x : o.t.at) { if (x.second <= at) continue; const u64 r = o.f[y]->find(p, std::max(x.first, at), x.second, len); if (r != ~0ULL) { at = r; ok = true; break; } } }
-                if (ok) o.good.push_back((u32)c[i].d); } });
+    // A.*A is known from the number of rows of A in an event, without its text: takes those that match out of a, which it returns, and those that do not. Not when there are many more rows than events
+    EvSet::P repeats(const std::vector<Seg>& segs, EvSet& a) const {
+        std::vector<BSet> v, w; if (!s.RT || segs.size() < 2) return nullptr; for (size_t i = 0; i < segs.size(); i++) { if (segs[i].gap) return nullptr; auto& x = i ? w : v; x.clear(); if (!RxFixed::flat(segs[i].rx->T, segs[i].rx->T.root, x) || (i && !(v == w))) return nullptr; }
+        RxCover c; try { c.run(s, segs[0].rx->T, segs[0].rx->T.root, 4000, 1, q.T); } catch (const std::length_error&) { return nullptr; } if (!rx_few() && c.ny + c.nr > 40 * size(a)) return nullptr; if (!c.rest.empty()) c.follow(s, [&](u32 d) { return a.has(d); }, q.T);
+        const u32 need = (u32)segs.size(), sure = (need - 1) * (RxFixed::overlaps(v) + 1) + 1; if (sure > 255) return nullptr; EvSet::P y = EvSet::get(n);  // fewer rows than sure: they may overlap
+        static const bool trace = getenv("ILOGS_TRACE"); if (trace) fprintf(stderr, "repeats (%lu rows), ", c.ny);
+        rows_per_event(s, merged(c.yes), a, q.T, [&](u64 z, const u8* k) { u64 any = 0; for (u64 i = 0; i < 64; i++) { const __m512i r = _mm512_loadu_si512(k + 64 * i); u64& b = a.w[z * 64 + i]; const u64 g = b & _mm512_cmpge_epu8_mask(r, _mm512_set1_epi8((char)sure)); y->w[z * 64 + i] = g; any |= g; b &= ~g & _mm512_cmpge_epu8_mask(r, _mm512_set1_epi8((char)need)); } y->z[z] = any != 0; }); return y; }
+    // out(d) for the events of zone z whose parts are in m that hold the pieces in this order; sure: pieces (bits) that all of these events hold
+    template <class F> void walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, u64* m, u32 sure, F out) const {
+        const u64* st = G->starts + z * GW; const bool raw = !s.text.z && !s.text.tc; auto& o = W.own[who]; if (!o.f) { o.f.reset(new RxWalk); o.f->tally = W.tally; for (auto& x : segs) { o.g.push_back(x.g); o.f->add(x.rx->T, *x.rx->fw, x.gap, x.lit); } }
+        for (auto& g : o.g) { g.st = st; if (g.on && !g.zone(z, m)) return; } auto& c = o.c; c.clear(); { u64 d = G->first[z]; for (u32 w = 0; w < GW; d += __builtin_popcountll(st[w++])) for (u64 x = m[w]; x; x &= x - 1) c.push_back({d + __builtin_popcountll(st[w] & ((x & -x) - 1)), (u32)(64 * w + __builtin_ctzll(x))}); }
+        RxWalk& f = *o.f; f.sure = sure; const size_t k = c.size(); if (raw) for (size_t i = 0; i < std::min<size_t>(k, 24); i++) __builtin_prefetch(&s.D[c[i].d]);
+        const auto spans = [&](size_t i, u32 y, u64 len) -> const RxGate::Spans& { auto& x = f.at[y]; if (!o.g[y].on) x.assign(1, {0, len}); else o.g[y].rx.spans(c[i].d, c[i].u, o.g[y].end(c[i].u), len, G->h->part, x); return x; };
+        // the text of the events ahead: where it is, the parts to read first, and their first bytes into the cache
+        const auto& B = s.text.base; size_t b = 0; const u32 K = (u32)segs.size(); const bool pair = f.pair(); const auto ahead = [&](size_t i) { auto& x = f.next[i % RxWalk::AHEAD]; const u64 d = c[i].d, a = s.D[d] + 1; x.p = nullptr; if (d + 1 >= n) return; x.len = s.D[d + 1] - a; if (a < B[b] || a >= B[b + 1]) b = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1; if (a + x.len > B[b + 1]) return;
+            x.p = s.text.addr(a); const bool back = f.back(); x.one = pair && o.g[0].end(c[i].u) == c[i].u + 1; u64 p = 0, z = x.len; if (!x.one) { x.y = back ? K - 1 : 0; spans(i, x.y, x.len); x.at.swap(f.at[x.y]); const auto& S = x.at; if (S.empty()) return; p = back ? S.back().first : S[0].first; z = back ? S.back().second : S[0].second; } u64 e = z; if (back) p = std::max(p, z > f.pre ? z - f.pre : 0); else e = std::min(z, p + f.pre); if (p < e) for (const u8* y = (const u8*)((u64)(x.p + p) & ~63ULL); y < x.p + e; y += 64) __builtin_prefetch(y); };
+        if (raw) for (size_t i = 0; i < std::min<size_t>(k, 6); i++) ahead(i);
+        for (size_t i = 0; i < k; i++) { if (raw) { if (i + 24 < k) __builtin_prefetch(&s.D[c[i + 24].d]); if (i + 6 < k) ahead(i + 6); } auto& x = f.next[i % RxWalk::AHEAD]; const bool have = raw && x.p; u64 len = x.len; const u8* p = have ? x.p : text(c[i].d, len, o.t);
+            const auto where = [&](u32 y) -> const RxGate::Spans& { return have && y == x.y ? x.at : spans(i, y, len); }; f.choose(); if (have && x.one ? f.one(p, len) : f.back() ? f.backward(p, len, where) : f.forward(p, len, where)) out(c[i].d); } }
+    std::vector<u32> in_order(const std::vector<Seg>& segs, const std::vector<u32>& d, Work& W, u32 sure) const {
+        for (auto& x : segs) if (x.g.rx.never) return {}; const auto zs = zones_of(d); const int U = d.size() < 16 ? 1 : q.T; if (W.own.size() < (size_t)U) W.own.resize(U);
+        par(U, zs.size(), [&](size_t j, int who) { auto& o = W.own[who]; const u64 z = zs[j].first, *st = G->starts + z * GW; const size_t i0 = zs[j].second, i1 = j + 1 < zs.size() ? zs[j + 1].second : d.size();
+            Gate::Map m{}; u64 at = G->first[z]; u32 w = 0; for (size_t i = i0; i < i1; i++) { for (u32 k; d[i] >= at + (k = __builtin_popcountll(st[w])); w++) at += k; m[w] |= _pdep_u64(1ULL << (d[i] - at), st[w]); }
+            walk(segs, W, who, z, m.data(), sure, [&](u64 x) { o.good.push_back((u32)x); }); });
         return gather(W); }
+    // f(zone, thread, put) for the zones of the lists with events of a; put(event), in ascending order, adds one to o
+    template <class F> void put_zones(const EvSet& a, EvSet& o, int T, F f) const {
+        std::vector<u32> v; for (u64 z = 0; z < G->h->nz; z++) { const u64 x = G->first[z], e = G->first[z + 1]; bool any = false; for (u64 b = x / EvSet::Z; x < e && b <= (e - 1) / EvSet::Z && !any; b++) any = a.z[b]; if (any) v.push_back((u32)z); }
+        if (v.size() > 256) for (size_t i = 0; i < 32; i++) std::swap(v[i], v[i * (v.size() / 32)]);  // events of all ages first: what is learned on them holds for the others
+        par(T, v.size(), [&](size_t j, int who) { u64 at = ~0ULL, w = 0; const auto end = [&] { if (w) { __atomic_fetch_or(&o.w[at], w, __ATOMIC_RELAXED); __atomic_store_n(&o.z[at / 64], (u8)1, __ATOMIC_RELAXED); } }; f((u64)v[j], who, [&](u64 d) { if (d >> 6 != at) { end(); at = d >> 6; w = 0; } w |= 1ULL << (d & 63); return true; }); end(); }); }
+    void in_order(const std::vector<Seg>& segs, const EvSet& a, Work& W, u32 sure, EvSet& out) const {
+        for (auto& x : segs) if (x.g.rx.never) return; const int T = q.T; if (W.own.size() < (size_t)T) W.own.resize(T);
+        put_zones(a, out, T, [&](u64 z, int who, auto put) { const u64 *st = G->starts + z * GW, d0 = G->first[z]; Gate::Map m; u64 any = 0, c = 0; for (u32 w = 0; w < GW; w++) { const u64 d = d0 + c; const u32 k = d & 63; u64 x = a.w[d >> 6] >> k; if (k) x |= a.w[(d >> 6) + 1] << (64 - k); any |= m[w] = _pdep_u64(x, st[w]); c += __builtin_popcountll(st[w]); } if (any) walk(segs, W, who, z, m.data(), sure, put); }); }
     // those that meet the alternatives in P.open (none: the whole expression)
-    std::vector<u32> holds(const std::vector<u32>& d, Work& W) const {
+    void make(Work& W) const {
         if (!W.made) { W.made = true; Query& r = W.r; r.re = q.re; r.rx = q.rx; if (!P.open.empty()) { r.rx = std::make_shared<Rx>(*q.rx, P.A.T, P.A.T.alt(P.open), s.h.C); if (!r.rx->ok) r.rx = q.rx; } r.re_implies = true; r.count = true; r.f.finish(n); W.R.reset(new Runner(s, C, r, G));
-            RxGate x; if (G && G->h && r.rx->fw) x.open(*G, r.rx->T, r.rx->behind, r.rx->pairs); W.gate = Gate(s, G ? *G : NOGRAMS, {}, {}); if (x.never || (x.on && x.rest.empty())) { W.gate.on = true; W.gate.rx = std::move(x); } }
-        if (W.gate.rx.never) return {}; const int U = d.size() < 16 ? 1 : q.T; if (W.own.size() < (size_t)U) W.own.resize(U); const Runner& R = *W.R;
+            RxGate x; if (G && G->h && r.rx->fw) x.open(*G, r.rx->T, r.rx->behind, r.rx->pairs); W.gate = Gate(s, G ? *G : NOGRAMS, {}, {}); if (x.never || (x.on && x.rest.empty())) { W.gate.on = true; W.gate.rx = std::move(x); } } }
+    std::vector<u32> holds(const std::vector<u32>& d, Work& W) const {
+        make(W); if (W.gate.rx.never) return {}; const int U = d.size() < 16 ? 1 : q.T; if (W.own.size() < (size_t)U) W.own.resize(U); const Runner& R = *W.R;
         if (W.gate.on) { const auto zs = zones_of(d); EvSet::P b = EvSet::get(n); for (u32 x : d) b->add(x); const u64* bits = b->w.data();
             par(U, zs.size(), [&](size_t j, int who) { auto& w = W.own[who]; if (w.g.empty()) w.g.push_back(W.gate); if (R.cands(w.g[0], zs[j].first, 0, n, w.c, bits)) R.check(w.g[0], w.c, -1, true, w.t, 1e300, [&](u64 x) { w.good.push_back((u32)x); return true; }); });
             for (u32 x : d) { b->w[x >> 6] = 0; b->z[x >> 12] = 0; } }
         else par(U, (d.size() + 7) / 8, [&](size_t i, int who) { for (size_t j = i * 8; j < std::min(d.size(), i * 8 + 8); j++) { if (j + 8 < d.size()) __builtin_prefetch(&s.D[d[j + 8]]); if (R.text_ok(d[j], -1, W.own[who].t)) W.own[who].good.push_back(d[j]); } });
         return gather(W); }
+    void holds(const EvSet& a, Work& W, EvSet& out) const {
+        make(W); if (W.gate.rx.never) return; const int T = q.T; if (W.own.size() < (size_t)T) W.own.resize(T); const Runner& R = *W.R;
+        if (!W.gate.on || s.text.z || s.text.tc) { for (u32 x : holds(list(a), W)) out.add(x); return; } const RxNfa& N = *R.q.rx->fw; const auto& B = s.text.base;
+        put_zones(a, out, T, [&](u64 z, int who, auto put) { auto& w = W.own[who]; if (w.g.empty()) { w.g.push_back(W.gate); w.next.resize(8); } auto& g = w.g[0]; if (!w.t.dfa) w.t.dfa = Shared<RxDfa>::take(R.dfas, T, N); auto& c = w.c; if (!R.cands(g, z, 0, n, c, a.w.data())) return; std::reverse(c.begin(), c.end()); const size_t k = c.size(); size_t b = 0;
+            const auto ahead = [&](size_t i) { auto& x = w.next[i % 8]; const u64 d = c[i].d, e = s.D[d] + 1; x.p = nullptr; if (d + 1 >= n) return; x.len = s.D[d + 1] - e; if (e < B[b] || e >= B[b + 1]) b = std::upper_bound(B.begin(), B.end(), e) - B.begin() - 1; if (e + x.len > B[b + 1]) return; x.p = s.text.addr(e); g.rx.spans(d, c[i].u, g.end(c[i].u), x.len, G->h->part, x.at, &x.to); if (x.at.empty()) return; const u8 *y = (const u8*)((u64)(x.p + x.at[0].first) & ~63ULL), *q = x.p + std::min(x.at[0].second, x.at[0].first + 768); for (; y < q; y += 64) __builtin_prefetch(y); };
+            for (size_t i = 0; i < std::min<size_t>(k, 24); i++) __builtin_prefetch(&s.D[c[i].d]); for (size_t i = 0; i < std::min<size_t>(k, 6); i++) ahead(i);
+            for (size_t i = 0; i < k; i++) { if (i + 24 < k) __builtin_prefetch(&s.D[c[i + 24].d]); if (i + 6 < k) ahead(i + 6); auto& x = w.next[i % 8]; bool ok = false; if (!x.p) ok = R.text_ok(c[i].d, -1, w.t); else for (auto& y : x.at) if (w.t.dfa->run(x.p, y.first, y.second, x.len, x.to)) { ok = true; break; } if (ok) put(c[i].d); } }); }
     // ---- A regular expression through the rows of its matches (rxset.hpp): of what is found completely, all events; of the rest, those that hold every atom are candidates and are read
     typedef std::vector<std::pair<u64, u64>> Rs;
-    struct RxPlan { bool tried = false, ok = false; RxAlts A; std::vector<std::unique_ptr<RxCover>> cov; struct Need { std::vector<std::pair<double, int>> c; int seg = -1; }; std::vector<Need> need; std::vector<int> open; std::vector<std::vector<Seg>> segs; Rs yes, own; double cost = 0, full = 0; u64 ny = 0; bool gaps = false;  // need: what is not complete: sets of rows (-1: own) that all have to be in an event
-        EvSet::P Y, M; std::vector<Work> work; std::vector<std::pair<u32, int>> list; std::vector<std::pair<u32, int>> sure; size_t at = 0; u64 batch = 0, cap = 1 << 10, low = 0; std::vector<std::pair<EvSet::P, size_t>> first; bool listed = false; std::vector<std::pair<int, EvSet::P>> chains; };  // first: per alternative with other bytes between its pieces, the events in the first so many of its sets; Y: events that match, M and chains: that may; list: the same for the newest, latest first, and with which alternative
+    struct RxPlan { bool tried = false, ok = false; RxAlts A; std::vector<std::unique_ptr<RxCover>> cov; struct Need { std::vector<std::pair<double, int>> c; int seg = -1; u32 sure = 0; }; std::vector<std::string> names; std::vector<u32> held; std::vector<Need> need; std::vector<int> open; std::vector<std::vector<Seg>> segs; Rs yes, own; double cost = 0, full = 0; u64 ny = 0; bool gaps = false;  // need: what is not complete: sets of rows (-1: own) that all have to be in an event
+        EvSet::P Y, M; std::vector<Work> work; std::vector<std::pair<u32, int>> list; std::vector<std::pair<u32, int>> sure; size_t at = 0; u64 batch = 0, cap = 1 << 10, low = 0; std::vector<std::pair<EvSet::P, size_t>> first; bool listed = false; struct Chain { int seg; EvSet::P m; u32 sure; }; std::vector<Chain> chains; };  // first: per alternative with other bytes between its pieces, the events in the first so many of its sets; Y: events that match, M and chains: that may; list: the same for the newest, latest first, and with which alternative
     mutable RxPlan P;
     // steps: ranges of rows to look at per alternative, for all threads together
     static u64 rx_few() { static const u64 f = getenv("ILOGS_RX_STEPS") ? strtoull(getenv("ILOGS_RX_STEPS"), nullptr, 10) : 0; return f; }  // tests: few steps, short lists, and the routes to the newest events in turns after every batch
@@ -631,7 +689,7 @@ struct Runner {
         P.tried = true; const int T = q.T; const bool rt = (bool)s.RT, own = drv == q.own && drv >= 0; if (own) steps = std::min(steps, 200 + 4 * total); try { if (!P.A.open(q.rx->T)) return false; } catch (const std::length_error&) { return false; }
         const u64 force = rx_few(); if (force) { steps = force; follow = 0; P.cap = 2; }
         std::unordered_map<std::string, int> memo; auto& cov = P.cov; const auto keep = [&](u32 d) { return d >= q.f.d0 && d < q.f.d1 && q.f.test(d); };
-        const auto cover = [&](int root, u64 most, bool again = false) { std::string k; P.A.name(root, k); auto it = memo.emplace(k, (int)cov.size()); if (it.second) cov.emplace_back(); if (it.second || again) { auto& c = cov[it.first->second]; c.reset(new RxCover()); try { c->run(s, P.A.T, root, most, 1, T, T > 1 ? 1e9 : limit); } catch (const std::length_error&) { c.reset(); } } return it.first->second; };
+        const auto cover = [&](int root, u64 most, bool again = false) { std::string k; P.A.name(root, k); auto it = memo.emplace(k, (int)cov.size()); if (it.second) { cov.emplace_back(); P.names.push_back(k); } if (it.second || again) { auto& c = cov[it.first->second]; c.reset(new RxCover()); try { c->run(s, P.A.T, root, most, 1, T, T > 1 ? 1e9 : limit); } catch (const std::length_error&) { c.reset(); } } return it.first->second; };
         for (auto& a : P.A.v) { RxPlan::Need m; int w = -1; P.gaps |= !a.fine; if (a.fine) { w = cover(a.root, std::min<u64>(steps, 1000)); if (steps > 1000 && !force && cov[w] && !cov[w]->rest.empty()) {  // many steps only when they can save more: not when a piece has few rows
                     u64 few = own ? total : ~0ULL; for (int x : a.atoms) { const int i = cover(x, steps / 4 + 50); if (cov[i] && i != w) few = std::min(few, cov[i]->ny + cov[i]->nr); } const u64 most = std::min(steps, few < 1ULL << 40 ? 4 * few / T : few); if (most > 1000) cover(a.root, most, true); }
                 if (RxCover* c = cov[w].get()) { if (c->nr <= follow) c->follow(s, keep, T); P.yes.insert(P.yes.end(), c->yes.begin(), c->yes.end()); if (c->rest.empty()) continue; c->yes.clear(); m.c.push_back({c->cost(*E, rt), w}); } }
@@ -643,19 +701,20 @@ struct Runner {
     void join(EvSet& a, EvSet& b) const { zones(&b, false, q.T, [&](u64 z, const u64* w, int) { a.z[z] = 1; for (int j = 0; j < 64; j++) a.w[z * 64 + j] |= w[j]; }); }
     void both(EvSet& a, const EvSet& b) const { zones(&a, false, q.T, [&](u64 z, u64* w, int) { u64 any = 0; if (!b.z[z]) memset(w, 0, 512); else for (int j = 0; j < 64; j++) any |= w[j] &= b.w[z * 64 + j]; if (!any) a.z[z] = 0; }); }
     void less(EvSet& a, const EvSet& b) const { zones(&a, false, q.T, [&](u64 z, u64* w, int) { if (!b.z[z]) return; u64 any = 0; for (int j = 0; j < 64; j++) any |= w[j] &= ~b.w[z * 64 + j]; if (!any) a.z[z] = 0; }); }
+    // the pieces of m (bits) that every event in the rows of cover i holds
+    u32 holds_piece(const RxPlan::Need& m, int i) const { u32 o = 0; if (i >= 0 && m.seg >= 0 && P.cov[i]->rest.empty()) for (size_t y = 0; y < P.segs[m.seg].size() && y < 32; y++) if (P.segs[m.seg][y].name == P.names[i]) o |= 1u << y; return o; }
     void rx_sets() const {
         static const bool trace = getenv("ILOGS_TRACE"); double tr = trace ? now() : 0; const auto TR = [&](const char* w, u64 x) { if (trace) { const double y = now(); fprintf(stderr, "%s %.2f ms (%lu), ", w, (y - tr) * 1e3, x); tr = now(); } }; const int T = q.T; const auto pass = [](u64, const u64*, int) {};
         P.Y = EvSet::get(n); if (!P.yes.empty()) { E->events(s, P.yes, *P.Y, T); zones(P.Y.get(), true, T, pass); } TR("sure", P.ny);
-        for (auto& m : P.need) { EvSet::P a; u64 left = 0; for (auto& [t, i] : m.c) { if (a && (!left || left * 4e-7 < t)) break; EvSet::P b = EvSet::get(n); if (i < 0 && P.own.empty()) P.own = ranges(); E->events(s, i < 0 ? P.own : P.cov[i]->rows(), *b, T); if (a) both(*b, *a); else { less(*b, *P.Y); zones(b.get(), true, T, pass); } a = std::move(b); left = size(*a); }
-            TR("atoms", left); if (!left) continue; if (m.seg >= 0) P.chains.push_back({m.seg, std::move(a)}); else if (!P.M) P.M = std::move(a); else join(*P.M, *a); } }
+        for (auto& m : P.need) { m.sure = 0; EvSet::P a; u64 left = 0; for (auto& [t, i] : m.c) { if (a && (!left || left * 4e-7 < t)) break; EvSet::P b = EvSet::get(n); if (i < 0 && P.own.empty()) P.own = ranges(); E->events(s, i < 0 ? P.own : P.cov[i]->rows(), *b, T); m.sure |= holds_piece(m, i); if (a) both(*b, *a); else { less(*b, *P.Y); zones(b.get(), true, T, pass); } a = std::move(b); left = size(*a); }
+            TR("atoms", left); if (!left) continue; if (m.seg >= 0) P.chains.push_back({m.seg, std::move(a), m.sure}); else if (!P.M) P.M = std::move(a); else join(*P.M, *a); } }
     // leaves in a the events that match
     Work& work(int i) const { if (P.work.empty()) P.work.resize(P.segs.size() + 1); return P.work[i + 1]; }
     void rx_check(EvSet& a) const {
         EvSet::P o = EvSet::get(n); const auto part = [&](EvSet& x) { EvSet::P y = EvSet::get(n); zones(&a, false, q.T, [&](u64 z, const u64* w, int) { if (!x.z[z]) return; u64 any = 0; for (int j = 0; j < 64; j++) any |= y->w[z * 64 + j] = w[j] & x.w[z * 64 + j] & ~o->w[z * 64 + j]; y->z[z] = any != 0; }); return y; };
-        { EvSet::P y = part(*P.Y); join(*o, *y); } for (auto& [i, m] : P.chains) { EvSet::P y = part(*m); const std::vector<u32> d = in_order(P.segs[i], list(*y), work(i)); for (u32 x : d) o->add(x); }
-        if (P.M) { EvSet::P y = part(*P.M); const std::vector<u32> d = holds(list(*y), work(-1)); for (u32 x : d) o->add(x); }
+        { EvSet::P y = part(*P.Y); join(*o, *y); } for (auto& x : P.chains) { const EvSet::P y = part(*x.m), yes = repeats(P.segs[x.seg], *y); in_order(P.segs[x.seg], *y, work(x.seg), x.sure, *o); if (yes) join(*o, *yes); } if (P.M) holds(*part(*P.M), work(-1), *o);
         zones(&a, false, q.T, [&](u64 z, u64* w, int) { u64 any = 0; for (int j = 0; j < 64; j++) any |= w[j] = o->w[z * 64 + j]; if (!any) a.z[z] = 0; }); }
-    EvSet::P rx_all() const { EvSet::P a = EvSet::get(n); join(*a, *P.Y); for (auto& x : P.chains) join(*a, *x.second); if (P.M) join(*a, *P.M); return a; }
+    EvSet::P rx_all() const { EvSet::P a = EvSet::get(n); join(*a, *P.Y); for (auto& x : P.chains) join(*a, *x.m); if (P.M) join(*a, *P.M); return a; }
     // exact counts
     bool by_rx(Out& o, const Col* gc, int force) const {
         if (!force && rx_count(o, gc)) return true;
@@ -666,18 +725,18 @@ struct Runner {
     void rx_list(u64 from, bool all) const {
         P.listed = true; P.list.clear(); P.at = 0; P.low = 0; std::vector<u32> d; const u64 e = std::min(from, q.f.d1); const auto docs = [&](const Rs& v) { d.clear(); s.docs_of(v.data(), v.size(), d); size_t k = 0; for (u32 x : d) if (x < e && x >= q.f.d0 && q.f.test(x)) d[k++] = x; d.resize(k); }; const auto put = [&](int id) { for (u32 x : d) P.list.push_back({x, id}); };
         if (all && !P.yes.empty()) { docs(merged(P.yes)); put(1 << 30); }
-        for (auto& m : P.need) { bool first = true; for (auto& [t, i] : m.c) { if (!first && (d.size() < 16 || d.size() * 1e-6 < t || t > 2e-2)) break; if (i < 0 && P.own.empty()) P.own = ranges(); const Rs r = i < 0 ? P.own : P.cov[i]->rows(); if (first) { first = false; u64 c = 0; for (auto& x : r) c += x.second - x.first; P.first.resize(P.need.size()); auto& [b, u] = P.first[&m - &P.need[0]]; if (all || (!b && c <= 2 * P.cap)) { docs(r); continue; }
-                    for (; u < m.c.size() && (!u || m.c[u].first < std::min(P.cap * 1e-6, 2e-2)); u++) { const int j = m.c[u].second; if (j < 0 && P.own.empty()) P.own = ranges(); EvSet::P x = EvSet::get(n); E->events(s, j < 0 ? P.own : P.cov[j]->rows(), *x, q.T); if (b) both(*b, *x); else b = std::move(x); } d.clear(); for (u64 z = (e + EvSet::Z - 1) / EvSet::Z; z-- > q.f.d0 / EvSet::Z && d.size() < P.cap;) if (b->z[z]) for (int j = 63; j >= 0; j--) for (u64 w = b->w[z * 64 + j]; w;) { const int y = 63 - __builtin_clzll(w); w ^= 1ULL << y; const u64 x = z * EvSet::Z + 64 * j + y; if (x < e && x >= q.f.d0 && q.f.test(x)) d.push_back((u32)x); }
+        P.held.assign(P.segs.size(), 0); for (auto& m : P.need) { u32 held = 0; bool first = true; for (auto& [t, i] : m.c) { if (!first && (d.size() < 16 || d.size() * 1e-6 < t || t > 2e-2)) break; if (i < 0 && P.own.empty()) P.own = ranges(); const Rs r = i < 0 ? P.own : P.cov[i]->rows(); if (first) { first = false; u64 c = 0; for (auto& x : r) c += x.second - x.first; P.first.resize(P.need.size()); auto& [b, u] = P.first[&m - &P.need[0]]; if (all || (!b && c <= 2 * P.cap)) { docs(r); held |= holds_piece(m, i); continue; }
+                    for (; u < m.c.size() && (!u || m.c[u].first < std::min(P.cap * 1e-6, 2e-2)); u++) { const int j = m.c[u].second; if (j < 0 && P.own.empty()) P.own = ranges(); EvSet::P x = EvSet::get(n); E->events(s, j < 0 ? P.own : P.cov[j]->rows(), *x, q.T); if (b) both(*b, *x); else b = std::move(x); } for (size_t j = 0; j < u; j++) held |= holds_piece(m, m.c[j].second); d.clear(); for (u64 z = (e + EvSet::Z - 1) / EvSet::Z; z-- > q.f.d0 / EvSet::Z && d.size() < P.cap;) if (b->z[z]) for (int j = 63; j >= 0; j--) for (u64 w = b->w[z * 64 + j]; w;) { const int y = 63 - __builtin_clzll(w); w ^= 1ULL << y; const u64 x = z * EvSet::Z + 64 * j + y; if (x < e && x >= q.f.d0 && q.f.test(x)) d.push_back((u32)x); }
                     if (d.size() >= P.cap) P.low = std::max<u64>(P.low, d.back()); std::reverse(d.begin(), d.end()); break; }
                 std::vector<Sets::Lazy> top; for (auto& x : r) { const StTop* b = E->stored(x.first, x.second); if (!b || top.size() > 4) { top.clear(); break; } top.emplace_back(E->view(b->set), n); } size_t k = 0;
-                if (!top.empty()) { for (u32 x : d) { bool in = false; for (auto& b : top) in = in || b.has(x); if (in) d[k++] = x; } } else { EvSet::P b = EvSet::get(n); E->events(s, r, *b, q.T); for (u32 x : d) if (b->has(x)) d[k++] = x; } d.resize(k); }
-            put(m.seg); }
+                if (!top.empty()) { for (u32 x : d) { bool in = false; for (auto& b : top) in = in || b.has(x); if (in) d[k++] = x; } } else { EvSet::P b = EvSet::get(n); E->events(s, r, *b, q.T); for (u32 x : d) if (b->has(x)) d[k++] = x; } d.resize(k); held |= holds_piece(m, i); }
+            put(m.seg); if (m.seg >= 0) P.held[m.seg] = held; }
         for (auto& x : P.sure) if (x.first < from) P.list.push_back(x); if (P.low) P.list.erase(std::remove_if(P.list.begin(), P.list.end(), [&](const std::pair<u32, int>& x) { return x.first < P.low; }), P.list.end());
         std::sort(P.list.begin(), P.list.end(), std::greater<std::pair<u32, int>>()); P.list.erase(std::unique(P.list.begin(), P.list.end()), P.list.end()); }
     // the next events of the list that match, latest first
     std::vector<u32> rx_next(u64 batch, u64& from) const {
         std::map<int, std::vector<u32>> by; u32 last = ~0u; bool ok = false; u64 c = 0; for (; P.at < P.list.size(); P.at++) { const auto [d, id] = P.list[P.at]; if (d >= from) continue; if (d != last) { if (c >= batch) break; last = d; ok = q.f.test(d); c += ok; } if (ok) by[id].push_back(d); } from = P.at < P.list.size() ? last : std::min(from, P.low);
-        std::vector<u32> o; for (auto it = by.rbegin(); it != by.rend(); ++it) { auto& d = it->second; std::reverse(d.begin(), d.end()); if (it->first == 1 << 30) { o = d; continue; } std::vector<u32> z; std::set_difference(d.begin(), d.end(), o.begin(), o.end(), std::back_inserter(z)); if (z.empty()) continue; const std::vector<u32> g = it->first >= 0 ? in_order(P.segs[it->first], z, work(it->first)) : holds(z, work(-1)); z.clear(); std::set_union(o.begin(), o.end(), g.begin(), g.end(), std::back_inserter(z)); o.swap(z); }
+        std::vector<u32> o; for (auto it = by.rbegin(); it != by.rend(); ++it) { auto& d = it->second; std::reverse(d.begin(), d.end()); if (it->first == 1 << 30) { o = d; continue; } std::vector<u32> z; std::set_difference(d.begin(), d.end(), o.begin(), o.end(), std::back_inserter(z)); if (z.empty()) continue; const std::vector<u32> g = it->first >= 0 ? in_order(P.segs[it->first], z, work(it->first), P.held[it->first]) : holds(z, work(-1)); z.clear(); std::set_union(o.begin(), o.end(), g.begin(), g.end(), std::back_inserter(z)); o.swap(z); }
         std::reverse(o.begin(), o.end()); return o; }
     // the newest events before `from`, from the sets. false: budget (seconds) used up, from: where to go on
     bool rx_newest(Out& o, u64& from, double budget) {
@@ -688,7 +747,8 @@ struct Runner {
     // an exact count from few candidates
     bool rx_count(Out& o, const Col* gc) const {
         if (!q.none.empty() || !q.re_implies) return false; double rows = P.ny; for (auto& m : P.need) rows += m.c[0].first * (s.RT ? 2e8 : 1.2e6); if (rows > 5e4) return false; rx_list(q.f.d1, true); u64 from = q.f.d1; const std::vector<u32> v = rx_next(~0ULL, from); o.docs = v.size(); o.top.assign(v.begin(), v.begin() + std::min(v.size(), q.k)); if (gc) for (u32 x : v) o.groups[gc->at(x) / q.per]++; o.plan += P.need.empty() ? "|few rows" : "|few rows+atoms"; return true; }
-    u64 groups_of(const Col& c) const { u64 m = c.values.size(); if (c.values.empty()) for (auto& z : C.zone.at(q.group)) m = std::max(m, z.second / q.per + 1); return m; }
+    u64 groups_raw(const Col& c) const {  /* largest value + 1 */ u64 m = c.values.size(); if (c.values.empty()) for (auto& z : C.zone.at(q.group)) m = std::max(m, z.second / q.per + 1); return m; }
+    u64 groups_of(const Col& c) const { const Slots S = slots(c); u64 m = c.values.size(); if (S.time) m = S.at(S.l->hi) + 1; else if (c.values.empty()) for (auto& z : C.zone.at(q.group)) m = std::max(m, z.second / q.per + 1); return m; }
     // The newest events of a regular expression: in turns, with growing budgets, first on one thread: the lists (or reading all events back), the rows of all matches or of the driving clause
     void newest(Out& o, Gate& gate, u64& from, bool all, bool force) {  // force: only the lists
         std::vector<u64> also; if (!found_rest.empty()) { Rows S; const int d = drv; drv = ROWS; std::swap(found, found_rest); from_rows(S, found, from, also, q.T, 1e9); std::swap(found, found_rest); drv = d; if (also.size() + o.top.size() >= q.k) { std::vector<u64> x(o.top); x.insert(x.end(), also.begin(), also.end()); std::sort(x.begin(), x.end(), std::greater<u64>()); x.erase(std::unique(x.begin(), x.end()), x.end()); } }
@@ -714,15 +774,25 @@ struct Runner {
         pick(); if (drv >= 0 && !total) { o.docs = 0; o.plan = "no match"; return; }
         for (auto& c : q.all) if (!q.none.empty() && !c.empty() && std::all_of(c.begin(), c.end(), [&](const std::string& x) { return std::any_of(q.none.begin(), q.none.end(), [&](const std::string& y) { return x.find(y) != std::string::npos; }); })) { o.docs = 0; o.plan = "no match"; return; }  // what must occur holds what must not
         const bool sets0 = all && E->h && !q.re && !q.fz; TR("pick"); const bool plain = q.f.k == Filt::ALL && (!q.f.dead || q.f.dead->list.size() <= (sets0 ? 256 : 20000)) && !q.re && !q.fz && q.none.empty() && q.all.size() == 1 && q.all[0].size() == 1; Th t0;
-        static const int force = getenv("ILOGS_PLAN") ? atoi(getenv("ILOGS_PLAN")) : 0;  // tests: 1: always the lists, 2: also prove first; 3 to 6: ways to count (by_sets); 3: the newest from the events of the rows only, 4: from the lists only, 5: both in turns, 6, 7: 5 after the newest per value (near.hpp), 7: with no time for it. ILOGS_SMALL=1: threads for the smallest work
+        static const int forced = getenv("ILOGS_PLAN") ? atoi(getenv("ILOGS_PLAN")) : 0;
+        const bool brief = !forced && G && G->h && drv >= 0 && !q.re && !q.fz && q.f.k != Filt::ALL && total > 64 && G->zone_of(q.f.d1 - 1) - G->zone_of(q.f.d0) < 4 && std::all_of(q.all.begin(), q.all.end(), [](const Strs& c) { return std::all_of(c.begin(), c.end(), [](const std::string& x) { return x.size() > 2; }); });  // the filter leaves a few zones: only the lists
+        const int force = brief ? 1 : forced;  // tests: 1: always the lists, 2: also prove first; 3 to 6: ways to count (by_sets); 3: the newest from the events of the rows only, 4: from the lists only, 5: both in turns, 6, 7: 5 after the newest per value (near.hpp), 7: with no time for it. ILOGS_SMALL=1: threads for the smallest work
         const bool sets = sets0 && (!force || force > 2);
         const bool alone = q.all.size() == 1 && q.none.empty() && !q.re && !q.fz;  // the driving clause is the only condition on the text
         const auto rare = [&] {  // few matches: all of them
-            if (drv < 0 || total > (all && (!sets || (plain && !gc)) ? 4096 : sets ? (alone ? 512 : 128) : s.RT ? 1024 : 256) || force) return false;
-            const std::vector<u64> d = locate_docs(); long long c = 0; o.plan = drv == ROWS ? "rare rows" : "rare"; for (u64 x : d) if (ok(x, drv, t0)) { c++; if (o.top.size() < q.k) o.top.push_back(x); if (gc) o.groups[gc->at(x) / q.per]++; if (!all && o.top.size() >= q.k) return true; } o.docs = c; return true;
+            if (drv < 0 || total > (all && (!sets || (plain && !gc)) ? 4096 : sets ? (alone ? 512 : 128) : s.RT ? (alone || q.re ? 1024 : std::min(1024., 128 / std::max(.01, q.f.est))) : 256) || force) return false;
+            const std::vector<u64> d = locate_docs(); long long c = 0; o.top.clear(); o.plan = drv == ROWS ? "rare rows" : "rare"; for (u64 x : d) if (ok(x, drv, t0)) { c++; if (o.top.size() < q.k) o.top.push_back(x); if (gc) o.groups[gc->at(x) / q.per]++; if (!all && o.top.size() >= q.k) return true; } o.docs = c; return true;
+        };
+        const bool table = s.RT && G && G->h && s.X1; u64 from = q.f.d1; bool stored = false;
+        const auto newest10 = [&](u32 few) { if (drv < 0 || drv == ROWS || !q.k) return;  // the newest 10 events stored with every common string; few: no more after so many that do not match
+            u64 hor = 0, all_of = 0; std::vector<u64> d; std::vector<u32> p; for (size_t i = 0; i < D().size(); i++) if (occ[i]) { const EvRec* r = s.record(got[i].z); if (plain && r && !q.f.dead) o.docs = r->docs; if (!r) { if (q.re || got[i].z || (all_of += occ[i]) > 4096) { hor = n; break; }  // all events of the rare ones; an expression reads whole events: the lists choose them better
+                if (got[i].H.direct) { for (u64 x : got[i].H.pos) d.push_back(s.doc_of(x)); continue; } const Shard::Span x{got[i].H.lo, got[i].H.hi}; s.docs_of(&x, 1, p); d.insert(d.end(), p.begin(), p.end()); continue; } int m = 0; while (m < 10 && r->top[m] != ~0u) d.push_back(r->top[m++]); if (r->docs > 10) hor = std::max<u64>(hor, r->top[9]); }
+            if (hor < n) { newest_first(d); u32 tries = 0; for (u64 x : d) { if (x < hor || o.top.size() >= q.k) break; if (few && tries++ >= few + 2 * o.top.size()) { hor = x + 1; break; } if (table && (q.all.size() > 1 || !q.none.empty()) && (x + 1 < n ? s.D[x + 1] : s.h.n) - s.D[x] > (q.all.size() < 2 ? 327680 : 32768)) { hor = x + 1; break; } if (ok(x, drv, t0)) o.top.push_back(x); } from = std::min(from, hor);  // long texts: the lists and sets may do without them
+                o.plan = "stored"; }
         };
         const bool narrow = q.f.k != Filt::ALL && q.f.est < .1;  // the lists read only the events of a narrow filter: hard to beat for the newest events
         if (q.re && q.rx && q.rx->fw && !q.fz && (all || !narrow || force || rx_few()) && (!force || force > 6) && !(rx_off() & 1)) { if (drv >= 0 && (drv != q.own || total * q.f.est <= 32) && rare()) return;
+            if (!all && !force && !rx_few() && s.RT) { stored = true; newest10(2); if (o.top.size() >= q.k || (drv != ROWS && from <= q.f.d0)) { o.docs = -1; return; } }  // before the ranges of rows, which take .1 to .3 ms
             P.ok = rx_plan(all ? 3000 * (u64)std::min(T, 16) : 1000, all ? 1500 * (u64)T : 600, all ? 1e9 : 5e-4); TR("covers"); if (trace) fprintf(stderr, "[%zu of %zu open, %zu ranges, %.2f ms of sets] ", P.need.size(), P.A.v.size(), P.yes.size(), P.cost * 1e3); if (P.ok && !force && !rx_few() && !P.need.empty() && narrow) P = RxPlan();  // the same
             if (P.ok && all) { by_rx(o, gc, force); return; }
             if (P.ok && P.need.empty() && (drv < 0 || q.re_implies || drv == q.own || P.ny < total)) { complete(); if (!total) { o.docs = 0; o.plan = "no match"; return; } } }
@@ -730,14 +800,8 @@ struct Runner {
         if (sets && !force && q.k && alone && !plain && D().size() == 1 && C.counts && C.counts->list(got[0].z, s.HS)) if (ByClass k; by_class(gc, k)) {  // the numbers are known without the events: only the newest are looked for
             Query w = q, z = q; w.count = false; w.group.clear(); z.k = 0; Out x; Runner(s, C, w, G, E).run(x); Runner(s, C, z, G, E).by_sets(o, gc, 0); o.top = x.top; o.plan = x.plan + o.plan; return; }
         if (sets && !(plain && !gc && s.HT)) { by_sets(o, gc, force); return; } if (!P.tried) rx_drive(all ? 20000 : 1200); TR("strings"); if (trace && q.rx) fprintf(stderr, "[%s%s, total %lu] ", drv == ROWS ? "rows" : "no rows", q.rx->bw ? "" : " possible", total); if (drv == ROWS) { if (!total) { o.docs = 0; o.plan = "no match"; return; } if (rare()) return; }
-        const bool table = s.RT && G && G->h && s.X1; u64 from = q.f.d1;
         if (plain && !gc) { if (const EvRec* r = s.record(got[0].z)) { o.docs = r->docs - (all ? dead_with(D()[0]) : 0); if (!all && q.f.dead) o.docs = -1; if (!q.k) { o.plan = "stored"; return; } } }  // the number of events is stored too
-        if (drv >= 0 && drv != ROWS && q.k) {  // the newest 10 events stored with every common string, all events of the others
-            u64 hor = 0, few = 0; std::vector<u64> d; std::vector<u32> p; for (size_t i = 0; i < D().size(); i++) if (occ[i]) { const EvRec* r = s.record(got[i].z); if (plain && r && !q.f.dead) o.docs = r->docs; if (!r) { if (q.re || got[i].z || (few += occ[i]) > 4096) { hor = n; break; }  // an expression reads whole events: the lists choose them better
-                if (got[i].H.direct) { for (u64 x : got[i].H.pos) d.push_back(s.doc_of(x)); continue; } const Shard::Span x{got[i].H.lo, got[i].H.hi}; s.docs_of(&x, 1, p); d.insert(d.end(), p.begin(), p.end()); continue; } int m = 0; while (m < 10 && r->top[m] != ~0u) d.push_back(r->top[m++]); if (r->docs > 10) hor = std::max<u64>(hor, r->top[9]); }
-            if (hor < n) { newest_first(d); for (u64 x : d) { if (x < hor || o.top.size() >= q.k) break; if (table && (q.all.size() > 1 || !q.none.empty()) && (x + 1 < n ? s.D[x + 1] : s.h.n) - s.D[x] > 32768) { hor = x + 1; break; } if (ok(x, drv, t0)) o.top.push_back(x); } from = std::min(from, hor);  // long texts: the lists and sets may do without them
-                o.plan = "stored"; }
-        }
+        if (!stored) newest10(0);
         if (o.top.size() >= q.k && (!all || (plain && o.docs >= 0 && !gc))) { if (!all && !plain) o.docs = -1; return; }
         if (!all && (o.top.size() >= q.k || from <= q.f.d0)) { if (!plain) o.docs = -1; return; }
         if (!all && P.ok && !force) { o.docs = -1; Rows S; const double c = found.size() * 2e-7 + total * 3e-12; if (drv == ROWS && c < 5e-4 && s.X1 && from_rows(S, found, from, o.top, 1, alone_rx() ? 1e9 : 5e-4)) { o.plan += "+all rows"; return; } if (!P.need.empty() && P.full < 4e-4 && (P.yes.empty() || q.f.k == Filt::ALL) && rx_newest(o, from, 1e-3)) return; }
@@ -756,24 +820,20 @@ struct Runner {
         if (sets) { by_sets(o, gc, force); return; }
         double many = 0; for (auto& x : q.all) many += x.size(); many = std::max(1.0, many);
         // every match: from the rows (0.5 us each, with rows.bin 5 to 20 ns) or by reading the events that pass the filter (0.13 us each, more for long ones)
-        const double a = drv < 0 ? 1e300 : total * (q.re && q.rx ? 8e-7 : 5e-7), a1 = s.RT ? a / (alone && total < 30000000 ? 100 : 25) : a, b = std::max(1.0, q.f.est * (q.f.d1 - q.f.d0)) * (drv < 0 && !q.re && q.none.empty() ? 2e-9 : 1.5e-7 * many) + (q.re && q.rx && !q.rx->one ? q.f.est * (s.D[std::min(q.f.d1, n - 1)] - s.D[q.f.d0]) / (q.rx && q.rx->fw && q.rx->fw->behind ? 1.5e9 : 6e9) : 0); std::vector<u64> bits, rest_bits; const bool lists = [&] {
-            if (gate.rx.on && !force) { if (a < 2e-3 && found_rest.empty()) return false; const double e = sample(gate), r = a1 + (drv == ROWS ? 0 : std::min<double>(total, n) * 3e-6); if (trace) fprintf(stderr, "estimates: rows %.4f, reading %.4f, lists %.4f s, ", r, b, e); return e < std::min(r, b); }
+        const double a = drv < 0 ? 1e300 : total * (q.re && q.rx ? 8e-7 : 5e-7), a1 = s.RT ? a / (alone && total < 30000000 ? 100 : 25) : a, b = std::max(1.0, q.f.est * (q.f.d1 - q.f.d0)) * (drv < 0 && !q.re && q.none.empty() ? 2e-9 : 1.5e-7 * many) + (q.re && q.rx && !q.rx->one ? q.f.est * (s.D[std::min(q.f.d1, n - 1)] - s.D[q.f.d0]) / (q.rx && q.rx->fw && q.rx->fw->behind ? 1.5e9 : 6e9) : 0); EvSet::P set, rest_set; double work = 1e300; const bool lists = [&] {
+            if (gate.rx.on && !force) { if (a < 2e-3 && found_rest.empty()) return false; const double e = work = sample(gate), r = a1 + (drv == ROWS ? 0 : std::min<double>(total, n) * 3e-6); if (trace) fprintf(stderr, "estimates: rows %.4f, reading %.4f, lists %.4f s, ", r, b, e); return e < std::min(r, b); }
             if (force && gate.on && (drv >= 0 || gate.rx.on) && !(force == 1 && drv == ROWS)) { if (force == 2) gate.prove(s, T); return true; } if (!gate.on || drv < 0 || a < 5e-3 || (s.RT && a1 < b)) return false; if (!q.re && !q.fz && a > 3e-2 * gate.strings) gate.prove(s, T); if (!q.re && !q.fz && gate.sure()) return true;
             double best = 1e300; for (auto& c : gate.all) { double t = 0; for (auto& x : c.v) t += x.got ? x.got * 5e-7 : 1e300; best = std::min(best, t); } TR("prove"); return q.f.est * best + 1e-2 * gate.strings < a; }(), loc = !lists && a1 < b, near = loc && s.RT && gate.on && !alone && drv != ROWS && !gate.rx.on; if (near && !q.re && !q.fz && a > 3e-2 * gate.strings) gate.prove(s, T); const bool sure = gate.on && !q.re && !q.fz && gate.sure(lists ? -1 : drv); if (lists) o.plan += sure ? "|lists exact" : "|lists";
-        if (loc) { bits.assign(n / 64 + 2, 0); o.plan += drv == ROWS ? "|all rows" : "|locate"; const u64 step = s.RT ? 16384 : 512; const bool own = s.RT && T > 1 && total > 3000000; std::vector<std::vector<u64>> part(own ? T : 0);  // many rows: a set of events per thread, as shared ones wait for each other
-            for (auto& [lo, hi] : ranges()) {
-                par(T, (hi - lo + step - 1) / step, [&, lo = lo, hi = hi](size_t i, int who) { const u64 g = lo + i * step; static thread_local std::vector<u32> p; const Shard::Span x{g, std::min(hi, g + step)}; s.docs_of(&x, 1, p); if (own) { auto& b = part[who]; if (b.empty()) b.assign(bits.size(), 0); u64* const w = b.data(); for (u32 d : p) w[d >> 6] |= 1ULL << (d & 63); return; } u64 last = ~0ULL; for (u64 d : p) { if (d != last) { last = d; const u64 m = 1ULL << (d & 63); if (!(__atomic_load_n(&bits[d >> 6], __ATOMIC_RELAXED) & m)) __atomic_fetch_or(&bits[d >> 6], m, __ATOMIC_RELAXED); } } }); }
-            if (own) {
-                par(T, (bits.size() + 4095) / 4096, [&](size_t i, int) { const size_t a = i * 4096; for (auto& b : part) if (!b.empty()) for (size_t x = a; x < std::min(bits.size(), a + 4096); x++) bits[x] |= b[x]; });
-            } } else if (!lists) o.plan += "|scan";
-        if (lists && !found_rest.empty()) { std::vector<u32> p; s.docs_of(found_rest.data(), found_rest.size(), p); rest_bits.assign(n / 64 + 2, 0); for (u32 d : p) rest_bits[d >> 6] |= 1ULL << (d & 63); gate.rx.plus = &rest_bits; }
-        TR("find"); std::atomic<long long> all_c{0}; std::atomic<u64> nz{0}; const u64 gn = gc ? groups_of(*gc) : 0; std::vector<std::unique_ptr<Tally>> per(gc ? std::max(1, T) : 0);
+        if (loc) { o.plan += drv == ROWS ? "|all rows" : "|locate"; set = EvSet::get(n); Sets::fill(s, ranges(), *set, T, q.f.d0, q.f.d1); } else if (!lists) o.plan += "|scan";
+        if (lists && !found_rest.empty()) { std::vector<u32> p; s.docs_of(found_rest.data(), found_rest.size(), p); rest_set = EvSet::get(n); for (u32 d : p) rest_set->add(d); gate.rx.plus = &rest_set->w; }
+        TR("find"); std::atomic<long long> all_c{0}; std::atomic<u64> nz{0}; const u64 gn = gc ? groups_raw(*gc) : 0; std::vector<std::unique_ptr<Tally>> per(gc ? std::max(1, T) : 0);
 const bool parts = lists || near || (loc && sure && gate.on); const u64 U = q.re && !loc ? 256 : 4096, za = parts ? G->zone_of(q.f.d0) : q.f.d0 / U, zb = parts ? G->zone_of(q.f.d1 - 1) : (q.f.d1 - 1) / U;  // through the lists, or by zones of 4096 events
-        nz = za; parallel(T, [&](int id) { long long c = 0; Th t; Tally g(gn); Gate mine; if (parts) mine = gate; std::vector<Cand> v;
+        if (!lists) work = loc ? std::min<double>(total, n) * (alone ? 2e-8 : 3e-6) : b; const u64* const bits = set ? set->w.data() : nullptr; const auto group = [&](std::unique_ptr<Tally>& g, u64 d) { if (!g) g.reset(new Tally(gn)); add_group(*g, d, *gc); };
+        nz = za; parallel(threads_for(work, T), [&](int id) { long long c = 0; Th t; std::unique_ptr<Tally> g; Gate mine; if (parts) mine = gate; std::vector<Cand> v;
           for (u64 z; (z = nz.fetch_add(1)) <= zb;) {
-              if (parts) { if (cands(mine, z, 0, n, v, loc ? bits.data() : nullptr, loc ? drv : -1)) check(mine, v, loc ? drv : -1, sure, t, 1e300, [&](u64 d) { c++; if (gc) add_group(g, d, *gc); return true; }); continue; }
-              if (C.n && !q.f.zone_may(z * U / 4096)) continue; for (u64 d = std::max(q.f.d0, z * U); d < std::min(q.f.d1, (z + 1) * U); d++) { if (loc) { if (!(bits[d >> 6] >> (d & 63) & 1)) { if (!bits[d >> 6]) d |= 63; continue; } } if (!ok(d, loc ? drv : -1, t)) continue; c++; if (gc) add_group(g, d, *gc); } }
-          all_c += c; if (gc) per[id].reset(new Tally(std::move(g))); });
+              if (parts) { if (cands(mine, z, 0, n, v, bits, loc ? drv : -1)) check(mine, v, loc ? drv : -1, sure, t, 1e300, [&](u64 d) { c++; if (gc) group(g, d); return true; }); continue; }
+              if ((C.n && !q.f.zone_may(z * U / 4096)) || (loc && !set->z[z * U / 4096])) continue; for (u64 d = std::max(q.f.d0, z * U); d < std::min(q.f.d1, (z + 1) * U); d++) { if (loc) { if (!(bits[d >> 6] >> (d & 63) & 1)) { if (!bits[d >> 6]) d |= 63; continue; } } if (!ok(d, loc ? drv : -1, t)) continue; c++; if (gc) group(g, d); } }
+          all_c += c; if (g) per[id] = std::move(g); });
         TR("check"); o.docs = all_c; Tally::merge(per, o.groups);
     }
 };
@@ -782,7 +842,7 @@ const bool parts = lists || near || (loc && sure && gate.on); const u64 U = q.re
 inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, const Sets* E, Out& o) {
     q.re_implies = false;  // the strings found here are one more clause, of which an expression next to them knows nothing
     static const u64 few = getenv("ILOGS_TYPO_ROWS") ? strtoull(getenv("ILOGS_TYPO_ROWS"), nullptr, 10) : 4000, most = getenv("ILOGS_TYPO_STEPS") ? strtoull(getenv("ILOGS_TYPO_STEPS"), nullptr, 10) : 4000000;  // tests: 0 steps: never list
-    const Col* gc = q.group.empty() ? nullptr : &C.c.at(q.group); const bool all = q.count || gc, newest = !all && q.rank.empty() && q.k; const std::shared_ptr<Fuzzy> fz = std::make_shared<Fuzzy>(*q.fz); q.fz = fz; fz->pc.clear(); Variants V(s, *fz); for (auto& x : V.pieces) fz->pc.push_back(Needle(x, s.h.C));
+    const Col* gc = q.group.empty() ? nullptr : &C.c.at(q.group); const bool all = q.count || gc, newest = !all && q.rank.empty() && q.k; const std::shared_ptr<Fuzzy> fz = std::make_shared<Fuzzy>(*q.fz); q.fz = fz; fz->pc.clear(); Variants V(s, *fz, C.typos.get()); for (auto& x : V.pieces) fz->pc.push_back(Needle(x, s.h.C));
     if (V.none || q.f.d1 <= q.f.d0) { o.docs = 0; o.plan = "no match"; return; } Runner::Th t;
     // every event that a row of R leads to (of: the strings with these rows, and the string has to be compared at each place)
     const u64 many = s.RT && !getenv("ILOGS_TYPO_ROWS") && q.all.empty() && q.none.empty() && !q.re ? (q.rank.empty() ? 200000 : 20000) : few;  // rows whose events are read, when those need no look at the text
@@ -793,9 +853,10 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
         for (auto& x : part) d.insert(d.end(), x.begin(), x.end()); std::sort(d.begin(), d.end(), std::greater<u64>()); d.erase(std::unique(d.begin(), d.end()), d.end()); return d; };
     const auto finish = [&](const std::vector<u64>& d, const char* plan) { const Runner W(s, C, q, G); long long c = 0; o.plan = plan; std::vector<std::pair<u64, u64>> best; for (u64 x : d) if (W.ok(x, -1, t)) { c++; if (!q.rank.empty()) { best.push_back({C.c.at(q.rank).at(x), x}); continue; } if (o.top.size() < q.k) o.top.push_back(x); if (gc) o.groups[gc->at(x) / q.per]++; if (newest && o.top.size() >= q.k) return; }
         o.docs = c; std::sort(best.rbegin(), best.rend()); if (best.size() > q.k) best.resize(q.k); for (auto& x : best) { o.top.push_back(x.second); o.score.push_back(x.first); } };
-    bool listed = V.run(std::min<u64>(most, V.rows <= few ? 500 + 8 * V.rows : 20000), q.T); u64 from = q.f.d1;
+    bool listed = V.run(std::min<u64>(most, V.rows <= few ? 500 + 8 * V.rows : 1000), q.T); u64 from = q.f.d1;
     if (!listed && V.rows <= few) { Rs R; for (auto& x : V.pieces) { u64 lo = 0, hi = s.h.n; for (size_t i = x.size(); i-- > 0 && lo < hi;) s.bstep((u8)x[i], lo, hi); R.push_back({lo, hi}); } q.fz = nullptr; const Strs of(V.pieces.begin(), V.pieces.end()); finish(docs(R, &of), "rare pieces"); return; }
-    if (!listed) { const Runner W(s, C, q, G); const bool lists = newest && G && G->h; double b = 1e-3; for (u64 n = 40000;; n *= 2, b = std::max(1e-3, n * 5e-8)) { if (lists && W.typos_first(o, from, most ? b : 1e9)) { o.plan = "pieces"; return; } if ((listed = V.run(std::min(n, most), q.T)) || n >= most) break; } }
+    if (!listed) { const Runner W(s, C, q, G); const bool lists = newest && G && G->h; double b = 1e-4;  // seconds for the lists, a tenth of the time of the states so far; an event takes 50 ns or more there, so they are left out while the pieces are too rare for 10 matches
+        for (u64 n = 2000;; n *= 2, b *= 2) { if (lists && (!most || V.rows * b * 2e7 > 10. * s.h.ndocs) && W.typos_first(o, from, most ? b : 1e9)) { o.plan = "pieces"; return; } if ((listed = V.run(std::min(n, most), q.T)) || n >= most) break; } }
     q.f.d1 = from; const std::vector<u64> first = o.top; q.k -= std::min(q.k, first.size()); Strs c; Rs R, R2; o.top.clear(); std::string plan = first.empty() ? "" : "pieces+";
     if (listed) { q.fz = nullptr; if (V.hits.empty()) { o.top = first; o.docs = first.empty() ? 0 : -1; o.plan = plan + "no match"; return; } for (auto& x : V.hits) { c.push_back(x.x); R.push_back({x.lo, x.hi}); }
         const auto put = [&] { o.top.insert(o.top.begin(), first.begin(), first.end()); if (!first.empty()) o.docs = -1; };

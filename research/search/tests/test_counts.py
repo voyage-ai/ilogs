@@ -14,7 +14,9 @@ for n in range(N):
     elif x < .93: fz = (cut(8, 14) + b"        ")[:max(8, len(fz))] if False else next(q for q in iter(lambda: cut(8, 14), None) if len(q) >= 8)
     if r.random() < .35 and not ic: no = [s(2, 9) for _ in range(r.randrange(1, 3))]
     if r.random() < .6: f = filt()
-    by, step = r.choice([("", 1), ("", 1), ("tool", 1), ("tool", 1), ("role", 1), ("error", 1), ("model", 1), ("source", 1), ("session", 1), ("time", 3600)])
+    if r.random() < .3:  # a range of times or lengths
+        k = r.choice(["time", "bytes"]); u, v = sorted(r.choice(F)[k] + r.choice([0, 0, 1, -1, 37]) for _ in range(2)); g = ["And", [[k, "Gte", max(u, 0)], [k, "Lte", v]]]; f = r.choice([g, ["Not", g], ["And", [g, f]] if f else g])
+    by, step = r.choice([("", 1), ("", 1), ("tool", 1), ("tool", 1), ("role", 1), ("error", 1), ("model", 1), ("source", 1), ("session", 1), ("time", 3600), ("time", 86400), ("time", r.choice([60, 5000, 7200, 604800]))])
     lo = (lambda b: b.lower()) if ic else (lambda b: b)
     m = [i for i, d in enumerate(docs) if i not in GONE and (f is None or ev(f, F[i])) and all(any(lo(c) in lo(d) for c in y) for y in cl) and not any(q in d for q in no) and (not fz or close(fz, d, 1))]
     q = dict(any=cl[0] if cl and len(cl[0]) > 1 else (), none=no, where=f, ignore_case=ic, by=by, step=step, fuzzy=fz, typos=1, threads=r.choice([1, 4])); one = [y[0] for y in cl if len(y) == 1]

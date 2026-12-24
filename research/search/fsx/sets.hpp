@@ -1,4 +1,4 @@
-// The exact events of frequent strings (sets.bin, optional; needs ht.bin), one zone of 4096 events at a time: every string of the tree with at least 1 / 48000 of all rows has the set of its events.
+// The exact events of frequent strings (sets.bin, optional; needs ht.bin), one zone of 4096 events at a time: every string of the tree with at least 1 / 200000 of all rows has the set of its events.
 // Equal sets are stored once. In a zone a set is a list of 12-bit places (of its events or of the others) or 4096 bits. The events of a string also hold every shorter string inside it, so a set may
 // refer to one that holds it (its string without the last or the first bytes) and give less: nothing (the same events), the places that go, or one bit per event of the other; at most DEPTH such steps.
 // Directory of a set: per 14 zones 32 bytes, where their data starts and per zone the number of events and the kind. So numbers of events need no data. Less frequent strings: the events of all their rows.
@@ -32,6 +32,11 @@ struct EvSet {
 static inline __m512i places(const u8* p) { alignas(64) static const auto X = [] { std::array<u8, 64> a; for (int i = 0; i < 16; i++) for (int j = 0; j < 4; j++) a[4 * i + j] = (u8)((i * 12 >> 3) + j); return a; }();
     const __m512i v = _mm512_permutexvar_epi8(_mm512_load_si512(X.data()), _mm512_castsi256_si512(_mm256_loadu_si256((const __m256i*)p))); return _mm512_and_si512(_mm512_mask_srli_epi32(v, 0xAAAA, v, 4), _mm512_set1_epi32(4095)); }
 template <class F> static inline void each_place(const u8* p, u32 n, F f) { alignas(64) u32 o[16]; for (; n; n -= std::min(n, 16u), p += 24) { _mm512_store_si512(o, places(p)); for (u32 i = 0, k = std::min(n, 16u); i < k; i++) f(o[i]); } }
+// sets the bits of n sorted places in m, which is emptied first. Neighbors often lie in the same word, where each would wait for the one before: they go to 4 bitmaps in turn
+static inline void mark(const u8* p, u32 n, u64* m) { const __m512i zero = _mm512_setzero_si512(); if (n < 24) { for (int i = 0; i < 64; i += 8) _mm512_storeu_si512(m + i, zero); each_place(p, n, [&](u32 x) { m[x >> 6] |= 1ULL << (x & 63); }); return; }
+    alignas(64) u64 t[256]; for (int i = 0; i < 256; i += 8) _mm512_store_si512(t + i, zero); alignas(64) u32 o[16]; const auto put = [&](u32 k, u32 i) { const u32 x = o[i]; t[(k << 6) + (x >> 6)] |= 1ULL << (x & 63); };
+    for (; n >= 16; n -= 16, p += 24) { _mm512_store_si512(o, places(p)); for (u32 i = 0; i < 16; i += 4) { put(0, i); put(1, i + 1); put(2, i + 2); put(3, i + 3); } } if (n) { _mm512_store_si512(o, places(p)); for (u32 i = 0; i < n; i++) put(i & 3, i); }
+    for (int i = 0; i < 64; i += 8) _mm512_storeu_si512(m + i, _mm512_or_si512(_mm512_ternarylogic_epi64(_mm512_load_si512(t + i), _mm512_load_si512(t + 64 + i), _mm512_load_si512(t + 128 + i), 0xFE), _mm512_load_si512(t + 192 + i))); }
 // lists of events; their memory is kept, as new memory costs more than filling it
 struct Lists { typedef std::vector<std::vector<u32>> V; std::unique_ptr<V> v; static std::vector<std::unique_ptr<V>>& kept() { static std::vector<std::unique_ptr<V>> k; return k; }
     Lists() { { std::lock_guard<std::mutex> g(EvSet::lock()); auto& k = kept(); if (!k.empty()) { v = std::move(k.back()); k.pop_back(); } } if (!v) v.reset(new V); } ~Lists() { std::lock_guard<std::mutex> g(EvSet::lock()); if (kept().size() < 8) kept().push_back(std::move(v)); } Lists(const Lists&) = delete; };
@@ -45,8 +50,8 @@ struct Sets {
     static u32 raw_bytes(u32 c, u32 events) { const u32 k = std::min(c, events - c); return k > FEW ? 512 : (3 * k + 1) / 2; }
     static u32 bytes(u32 e, u32 f, u32 events) { const u32 c = e & 8191, p = f & 8191; switch (e >> 13) { case RAW: return raw_bytes(c, events); case SAME: return 0; case LESS: return (3 * (p - c) + 1) / 2; default: return (p + 7) / 8; } }
     static void raw(const u8* p, u32 c, u32 all, u64* m) {  // c of a zone's events
-        if (std::min(c, all - c) > FEW) memcpy(m, p, 512); else if (c <= all - c) { memset(m, 0, 512); each_place(p, c, [&](u32 x) { m[x >> 6] |= 1ULL << (x & 63); }); }
-        else { memset(m, 255, 512); if (all < 4096) for (u32 i = 0; i < 64; i++) m[i] = all >= 64 * i + 64 ? ~0ULL : all <= 64 * i ? 0 : ~0ULL >> (64 - (all & 63)); each_place(p, all - c, [&](u32 x) { m[x >> 6] &= ~(1ULL << (x & 63)); }); } }
+        if (std::min(c, all - c) > FEW) memcpy(m, p, 512); else if (c <= all - c) mark(p, c, m);
+        else { mark(p, all - c, m); for (u32 i = 0; i < 64; i++) m[i] = all >= 64 * i + 64 ? ~m[i] : all <= 64 * i ? 0 : ~m[i] & ~0ULL >> (64 - (all & 63)); } }
     // the set of one string, zone by zone
     struct View { const StDir* g[DEPTH + 1]; const u8* d[DEPTH + 1]; int n = 0; u32 docs = 0; u64 nz = 0; u32 last = 4096;
         u32 count(u64 z) const { return g[0][z / PER].e[z % PER] & 8191; }
@@ -61,8 +66,8 @@ struct Sets {
                 if (x >> 13 != SAME) { const u8* b = d[k] + at; a.p[a.n] = b; a.e[a.n++] = x; const u32 y = x >> 13 == RAW ? raw_bytes(x & 8191, 4096) : 192; for (u32 i = 0; i < y; i += 64) __builtin_prefetch(b + i); } if (x >> 13 == RAW) return; e = f; } }
         void get(const At& a, u64 z, u64* m) const { int k = a.n - 1; if (k < 0) { memset(m, 0, 512); return; } const u32 c = a.e[k] & 8191, all = z + 1 == nz ? last : 4096; const u8* p = a.p[k];
             raw(p, c, all, m);
-            for (u32 have = c; k-- > 0; have = a.e[k] & 8191) { p = a.p[k]; if (a.e[k] >> 13 == LESS) { each_place(p, have - (a.e[k] & 8191), [&](u32 x) { m[x >> 6] &= ~(1ULL << (x & 63)); }); continue; }
-                u64 at = 0; for (u64 y = nonzero(m); y; y &= y - 1) { u64& w = m[__builtin_ctzll(y)]; u64 b; memcpy(&b, p + (at >> 3), 8); if (at & 7) b = b >> (at & 7) | (u64)p[(at >> 3) + 8] << (64 - (at & 7)); at += __builtin_popcountll(w); w = _pdep_u64(b, w); } } }
+            for (u32 have = c; k-- > 0; have = a.e[k] & 8191) { p = a.p[k]; if (a.e[k] >> 13 == LESS) { u64 t[64]; mark(p, have - (a.e[k] & 8191), t); for (int i = 0; i < 64; i++) m[i] &= ~t[i]; continue; }
+                u64 at = 0; const auto next = [&](u64& w) { u64 b; memcpy(&b, p + (at >> 3), 8); b = b >> (at & 7) | (u64)p[(at >> 3) + 8] << 1 << (63 - (at & 7)); at += __builtin_popcountll(w); w = _pdep_u64(b, w); }; const u64 y0 = nonzero(m); if (__builtin_popcountll(y0) > 24) for (int i = 0; i < 64; i++) next(m[i]); else for (u64 y = y0; y; y &= y - 1) next(m[__builtin_ctzll(y)]); } }
     };
     View view(u32 set) const { View v; v.docs = st[set].docs; v.nz = nz; v.last = (u32)(h->ndocs - (nz - 1) * 4096); for (; set != NOREF; set = st[set].ref) { v.g[v.n] = dir + (u64)set * nd; v.d[v.n++] = d + st[set].at; } return v; }
     // a set as a bitmap whose zones are made when they are asked for; one thread
@@ -81,7 +86,7 @@ struct Sets {
         for (auto& x : R) if (!late) put(x.first, x.second); else for (u64 b = x.first / 64; b * 64 < x.second; b++) if (s.X1[b] >= d0) put(std::max(x.first, b * 64), std::min(x.second, b * 64 + 64));  // the newest event of 64 rows is known
         if (job.back() < v.size()) job.push_back(v.size()); const size_t nj = job.size() - 1; const u32 lo = (u32)d0, len = (u32)(std::min(d1, o.n) - std::min<u64>(d0, o.n)); const bool all = !d0 && d1 >= o.n; if (!len) return;
         const auto read = [&](size_t i, auto f) { static thread_local std::vector<u32> d; s.docs_of(&v[job[i]], job[i + 1] - job[i], d); if (all && !only) { for (const u32 x : d) f(x); return; } for (const u32 x : d) if (x - lo < len && (!only || (only->z[x >> 12] && only->has(x)))) f(x); };
-        u64 *const w = o.w.data(); u8* const z = o.z.data(); const auto set = [&](u32 x) { w[x >> 6] |= 1ULL << (x & 63); z[x >> 12] = 1; }; if (T < 2 || n < 100000) { for (size_t i = 0; i < nj; i++) read(i, set); return; }
+        u64 *const w = o.w.data(); u8* const z = o.z.data(); const auto set = [&](u32 x) { w[x >> 6] |= 1ULL << (x & 63); z[x >> 12] = 1; }; if (T < 2 || n < 10000) { for (size_t i = 0; i < nj; i++) read(i, set); return; }
         const u32 P = 8 * T, by = (u32)(o.zones() / P + 1); const Lists L; auto& own = *L.v; if (own.size() < T * P) own.resize(T * P); for (auto& x : own) x.clear();  // by zones: what a thread found in a stretch of them
         par(T, nj, [&](size_t i, int t) { auto* b = &own[t * P]; read(i, [&](u32 x) { b[(x >> 12) / by].push_back(x); }); }); par(T, P, [&](size_t p, int) { for (int t = 0; t < T; t++) for (const u32 x : own[t * P + p]) set(x); }); }
 };

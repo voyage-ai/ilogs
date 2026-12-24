@@ -28,7 +28,8 @@ struct Direct {
         for (size_t i = 0; i < ends.size();) { Ranges v; u64 m = 0; while (i < ends.size() && v.size() < 64) { v.push_back(ends[i]); m += ends[i].second - ends[i].first; i++; } const size_t a = few.size(); few.resize(a + m + 8); E.docs(v.data(), v.size(), few.data() + a); few.resize(a + m); } }
     const int T; int team(size_t blocks) const { static const bool small = getenv("ILOGS_SMALL"); return (int)std::min<size_t>(T, 1 + blocks / (small ? 2 : 700)); }  // a thread for 100 us of work
     static constexpr double OPEN = 1.7e-7;  // seconds for 64 rows, about
-    double cost() const { return blocks * OPEN; }
+    double open() const { return OPEN * (bm || col || f.k == Filt::ALL ? 1 : 5); }  // a filter that may() cannot look up: every event is tested
+    double cost() const { return blocks * open(); }
     std::vector<u32> some; double each = 0;  // the newest event of a sample of the blocks of 64 rows, newest first; how many blocks each stands for
     void sample() { const u64 st = std::max<u64>(1, blocks / 1024); u64 left = 0; for (auto& r : mid) { u64 a = r.first + left * 16; for (; a + 16 <= r.second; a += 16 * st) some.insert(some.end(), X1 + a, X1 + a + 16); left = (a - r.second) / 16 % st; if (some.size() > 8192) break; } std::sort(some.rbegin(), some.rend()); each = some.empty() ? 0 : (double)blocks / some.size(); }
     // of 16 events those that may pass: one condition of the filter that all must meet, looked up at once
@@ -69,7 +70,7 @@ struct Direct {
         const auto best = [&](u64 i) { u32 x = 0; for (auto* p : N) x = std::max(x, p[i]); return x; }; const auto offer = [&](u32 x) { if (x <= from && x > t.lo) { u32& g = gone[(x - 1) & 255]; if (g != x - 1) { g = x - 1; if (f.test(x - 1)) t.add(x - 1); } } }; const auto see = [&](u64 a, u64 e) { for (; a < e; a++) { const u32 x = best(a); if (x > t.lo) { offer(x); v.push_back({x, a}); } } };
         for (auto& r : R) { const u64 a = (r.first + BL - 1) / BL, e = r.second / BL; if (a >= e) { loose.push_back(r); continue; } if (r.first < a * BL) loose.push_back({r.first, a * BL}); if (e * BL < r.second) loose.push_back({e * BL, r.second}); full.push_back({a, e}); }
         for (auto& r : full) { const u64 a = (r.first + L2 - 1) / L2, e = r.second / L2; if (a >= e) { see(r.first, r.second); continue; } see(r.first, a * L2); see(e * L2, r.second); for (u64 i = a; i < e; i++) { const u32 x = best(n1 + i); if (x > t.lo) { offer(x); up.push_back({x, i}); } } }
-        const double most = now() + std::max(b, 3e-3); u32 done = 0; for (auto& x : up) if (x.first > t.lo) { if (++done % 256 == 0 && now() > most) return false; see(x.second * L2, x.second * L2 + L2); }  // few events pass, all of them old: another way
+        { u32 i = 0; for (auto& x : up) { if (++i % 64 == 0 && now() > end) return false; if (x.first > t.lo) see(x.second * L2, x.second * L2 + L2); } }  // many rows and nothing found: no time for all of them
         std::vector<u32> o(64 * 64 + 8); std::pair<u64, u64> w[64]; int c = 0; const auto flush = [&] { u64 m = 0; for (int i = 0; i < c; i++) m += w[i].second - w[i].first; if (c) { E.docs(w, c, o.data()); take(t, gone, o.data(), m); } c = 0; }; const auto open = [&](u64 a, u64 e) { while (a < e) { const u64 z = std::min(e, a / 64 * 64 + 64); if (X1[a / 64] >= t.lo) { w[c++] = {a, z}; if (c == 64) flush(); } a = z; } };
         for (auto& r : loose) open(r.first, r.second); flush();
         v.erase(std::remove_if(v.begin(), v.end(), [&](const It& x) { return x.first <= t.lo; }), v.end()); const auto less = [](const It& a, const It& b) { return a.first < b.first; }; std::make_heap(v.begin(), v.end(), less); bool all = true;

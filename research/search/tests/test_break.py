@@ -172,7 +172,7 @@ codes = [os.waitpid(p, 0)[1] for p in kids]; stop.append(1); [t.join() for t in 
 if any(codes): wrong("forked processes", codes)
 say("6 forked processes; exit codes", codes)
 # ---- optional files missing
-OPT = ["near.bin", "best.bin", "counts.bin", "rows.bin", "starts.bin", "sets.bin", "grams.bin", "words.bin", "mx.bin", "scores.bin", "ht.bin", "ev.bin", "an.bin", "q3.bin", "q8.bin", "cols.bin", "scores.txt", "cols.txt"]; tmp = tempfile.mkdtemp()
+OPT = ["typos.bin", "near.bin", "best.bin", "counts.bin", "rows.bin", "starts.bin", "sets.bin", "grams.bin", "words.bin", "mx.bin", "scores.bin", "ht.bin", "ev.bin", "an.bin", "q3.bin", "q8.bin", "cols.bin", "scores.txt", "cols.txt"]; tmp = tempfile.mkdtemp()
 for f in [*[(x,) for x in OPT], ("rows.bin", "sets.bin"), ("rows.bin", "grams.bin", "sets.bin"), ("mx.bin", "grams.bin"), tuple(r.sample(OPT[:8], 3)), ("scores.bin", "scores.txt"), ("cols.bin", "cols.txt", "scores.bin", "scores.txt")]:
     X = tempfile.mkdtemp(dir=tmp); part = r.choice([shards, shards[:1]])
     for s in shards: os.makedirs(f"{X}/{s}"); [os.symlink(os.path.realpath(f"{P}/{s}/{y}"), f"{X}/{s}/{y}") for y in os.listdir(f"{P}/{s}") if y not in f or s not in part]
@@ -182,7 +182,14 @@ for f in [*[(x,) for x in OPT], ("rows.bin", "sets.bin"), ("rows.bin", "grams.bi
     nof = {"cols.txt": ["tool", "role", "time", "session", "model", "error", "source"], "scores.txt": list(SC)}; gone = [y for x in f for y in nof.get(x, [])]; use = [x for x in r.sample(DONE, min(len(DONE), 90)) if not any(f'"{g}"' in json.dumps([x[1]["where"], x[1]["by"], x[1]["rank"]]) for g in gone)]
     out = []; replay(Y, use, "without " + " ".join(f), out); [wrong(*x) for x in out[:3]]
     for y in gone[:1]:
-        try: Y.raw(b"e", rank=y); wrong("accepted without", f)
+        try:
+            got = Y.raw(b"e", rank=y)["top"]
+            if part != shards and y in SC:  # as after an add() without classifiers: the events of the segment without scores are left out, and pass no filter on them
+                n0 = S.ix.shard_n(0) and Y.ix.without([]).with_segments(1, []).ndocs(); full = [x for x in S.raw(b"e", rank=y, limit=D)["top"] if x >= n0][:10]
+                if got != full: wrong("rank with a segment without scores", f, got[:4], full[:4])
+                a, b = [[x for x in Z.raw(b"e", where=[y, "Gte", 0.2], limit=D)["top"] if x >= n0 or Z is Y] for Z in (S, Y)]
+                if a != b: wrong("filter with a segment without scores", f, len(a), len(b))
+            else: wrong("accepted without", f)
         except RuntimeError: pass
     for ws in ([b"error", b"file"], [b"the"]):
         a, b = S.rank_raw(ws, limit=20), Y.rank_raw(ws, limit=20)

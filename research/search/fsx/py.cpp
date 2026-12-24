@@ -12,6 +12,12 @@ using namespace fsx;
 #include <set>
 #include "query.hpp"
 #include <pthread.h>
+#include "cache.hpp"
+#include "front.hpp"
+#include "hits.hpp"
+// A query with its strings and expression made ready (nothing of Python is left in it, so it runs without the GIL), and what comes out
+struct Ask { std::vector<Strs> all; Strs none; bool regex = false, icase = false, implied = false, count = false; std::string re, prog, group, rank, fuzzy; std::string key; std::unique_ptr<std::vector<Filt>> filt; size_t k = 10; u64 per = 1; int T = 1, typos = 1; };
+struct Answer { std::vector<u64> top, sc; long long docs = 0; std::vector<std::pair<std::string_view, u64>> gv; std::map<u64, u64> gn; const Col* col = nullptr; Groups one; /* of an index with one segment */ std::string plan; u64 gave_up = 0; std::shared_ptr<Regex> re; std::vector<Seg> seg; std::vector<std::shared_ptr<void>> hold; };
 struct Index {
     std::vector<Shard*> shards;
     std::vector<u64> doc_base;
@@ -28,6 +34,7 @@ struct Index {
         return v[i] = o; }
     std::vector<std::shared_ptr<Cols>> cols;
     std::vector<std::shared_ptr<Words>> lists; std::vector<std::shared_ptr<Grams>> grams; std::vector<std::shared_ptr<Sets>> sets;
+    Kept<std::vector<Filt>> filters;  // compiled, by what search.py passed
     std::vector<std::string> label;  // per shard, "" if the index was not split
     Index(const std::string& path, bool ram) {
         std::vector<std::string> dirs;
@@ -43,7 +50,7 @@ struct Index {
     }
     // one more segment, after the others: its events count as newer
     void attach(const std::string& dir, bool ram) {
-        auto s = std::make_shared<Shard>(); s->open(dir, ram); auto c = std::make_shared<Cols>(); c->open(dir, ram, s->h.ndocs); auto w = std::make_shared<Words>(); w->open(dir, ram, s->h.ndocs); auto gr = std::make_shared<Grams>(); gr->open(dir, ram, s->h.ndocs); if (gr->h) { s->GR = gr.get(); s->narrow = Grams::places; } c->tops = std::make_shared<Best>(); c->tops->open(dir, ram, *c, s->h.ndocs); auto se = std::make_shared<Sets>(); se->open(dir, ram, *s); c->counts = std::make_shared<Counts>(); c->counts->open(dir, ram, *s); if (s->RT) Marks::warm(s->h.ndocs, 4);
+        auto s = std::make_shared<Shard>(); s->open(dir, ram); auto c = std::make_shared<Cols>(); c->open(dir, ram, s->h.ndocs); auto w = std::make_shared<Words>(); w->open(dir, ram, s->h.ndocs); auto gr = std::make_shared<Grams>(); gr->open(dir, ram, s->h.ndocs); if (gr->h) { s->GR = gr.get(); s->narrow = Grams::places; } c->tops = std::make_shared<Best>(); c->tops->open(dir, ram, *c, s->h.ndocs); auto se = std::make_shared<Sets>(); se->open(dir, ram, *s); c->counts = std::make_shared<Counts>(); c->counts->open(dir, ram, *s); c->typos = std::make_shared<Typos>(); c->typos->open(dir, ram, s->h.n); c->runs = std::make_shared<Runs>(); c->runs->open(*c, s->D, s->h.n - 1); if (c->runs->len.empty()) c->runs = nullptr; /* no fields */ if (s->RT) Marks::warm(s->h.ndocs, 4); Scratch::warm(s->h.ndocs);
         char buf[256] = {0}; if (FILE* f = fopen((dir + "/label.txt").c_str(), "r")) { if (fscanf(f, "%255s", buf) != 1) buf[0] = 0; fclose(f); }  // label.txt: the class every document of the segment has (split_key)
         doc_base.push_back(shards.empty() ? 0 : doc_base.back() + shards.back()->h.ndocs); label.push_back(buf); shards.push_back(s.get()); own.push_back(s); dead.push_back(nullptr); cols.push_back(c); lists.push_back(w); grams.push_back(gr); sets.push_back(se); odd_of(shards.size() - 1, true);
     }
@@ -443,6 +450,9 @@ struct Index {
         return {n, top};
     }
     // ---- queries (query.hpp). Filter from Python: ["And", [f, ...]], ["Or", [f, ...]], ["Not", f], [field, op, value]
+    bool elsewhere(const std::string& a) const { for (auto& c : cols) if (c->c.count(a)) return true; return false; }  // another segment has the field
+    double mean() const { const Words& w = *lists[0]; return w.h && w.h->mean > 0 ? w.h->mean : (double)shards[0]->h.n / std::max<u64>(1, shards[0]->h.ndocs); }
+    std::vector<std::string> scored() const { return cols[0]->scored; }
     Filt filter(size_t i, const py::handle& h) const {
         const Shard& s = *shards[i]; const Cols& C = *cols[i]; Filt f; const py::sequence q = py::reinterpret_borrow<py::sequence>(h); const std::string a = py::cast<std::string>(q[0]);
         if (a == "And" || a == "Or") { f.k = a == "And" ? Filt::AND : Filt::OR; for (auto x : py::reinterpret_borrow<py::sequence>(q[1])) f.sub.push_back(filter(i, x));
@@ -451,7 +461,7 @@ struct Index {
         if (a == "Not") { f.k = Filt::NOT; f.sub.push_back(filter(i, q[1])); return f; }
         const std::string op = py::cast<std::string>(q[1]); const py::object v = q[2];
         if (op == "NotEq" || op == "NotIn") { f.k = Filt::NOT; f.sub.push_back(filter(i, py::make_tuple(a, op == "NotEq" ? "Eq" : "In", v))); return f; }
-        const Col* c = nullptr; if (a != "bytes") { auto it = C.c.find(a); if (it == C.c.end()) throw std::runtime_error("no field " + a + (C.n ? "" : " (index without fields: run fields.py)")); c = &it->second; f.zone = &C.zone.at(a); }
+        const Col* c = nullptr; if (a != "bytes") { auto it = C.c.find(a); if (it == C.c.end() && elsewhere(a)) { f.k = Filt::RANGE; f.len = true; f.D = s.D; f.nd = s.h.ndocs; f.end = s.h.n - 1; f.lo = 1; f.hi = 0; f.est = 0; return f; }  /* added events without scores: none passes */ if (it == C.c.end()) throw std::runtime_error("no field " + a + (C.n ? "" : " (index without fields: run fields.py)")); c = &it->second; f.zone = &C.zone.at(a); }
         f.col = c;
         if (c && !c->values.empty()) {
             if (op != "Eq" && op != "In") throw std::runtime_error(op + " needs a number, " + a + " is a name");
@@ -460,36 +470,49 @@ struct Index {
             if (ses && f.d1 <= f.d0) f.d0 = f.d1 = 0;
             std::sort(f.also.begin(), f.also.end()); f.est = (double)(n + f.also.size()) / std::max<u64>(1, C.n);
         } else {
-            f.k = Filt::RANGE; f.len = !c; f.D = s.D; f.nd = s.h.ndocs; f.end = s.h.n - 1; const long long x = op == "In" ? 0 : py::cast<long long>(v);
+            f.k = Filt::RANGE; f.len = !c; f.runs = C.runs.get(); f.list = c && C.runs ? C.runs->list(*c) : nullptr; f.D = s.D; f.nd = s.h.ndocs; f.end = s.h.n - 1; const long long x = op == "In" ? 0 : py::cast<long long>(v);
             if (op == "Eq") f.lo = f.hi = x; else if (op == "Lt") { f.hi = x - 1; if (x <= 0) { f.lo = 1; f.hi = 0; } } else if (op == "Lte") { f.hi = x; if (x < 0) { f.lo = 1; f.hi = 0; } } else if (op == "Gt") f.lo = x < 0 ? 0 : x + 1; else if (op == "Gte") f.lo = std::max(0LL, x); else throw std::runtime_error("unknown operator " + op);
             if (c) { u64 z = 0, nz = 0; for (size_t b = 0; b < f.zone->size(); b += f.zone->size() / 1024 + 1) { const auto& x = (*f.zone)[b]; nz++; z += x.second >= f.lo && x.first <= f.hi; } f.est = std::min((double)z / std::max<u64>(1, nz), C.share(a, f.lo, f.hi)); } else f.est = 0.5;
         }
         return f;
     }
-    py::dict query(const std::vector<Strs>& all, const Strs& none, const py::object& regex, bool icase, bool implied, const py::object& filt, size_t k, bool count, const std::string& group, u64 per, int T, const std::string& rank, const std::string& fuzzy, int typos, const std::string& prog) const {
-        std::shared_ptr<Fuzzy> fz; if (!fuzzy.empty()) fz = std::make_shared<Fuzzy>(fuzzy, typos);
+    // the values of a field as Python strings: made once, as a query may count for 100,000 sessions. Needs the GIL
+    static const std::vector<PyObject*>& names(const Col& c) { typedef std::vector<PyObject*> V; if (!c.names) { auto v = std::make_unique<V>(); for (auto& x : c.values) { PyObject* o = PyUnicode_DecodeUTF8(x.data(), (Py_ssize_t)x.size(), "replace"); if (!o) throw py::error_already_set(); PyObject_Hash(o); v->push_back(o); }
+            c.names = std::shared_ptr<void>(v.release(), [](void* p) { if (Py_IsInitialized()) { const PyGILState_STATE g = PyGILState_Ensure(); for (PyObject* o : *(V*)p) Py_DECREF(o); PyGILState_Release(g); } delete (V*)p; }); } return *(const V*)c.names.get(); }
+    // the filter on every segment, from the kept ones or compiled now (needs the GIL)
+    std::unique_ptr<std::vector<Filt>> filts(const py::handle& h, const std::string& key) const { if (h.is_none()) return nullptr; auto v = filters.take(key); if (v) return v; v.reset(new std::vector<Filt>()); for (size_t i = 0; i < shards.size(); i++) { v->push_back(filter(i, h)); v->back().finish(shards[i]->h.ndocs); } return v; }
+    // the events for a query, newest first; without the GIL
+    void run(Ask& a, Answer& ans) const {
+        const auto& all = a.all; const auto& none = a.none; const bool icase = a.icase, implied = a.implied, count = a.count; const size_t k = a.k; const std::string &group = a.group, &rank = a.rank, &prog = a.prog; const u64 per = a.per; const int T = a.T; auto &top = ans.top; auto& docs = ans.docs; auto& gv = ans.gv; auto& gn = ans.gn; auto& plan = ans.plan; auto& gave_up = ans.gave_up;
+        std::shared_ptr<Fuzzy> fz; if (!a.fuzzy.empty()) fz = std::make_shared<Fuzzy>(a.fuzzy, a.typos);
         std::vector<std::pair<u64, u64>> best;
-        std::vector<u64> top; long long docs = 0; std::vector<std::pair<std::string_view, u64>> gv; std::unordered_map<std::string_view, size_t> gat; std::map<u64, u64> gn; std::string plan; u64 gave_up = 0; std::shared_ptr<Regex> re; if (!regex.is_none()) re = std::make_shared<Regex>(py::cast<std::string>(regex), icase, prog);
+        std::unordered_map<std::string_view, size_t> gat; std::shared_ptr<Regex> re; if (a.regex) re = std::make_shared<Regex>(a.re, icase, prog);
         for (size_t i = shards.size(); i-- > 0;) {
-            const Shard& s = *shards[i]; Query q; q.none = none; q.re = re; q.fz = fz; q.re_implies = implied; if (!filt.is_none()) q.f = filter(i, filt); q.f.dead = dead[i].get(); q.f.finish(s.h.ndocs); q.k = k - std::min(k, top.size()); q.count = count; q.group = group; q.per = per; q.rank = rank; if (!rank.empty()) { q.k = k; if (!cols[i]->c.count(rank) || !cols[i]->c.at(rank).values.empty()) throw std::runtime_error("no number field " + rank); } q.T = std::max(1, T);
+            if ((!rank.empty() && !cols[i]->c.count(rank) && elsewhere(rank)) || (!group.empty() && !cols[i]->c.count(group) && elsewhere(group))) continue;  // events without this field are left out
+            const Shard& s = *shards[i]; Query q; q.none = none; q.re = re; q.fz = fz; q.re_implies = implied; if (a.filt) q.f = std::move((*a.filt)[i]); else q.f.finish(s.h.ndocs); q.f.dead = dead[i].get(); q.k = k - std::min(k, top.size()); q.count = count; q.group = group; q.per = per; q.rank = rank; if (!rank.empty()) { q.k = k; if (!cols[i]->c.count(rank) || !cols[i]->c.at(rank).values.empty()) throw std::runtime_error("no number field " + rank); } q.T = std::max(1, T);
             if (!group.empty() && !cols[i]->c.count(group)) throw std::runtime_error("no field " + group);
-            std::shared_ptr<Odd> no; Strs piece; if (re && !re->prog.empty()) { if (rank.empty() && !fz) no = odd_of(i, false); if (no && no->many) no = nullptr; auto x = std::make_shared<Rx>(re->prog, s.h.C, !no); if (x->ok && x->pairs) { auto y = no ? odd_of(i, true) : nullptr; if (y && !y->many) no = y; else x->pairs = false; } if (x->ok) { q.rx = x; if (no) q.f.dead = no->d.get(); if (x->any) { q.re = nullptr; q.rx = nullptr; } } else no = nullptr;
-                std::string one; if (q.rx && !x->never && Rx::plain(x->T, one)) { RxTree y; y.open(re->prog, s.h.C, true); if (Rx::plain(y, one)) { q.re = nullptr; q.rx = nullptr; no = nullptr; q.f.dead = dead[i].get(); piece = {one}; } } }
-            Out o; bool never = false; { py::gil_scoped_release g;
+            std::shared_ptr<Odd> no; Strs piece; if (re && !re->prog.empty()) { if (rank.empty() && !fz) no = odd_of(i, false); if (no && no->many) no = nullptr; auto x = std::make_shared<Rx>(re->prog, s.h.C, !no); if (x->ok && x->pairs) { auto y = no ? odd_of(i, true) : nullptr; if (y && !y->many) no = y; else x->pairs = false; } if (x->ok) { q.rx = x; if (no) q.f.dead = no->d.get(); if (x->one && !count2(s, (const u8*)"\xff\xff", 2) && !count2(s, (const u8*)"\xff\xfa", 2)) x->any = true; /* no event is empty */ if (x->any) { q.re = nullptr; q.rx = nullptr; } } else no = nullptr;
+                std::string one; if (q.rx && !x->never && Rx::plain(x->T, one)) { RxTree y; y.open(re->prog, s.h.C, true); if (Rx::plain(y, one)) { q.re = nullptr; q.rx = nullptr; no = nullptr; q.f.dead = dead[i].get(); piece = {one}; } } if (re && (q.rx || !piece.empty())) { ans.seg.push_back({&s, q.rx, no ? &no->ev : nullptr, piece.empty() ? "" : piece[0]}); ans.hold.push_back(no); } }
+            Out o; bool never = false; {
                 if (!(re && !q.re && implied)) for (auto& c : all) { if (!icase) { q.all.push_back(c); continue; } Strs v; bool fits = true; for (auto& x : c) if (!case_variants(s, x, 200000, v)) { fits = false; break; } if (!fits) throw std::runtime_error("too many spellings when case is ignored: use a longer string"); if (v.empty()) never = true; q.all.push_back(v); }
                 if (q.rx && !q.rx->never && !q.rx->one) rx_pieces(s, q.rx->T, piece); else if (q.re && !q.rx && !re->prog.empty()) try { RxTree y; y.open(re->prog, s.h.C, true); rx_pieces(s, y, piece); } catch (const std::length_error&) { piece.clear(); } if (!piece.empty()) { q.own = (int)q.all.size(); q.all.push_back(piece); }
                 if (never) o.docs = 0; else {
                     if (fz) run_typos(s, *cols[i], q, grams[i].get(), sets[i].get(), o); else Runner(s, *cols[i], q, grams[i].get(), sets[i].get()).run(o);
                     if (no && !no->ev.empty()) { Query w = q; w.f.dead = dead[i].get(); w.re = re; w.rx = std::make_shared<Rx>(re->prog, s.h.C, true); if (!w.rx->ok) w.rx = nullptr; Runner R(s, *cols[i], w); Runner::Th t; const bool some = !count && group.empty(); for (size_t j = no->ev.size(); j-- > 0;) { const u32 d = no->ev[j]; if ((some && (!q.k || (o.top.size() >= q.k && d < o.top.back()))) || !R.ok(d, -1, t)) continue; if (o.docs >= 0) o.docs++; if (!group.empty()) o.groups[cols[i]->c.at(group).at(d) / per]++; if (q.k) { o.top.insert(std::lower_bound(o.top.begin(), o.top.end(), (u64)d, std::greater<u64>()), d); if (o.top.size() > q.k) o.top.resize(q.k); } } } } }
+            if (a.filt) (*a.filt)[i] = std::move(q.f);
             if (!rank.empty()) { for (size_t j = 0; j < o.top.size(); j++) best.push_back({o.score[j], doc_base[i] + o.top[j]}); plan += (plan.empty() ? "" : ";") + o.plan; docs = -1; continue; }
             for (u64 x : o.top) top.push_back(doc_base[i] + x); docs = docs < 0 || o.docs < 0 ? -1 : docs + o.docs; plan += (plan.empty() ? "" : ";") + o.plan;
-            if (!group.empty()) { const Col& c = cols[i]->c.at(group); for (auto& [a, b] : o.groups) if (c.values.empty()) gn[a * per] += b; else { const std::string_view v = c.values[a]; if (shards.size() > 1) { const auto [x, fresh] = gat.emplace(v, gv.size()); if (!fresh) { gv[x->second].second += b; continue; } } gv.push_back({v, b}); } }
+            if (!group.empty()) { const Col& c = cols[i]->c.at(group); if (shards.size() == 1 && c.values.size() < 1000000) { ans.col = &c; ans.one = std::move(o.groups); } else for (auto& [a, b] : o.groups) if (c.values.empty()) gn[a * per] += b; else { const std::string_view v = c.values[a]; if (shards.size() > 1) { const auto [x, fresh] = gat.emplace(v, gv.size()); if (!fresh) { gv[x->second].second += b; continue; } } gv.push_back({v, b}); } }
             if (!count && group.empty() && top.size() >= k && i) docs = -1;
             if (!count && group.empty() && top.size() >= k) break;
         }
-        std::vector<u64> sc; if (!rank.empty()) { std::sort(best.rbegin(), best.rend()); if (best.size() > k) best.resize(k); for (auto& x : best) { sc.push_back(x.first); top.push_back(x.second); } }
-        if (re) gave_up = re->gave_up; py::dict r; r["scores"] = sc; r["events"] = docs; r["top"] = top; r["plan"] = plan; r["regex_gave_up"] = gave_up; if (!group.empty()) { py::dict g; for (auto& [a, b] : gv) g[py::reinterpret_steal<py::object>(PyUnicode_DecodeUTF8(a.data(), (Py_ssize_t)a.size(), "replace"))] = b; for (auto& [a, b] : gn) g[py::int_(a)] = b; r["groups"] = g; } return r;
+        auto& sc = ans.sc; if (!rank.empty()) { std::sort(best.rbegin(), best.rend()); if (best.size() > k) best.resize(k); for (auto& x : best) { sc.push_back(x.first); top.push_back(x.second); } }
+        if (re) gave_up = re->gave_up; ans.re = re;
     }
+    py::dict result(Ask& a, Answer& x) const { if (a.filt) filters.give(a.key, std::move(a.filt)); py::dict r; r["scores"] = x.sc; r["events"] = x.docs; r["top"] = x.top; r["plan"] = x.plan; r["regex_gave_up"] = x.gave_up; if (!a.group.empty()) { py::dict g; if (x.col) { const std::vector<PyObject*>* nm = x.col->values.empty() ? nullptr : &names(*x.col); for (auto& [v, n] : x.one) { const py::object c = py::reinterpret_steal<py::object>(PyLong_FromUnsignedLongLong(n)), k = nm ? py::reinterpret_borrow<py::object>((*nm)[v]) : py::reinterpret_steal<py::object>(PyLong_FromUnsignedLongLong(v * a.per)); if (PyDict_SetItem(g.ptr(), k.ptr(), c.ptr())) throw py::error_already_set(); } }
+        for (auto& [v, n] : x.gv) g[py::reinterpret_steal<py::object>(PyUnicode_DecodeUTF8(v.data(), (Py_ssize_t)v.size(), "replace"))] = n; for (auto& [v, n] : x.gn) g[py::int_(v)] = n; r["groups"] = g; } return r; }
+    py::dict query(const std::vector<Strs>& all, const Strs& none, const py::object& regex, bool icase, bool implied, const py::object& filt, size_t k, bool count, const std::string& group, u64 per, int T, const std::string& rank, const std::string& fuzzy, int typos, const std::string& prog) const {
+        Ask a; a.all = all; a.none = none; if (!regex.is_none()) { a.regex = true; a.re = py::cast<std::string>(regex); } a.icase = icase; a.implied = implied; a.filt = filts(filt, ""); a.k = k; a.count = count; a.group = group; a.per = per; a.T = T; a.rank = rank; a.fuzzy = fuzzy; a.typos = typos; a.prog = prog; Answer x; { py::gil_scoped_release g; run(a, x); } return result(a, x); }
     // the words and pairs that say most about some events: (string, is a pair, share of the events with it). See Search.terms
     std::vector<std::tuple<py::bytes, bool, double>> terms(const std::vector<u64>& ev, size_t most) const {
         std::vector<std::tuple<double, std::string_view, bool, double>> v; Terms t; std::vector<std::tuple<py::bytes, bool, double>> o;
@@ -555,6 +578,7 @@ struct Index {
             if (s->RT) f.push_back(s->dir + "/rows.bin");
             if (s->SB) f.push_back(s->dir + "/starts.bin");
             if (std::ifstream(s->dir + "/near.bin").good()) f.push_back(s->dir + "/near.bin");
+            if (std::ifstream(s->dir + "/typos.bin").good()) f.push_back(s->dir + "/typos.bin");
             if (s->AH) f.push_back(s->dir + "/an.bin");
             for (auto& p : s->text.paths) f.push_back(p);
             for (auto& p : s->meta.paths) f.push_back(p);
@@ -577,9 +601,53 @@ static PyObject* fast_text(PyObject* self, PyObject* const* a, Py_ssize_t na) {
     PyObject* l = PyList_New(top.size()); if (!l) return nullptr; for (size_t i = 0; i < top.size(); i++) PyList_SET_ITEM(l, i, PyLong_FromUnsignedLongLong(top[i]));
     return Py_BuildValue("{s:[],s:L,s:N,s:s#,s:i}", "scores", "events", docs, "top", l, "plan", plan.data(), (Py_ssize_t)plan.size(), "regex_gave_up", 0);
 }
-static PyMethodDef FAST[] = {{"count_il", (PyCFunction)fast_count, METH_O, nullptr}, {"text", (PyCFunction)(void*)fast_text, METH_FASTCALL, nullptr}};
 extern "C" void GOMP_critical_start(void); extern "C" void GOMP_critical_end(void);  // the lock of `omp critical`
 static void after_fork() { GOMP_critical_end(); Marks::lock().unlock(); EvSet::lock().unlock(); Index::odd_lock().unlock(); }
+// ask(show, text, any, none, regex, where, limit, count, by, step, ignore_case, threads, rank, fuzzy, typos, typed, prepare, snippet): raw() (show false) or search() of search.py in one call, or None when an argument is of a
+// rare kind that only search.py understands. prepare: _where() of search.py, for filters not seen before
+struct Args { Ask a; Find find; bool one = false; };  // one: a single string without conditions
+static bool str_arg(PyObject* o, std::string& s, bool& py) { Py_ssize_t n; if (PyUnicode_Check(o)) { const char* p = PyUnicode_AsUTF8AndSize(o, &n); if (!p) { PyErr_Clear(); py = true; return false; } s.assign(p, n); return true; } char* b; if (!PyBytes_Check(o) || PyBytes_AsStringAndSize(o, &b, &n)) { PyErr_Clear(); py = true; return false; } s.assign(b, n); return true; }
+static bool int_arg(PyObject* o, long long& x, bool& py) { x = PyLong_Check(o) ? PyLong_AsLongLong(o) : -1; if (x < 0) { PyErr_Clear(); py = true; return false; } return true; }
+template <class F> static bool each_arg(PyObject* o, bool& py, F f) { if (!PyList_Check(o) && !PyTuple_Check(o)) { py = true; return false; } const Py_ssize_t n = PySequence_Fast_GET_SIZE(o); for (Py_ssize_t i = 0; i < n; i++) if (!f(PySequence_Fast_GET_ITEM(o, i))) return false; return true; }
+static bool key_of(PyObject* o, std::string& k) {  // different filters have different keys; false: not kept
+    const auto num = [&](char t, const void* p) { k += t; k.append((const char*)p, 8); }; if (PyUnicode_Check(o)) { Py_ssize_t n; const char* p = PyUnicode_AsUTF8AndSize(o, &n); if (!p) { PyErr_Clear(); return false; } const u64 l = n; num('s', &l); k.append(p, n); return true; }
+    if (PyLong_CheckExact(o)) { int over; const long long x = PyLong_AsLongLongAndOverflow(o, &over); num('i', &x); return !over; } if (PyFloat_CheckExact(o)) { const double x = PyFloat_AS_DOUBLE(o); num('f', &x); return true; }
+    if (!PyList_Check(o) && !PyTuple_Check(o)) return false; const u64 n = PySequence_Fast_GET_SIZE(o); num('l', &n); if (k.size() > 4096) return false; for (u64 i = 0; i < n; i++) if (!key_of(PySequence_Fast_GET_ITEM(o, i), k)) return false; return true; }
+// false: search.py does it (py), or an error is set
+static bool read_args(const Index& ix, PyObject* const* v, Args& r, bool& py) {
+    Ask& a = r.a; long long x; const bool typed = PyObject_IsTrue(v[14]) == 1; std::string s; const auto forms = [&](PyObject* o, Strs& to) { if (!str_arg(o, s, py)) return false; if (s.find('\xff') != std::string::npos || s.find('\xfa') != std::string::npos) { py = true; return false; }  /* the separators of events: in none */ if (!typed) { to.push_back(s); return true; } if (!Front::forms(s, to)) { py = true; return false; } return true; };
+    if (PyUnicode_Check(v[0]) || PyBytes_Check(v[0])) { a.all.emplace_back(); if (!forms(v[0], a.all.back())) return false; } else if (!each_arg(v[0], py, [&](PyObject* o) { a.all.emplace_back(); return forms(o, a.all.back()); })) return false;
+    { Strs any; if (!each_arg(v[1], py, [&](PyObject* o) { return forms(o, any); })) return false; if (PySequence_Fast_GET_SIZE(v[1])) a.all.push_back(std::move(any)); }
+    if (PyUnicode_Check(v[2]) || PyBytes_Check(v[2])) { if (!forms(v[2], a.none)) return false; } else if (!each_arg(v[2], py, [&](PyObject* o) { return forms(o, a.none); })) return false;
+    a.icase = PyObject_IsTrue(v[9]) == 1; if (!int_arg(v[5], x, py)) return false; a.k = x; a.count = PyObject_IsTrue(v[6]) == 1; if (!str_arg(v[7], a.group, py) || !int_arg(v[8], x, py) || !x) { py = true; return false; } a.per = x; if (!int_arg(v[10], x, py)) return false; a.T = (int)std::min(x, 1024LL); if (!str_arg(v[11], a.rank, py) || !str_arg(v[12], a.fuzzy, py) || !int_arg(v[13], x, py)) return false; a.typos = (int)std::min(x, 1LL << 20); if (!a.fuzzy.empty() && a.icase) { py = true; return false; }  // refused there
+    if (v[3] != Py_None) { const char* t = getenv("ILOGS_RX"); if ((t && !strcmp(t, "4")) || !str_arg(v[3], a.re, py) || !Front::regex(a.re, typed, a.icase, a.prog)) { py = true; return false; } a.regex = true; a.implied = a.all.empty(); }
+    r.one = v[4] == Py_None && !a.regex && a.all.size() == 1 && a.all[0].size() == 1 && a.none.empty() && !a.icase && a.group.empty() && a.rank.empty() && a.fuzzy.empty() && PySequence_Fast_GET_SIZE(v[1]) == 0;
+    if (v[4] != Py_None) { if (!key_of(v[4], a.key)) a.key.clear(); a.filt = ix.filters.take(a.key); if (!a.filt) { auto w = py::reinterpret_steal<py::object>(PyObject_CallOneArg(v[15], v[4])); if (!w) return false; a.filt = ix.filts(w, ""); } }
+    Find& f = r.find; f.icase = a.icase; if (a.regex) { f.regex = a.re; f.prog = a.prog; } else if (!a.fuzzy.empty()) f.fz = std::make_shared<Fuzzy>(a.fuzzy, a.typos); else if (!a.all.empty()) f.any = a.all[0]; return true; }
+static bool shown(const Index& ix, const std::vector<u64>& top, std::vector<Shown>& v) { v.resize(top.size()); for (size_t j = 0; j < top.size(); j++) { size_t i = ix.shards.size() - 1; if (top[j] >= ix.doc_base[i] + ix.shards[i]->h.ndocs) return false; while (ix.doc_base[i] > top[j]) i--; Shown& x = v[j]; x.id = top[j]; x.d = top[j] - ix.doc_base[i]; x.s = ix.shards[i]; x.own = ix.own[i]; } return true; }
+static PyObject* list_of(const std::vector<Shown>& v, bool cut, bool first, const std::function<PyObject*(size_t)>& score) { PyObject* l = PyList_New(v.size()); for (size_t j = 0; l && j < v.size(); j++) { PyObject* c = score(j); PyObject* h = !c && PyErr_Occurred() ? nullptr : hit_of(v[j], c, first, cut); if (!h) { Py_DECREF(l); return nullptr; } PyList_SET_ITEM(l, j, h); } return l; }
+// search(): {"events", "hits", "plan"}
+static PyObject* hits_result(const Answer& x, const std::vector<Shown>& v, bool cut, const std::string& rank) {
+    static const char* const P[] = {"prompt_injection", "jailbreak", "phishing", "cyber", "toxicity", "psych_safety", "high_stakes_advice", "pii", "sexual_minors"}; bool prob = false; for (auto* p : P) prob |= rank == p;  // SCORES of search.py
+    PyObject* l = list_of(v, cut, false, [&](size_t j) -> PyObject* { if (j >= x.sc.size()) return nullptr; if (!prob) return PyLong_FromUnsignedLongLong(x.sc[j]); PyObject* f = PyFloat_FromDouble(1 / (1 + std::exp(8 - (double)x.sc[j] * 16 / 255))); PyObject* r = f ? PyObject_CallMethod(f, "__round__", "i", 4) : nullptr; Py_XDECREF(f); return r; }); if (!l) return nullptr;
+    PyObject* n = x.docs >= 0 ? PyLong_FromLongLong(x.docs) : Py_NewRef(Py_None); return Py_BuildValue("{s:N,s:N,s:s#}", "events", n, "hits", l, "plan", x.plan.data(), (Py_ssize_t)x.plan.size()); }
+static PyObject* raw_result(const Index& ix, Ask& a, Answer& x) { if (!a.group.empty()) return ix.result(a, x).release().ptr(); if (a.filt) ix.filters.give(a.key, std::move(a.filt)); const auto list = [](const std::vector<u64>& v) { PyObject* l = PyList_New(v.size()); for (size_t i = 0; l && i < v.size(); i++) PyList_SET_ITEM(l, i, PyLong_FromUnsignedLongLong(v[i])); return l; };
+    return Py_BuildValue("{s:N,s:L,s:N,s:s#,s:K}", "scores", list(x.sc), "events", x.docs, "top", list(x.top), "plan", x.plan.data(), (Py_ssize_t)x.plan.size(), "regex_gave_up", (unsigned long long)x.gave_up); }
+static void answer(const Index& ix, Args& r, Answer& x, std::vector<Shown>* v, size_t width) { if (!(r.one && ix.text(r.a.all[0][0], r.a.k, r.a.count, x.docs, x.top, x.plan))) { x = Answer(); ix.run(r.a, x); } if (v) { r.find.re = x.re; r.find.seg = std::move(x.seg); shown(ix, x.top, *v); show(*v, &r.find, width); } }
+static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
+    if (na != 18) { PyErr_SetString(PyExc_TypeError, "ask: 18 arguments"); return nullptr; } const Index& ix = self_of(self); const bool hits = a[0] == Py_True;
+    try { Args r; bool py = false; if (!read_args(ix, a + 1, r, py)) { if (!py) return nullptr; Py_RETURN_NONE; } size_t width = 0; if (a[17] != Py_None) { width = PyLong_AsSize_t(a[17]); if (PyErr_Occurred()) return nullptr; }
+        Answer x; std::vector<Shown> v; { py::gil_scoped_release g; answer(ix, r, x, hits ? &v : nullptr, width); } if (!hits) return raw_result(ix, r.a, x); PyObject* o = hits_result(x, v, width, r.a.rank); if (r.a.filt) ix.filters.give(r.a.key, std::move(r.a.filt)); return o; }
+    catch (py::error_already_set& e) { e.restore(); return nullptr; } catch (const std::exception& e) { PyErr_SetString(PyExc_RuntimeError, e.what()); return nullptr; } }
+// asks([arguments of ask, ..], threads): many queries at the same time, one thread each; the results in the same order, None: ask search.py
+static PyObject* fast_asks(PyObject* self, PyObject* const* a, Py_ssize_t na) {
+    if (na != 2 || !PyList_Check(a[0])) { PyErr_SetString(PyExc_TypeError, "asks(list of tuples, threads)"); return nullptr; } const Index& ix = self_of(self); const size_t n = PyList_GET_SIZE(a[0]); const long T = PyLong_AsLong(a[1]); if (T == -1 && PyErr_Occurred()) return nullptr;
+    try { struct One { Args r; Answer x; std::vector<Shown> v; bool py = false, hits = false; size_t width = 0; std::string bad; }; std::vector<One> q(n);
+        for (size_t i = 0; i < n; i++) { PyObject* t = PyList_GET_ITEM(a[0], i); if (!PyTuple_Check(t) || PyTuple_GET_SIZE(t) != 18) { PyErr_SetString(PyExc_TypeError, "ask: 18 arguments"); return nullptr; } PyObject* const* w = &PyTuple_GET_ITEM(t, 0); One& o = q[i]; o.hits = w[0] == Py_True; if (w[17] != Py_None) { o.width = PyLong_AsSize_t(w[17]); if (PyErr_Occurred()) return nullptr; } if (!read_args(ix, w + 1, o.r, o.py) && !o.py) return nullptr; }
+        { py::gil_scoped_release g; par((int)std::max(1L, T), n, [&](size_t i, int) { One& o = q[i]; if (o.py) return; o.r.a.T = 1; try { answer(ix, o.r, o.x, o.hits ? &o.v : nullptr, o.width); } catch (const std::exception& e) { o.bad = e.what(); if (o.bad.empty()) o.bad = "error"; } }); }
+        PyObject* l = PyList_New(n); for (size_t i = 0; l && i < n; i++) { One& o = q[i]; PyObject* y = nullptr; if (!o.bad.empty()) PyErr_SetString(PyExc_RuntimeError, o.bad.c_str()); else y = o.py ? Py_NewRef(Py_None) : o.hits ? hits_result(o.x, o.v, o.width, o.r.a.rank) : raw_result(ix, o.r.a, o.x); if (o.r.a.filt) ix.filters.give(o.r.a.key, std::move(o.r.a.filt)); if (!y) { Py_DECREF(l); return nullptr; } PyList_SET_ITEM(l, i, y); } return l; }
+    catch (py::error_already_set& e) { e.restore(); return nullptr; } catch (const std::exception& e) { PyErr_SetString(PyExc_RuntimeError, e.what()); return nullptr; } }
+static PyMethodDef FAST[] = {{"count_il", (PyCFunction)fast_count, METH_O, nullptr}, {"text", (PyCFunction)(void*)fast_text, METH_FASTCALL, nullptr}, {"ask", (PyCFunction)(void*)fast_ask, METH_FASTCALL, nullptr}, {"asks", (PyCFunction)(void*)fast_asks, METH_FASTCALL, nullptr}};
 PYBIND11_MODULE(fsx, m) {
     // a forked process has none of the threads of OpenMP and would wait for them forever: they end before a fork and start again with the next query. No lock is held by another thread meanwhile
     pthread_atfork([] { Index::odd_lock().lock(); EvSet::lock().lock(); Marks::lock().lock(); omp_pause_resource_all(omp_pause_hard); GOMP_critical_start(); }, after_fork, after_fork);
@@ -615,6 +683,11 @@ PYBIND11_MODULE(fsx, m) {
         else if (k == "kg_deep") g_kg_deep = (uint32_t)v;
         else throw std::invalid_argument("unknown parameter " + k);
     }, "name"_a, "value"_a);
+    if (!hit_types(m.ptr())) throw py::error_already_set();
+    m.def("front", [](const std::string& p, bool typed, bool icase) -> py::object { std::string q = p, prog; if (!Front::regex(q, typed, icase, prog)) return py::none(); return py::make_tuple(py::bytes(q), py::bytes(prog)); });  // for tests/test_front.py, as the next three
+    m.def("forms", [](const std::string& q) -> py::object { Strs v; if (!Front::forms(q, v)) return py::none(); py::list l; for (auto& x : v) l.append(py::bytes(x)); return l; });
+    m.def("to_str", [](const py::bytes& b) { char* p; Py_ssize_t n; PyBytes_AsStringAndSize(b.ptr(), &p, &n); PyObject* o = to_str((const u8*)p, n); if (!o) throw py::error_already_set(); return py::reinterpret_steal<py::object>(o); });
+    m.def("meta", [](const std::string& s) -> py::object { Meta x; x.read(s.data(), s.data() + s.size()); if (x.odd) return py::none(); py::list l; for (int i = 0; i < x.n; i++) l.append(py::make_tuple(py::bytes(x.f[i].k, x.f[i].nk), py::bytes(x.f[i].v, x.f[i].nv), x.f[i].num)); return l; });
     py::class_<Index, std::shared_ptr<Index>> cls(m, "Index"); cls
         .def(py::init<const std::string&, bool>(), py::call_guard<py::gil_scoped_release>())
         .def("find", [](const Index& x, py::bytes q) { std::string s = q; py::gil_scoped_release g; return x.find(s); })
@@ -665,6 +738,10 @@ PYBIND11_MODULE(fsx, m) {
         .def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a, "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "")
         .def("words", &Index::words, "words"_a, "weight"_a, "exact"_a, "all"_a, "none"_a, "filter"_a, "k"_a, "threads"_a)
         .def("terms", &Index::terms, "events"_a, "most"_a)
+        // the hits for events found in another way. scores: one for each, or none. first: the score comes right after the id. text, regex, fuzzy: what a snippet shows
+        .def("hits", [](const Index& x, const std::vector<u64>& top, const py::list& scores, bool first, size_t width, const Strs& any, const std::string& regex, const std::string& prog, bool icase, const std::string& fuzzy, int typos) {
+            std::vector<Shown> v; if (!shown(x, top, v)) throw std::runtime_error("no such event"); Find f; f.icase = icase; f.any = any; f.regex = regex; f.prog = prog; if (!fuzzy.empty()) f.fz = std::make_shared<Fuzzy>(fuzzy, typos); { py::gil_scoped_release g; show(v, &f, width); }
+            PyObject* l = list_of(v, width, first, [&](size_t j) -> PyObject* { return j < scores.size() ? py::object(scores[j]).release().ptr() : nullptr; }); if (!l) throw py::error_already_set(); return py::reinterpret_steal<py::object>(l); }, "top"_a, "scores"_a, "first"_a = false, "width"_a = 0, "any"_a = Strs(), "regex"_a = "", "prog"_a = "", "icase"_a = false, "fuzzy"_a = "", "typos"_a = 1)
         .def("icount", [](const Index& x, py::bytes q, u64 limit) { std::string s = q; py::gil_scoped_release g; return x.icount(s, limit); })
         .def("files", &Index::files)
         .def("text_slice", &Index::text_slice)
@@ -677,6 +754,7 @@ PYBIND11_MODULE(fsx, m) {
         .def("meta_line", [](const Index& x, u64 d) { size_t i = x.shards.size() - 1; while (x.doc_base[i] > d) i--; const Shard& s = *x.shards[i]; d -= x.doc_base[i]; std::string m; s.meta.copy(s.M[d], s.M[d + 1] - s.M[d], m); return py::bytes(m); })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })
         .def_property_readonly("n", &Index::n)
+        .def_property_readonly("mean", &Index::mean).def_property_readonly("scored", &Index::scored)
         .def_property_readonly("num_shards", &Index::num_shards);
     for (auto& f : FAST) { PyObject* d = PyDescr_NewMethod((PyTypeObject*)cls.ptr(), &f); if (!d) throw py::error_already_set(); cls.attr(f.ml_name) = py::reinterpret_steal<py::object>(d); }
 }
