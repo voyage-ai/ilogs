@@ -92,8 +92,10 @@ struct RxNfa {
     void open(const RxTree& T, bool backwards, const u64* C) {
         back = backwards; if (!back) { find(T, T.root); for (u32 i = 0; i < bat.size(); i++) bstart.push_back(build(T, T.t[bat[i]].v[0], add(BACC, i, 0))); behind = (u32)v.size(); } start = build(T, T.root, add(ACC, 0, 0));
         std::vector<BSet> all = sets; if (borders) all.push_back(word_set()); if (lines) { BSet b; b.add('\n'); all.push_back(b); } u32 c[256], n = 2; for (int i = 0; i < 256; i++) c[i] = T.P.has((u8)i);  // class 0: bytes that do not occur
-        for (auto& s : all) { u32 to[256]; memset(to, 255, sizeof to); for (int i = 0; i < 256; i++) if (c[i] && s.has((u8)i)) { if (to[c[i]] == ~0u) to[c[i]] = n++; c[i] = to[c[i]]; } std::vector<u32> id(n, ~0u); id[0] = 0; u32 m = 1; for (int i = 0; i < 256; i++) if (id[c[i]] == ~0u) id[c[i]] = m++; for (int i = 0; i < 256; i++) c[i] = id[c[i]]; n = m; }
-        W = n; rep.assign(W, 0); freq.assign(W, 0); byte_of.assign(W + 2, 0); for (int i = 0; i < 256; i++) { cls[i] = (u8)c[i]; rep[c[i]] = (u8)i; freq[c[i]] += C[i + 1] - C[i]; total += c[i] ? C[i + 1] - C[i] : 0; } for (u32 k = 0; k < W; k++) { byte_of[k] = (u32)bytes.size(); for (int i = 0; i < 256; i++) if (cls[i] == k) bytes.push_back((u8)i); } byte_of[W] = (u32)bytes.size(); if (W > 250) throw std::length_error("classes"); }
+        const auto compact = [&] { u32 id[1024]; memset(id, 255, sizeof id); id[0] = 0; u32 m = 1; for (int i = 0; i < 256; i++) { if (id[c[i]] == ~0u) id[c[i]] = m++; c[i] = id[c[i]]; } n = m; };
+        for (auto& s : all) { if (s.count() == 1) continue; u32 to[256]; memset(to, 255, sizeof to); for (int i = 0; i < 256; i++) if (c[i] && s.has((u8)i)) { if (to[c[i]] == ~0u) to[c[i]] = n++; c[i] = to[c[i]]; } compact(); }
+        for (auto& s : all) if (s.count() == 1) for (int i = 0; i < 4; i++) if (s.w[i]) { u32& x = c[64 * i + __builtin_ctzll(s.w[i])]; if (x) x = n++; } compact();  // single bytes: each its own class
+        W = n; rep.assign(W, 0); freq.assign(W, 0); byte_of.assign(W + 2, 0); for (int i = 0; i < 256; i++) { cls[i] = (u8)c[i]; rep[c[i]] = (u8)i; freq[c[i]] += C[i + 1] - C[i]; total += c[i] ? C[i + 1] - C[i] : 0; } { u32 at[300] = {0}; for (int i = 0; i < 256; i++) at[c[i] + 1]++; for (u32 k = 0; k < W; k++) at[k + 1] += at[k]; for (u32 k = 0; k <= W; k++) byte_of[k] = at[k]; bytes.resize(256); for (int i = 0; i < 256; i++) bytes[at[c[i]]++] = (u8)i; } if (W > 250) throw std::length_error("classes"); }
     Kind kind(u8 c) const { static const BSet w = word_set(); return lines && c == '\n' ? NL : borders && w.has(c) ? WORD : OTHER; }
     static bool holds(char a, Kind l, Kind r) { switch (a) { case 'A': return l == EDGE; case 'Z': return r == EDGE; case '^': return l == EDGE || (l == NL && r != EDGE); case '$': return r == EDGE || r == NL; case 'b': return (l == WORD) != (r == WORD); default: return (l == WORD) == (r == WORD); } }
 };
@@ -161,15 +163,17 @@ struct RxDfa {
 #endif
     }
     // does [a, e) of the event p with n bytes hold a match? (one that only ends or starts outside may be missed)
-    bool run(const u8* p, u64 a, u64 e, u64 n) {
+    bool run(const u8* p, u64 a, u64 e, u64 n) { return find(p, a, e, n) != ~0ULL; }
+    // where the first match to end does, or ~0
+    u64 find(const u8* p, u64 a, u64 e, u64 n) {
         if (st.size() > 20000) { tr.clear(); st.clear(); co.clear(); pool.clear(); ids.clear(); luts.clear(); for (u32& x : begin) x = NEW; }
         u32 s = first(a ? N.kind(p[a - 1]) : RxNfa::EDGE); u64 i = a; const u8* cls = N.cls;
         for (;;) {
             if (s & FAST) { s &= ~FAST; const u32 c = st[s / S].core; const u64 j = skip(co[c], p, i, e); if (j > i) { i = j; s = with(c, ctx(N.kind(p[i - 1]))) & ~FAST; } } if (i >= e) break;
             const u64 stop = std::min(e, i + 64); const u32* T = tr.data(); const u32 was = s; u32 t = s; while (i < stop && (t = T[s + cls[p[i]]]) < FAST) { s = t; i++; }
-            if (t >= FAST && i < stop) { if (t == NEW) t = step(s, cls[p[i]]); if (t == MATCH) return true; s = t; i++; continue; }
+            if (t >= FAST && i < stop) { if (t == NEW) t = step(s, cls[p[i]]); if (t == MATCH) return i; s = t; i++; continue; }
             const u32 c = st[s / S].core; if (c == st[was / S].core && st[s / S].ctx != RxNfa::EDGE && co[c].seen < 255 && ++co[c].seen == 16) { study(s); if (co[c].how) s |= FAST; } }
-        return e == n && to(s & ~FAST, N.W) == MATCH; }
+        return e == n && to(s & ~FAST, N.W) == MATCH ? n : ~0ULL; }
 };
 // The rows of the text index of all matches (of each shortest match that ends at a place), by backward search over all strings that occur. false: more than `most` steps
 static inline bool rx_rows(const Shard& s, const RxNfa& N, u64 most, std::vector<std::pair<u64, u64>>& R) {
@@ -247,6 +251,9 @@ struct Rx { RxTree T; std::unique_ptr<RxNfa> fw, bw; bool pairs = false, ok = fa
              never = T.is_never(T.root); any = T.is_empty(T.root); one = T.t[T.root].k == RxTree::SET && T.t[T.root].s == T.P; if (never || any || one) { ok = true; return; }
             fw.reset(new RxNfa()); fw->open(T, false, C); for (int b : fw->bat) behind = std::max(behind, T.longest(T.t[b].v[0])); if (behind > 256) return; ok = true; for (auto& c : RxChains{T, 32}.all()) { size_t l = 0; for (auto& x : c.r) { RxChains::bare(x); l = std::max(l, x.s.size()); } pairs |= l == 2; }  // pairs: has an alternative with pieces of two bytes only
             if (wide(T.root)) return; bw = backward(T, C); } catch (const std::length_error&) { if (!ok) fw.reset(); } }
+    // some alternatives of the same expression: only the automaton that reads events
+    Rx(const Rx& o, const RxTree& X, int root, const u64* C) { T = X; T.root = root; never = T.is_never(root); any = T.is_empty(root); one = T.t[root].k == RxTree::SET && T.t[root].s == T.P; if (never || any || one) { ok = true; return; }
+        try { fw.reset(new RxNfa()); fw->open(T, false, C); for (int b : fw->bat) behind = std::max(behind, T.longest(T.t[b].v[0])); pairs = o.pairs; ok = behind <= 256; } catch (const std::length_error&) {} if (!ok) fw.reset(); }
     // the string, when the expression is nothing else
     static bool plain(const RxTree& T, std::string& x) { x.clear(); const auto one = [&](int n) { const auto& y = T.t[n]; if (y.k != RxTree::SET || y.s.count() != 1) return false; for (int i = 0; i < 4; i++) if (y.s.w[i]) x.push_back((char)(64 * i + __builtin_ctzll(y.s.w[i]))); return true; }; if (one(T.root)) return true; if (T.t[T.root].k != RxTree::CAT) return false; for (int c : T.t[T.root].v) if (!one(c)) return false; return !x.empty(); }
     static std::unique_ptr<RxNfa> backward(const RxTree& T, const u64* C) { std::unique_ptr<RxNfa> b(new RxNfa()); b->open(T, true, C); return b; }

@@ -1,7 +1,8 @@
 // fsx_embed SHARD THREADS [STRIDE]
 // Moves the marks of the position samples (mk8.bin) into the blocks of the run-length BWT (wt.bin, RlView::Mk), so that locating a match reads one place per
 // step instead of three. STRIDE (half the index's stride) also adds the samples in between, found by walking back from the existing ones. Rewrites wt.bin,
-// hdr.bin (and samp.bin); removes mk8.bin.
+// hdr.bin (and samp.bin); removes mk8.bin. On an index whose marks are in the blocks already, STRIDE is a multiple of its stride: only those samples are kept (the last step of a build:
+// searches take events from rows.bin and need no positions; the builders before it do).
 #include "fsx.hpp"
 #include <parallel/algorithm>
 using namespace fsx;
@@ -11,13 +12,19 @@ int main(int argc, char** argv) {
     const std::string d = argv[1]; const int T = atoi(argv[2]); const double t0 = now(); omp_set_num_threads(T);
     Shard s; s.open(d, false);
     const u64 n = s.h.n, S = argc > 3 ? strtoull(argv[3], nullptr, 10) : s.h.s;
-    if (s.h.arity != 1 || !s.MB || s.h.rl_marks || (S != s.h.s && S * 2 != s.h.s)) { fprintf(stderr, "needs a run-length index with mk8.bin; stride %llu or half\n", (unsigned long long)s.h.s); return 1; }
+    const bool thin = s.h.rl_marks; if (thin && (s.h.arity != 1 || !S || S % s.h.s || S >= 65536)) { fprintf(stderr, "needs a multiple of stride %llu below 65536\n", (unsigned long long)s.h.s); return 1; }
+    if (!thin && (s.h.arity != 1 || !s.MB || (S != s.h.s && S * 2 != s.h.s))) { fprintf(stderr, "needs a run-length index with mk8.bin; stride %llu or half\n", (unsigned long long)s.h.s); return 1; }
     if (s.R.RBL != 1024) { fprintf(stderr, "needs blocks of 1024 rows (the marks of a block have four quarters)\n"); return 1; }
     struct E { u64 row, pos; };
-    const u64 n0 = s.MB[(n >> 8) + 1]; std::vector<E> v(n0);
+    std::vector<E> v; if (thin) {
+        std::vector<std::vector<E>> part(1024);
+#pragma omp parallel for schedule(dynamic, 1)
+        for (u64 c = 0; c < 1024; c++) for (u64 a = (n + 255) / 256 * c / 1024, e = (n + 255) / 256 * (c + 1) / 1024; a < e; a++) { uint32_t f, k; const u8* lo = s.marks_of(a << 8, f, k); for (uint32_t x = 0; x < k; x++) { const u64 p = get_sample(s.samp.p + (u64)(f + x) * s.h.sb, s.h.sb) * s.h.samp_unit; if (p % S == 0) part[c].push_back({a << 8 | lo[x], p}); } }
+        for (auto& x : part) { v.insert(v.end(), x.begin(), x.end()); std::vector<E>().swap(x); } if (v.size() != (n - 1) / S + 1) { fprintf(stderr, "samples: %zu, expected %llu\n", v.size(), (unsigned long long)((n - 1) / S + 1)); return 1; } }
+    const u64 n0 = thin ? v.size() : s.MB[(n >> 8) + 1]; if (!thin) { v.resize(n0);
 #pragma omp parallel for schedule(static)
-    for (u64 b = 0; b < (n >> 8) + 1; b++) for (uint32_t x = s.MB[b]; x < s.MB[b + 1]; x++) v[x] = {b << 8 | s.MO[x], get_sample(s.samp.p + (u64)x * s.h.sb, s.h.sb) * s.h.samp_unit};
-    if (S != s.h.s) {
+    for (u64 b = 0; b < (n >> 8) + 1; b++) for (uint32_t x = s.MB[b]; x < s.MB[b + 1]; x++) v[x] = {b << 8 | s.MO[x], get_sample(s.samp.p + (u64)x * s.h.sb, s.h.sb) * s.h.samp_unit}; }
+    if (S != s.h.s && !thin) {
         v.resize(2 * n0);
         constexpr u64 G = 32;
 #pragma omp parallel for schedule(dynamic, 64)
@@ -42,7 +49,7 @@ int main(int argc, char** argv) {
     std::vector<u64> f(nb + 1); // first sample of every block
 #pragma omp parallel for schedule(static)
     for (u64 b = 0; b <= nb; b++) f[b] = std::lower_bound(v.begin(), v.end(), b * R, [](const E& a, u64 r) { return a.row < r; }) - v.begin();
-    auto old = [&](u64 b) { return s.R.start(b * R); };
+    auto old = [&](u64 b) { return s.R.block(b * R); };
     auto olen = [&](u64 b) -> u64 { const u8* p = old(b); const uint32_t nr = ((const uint16_t*)p)[0], ns = ((const uint16_t*)p)[1]; return 4 + 2 * ns + (nr == 0xFFFF ? std::min(R, n - b * R) : 2 * nr); };
     auto mlen = [&](u64 b) -> u64 { return 12 + ((f[b + 1] - f[b] + 1) & ~1ULL); };
     std::vector<uint32_t> bp(nb); u64 tot = 0;

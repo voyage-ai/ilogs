@@ -17,10 +17,10 @@ struct Pcre {
 struct Regex {
     std::string prog; mutable std::once_flag jit;  // prog: the expression for rx.hpp (empty: only PCRE2 can run it)
     void* code = nullptr; mutable std::atomic<u64> gave_up{0};  // events on which the step limit was reached (treated as no match)
-    Regex(const std::string& s, bool icase, const std::string& prog = "") : prog(prog) { const Pcre& P = Pcre::get(); int err; size_t at; code = P.compile((const u8*)s.data(), s.size(), (icase ? 8u : 0u) | 0x400u /* multiline */, &err, &at, nullptr);
+    Regex(const std::string& s, bool icase, const std::string& prog = "") : prog(prog) { const Pcre& P = Pcre::get(); int err; size_t at; code = P.compile((const u8*)s.data(), s.size(), (icase ? 8u : 0u) | 0x400u /* multiline */ | 0x10000u /* no start optimization: with it the compiled code of PCRE2 10.39 misses matches of [a-z.]+@[a-z.]+\.[a-z]{2,} */, &err, &at, nullptr);
         if (!code) { u8 b[256] = {}; P.msg(err, b, 256); throw std::runtime_error("regular expression: " + std::string((char*)b) + " at " + std::to_string(at)); } }
     ~Regex() { if (code) Pcre::get().code_free(code); }
     struct Th { void *md, *mc; Th(const Regex& r) { std::call_once(r.jit, [&] { Pcre::get().jit(r.code, 1); }); md = Pcre::get().mdata(r.code, nullptr); mc = Pcre::get().mctx(nullptr); Pcre::get().limit(mc, 2000000); } ~Th() { Pcre::get().md_free(md); Pcre::get().mc_free(mc); } };
-    bool test(const u8* p, size_t n, Th& t) const { const int r = Pcre::get().match(code, p, n, 0, 0, t.md, t.mc); if (r >= 0) return true; if (r != -1) gave_up++; return false; }
+    bool test(const u8* p, size_t n, Th& t) const { int r = Pcre::get().match(code, p, n, 0, 0, t.md, t.mc); if (r == -46) r = Pcre::get().match(code, p, n, 0, 0x2000u, t.md, t.mc);  /* the stack of the compiled code is full: without it */ if (r >= 0) return true; if (r != -1) gave_up++; return false; }
 };
 }  // namespace fsx

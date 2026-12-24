@@ -3,7 +3,7 @@ prepared parts of other segments (paths without extension), which merges them. T
   python fsx/add.py OUT FILE..."""
 import glob, os, shutil, subprocess, sys, time
 
-H = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("ILOGS_BIN", "build_g17")
+H = os.path.dirname(os.path.abspath(__file__)); BIN = os.environ.get("ILOGS_BIN", "build_g18")
 
 
 def run(*a, **env):
@@ -26,7 +26,7 @@ def build(files, out, threads=16):
     if not small: step("tables", X + "/fsx_qtab", out, threads)  # 270 MB whatever the size of the segment; saves the first steps of a search
     step("anchors", X + "/fsx_anchor", out, threads, 24, 24); step("tree", X + "/fsx_heavy", out, threads, 256, 4096, "write", FSX_DA_DIR="/dev/shm", FSX_DA_KEEP="1"); step("compact", X + "/fsx_compact", out, threads, 32)
     step("embed", X + "/fsx_embed", out, threads, 16); step("metadata", X + "/fsx_ztext", out, 9, 4096, 0, threads, "meta"); step("fields", sys.executable, H + "/fields.py", out, "--procs", threads); step("words", X + "/fsx_words", out, threads); step("pieces", X + "/fsx_grams", out, threads)
-    step("rows", X + "/fsx_rows", out, threads, FSX_DA_DIR="/dev/shm"); step("near", X + "/fsx_near", out, threads); step("starts", X + "/fsx_starts", out, threads); step("sets", X + "/fsx_sets", out, threads, SET_ROWS="0")  # the event of every row, where backward search starts, the events of the most frequent strings
+    step("rows", X + "/fsx_rows", out, threads, FSX_DA_DIR="/dev/shm"); step("near", X + "/fsx_near", out, threads); step("starts", X + "/fsx_starts", out, threads); step("sets", X + "/fsx_sets", out, threads); step("counts", X + "/fsx_counts", out, threads); step("samples", X + "/fsx_embed", out, threads, 1024)  # the event of every row, the newest events per field value, where backward search starts, the events of the most frequent strings, their numbers of events per class; then most samples of the places of rows go, which only the steps before needed
     took["all"] = round(time.time() - t0, 2); return parts, took
 
 

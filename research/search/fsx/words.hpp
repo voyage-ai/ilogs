@@ -3,7 +3,7 @@
 // backslash); the second one can also have a digit before it, after 1 other byte (parts of ids). Per event one byte: the BM25 factor tf / (tf + K1 (1 - B + B bytes / mean bytes)), rounded up to 1/255. 
 //  frequent (in at least MIN events; pairs up to MAXP): blocks of 128 events, difference coded, fixed width, with the largest factor of the block. Lists of at least one event per zone of
 //   4096 events on average also have the largest factor per zone and, for every 8th zone, the first block that reaches into it or beyond;
-//   lists of at least FINE events per zone also have the largest factor of every 512 events
+//   lists of at least FINE events per zone also have the largest factor of every SL = 64 events (a slot) and the first block of every zone
 //  rare (2 to MIN - 1 events), in the order of the hash: 40 bits of the hash after the first rbits, number, first event, differences as varints, factors
 //  in one event: 8 bits of the hash after the first obits, and the event, which is read to be sure. What is found nowhere here is in no event, except pairs in MAXP events or more
 #pragma once
@@ -12,11 +12,11 @@
 #include <functional>
 #include <mutex>
 namespace fsx {
-constexpr u64 WD_MAGIC = 0x3264726f77736c69ULL; constexpr double WK1 = 1.2, WB = 0.3; constexpr u32 WBLK = 128;
-constexpr u32 WZ = 4096, MAXP = 20000, FINE = 8;
+constexpr u64 WD_MAGIC = 0x3364726f77736c69ULL; constexpr double WK1 = 1.2, WB = 0.3; constexpr u32 WBLK = 128;
+constexpr u32 WZ = 4096, MAXP = 20000, FINE = 8, SL = 64;  // SL: events of a slot
 struct WdHeader { u64 magic = WD_MAGIC, nwords = 0, nblocks = 0, texts = 0, data = 0, min = 0, ndocs = 0, ntops = 0, nrare = 0, lists = 0, wbits = 0, rbits = 0, obits = 0, nones = 0, nfine = 0, pad = 0; };
 struct __attribute__((packed)) WdOne { u8 fp; u32 doc; };
-struct WdWord { u64 h; u64 block; u32 df; u32 text; u32 top; u32 fine; };  // block: index of its first block; top, fine: 1 + number of its factors per zone, per 512 events; 0: none
+struct WdWord { u64 h; u64 block; u32 df; u32 text; u32 top; u32 fine; };  // block: index of its first block; top, fine: 1 + number of its factors per zone, per slot; 0: none
 struct WdBlock { u32 first, last; u64 at : 40, bits : 8, most : 8; };  // at: byte offset in data; n = 128 except in a word's last block
 static inline bool wchar(u8 c) { return isalnum(c) || c == '_' || c >= 128; }
 static inline u8 wfactor(double tf, double len, double mean) { return (u8)std::max(1.0, std::ceil(255.0 * tf / (tf + WK1 * (1 - WB + WB * len / mean)) - 1e-9)); }
@@ -39,7 +39,7 @@ struct Words {
     Region r; const WdHeader* h = nullptr; const WdWord* w = nullptr; const u8* tx = nullptr; const WdBlock* b = nullptr; const u8* d = nullptr; const u32* wf = nullptr; const u64* rf = nullptr; const u32* of = nullptr; const WdOne* one = nullptr; const u8 *ls = nullptr, *tops = nullptr, *fines = nullptr; u64 nz = 0, tsize = 0;
     static u64 zones(u64 ndocs) { return ndocs / WZ + 1; }
     static u64 top_bytes(u64 nz) { return (nz + 63) / 64 * 64 + (nz / 8 + 2 + 15) / 16 * 64; }  // factors per zone, then first blocks
-    static u64 fine_bytes(u64 nz) { return (nz + 7) / 8 * 64; }
+    static u64 fine_bytes(u64 nz) { return nz * (WZ / SL) + (nz + 1 + 15) / 16 * 64; }  // factors per slot, then first blocks
     void open(const std::string& dir, bool ram, u64 ndocs) { if (access((dir + "/words.bin").c_str(), F_OK)) return; r.open_file(dir + "/words.bin", ram); h = (const WdHeader*)r.p; if (h->magic != WD_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad words.bin " + dir); nz = zones(ndocs); tsize = top_bytes(nz);
         const u8* p = r.p + sizeof(WdHeader); const auto part = [&](u64 n) { const u8* x = p; p += (n + 63) / 64 * 64; return x; };  // every part starts at 64 bytes
         w = (const WdWord*)part(h->nwords * sizeof(WdWord)); wf = (const u32*)part(((1ULL << h->wbits) + 1) * 4); tx = part(h->texts); b = (const WdBlock*)part(h->nblocks * sizeof(WdBlock)); tops = part(h->ntops * tsize); fines = part(h->nfine * fine_bytes(nz)); rf = (const u64*)part(((1ULL << h->rbits) + 1) * 8); ls = part(h->lists + 8); of = (const u32*)part(((1ULL << h->obits) + 1) * 4); one = (const WdOne*)part(h->nones * sizeof(WdOne)); d = p; }
@@ -54,6 +54,7 @@ struct Words {
     template <class A, class B> static void write_rare(std::vector<u8>& o, u64 fp, size_t n, A doc, B fac) { u32 v = doc(0); o.insert(o.end(), (const u8*)&fp, (const u8*)&fp + 5); o.push_back((u8)n); o.insert(o.end(), (const u8*)&v, (const u8*)&v + 4); for (size_t i = 1; i < n; i++) { u32 y = doc(i) - v - 1; v = doc(i); while (y > 127) { o.push_back((u8)(y | 128)); y >>= 7; } o.push_back((u8)y); } for (size_t i = 0; i < n; i++) o.push_back(fac(i)); }
     const u8* top(const WdWord& x) const { return tops + (x.top - 1) * tsize; }
     const u8* fine(const WdWord& x) const { return x.fine ? fines + (x.fine - 1) * fine_bytes(nz) : nullptr; }
+    const u32* fine_first(const WdWord& x) const { return (const u32*)(fine(x) + nz * (WZ / SL)); }
     const u32* top_first(const WdWord& x) const { return (const u32*)(top(x) + (nz + 63) / 64 * 64); }
     // events of block k of a list with n events in it; 64 bits are read at a time (the data ends with padding)
     struct Unpack { alignas(64) u8 at[26][64]; alignas(64) u32 by[26][16]; Unpack() { for (int z = 0; z < 26; z++) for (int i = 0; i < 16; i++) { by[z][i] = (i * z) & 7; for (int b = 0; b < 4; b++) at[z][4 * i + b] = (u8)std::min(63, (i * z >> 3) + b); } } };

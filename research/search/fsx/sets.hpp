@@ -1,15 +1,19 @@
-// Which events the rows of the text index lie in (sets.bin, optional): the exact events of any string without locating its rows.
-// Rows are cut into blocks of SB; per block the different events, sorted, difference coded: u32 first, u16 events, then per 64 further ones their differences - 1: u8 w, u8 v, if v a
-// bitmap of the differences that do not fit w bits, the low w bits of all, the high v bits of those in the bitmap (16 numbers of w bits in 2 w bytes). The rows of a string are whole blocks and less than two blocks of single rows at the ends, which are located. For
-// strings with at least 1 / 3000 of all rows (about 1,400) the events are stored as a bitmap.
+// The exact events of frequent strings (sets.bin, optional; needs ht.bin), one zone of 4096 events at a time: every string of the tree with at least 1 / 48000 of all rows has the set of its events.
+// Equal sets are stored once. In a zone a set is a list of 12-bit places (of its events or of the others) or 4096 bits. The events of a string also hold every shorter string inside it, so a set may
+// refer to one that holds it (its string without the last or the first bytes) and give less: nothing (the same events), the places that go, or one bit per event of the other; at most DEPTH such steps.
+// Directory of a set: per 14 zones 32 bytes, where their data starts and per zone the number of events and the kind. So numbers of events need no data. Less frequent strings: the events of all their rows.
 #pragma once
 #include "fsx.hpp"
 #include "pool.hpp"
 namespace fsx {
 static inline u64 nonzero(const u64* m) { u64 r = 0; for (int i = 0; i < 64; i += 8) { const __m512i v = _mm512_loadu_si512(m + i); r |= (u64)_mm512_test_epi64_mask(v, v) << i; } return r; }  // which of 64 words are not 0
-constexpr u64 ST_MAGIC = 0x31737465736c69ULL;  // "ilsets1"
-struct StHeader { u64 magic, n, ndocs, block, nblocks, ntop, at_top, at_data; };  // then u64 offsets[nblocks + 1] of the blocks (bytes from at_data); at at_top: ntop x StTop, then their bitmaps of (ndocs + 63) / 64 words
-struct StTop { u64 lo, hi, docs; };  // sorted by lo, then hi
+static inline u32 ones(const u64* m) { __m512i c = _mm512_setzero_si512(); for (int i = 0; i < 64; i += 8) c = _mm512_add_epi64(c, _mm512_popcnt_epi64(_mm512_loadu_si512(m + i))); return (u32)_mm512_reduce_add_epi64(c); }
+constexpr u64 ST_MAGIC = 0x32737465736c69ULL;  // "ilsets2"
+struct StHeader { u64 magic, n, ndocs, ntop, nsets, at_sets, at_dir, at_data, bytes; };  // then ntop x StTop; places in the file
+struct StTop { u64 lo, hi; u32 set, docs; };  // sorted by lo, then from the greatest hi
+struct StSet { u64 at; u32 ref, docs; };  // at: its data, from at_data; ref: the set it refers to, or NOREF
+struct StDir { u32 at; uint16_t e[14]; };  // e: number of events, 13 bits, then the kind
+static_assert(sizeof(StDir) == 32);
 // events as a bitmap, and which zones of 4096 events have any. Buffers are kept and given back empty, so a small set costs little
 struct EvSet {
     static constexpr u64 Z = 4096; std::vector<u64> w; std::vector<u8> z; u64 n = 0;
@@ -24,66 +28,61 @@ struct EvSet {
     typedef std::unique_ptr<EvSet, Back> P;
     static P get(u64 docs) { EvSet* s = nullptr; { std::lock_guard<std::mutex> g(lock()); auto& v = pool(); if (!v.empty()) { s = v.back().release(); v.pop_back(); } } if (!s) s = new EvSet; s->size(docs); return P(s); }
 };
-// 16 numbers of w bits each (w <= 25) from 2 w bytes
-struct Unpack { __m512i ix[26], sh[26]; Unpack() { for (int w = 0; w < 26; w++) { alignas(64) u8 a[64]; alignas(64) uint32_t s[16]; for (int i = 0; i < 16; i++) { const int b = i * w; s[i] = b & 7; for (int j = 0; j < 4; j++) a[4 * i + j] = (u8)std::min(63, (b >> 3) + j); } ix[w] = _mm512_load_si512(a); sh[w] = _mm512_load_si512(s); } } };
-inline const Unpack UNPACK;
-static inline __m512i unpack16(const u8* p, int w) {
-    if (w <= 25) return _mm512_and_si512(_mm512_srlv_epi32(_mm512_permutexvar_epi8(UNPACK.ix[w], _mm512_loadu_si512(p)), UNPACK.sh[w]), _mm512_set1_epi32((int)((1u << w) - 1)));
-    alignas(64) uint32_t o[16]; for (int i = 0; i < 16; i++) { u64 x; memcpy(&x, p + (i * w >> 3), 8); o[i] = (uint32_t)(x >> (i * w & 7) & ((1ULL << w) - 1)); } return _mm512_load_si512(o); }
-// the events of a block in ascending order: f(16 numbers, how many of them count)
-template <class F> static inline void block_docs(const u8* p, F f) {
-    uint32_t x; uint16_t m; memcpy(&x, p, 4); memcpy(&m, p + 4, 2); alignas(64) uint32_t o[16], hi[64]; o[0] = x; f(o, 1); if (m < 2) return; const uint32_t k = m - 1; const u8* q = p + 6; const __m512i one = _mm512_set1_epi32(1), z = _mm512_setzero_si512(); __m512i last = _mm512_set1_epi32((int)x);
-    for (uint32_t i = 0; i < k; i += 64) { const uint32_t c = std::min(64u, k - i); const int w = q[0], v = q[1]; q += 2; u64 big = 0; const u8* h = q; if (v) { memcpy(&big, q, 8); q += 8; h = q + (c + 15) / 16 * 2 * w; for (int j = 0, b = __builtin_popcountll(big); j < b; j += 16, h += 2 * v) _mm512_store_si512(hi + j, unpack16(h, v)); } const uint32_t* e = hi;
-        for (uint32_t j = 0; j < c; j += 16, q += 2 * w) { __m512i d = _mm512_add_epi32(unpack16(q, w), one); if (v) { const __mmask16 b = (__mmask16)(big >> j); d = _mm512_add_epi32(d, _mm512_sll_epi32(_mm512_maskz_expandloadu_epi32(b, e), _mm_cvtsi32_si128(w))); e += __builtin_popcount(b); }
-            d = _mm512_add_epi32(d, _mm512_alignr_epi32(d, z, 15)); d = _mm512_add_epi32(d, _mm512_alignr_epi32(d, z, 14)); d = _mm512_add_epi32(d, _mm512_alignr_epi32(d, z, 12)); d = _mm512_add_epi32(_mm512_add_epi32(d, _mm512_alignr_epi32(d, z, 8)), last);
-            last = _mm512_permutexvar_epi32(_mm512_set1_epi32(15), d); _mm512_store_si512(o, d); f(o, std::min(16u, c - j)); }
-        q = h > q ? h : q; }
-}
-static inline void bits_put(const uint32_t* v, uint32_t n, int w, std::vector<u8>& o) { const size_t b = o.size(); o.resize(b + (n + 15) / 16 * 2 * w + 8, 0); for (uint32_t j = 0; j < n; j++) { const u64 x = (u64)j * w; u64 y; memcpy(&y, &o[b + (x >> 3)], 8); y |= (u64)v[j] << (x & 7); memcpy(&o[b + (x >> 3)], &y, 8); } o.resize(o.size() - 8); }
-static inline void block_put(const uint32_t* v, uint32_t m, std::vector<u8>& o) {  // v: sorted, different
-    const auto raw = [&](const void* p, size_t n) { o.insert(o.end(), (const u8*)p, (const u8*)p + n); }; const uint16_t c = (uint16_t)m; raw(v, 4); raw(&c, 2); const uint32_t k = m - 1;
-    for (uint32_t i = 0; i < k; i += 64) { const uint32_t n = std::min(64u, k - i); uint32_t g[64], lo[64], hi[64], most = 0, nh = 0; int cnt[33] = {}; for (uint32_t j = 0; j < n; j++) { g[j] = v[i + j + 1] - v[i + j] - 1; most = std::max(most, g[j]); cnt[g[j] ? 32 - __builtin_clz(g[j]) : 0]++; }
-        const int W = most ? 32 - __builtin_clz(most) : 0, R = (n + 15) / 16 * 2; int w = W, best = R * W, more = 0; for (int x = W - 1; x >= 0; x--) { more += cnt[x + 1]; const int b = 8 + R * x + (more + 15) / 16 * 2 * (W - x); if (b < best) { best = b; w = x; } }
-        u64 big = 0; for (uint32_t j = 0; j < n; j++) { lo[j] = (uint32_t)(g[j] & ((1ULL << w) - 1)); if (g[j] >> w) { big |= 1ULL << j; hi[nh++] = g[j] >> w; } } o.push_back((u8)w); o.push_back((u8)(W - w)); if (W > w) raw(&big, 8); bits_put(lo, n, w, o); if (W > w) bits_put(hi, nh, W - w, o); }
-}
-// decoded blocks; buffers are kept
-struct Dec { std::vector<uint32_t> v, cut; static std::vector<std::unique_ptr<Dec>>& kept() { static std::vector<std::unique_ptr<Dec>> v; return v; }
-    static std::vector<std::unique_ptr<Dec>> get(size_t n) { std::vector<std::unique_ptr<Dec>> o(n); std::lock_guard<std::mutex> g(EvSet::lock()); auto& k = kept(); for (auto& x : o) if (k.empty()) x.reset(new Dec); else { x = std::move(k.back()); k.pop_back(); } return o; }
-    static void back(std::vector<std::unique_ptr<Dec>>& v) { std::lock_guard<std::mutex> g(EvSet::lock()); for (auto& x : v) if (kept().size() < 1024) kept().push_back(std::move(x)); } };
+// 16 places of 12 bits from 24 bytes
+static inline __m512i places(const u8* p) { alignas(64) static const auto X = [] { std::array<u8, 64> a; for (int i = 0; i < 16; i++) for (int j = 0; j < 4; j++) a[4 * i + j] = (u8)((i * 12 >> 3) + j); return a; }();
+    const __m512i v = _mm512_permutexvar_epi8(_mm512_load_si512(X.data()), _mm512_castsi256_si512(_mm256_loadu_si256((const __m256i*)p))); return _mm512_and_si512(_mm512_mask_srli_epi32(v, 0xAAAA, v, 4), _mm512_set1_epi32(4095)); }
+template <class F> static inline void each_place(const u8* p, u32 n, F f) { alignas(64) u32 o[16]; for (; n; n -= std::min(n, 16u), p += 24) { _mm512_store_si512(o, places(p)); for (u32 i = 0, k = std::min(n, 16u); i < k; i++) f(o[i]); } }
+// lists of events; their memory is kept, as new memory costs more than filling it
+struct Lists { typedef std::vector<std::vector<u32>> V; std::unique_ptr<V> v; static std::vector<std::unique_ptr<V>>& kept() { static std::vector<std::unique_ptr<V>> k; return k; }
+    Lists() { { std::lock_guard<std::mutex> g(EvSet::lock()); auto& k = kept(); if (!k.empty()) { v = std::move(k.back()); k.pop_back(); } } if (!v) v.reset(new V); } ~Lists() { std::lock_guard<std::mutex> g(EvSet::lock()); if (kept().size() < 8) kept().push_back(std::move(v)); } Lists(const Lists&) = delete; };
 struct Sets {
-    Region r; const StHeader* h = nullptr; const u64* at = nullptr; const StTop* top = nullptr; const u64* bm = nullptr; const u8* d = nullptr;
-    void open(const std::string& dir, bool ram, const Shard& s) { if (access((dir + "/sets.bin").c_str(), F_OK)) return; r.open_file(dir + "/sets.bin", ram); h = (const StHeader*)r.p; if (h->magic != ST_MAGIC || h->n != s.h.n || h->ndocs != s.h.ndocs) throw std::runtime_error("bad sets.bin " + dir);
-        at = (const u64*)(h + 1); d = r.p + h->at_data; top = (const StTop*)(r.p + h->at_top); bm = (const u64*)(top + h->ntop); }
-    const u64* stored(u64 lo, u64 hi) const { const StTop* e = std::lower_bound(top, top + h->ntop, 0, [&](const StTop& a, int) { return a.lo != lo ? a.lo < lo : a.hi < hi; }); return e < top + h->ntop && e->lo == lo && e->hi == hi ? bm + (e - top) * ((h->ndocs + 63) / 64) : nullptr; }
+    enum { RAW, SAME, LESS, BITS }; static constexpr u32 NOREF = ~0u, DEPTH = 3, PER = 14, FEW = 341;  // more than 341 places take more than 4096 bits
+    Region r; const StHeader* h = nullptr; const StTop* top = nullptr; const StSet* st = nullptr; const StDir* dir = nullptr; const u8* d = nullptr; u64 nz = 0, nd = 0;
+    void open(const std::string& f, bool ram, const Shard& s) { if (access((f + "/sets.bin").c_str(), F_OK)) return; r.open_file(f + "/sets.bin", ram); h = (const StHeader*)r.p; if (h->magic != ST_MAGIC || h->n != s.h.n || h->ndocs != s.h.ndocs) throw std::runtime_error("bad sets.bin " + f);
+        top = (const StTop*)(h + 1); st = (const StSet*)(r.p + h->at_sets); dir = (const StDir*)(r.p + h->at_dir); d = r.p + h->at_data; nz = (h->ndocs + 4095) / 4096; nd = (nz + PER - 1) / PER; }
+    const StTop* stored(u64 lo, u64 hi) const { if (!h) return nullptr; const StTop* e = std::lower_bound(top, top + h->ntop, 0, [&](const StTop& a, int) { return a.lo != lo ? a.lo < lo : a.hi > hi; }); return e < top + h->ntop && e->lo == lo && e->hi == hi ? e : nullptr; }
+    // bytes of a zone with entry e; f: entry of the set it refers to; events: how many the zone has
+    static u32 raw_bytes(u32 c, u32 events) { const u32 k = std::min(c, events - c); return k > FEW ? 512 : (3 * k + 1) / 2; }
+    static u32 bytes(u32 e, u32 f, u32 events) { const u32 c = e & 8191, p = f & 8191; switch (e >> 13) { case RAW: return raw_bytes(c, events); case SAME: return 0; case LESS: return (3 * (p - c) + 1) / 2; default: return (p + 7) / 8; } }
+    static void raw(const u8* p, u32 c, u32 all, u64* m) {  // c of a zone's events
+        if (std::min(c, all - c) > FEW) memcpy(m, p, 512); else if (c <= all - c) { memset(m, 0, 512); each_place(p, c, [&](u32 x) { m[x >> 6] |= 1ULL << (x & 63); }); }
+        else { memset(m, 255, 512); if (all < 4096) for (u32 i = 0; i < 64; i++) m[i] = all >= 64 * i + 64 ? ~0ULL : all <= 64 * i ? 0 : ~0ULL >> (64 - (all & 63)); each_place(p, all - c, [&](u32 x) { m[x >> 6] &= ~(1ULL << (x & 63)); }); } }
+    // the set of one string, zone by zone
+    struct View { const StDir* g[DEPTH + 1]; const u8* d[DEPTH + 1]; int n = 0; u32 docs = 0; u64 nz = 0; u32 last = 4096;
+        u32 count(u64 z) const { return g[0][z / PER].e[z % PER] & 8191; }
+        // where the data of zone z lies: at first the set, then those it refers to
+        struct At { const u8* p[DEPTH + 1]; u32 e[DEPTH + 1]; int n = 0; };
+        void find(u64 z, At& a) const { a.n = 0; const u64 q = z / PER; const u32 j = z % PER; const __m256i M = _mm256_set1_epi16(8191), one = _mm256_set1_epi16(1); const auto load = [&](int k) { return _mm256_maskz_loadu_epi16((__mmask16)((1u << j) - 1), g[k][q].e); };
+            __m256i e = load(0); for (int k = 0; k < n; k++) { const u32 x = g[k][q].e[j]; if (!(x & 8191)) return; const __m256i f = k + 1 < n ? load(k + 1) : _mm256_setzero_si256(), c = _mm256_and_si256(e, M), p = _mm256_and_si256(f, M), t = _mm256_srli_epi16(e, 13); 
+                const __m256i few = _mm256_min_epu16(c, _mm256_sub_epi16(_mm256_set1_epi16(4096), c)), l0 = _mm256_mask_blend_epi16(_mm256_cmpgt_epu16_mask(few, _mm256_set1_epi16(FEW)), _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(few, few), _mm256_add_epi16(few, one)), 1), _mm256_set1_epi16(512));
+                const __m256i w = _mm256_sub_epi16(p, c), l2 = _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(w, w), _mm256_add_epi16(w, one)), 1), l3 = _mm256_srli_epi16(_mm256_add_epi16(p, _mm256_set1_epi16(7)), 3);
+                __m256i l = _mm256_maskz_mov_epi16(_mm256_testn_epi16_mask(t, t), l0); l = _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(LESS)), l2); l = _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(BITS)), l3);
+                const __m256i s = _mm256_madd_epi16(l, one); const __m128i y = _mm_add_epi32(_mm256_castsi256_si128(s), _mm256_extracti128_si256(s, 1)), v = _mm_add_epi32(y, _mm_shuffle_epi32(y, 0x4E)); const u32 at = g[k][q].at + (u32)_mm_cvtsi128_si32(_mm_add_epi32(v, _mm_shuffle_epi32(v, 0xB1)));
+                if (x >> 13 != SAME) { const u8* b = d[k] + at; a.p[a.n] = b; a.e[a.n++] = x; const u32 y = x >> 13 == RAW ? raw_bytes(x & 8191, 4096) : 192; for (u32 i = 0; i < y; i += 64) __builtin_prefetch(b + i); } if (x >> 13 == RAW) return; e = f; } }
+        void get(const At& a, u64 z, u64* m) const { int k = a.n - 1; if (k < 0) { memset(m, 0, 512); return; } const u32 c = a.e[k] & 8191, all = z + 1 == nz ? last : 4096; const u8* p = a.p[k];
+            raw(p, c, all, m);
+            for (u32 have = c; k-- > 0; have = a.e[k] & 8191) { p = a.p[k]; if (a.e[k] >> 13 == LESS) { each_place(p, have - (a.e[k] & 8191), [&](u32 x) { m[x >> 6] &= ~(1ULL << (x & 63)); }); continue; }
+                u64 at = 0; for (u64 y = nonzero(m); y; y &= y - 1) { u64& w = m[__builtin_ctzll(y)]; u64 b; memcpy(&b, p + (at >> 3), 8); if (at & 7) b = b >> (at & 7) | (u64)p[(at >> 3) + 8] << (64 - (at & 7)); at += __builtin_popcountll(w); w = _pdep_u64(b, w); } } }
+    };
+    View view(u32 set) const { View v; v.docs = st[set].docs; v.nz = nz; v.last = (u32)(h->ndocs - (nz - 1) * 4096); for (; set != NOREF; set = st[set].ref) { v.g[v.n] = dir + (u64)set * nd; v.d[v.n++] = d + st[set].at; } return v; }
+    // a set as a bitmap whose zones are made when they are asked for; one thread
+    struct Lazy { View v; EvSet::P s; std::vector<u8> seen; Lazy(const View& a, u64 n) : v(a), s(EvSet::get(n)), seen(s->zones(), 0) {}
+        bool has(u64 d) { const u64 z = d / EvSet::Z; if (!seen[z]) { seen[z] = 1; if (v.count(z)) { View::At a; v.find(z, a); v.get(a, z, &s->w[z * 64]); s->z[z] = 1; } } return s->has(d); } };
+    // adds the events of the rows in R to o, from the sets of those that have one
+    void events(const Shard& s, const std::vector<std::pair<u64, u64>>& R, EvSet& o, int T) const {
+        std::vector<std::pair<u64, u64>> rest; for (auto& x : R) { const StTop* t = stored(x.first, x.second); if (!t) { rest.push_back(x); continue; } const View v = view(t->set);
+            par(v.docs < 50000 ? 1 : T, (nz + 63) / 64, [&](size_t i, int) { u64 m[64]; View::At a; for (u64 z = i * 64; z < std::min(nz, i * 64 + 64); z++) if (v.count(z)) { v.find(z, a); v.get(a, z, m); u64* w = &o.w[z * 64]; for (int j = 0; j < 64; j++) w[j] |= m[j]; o.z[z] = 1; } }); }
+        if (!rest.empty()) fill(s, rest, o, T); }
     // seconds on one thread to find the events of rows [lo, hi)
-    double cost(u64 lo, u64 hi, bool rt = false) const { if (rt && !stored(lo, hi)) return 1e-6 + (hi - lo) * 5e-9; if (!h->nblocks) return stored(lo, hi) ? 3e-4 : (hi - lo) * 8e-7; const u64 B = h->block, a = (lo + B - 1) / B, b = hi / B; if (stored(lo, hi)) return 3e-4; if (a >= b) return (hi - lo) * 8e-7; return (a * B - lo + hi - b * B) * 8e-7 + (b - a) * 2e-9 * B; }
-    // the same with rows.bin: the event of every row is read; many rows: a set per thread, as shared ones wait for each other
-    static void from_rows(const Shard& s, const std::vector<std::pair<u64, u64>>& R, EvSet& o, int T) {
-        std::vector<Shard::Span> v; u64 n = 0; for (auto& x : R) for (u64 a = x.first; a < x.second; a += 16384) { v.push_back({a, std::min(x.second, a + 16384)}); n += v.back().second - a; }
-        const auto add = [&](size_t i, EvSet& t) { static thread_local std::vector<uint32_t> d; s.docs_of(&v[i], 1, d); u64* w = t.w.data(); u8* z = t.z.data(); for (const uint32_t x : d) { w[x >> 6] |= 1ULL << (x & 63); z[x >> 12] = 1; } };
-        if (T < 2 || n < 200000) { for (size_t i = 0; i < v.size(); i++) add(i, o); return; }
-        std::vector<EvSet::P> own(T); par(T, v.size(), [&](size_t i, int who) { if (!own[who]) own[who] = EvSet::get(o.n); add(i, *own[who]); });
-        par(T, (o.zones() + 63) / 64, [&](size_t c, int) { for (auto& t : own) if (t) for (u64 b = c * 64; b < std::min(o.zones(), c * 64 + 64); b++) if (t->z[b]) { u64 *x = &o.w[b * 64], *y = &t->w[b * 64]; for (int i = 0; i < 64; i += 8) { _mm512_storeu_si512(x + i, _mm512_or_si512(_mm512_loadu_si512(x + i), _mm512_loadu_si512(y + i))); _mm512_storeu_si512(y + i, _mm512_setzero_si512()); } o.z[b] = 1; t->z[b] = 0; } }); }
-    // adds the events of the rows in R to o
-    void fill(const Shard& s, const std::vector<std::pair<u64, u64>>& R, EvSet& o, int T) const {
-        if (s.RT || !h->nblocks) { std::vector<std::pair<u64, u64>> rest; for (auto& x : R) if (!stored(x.first, x.second)) rest.push_back(x); if (!rest.empty()) { from_rows(s, rest, o, T); if (rest.size() == R.size()) return; std::vector<std::pair<u64, u64>> top; for (auto& x : R) if (stored(x.first, x.second)) top.push_back(x); fill(s, top, o, T); return; } }
-        static const bool trace = getenv("ILOGS_TRACE"); double tr = trace ? now() : 0; const auto TR = [&](const char* w) { if (trace) { const double y = now(); fprintf(stderr, "[%s %.2f] ", w, (y - tr) * 1e3); tr = now(); } };
-        const u64 B = h->block; std::vector<std::pair<u64, u64>> one, all; u64 no = 0, na = 0; const u64 nw = (h->ndocs + 63) / 64;
-        for (auto& x : R) { if (const u64* m = stored(x.first, x.second)) { par(T, (o.zones() + 255) / 256, [&](size_t c, int) { for (u64 b = c * 256; b < std::min(o.zones(), c * 256 + 256); b++) { u64 any = 0; for (u64 i = b * 64; i < std::min(nw, b * 64 + 64); i++) { o.w[i] |= m[i]; any |= m[i]; } if (any) o.z[b] = 1; } }); continue; }
-            const u64 a = (x.first + B - 1) / B, b = x.second / B; const auto put = [&](u64 l, u64 h) { for (; l < h; l += 64) { one.push_back({l, std::min(h, l + 64)}); no += one.back().second - l; } }; if (a >= b) put(x.first, x.second); else { put(x.first, a * B); put(b * B, x.second); all.push_back({a, b}); na += b - a; } }
-        if (no) { const int U = no < 192 ? 1 : T; const size_t step = U == 1 ? 16 : std::max<size_t>(1, std::min<size_t>(4, one.size() / (3 * U))), n = (one.size() + step - 1) / step; std::vector<std::vector<uint32_t>> out(n);
-            par(U, n, [&](size_t i, int) { static thread_local std::vector<u64> r, p; r.clear(); for (size_t j = i * step; j < std::min(one.size(), i * step + step); j++) for (u64 x = one[j].first; x < one[j].second; x++) r.push_back(x); s.locate_rows(r, p); auto& v = out[i]; v.reserve(p.size()); for (size_t j = 0; j < p.size(); j++) { if (j + 16 < p.size()) __builtin_prefetch(&s.DB[p[j + 16] >> 20]); v.push_back((uint32_t)s.doc_of(p[j])); } });
-            for (auto& v : out) for (uint32_t x : v) o.add(x); TR("rows"); }
-        const auto blocks = [&](u64 a, u64 b, EvSet& t) { u64* w = t.w.data(); u8* z = t.z.data(); const bool most = b - a > 32; for (u64 i = a; i < b; i++) { __builtin_prefetch(d + at[std::min(i + 2, h->nblocks - 1)]); if (most) block_docs(d + at[i], [&](const uint32_t* v, uint32_t m) { for (uint32_t j = 0; j < m; j++) w[v[j] >> 6] |= 1ULL << (v[j] & 63); });
-                else block_docs(d + at[i], [&](const uint32_t* v, uint32_t m) { for (uint32_t j = 0; j < m; j++) { w[v[j] >> 6] |= 1ULL << (v[j] & 63); z[v[j] >> 12] = 1; } }); } if (most) for (u64 x = 0; x < t.zones(); x++) if (!z[x]) z[x] = nonzero(w + x * 64) != 0; };
-        const u64 K = 65536 / B; if (T < 2 || na * B < 150000) { for (auto& x : all) blocks(x.first, x.second, o); return; }
-        // 65536 rows at a time are decoded, then the bits of a range of events set: those of a block are sorted, so its part of a range is one run
-        std::vector<u64> job; job.reserve(na); for (auto& x : all) for (u64 b = x.first; b < x.second; b++) job.push_back(b); const size_t n = (job.size() + K - 1) / K; const int U = 4 * std::min(T, 16); std::vector<uint32_t> lim(U + 1); for (int u = 0; u <= U; u++) lim[u] = (uint32_t)std::min<u64>(o.n, (o.zones() * u / U) * EvSet::Z);
-        std::vector<std::unique_ptr<Dec>> dec = Dec::get(n);
-        par(T, n, [&](size_t q, int) { Dec& x = *dec[q]; const size_t a = q * K, e = std::min(job.size(), a + K); x.v.resize(65536 + 16); x.cut.resize((e - a) * (U + 1)); uint32_t k = 0, *v = x.v.data();
-            for (size_t i = a; i < e; i++) { __builtin_prefetch(d + at[job[std::min(i + 2, e - 1)]]); const uint32_t k0 = k; block_docs(d + at[job[i]], [&](const uint32_t* y, uint32_t m) { _mm512_storeu_si512(v + k, _mm512_load_si512(y)); k += m; }); uint32_t* c = &x.cut[(i - a) * (U + 1)]; c[0] = k0; uint32_t at = k0; for (int u = 1; u < U; u++) { while (at + 16 <= k && v[at + 15] < lim[u]) at += 16; while (at < k && v[at] < lim[u]) at++; c[u] = at; } c[U] = k; } }); TR("blocks");
-        par(T, U, [&](size_t u, int) { u64* w = o.w.data(); for (auto& p : dec) { const Dec& x = *p; for (size_t b = 0; b < x.cut.size(); b += U + 1) for (uint32_t i = x.cut[b + u]; i < x.cut[b + u + 1]; i++) w[x.v[i] >> 6] |= 1ULL << (x.v[i] & 63); } for (u64 z = lim[u] / EvSet::Z; z < (lim[u + 1] + EvSet::Z - 1) / EvSet::Z; z++) if (!o.z[z]) o.z[z] = nonzero(w + z * 64) != 0; });
-        TR("bits"); Dec::back(dec);
-    }
+    double cost(u64 lo, u64 hi, bool rt) const { if (const StTop* t = stored(lo, hi)) return std::min(1.2e-3, 1e-6 + t->docs * 2e-8); return 1e-6 + (hi - lo) * (rt ? 5e-9 : 8e-7); }
+    // adds the events of the rows in R to o: those in [d0, d1), and in the set only if given. Many rows: each thread sorts its events by their place first, as shared words wait for each other
+    static void fill(const Shard& s, const std::vector<std::pair<u64, u64>>& R, EvSet& o, int T, u64 d0 = 0, u64 d1 = ~0ULL, const EvSet* only = nullptr) {
+        std::vector<Shard::Span> v; std::vector<size_t> job{0}; u64 n = 0, k = 0; const bool late = s.X1 && d0 > 0; const u64 J = T > 1 ? 4096 : 16384; const auto put = [&](u64 a, u64 e) { for (; a < e;) { const u64 x = std::min(e, a + J - k); if (!v.empty() && v.back().second == a && v.size() > job.back()) v.back().second = x; else v.push_back({a, x}); n += x - a; if ((k += x - a) == J) { job.push_back(v.size()); k = 0; } a = x; } };
+        for (auto& x : R) if (!late) put(x.first, x.second); else for (u64 b = x.first / 64; b * 64 < x.second; b++) if (s.X1[b] >= d0) put(std::max(x.first, b * 64), std::min(x.second, b * 64 + 64));  // the newest event of 64 rows is known
+        if (job.back() < v.size()) job.push_back(v.size()); const size_t nj = job.size() - 1; const u32 lo = (u32)d0, len = (u32)(std::min(d1, o.n) - std::min<u64>(d0, o.n)); const bool all = !d0 && d1 >= o.n; if (!len) return;
+        const auto read = [&](size_t i, auto f) { static thread_local std::vector<u32> d; s.docs_of(&v[job[i]], job[i + 1] - job[i], d); if (all && !only) { for (const u32 x : d) f(x); return; } for (const u32 x : d) if (x - lo < len && (!only || (only->z[x >> 12] && only->has(x)))) f(x); };
+        u64 *const w = o.w.data(); u8* const z = o.z.data(); const auto set = [&](u32 x) { w[x >> 6] |= 1ULL << (x & 63); z[x >> 12] = 1; }; if (T < 2 || n < 100000) { for (size_t i = 0; i < nj; i++) read(i, set); return; }
+        const u32 P = 8 * T, by = (u32)(o.zones() / P + 1); const Lists L; auto& own = *L.v; if (own.size() < T * P) own.resize(T * P); for (auto& x : own) x.clear();  // by zones: what a thread found in a stretch of them
+        par(T, nj, [&](size_t i, int t) { auto* b = &own[t * P]; read(i, [&](u32 x) { b[(x >> 12) / by].push_back(x); }); }); par(T, P, [&](size_t p, int) { for (int t = 0; t < T; t++) for (const u32 x : own[t * P + p]) set(x); }); }
 };
 }  // namespace fsx

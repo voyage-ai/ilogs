@@ -36,6 +36,7 @@
 #include <unistd.h>
 #include <vector>
 #include <omp.h>
+#include "pool.hpp"
 
 namespace fsx {
 
@@ -1211,6 +1212,8 @@ struct Shard {
     const uint32_t* MB = nullptr;  // or mk8.bin (fsx_compact): sampled rows before each 256 rows, then
     const u8* MO = nullptr;        // the low 8 bits of every sampled row
     const u64* D = nullptr;   // doc starts
+    // set when the index has grams.bin (grams.hpp): offsets in the text of event d, len bytes long, where q may start (first, past the last), from the lists of 3 bytes
+    const struct Grams* GR = nullptr; void (*narrow)(const Grams&, const u8* q, size_t m, u64 d, u64 len, std::vector<std::pair<u64, u64>>&) = nullptr; static constexpr u64 BIG = 12288;
     std::vector<uint32_t> DB;  // DB[b] = first document starting after byte b << 20 (built at load, 4 bytes per MB of text)
     const u64* M = nullptr;   // meta starts, ndocs + 1 entries
     std::string dir;
@@ -1478,14 +1481,17 @@ struct Shard {
         std::vector<u64> pos;      // verified text positions of full matches (direct == true)
         u64 count() const { return direct ? pos.size() : hi - lo; }
     };
-    Hits search(const u8* q, size_t m, bool early = true) const {
+    bool parts_fit(const u8* q, size_t m) const { return m >= LONG && SB && RT && !text.z && !text.tc && !memchr(q, 0xFF, m) && !memchr(q, 0xFA, m); }
+    Hits search(const u8* q, size_t m, bool early = true, bool part = true) const {
         Hits H;
         if (m == 0) { H.hi = h.n; return H; }
-        u64 lo, hi;
+        u64 lo, hi; const bool ev = early && RT && !text.z && !text.tc && !memchr(q, 0xFF, m) && !memchr(q, 0xFA, m);
+        const bool an = an_fits(LONG + 8);  // with an.bin long strings are found there before this
+        if (part && !an && ev && parts_fit(q, m) && by_part(q, m, H.pos)) { H.direct = true; return H; }
         const size_t k0 = start(q, m, lo, hi);
         if (lo >= hi) return H;
         if (k0 == 0) { H.lo = lo; H.hi = hi; return H; }
-        uint32_t run = 0; u64 few = early && RT && !text.z && !text.tc && !memchr(q, 0xFF, m) && !memchr(q, 0xFA, m) ? FEW : 0;
+        uint32_t run = 0; u64 few = ev ? an ? 32 : FEW : 0;
         for (size_t k = k0; k-- > 0;) {
             if (hi - lo <= few && 700 + (hi - lo) * 250 < (k + 1) * 500) { if (by_events(q, m, k + 1, lo, hi, H.pos)) { H.direct = true; return H; } few = (hi - lo) / 2; }
             const u8 c = q[k];
@@ -1520,16 +1526,28 @@ struct Shard {
         const u64 r = hi - lo; const double most = k * 500. - 700; uint32_t d[FEW + 8]; RT.docs(lo, hi, d); std::sort(d, d + r); const size_t nd = std::unique(d, d + r) - d; double t = 0;
         for (size_t i = 0; i < nd; i++) __builtin_prefetch(D + d[i]);
         const auto end = [&](u64 x) { return x + 1 < h.ndocs ? D[x + 1] : h.n - 1; };
-        for (size_t i = 0; i < nd; i++) { t += 150 + (end(d[i]) - D[d[i]]) / 12.; if (t > most) return false; }
-        for (size_t i = 0; i < nd; i++) { const u8* p = text.addr(D[d[i]]); __builtin_prefetch(p); __builtin_prefetch(p + 64); }
+        for (size_t i = 0; i < nd; i++) { const u64 n = end(d[i]) - D[d[i]]; t += 150 + std::min(n / 12., GR && n > BIG ? 2500 : 1e18); if (t > most) return false; }
+        pos.clear(); in_events(q, m, d, nd, pos); return true; }
+    // all places of q, which holds no separator, in the texts of nd events, added to pos; in order for ascending events
+    void in_events(const u8* q, size_t m, const uint32_t* d, size_t nd, std::vector<u64>& pos) const {
+        const auto end = [&](u64 x) { return x + 1 < h.ndocs ? D[x + 1] : h.n - 1; }; constexpr size_t AH = 32;
+        for (size_t i = 0; i < std::min(nd, AH); i++) { const u8* p = text.addr(D[d[i]]); __builtin_prefetch(p); __builtin_prefetch(p + 64); }
         const auto f = [&](size_t i) { return h.C[q[i] + 1] - h.C[q[i]]; }; size_t a = 0, b = m - 1; for (size_t i = 1; i < m; i++) if (f(i) < f(a)) a = i; if (a == b) b = 0; for (size_t i = 0; i < m; i++) if (i != a && f(i) < f(b)) b = i;  // the two rarest bytes
-        const __m512i A = _mm512_set1_epi8((char)q[a]), Z = _mm512_set1_epi8((char)q[b]); pos.clear(); std::string own;
-        for (size_t i = 0; i < nd; i++) { const u64 at = D[d[i]], n = end(d[i]) - at; if (n < m) continue; const u8* p = text.addr(at); if (text.parts.size() > 1 && std::upper_bound(text.base.begin(), text.base.end(), at) != std::upper_bound(text.base.begin(), text.base.end(), at + n - 1)) { own.clear(); text.copy(at, n, own); p = (const u8*)own.data(); }
-            for (u64 e = n - m + 1, x = 0; x < e; x += 64) { const u64 l = e - x; const __mmask64 in = l >= 64 ? ~0ULL : (1ULL << l) - 1; __mmask64 y = _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, p + x + a), A); if (!y) continue;
+        const __m512i A = _mm512_set1_epi8((char)q[a]), Z = _mm512_set1_epi8((char)q[b]); std::string own; std::vector<std::pair<u64, u64>> part;
+        for (size_t i = 0; i < nd; i++) { if (i + AH < nd) { if (i + 2 * AH < nd) __builtin_prefetch(D + d[i + 2 * AH]); const u8* p = text.addr(D[d[i + AH]]); __builtin_prefetch(p); __builtin_prefetch(p + 64); } const u64 at = D[d[i]], n = end(d[i]) - at; if (n < m) continue; const u8* p = text.addr(at); if (text.parts.size() > 1 && std::upper_bound(text.base.begin(), text.base.end(), at) != std::upper_bound(text.base.begin(), text.base.end(), at + n - 1)) { own.clear(); text.copy(at, n, own); p = (const u8*)own.data(); }
+            part.assign(1, {0, n - m + 1}); if (GR && n > BIG && m >= 3 && q[0] != 0xFF) { narrow(*GR, q, m, d[i], n - 1, part); for (auto& x : part) { x.first++; x.second++; } }  // (the text starts after the separator)
+            for (auto& [from, e] : part) for (u64 x = from; x < e; x += 64) { const u64 l = e - x; const __mmask64 in = l >= 64 ? ~0ULL : (1ULL << l) - 1; __mmask64 y = _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, p + x + a), A); if (!y) continue;
                 y = _mm512_mask_cmpeq_epi8_mask(y, _mm512_maskz_loadu_epi8(in, p + x + b), Z); for (; y; y &= y - 1) { const u64 w = x + (u64)__builtin_ctzll(y); if (!memcmp(p + w, q, m)) pos.push_back(at + w); } } }
-        return true;  // in order of place
     }
-    static constexpr u64 FEW = 32;
+    static constexpr u64 FEW = 256, LONG = 44;
+    // a long string: of some parts of it the one with the fewest rows is looked up, and q in the events of these rows. false: too many, pos empty
+    bool by_part(const u8* q, size_t m, std::vector<u64>& pos) const {
+        constexpr u32 N = 8; const u32 L = SB.len[0], n = (u32)std::min<size_t>(N, 2 + (m - L) / 12); size_t end = m; u64 least = ~0ULL, g[N], y[N];
+        for (u32 i = 0; i < n; i++) { const size_t e = m - (m - L) * i / (n - 1); g[i] = Starts::hash(q + e - L, L); y[i] = 4 * reduce(g[i], SB.h->lines); __builtin_prefetch(SB.S + y[i]); }
+        for (u32 i = 0; i < n; i++) { u64 c = 0; for (u64 x = y[i]; SB.S[x].b; x = x + 1 == 4 * SB.h->lines ? 0 : x + 1) if (SB.S[x].a >> 36 == (g[i] & Starts::MOST)) { c = SB.S[x].b >> 36; break; } if (c < least) { least = c; end = m - (m - L) * i / (n - 1); } if (!c) break; }  // not listed: rare
+        if (least > 4 * FEW) return false; u64 lo, hi; size_t k = start(q, end, lo, hi); u64 few = FEW;
+        for (u32 st = 0; lo < hi; st++) { const u64 r = hi - lo; if (r <= few && 700 + r * 250 < m * 500) { if (by_events(q, m, m, lo, hi, pos)) return true; few = r / 2; } if (!k || st >= 24) return false; bstep(q[--k], lo, hi); }
+        return true; }
     // events of places in the text
     void docs_at(std::vector<u64>& p) const {
         const size_t n = p.size(); const auto b = [&](size_t i) { return D + DB[std::min<u64>(p[i] >> 20, DB.size() - 1)]; };
@@ -2076,13 +2094,22 @@ struct Shard {
     // the event of every row, in the order of the rows, repeated when an event has several: rows [lo, hi), or a list in any order; on T threads. Works without rows.bin too, through locate_rows
     void docs_of(u64 lo, u64 hi, std::vector<uint32_t>& o, int T = 1) const { docs_split(hi > lo ? hi - lo : 0, o, T, [&](u64 a, u64 e, std::vector<Span>& v) { v.push_back({lo + a, lo + e}); }); }
     void docs_of(const std::vector<u64>& rows, std::vector<uint32_t>& o, int T = 1) const { docs_split(rows.size(), o, T, [&](u64 a, u64 e, std::vector<Span>& v) { for (; a < e; a++) if (!v.empty() && v.back().second == rows[a]) v.back().second++; else v.push_back({rows[a], rows[a] + 1}); }); }
+    // of the rows number a to e of several ranges; at: how many come before each range, and all
+    void docs_part(const std::vector<Span>& v, const std::vector<u64>& at, u64 a, u64 e, std::vector<uint32_t>& o) const { std::vector<Span> w; o.clear(); if (a >= e) return; for (size_t i = std::upper_bound(at.begin(), at.end(), a) - at.begin() - 1; i < v.size() && at[i] < e; i++) { const u64 l = std::max(a, at[i]), h = std::min(e, at[i + 1]); if (l < h) w.push_back({v[i].first + l - at[i], v[i].first + h - at[i]}); } docs_of(w.data(), w.size(), o); }
     template <class F> void docs_split(u64 n, std::vector<uint32_t>& o, int T, F spans) const {
         const u64 step = RT ? 16384 : 512; if (n <= step) { std::vector<Span> v; if (n) spans(0, n, v); docs_of(v.data(), v.size(), o); return; } o.resize(n);
-#pragma omp parallel num_threads(T) if (T > 1)
-        { static thread_local std::vector<Span> v; static thread_local std::vector<uint32_t> d;
-#pragma omp for schedule(dynamic, 1)
-          for (u64 a = 0; a < n; a += step) { const u64 e = std::min(n, a + step); v.clear(); spans(a, e, v); docs_of(v.data(), v.size(), d); std::copy(d.begin(), d.end(), o.begin() + a); } }
+        par(T, (n + step - 1) / step, [&](size_t i, int) { static thread_local std::vector<Span> v; static thread_local std::vector<uint32_t> d; const u64 a = i * step; { const u64 e = std::min(n, a + step); v.clear(); spans(a, e, v); docs_of(v.data(), v.size(), d); std::copy(d.begin(), d.end(), o.begin() + a); } });
     }
+
+    // places in the text of the string q with rows [lo, hi), in the order of the text; hi - lo < 2^32. With rows.bin the texts of its events are searched: no position samples are read
+    void places(const u8* q, size_t m, u64 lo, u64 hi, std::vector<u64>& pos, int T = 1) const {
+        pos.clear(); if (lo >= hi) return; if (!RT || text.z || text.tc || memchr(q, 0xFF, m) || memchr(q, 0xFA, m)) { std::vector<u64> r(hi - lo), p; for (u64 i = lo; i < hi; i++) r[i - lo] = i; const u64 G = 512, n = (r.size() + G - 1) / G; pos.resize(r.size());
+#pragma omp parallel for schedule(dynamic, 1) num_threads(T) if (T > 1 && n > 1)
+            for (u64 g = 0; g < n; g++) { const std::vector<u64> a(r.begin() + g * G, r.begin() + std::min<u64>(r.size(), g * G + G)); std::vector<u64> b; locate_rows(a, b); std::copy(b.begin(), b.end(), pos.begin() + g * G); } std::sort(pos.begin(), pos.end()); return; }
+        std::vector<uint32_t> d; docs_of(lo, hi, d, T); std::sort(d.begin(), d.end()); d.erase(std::unique(d.begin(), d.end()), d.end()); const size_t G = 64, n = (d.size() + G - 1) / G; std::vector<std::vector<u64>> part(n);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(T) if (T > 1 && n > 1)
+        for (size_t g = 0; g < n; g++) in_events(q, m, &d[g * G], std::min(G, d.size() - g * G), part[g]);
+        for (auto& x : part) pos.insert(pos.end(), x.begin(), x.end()); }
 
     struct Snip { u64 doc, pos, needle_off; std::string text, meta; };
     Snip snippet(u64 row, u64 qlen, u64 ctx) const { return snippet_at(locate(row), qlen, ctx); }
@@ -2240,6 +2267,13 @@ static inline u64 count_anchor(const Shard& s, const u8* q, size_t m) {
     ST_END(6)
     return c;
 }
+// different events, newest first. From 100 on by 3 passes over 9 bits each (5 us for 1,000 events, std::sort 25)
+template <class V> static inline void newest_first(V& d) {
+    const size_t n = d.size(); typedef typename V::value_type X; u64 any = 0; for (X x : d) any |= x;
+    if (n < 100 || any >> 27) std::sort(d.begin(), d.end(), std::greater<X>());
+    else { static thread_local V t; t.resize(n); uint32_t c[3][512] = {}; for (X x : d) { c[0][x & 511]++; c[1][x >> 9 & 511]++; c[2][x >> 18]++; } for (auto& h : c) { uint32_t a = 0; for (int i = 512; i-- > 0;) { const uint32_t y = h[i]; h[i] = a; a += y; } }
+        X *a = d.data(), *b = t.data(); for (int k = 0; k < 3; k++) { for (size_t i = 0; i < n; i++) b[c[k][a[i] >> 9 * k & 511]++] = a[i]; std::swap(a, b); } d.swap(t); }
+    d.erase(std::unique(d.begin(), d.end()), d.end()); }
 // One string by the fastest way there is: anchors (long ones), the table of starts, the tree of common strings, backward search. rec: also the tree's slot of a common string
 struct One { u64 occ = 0; const HtSlot* z = nullptr; Shard::Hits H; };  // H: not set when only the tree answered
 static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One& o) {
@@ -2252,12 +2286,13 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One
         if (s.an_check(q, m, a, b, o.H.pos, std::max<u64>(g_an_few, s.text.tc ? m * g_kg_cf / g_kg_cv : (m - 24) * 600 / (40 + m / 6)))) { o.H.direct = true; o.occ = o.H.pos.size(); return; }
         o.H = s.search(q, m); o.occ = o.H.count(); return;
     }
+    const bool part = s.parts_fit(q, m); if (part && s.by_part(q, m, o.H.pos)) { o.H.direct = true; o.occ = o.H.pos.size(); return; }
     bool tree = s.HT && (rec || m >= 2); const u64 T = s.HT ? s.HT->T : 0;
     if (s.SB && m >= 4 && !s.text.z) { u32 L; if (const SbSlot* x = s.SB.find(q, m, L)) { const u64 n = x->b >> 36, at = x->b & Starts::M36;
         if (L == m && (n < T || !rec || !tree)) { if (s.text.eq(at, q, m)) { o.H.lo = x->a & Starts::M36; o.H.hi = o.H.lo + n; o.occ = n; return; } }
         else if (tree && n < T && s.text.eq(at, q + m - L, L)) tree = false; } }
     if (tree && (rec || m > 8) && (o.z = s.ht_find(q, m, o.occ, pos))) return;
-    o.H = s.search(q, m); o.occ = o.H.count();
+    o.H = s.search(q, m, true, !part); o.occ = o.H.count();
 }
 static inline u64 count2(const Shard& s, const u8* q, size_t m) {
     if (g_ht == 1) { static thread_local One o; find_one(s, q, m, false, o); return o.occ; }

@@ -22,7 +22,7 @@ inline constexpr GrMap GMAP;
 static inline u32 gkey(const u8* p) { return (u32)GMAP.c[p[0]] << 12 | (u32)GMAP.c[p[1]] << 6 | GMAP.c[p[2]]; }
 struct Grams {
     Region r; const GrHeader* h = nullptr; const GrKey* k = nullptr; const u32* first = nullptr; const u64* starts = nullptr;
-    void open(const std::string& dir, bool ram, u64 ndocs) { if (access((dir + "/grams.bin").c_str(), F_OK)) return; r.open_file(dir + "/grams.bin", ram); h = (const GrHeader*)r.p; if (h->magic != GR_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad grams.bin " + dir); k = (const GrKey*)(h + 1); first = (const u32*)(r.p + h->first); starts = (const u64*)(r.p + h->start); }
+    void open(const std::string& dir, bool ram, u64 ndocs, const char* name = "/grams.bin") { if (access((dir + name).c_str(), F_OK)) return; r.open_file(dir + name, ram); h = (const GrHeader*)r.p; if (h->magic != GR_MAGIC || h->ndocs != ndocs) throw std::runtime_error("bad " + dir + name); k = (const GrKey*)(h + 1); first = (const u32*)(r.p + h->first); starts = (const u64*)(r.p + h->start); }
     u64 zone_of(u64 d) const { return std::upper_bound(first, first + h->nz + 1, (u32)d) - first - 1; }
     struct Cur { const u32* o; const u16* z; const u8* d; u32 n, i, df; };  // one key, read from the last zone to the first: i zones are left (sparse)
     Cur cur(u32 key) const { const GrKey& x = k[key]; Cur c; c.o = (const u32*)(r.p + x.at); c.df = x.df; if (x.zones == DENSE) { c.z = nullptr; c.n = c.i = 0; c.d = (const u8*)(c.o + h->nz + 1); } else { c.n = c.i = x.zones; c.z = (const u16*)(c.o + c.n + 1); c.d = (const u8*)(c.z + (c.n + 1) / 2 * 2); } return c; }
@@ -50,5 +50,13 @@ struct Grams {
             u32 at = 16, g = 0; for (u32 i = 0; i < GW; i++) for (u64 x = m[i]; x; x &= x - 1) { const u32 v = 64 * i + __builtin_ctzll(x); while (g < v >> 8) at += p[g++]; const __m512i V = _mm512_set1_epi8((char)v); bool in = false; for (u32 j = 0; j < p[g] && !in; j += 64) { const u32 left = p[g] - j; const __mmask64 k = left >= 64 ? ~0ULL : (1ULL << left) - 1; in = _mm512_mask_cmpeq_epi8_mask(k, _mm512_maskz_loadu_epi8(k, p + at + j), V); } if (in) any = 1; else m[i] &= ~(x & -x); }
             return any; }
         u64 t[GW] = {}; set(p, b, t); u64 any = 0; for (u32 i = 0; i < GW; i++) any |= m[i] &= t[i]; return any; }
+    // Shard::narrow: at most OVER bytes of q lie in one part, which has all their keys; the last part goes to the end of the event
+    static void places(const Grams& G, const u8* q, size_t m, u64 d, u64 len, std::vector<std::pair<u64, u64>>& o) {
+        o.clear(); if (len < m) return; u32 n; u64 step; gparts(len, G.h->part, n, step); const size_t w = std::min<size_t>(m, 512); size_t r = 0; for (size_t i = 0; i + 3 <= w; i++) if (G.k[gkey(q + i)].df < G.k[gkey(q + r)].df) r = i;
+        const size_t a = m <= OVER ? 0 : std::min(r > OVER / 2 ? r - OVER / 2 : 0, m - OVER), z = std::min<size_t>(m, a + OVER); std::pair<u32, u32> v[OVER]; u32 k = 0; for (size_t i = a; i + 3 <= z; i++) { const u32 g = gkey(q + i); v[k++] = {G.k[g].df, g}; }
+        std::sort(v, v + k); k = (u32)(std::unique(v, v + k) - v); k = std::min(k, 5u); if (!v[0].first) return; const u64 zone = G.zone_of(d); const u64* st = G.starts + zone * GW; u32 u; { u64 i = d - G.first[zone]; u32 x = 0; for (u32 c; i >= (c = __builtin_popcountll(st[x])); x++) i -= c; u = 64 * x + __builtin_ctzll(_pdep_u64(1ULL << i, st[x])); }
+        Cur c[5]; const u8* p[5]; u32 b[5]; for (u32 i = 0; i < k; i++) { c[i] = G.cur(v[i].second); __builtin_prefetch(c[i].z ? (const void*)(c[i].z + c[i].n / 2) : (const void*)(c[i].o + zone)); } for (u32 i = 0; i < k; i++) { p[i] = at(c[i], zone, b[i]); if (!b[i]) return; __builtin_prefetch(p[i]); __builtin_prefetch(p[i] + 64); __builtin_prefetch(p[i] + 128); }
+        for (u32 s = 0; s < n; s += 64) { const u32 y = std::min(64u, n - s); u64 x = y == 64 ? ~0ULL : (1ULL << y) - 1; for (u32 i = 0; i < k && x; i++) x &= some(p[i], b[i], u + s, y);
+            for (; x; x &= x - 1) { const u32 j = s + __builtin_ctzll(x); const u64 g = j * step, lo = g > a ? g - a : 0, hi = j + 1 == n ? len - m + 1 : std::min(len - m + 1, g + step > a ? g + step - a : 0); if (lo >= hi) continue; if (!o.empty() && o.back().second == lo) o.back().second = hi; else o.push_back({lo, hi}); } } }
 };
 }  // namespace fsx

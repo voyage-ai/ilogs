@@ -40,9 +40,10 @@ struct Gate {
     static u32 start(const u64* st, u64 i) { u32 w = 0; for (u32 c; i >= (c = __builtin_popcountll(st[w])); w++) i -= c; return 64 * w + __builtin_ctzll(_pdep_u64(1ULL << i, st[w])); }  // the first part of event i of a zone
     // the same as zone() for one event, of at most 64 parts, that starts at part u; then its text can be checked
     bool event(u64 z, u32 u) {
-        st = G->starts + z * GW; const u32 n = end(u) - u; if (n > 64) { Map m{}; m[u >> 6] = 1ULL << (u & 63); return zone(z, m.data()); }
+        st = G->starts + z * GW; const u32 n = end(u) - u; if (n > 64 || fz) { Map m{}; m[u >> 6] = 1ULL << (u & 63); return zone(z, m.data()); }
         const auto look = [&](Str& s) { u64 x = n >= 64 ? ~0ULL : (1ULL << n) - 1; for (auto& c : s.c) { u32 b; const u8* p = Grams::at(c, z, b); if (!b || !(x &= Grams::some(p, b, u, n))) { x = 0; break; } } s.seen = x; if (x) { const u32 w = u >> 6, k = u & 63; s.m[w] = x << k; if (w + 1 < GW) s.m[w + 1] = k ? x >> (64 - k) : 0; } return x != 0; };
         for (auto& C : all) { bool any = false; for (auto& s : C.v) any |= look(s); if (!any) return false; }
+        if (rx.on) { bool any = false; const u32 w = u >> 6, k = u & 63; for (auto& y : rx.w) { y.on = true; for (auto& g : y.g) { u64 x = n >= 64 ? ~0ULL : (1ULL << n) - 1; for (auto& f : g.c) { u64 o = 0; for (auto& c : f) { u32 b; const u8* p = Grams::at(c, z, b); if (b) o |= Grams::some(p, b, u, n); } if (!(x &= o)) break; } if (!x) { y.on = false; break; } g.m[w] = x << k; if (w + 1 < GW) g.m[w + 1] = k ? x >> (64 - k) : 0; } any |= y.on; } if (!any) return false; }
         for (auto& s : none) if (s.rare != ~0ULL) look(s); return true; }
     u32 end(u32 u) const { u32 w = ++u >> 6; if (w >= GW) return GZ; u64 a = st[w] & (~0ULL << (u & 63)); while (!a && ++w < GW) a = st[w]; return a ? 64 * w + __builtin_ctzll(a) : GZ; }  // one past the parts of the event that starts at part u
     void to_parts(const u64* e, u64* m) const {  // on for the parts after a start in e, off after another start: a running xor of the changes
@@ -68,31 +69,19 @@ struct Gate {
     void prove(const Shard& s, int T) {
         if (proved) return; proved = true; std::vector<Str*> v; for (auto& c : all) for (auto& x : c.v) v.push_back(&x); for (auto& x : none) if (x.rare != ~0ULL) v.push_back(&x); if (v.size() > 24) return; const u64 nz = G->h->nz;
         for (Str* x : v) { u64 c; const EvRec* r = x->plain && x->x.size() >= 3 ? s.ht_events((const u8*)x->x.data(), x->x.size(), c) : nullptr; std::atomic<u64> got{0};
-#pragma omp parallel num_threads(T) if (T > 1)
-            { Str y = *x; Gate g; u64 mine = 0;
-#pragma omp for schedule(static)
-              for (u64 i = 0; i < nz; i++) { const u64 z = nz - 1 - i; Map m, e; m.fill(~0ULL); if (!one(y, z, m.data())) continue; g.st = G->starts + z * GW; g.to_events(m.data(), e.data()); mine += left(e.data()); }
-              got += mine; }
+            std::atomic<u64> nx{0}; parallel(T, [&](int) { Str y = *x; Gate g; u64 mine = 0; for (u64 a; (a = nx.fetch_add(32)) < nz;) for (u64 i = a; i < std::min(nz, a + 32); i++) { const u64 z = nz - 1 - i; Map m, e; m.fill(~0ULL); if (!one(y, z, m.data())) continue; g.st = G->starts + z * GW; g.to_events(m.data(), e.data()); mine += left(e.data()); }
+              got += mine; });
             x->got = got; x->exact = r && got == r->docs; }
     }
     bool sure(int skip = -1) const { for (auto& c : all) if (c.id != skip && !c.exact()) return false; for (auto& x : none) if (!x.exact) return false; return !rest; }  // no string needs the text
 };
-// Of every classifier, the parts of its 2^20 best events, as a bitmap per zone, and where in the lists each of the best (Cols::best) starts: zone << 12 | part. Made when the index is opened
-struct Levels { static constexpr u64 most = 1ULL << 20; struct Of { std::vector<u64> parts; std::vector<u32> at; }; std::map<std::string, Of> of;
-    void open(const Cols& C, const Grams& G, u64 n) {
-        if (!G.h) return; const u64 nz = G.h->nz; for (auto& [nm, best] : C.best) { Of& o = of[nm]; o.parts.assign(nz * GW, 0); o.at.assign(best.size(), 0); const u8* p = C.c.at(nm).p; u64 h[256] = {}, last = 0; int lo = 0;
-#pragma omp parallel num_threads(16)
-            { u64 own[256] = {}; Gate g; g.G = &G;
-#pragma omp for schedule(static)
-              for (u64 d = 0; d < n; d++) own[p[d]]++;
-#pragma omp critical
-              for (int i = 0; i < 256; i++) h[i] += own[i];
-#pragma omp barrier
-#pragma omp single
-              { u64 t = 0; lo = 255; while (lo > 0 && t + h[lo] < most) t += h[lo--]; last = n; for (u64 left = most - t; last > 0 && left > 0;) left -= p[--last] == lo; }  // the best: above score lo, and with it from event `last` on
-#pragma omp for schedule(static)
-              for (u64 z = 0; z < nz; z++) { g.st = G.starts + z * GW; Gate::Map e{}; u64 d = G.first[z]; for (u32 w = 0; w < GW; w++) for (u64 x = g.st[w]; x && d < n; x &= x - 1, d++) if (p[d] > lo || (p[d] == lo && d >= last)) e[w] |= x & -x; g.to_parts(e.data(), &o.parts[z * GW]); }
-#pragma omp for schedule(static)
-              for (size_t i = 0; i < best.size(); i++) { const u64 z = G.zone_of(best[i]); o.at[i] = (u32)(z << 12 | Gate::start(G.starts + z * GW, best[i] - G.first[z])); } } } } };
+// The lists of 3 bytes over the best events of every classifier (Cols::best), in the order of their scores (best.bin, optional, fsx_grams .. best): a zone holds the next best events, so the
+// first zones with enough matches have the answer. Then at GrHeader::x: events of the segment, number of classifiers, a BestOf for each: its zones and events here, and a hash of those
+struct BestOf { char name[48]; u64 z0, z1, o0, o1, hash; };
+struct Best { Grams g; std::vector<BestOf> of;
+    static std::vector<u32> events(const Cols& C, std::vector<BestOf>& of) { std::vector<u32> v; for (auto& [nm, b] : C.best) { BestOf x{}; snprintf(x.name, sizeof x.name, "%s", nm.c_str()); x.o0 = v.size(); x.hash = ht_hash((const u8*)b.data(), b.size() * 4); v.insert(v.end(), b.begin(), b.end()); x.o1 = v.size(); of.push_back(x); } return v; }
+    void open(const std::string& dir, bool ram, const Cols& C, u64 n) { if (access((dir + "/best.bin").c_str(), F_OK) || C.best.empty()) return; std::vector<BestOf> w; const u64 N = events(C, w).size(); g.open(dir, ram, N, "/best.bin"); const u64* x = (const u64*)(g.r.p + g.h->x); of.assign((const BestOf*)(x + 2), (const BestOf*)(x + 2) + x[1]);
+        bool same = x[0] == n && of.size() == w.size(); for (size_t i = 0; same && i < w.size(); i++) same = !strcmp(of[i].name, w[i].name) && of[i].hash == w[i].hash; if (!same) throw std::runtime_error("best.bin does not belong to the scores of " + dir); }
+    const BestOf* find(const std::string& nm) const { for (auto& x : of) if (nm == x.name) return &x; return nullptr; } };
 struct Cand { u64 d; u32 u; };  // an event and its first part in the zone
 }  // namespace fsx

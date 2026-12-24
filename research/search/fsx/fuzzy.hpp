@@ -71,25 +71,21 @@ struct Variants {
                 // most states have used all edits in the last bytes of p. Those are left out: what they lead to starts with the other bytes of p unchanged, which few rows do
                 left = m; for (int j = m - 1; j > m / 4; j--) if (pre[j] > 0 && pre[j] <= 10000) left = j; else if (pre[j] > 10000) break; if (left < m) A[k] &= ~((1ULL << (m - left)) - 1); } }
         if (T > 1 && !walk(W, std::min(most, 2 * soon)) && W.steps < most && W.st.size() >= 8) {  // the states that are left, some at a time, on any thread
-            std::vector<u32> st; st.swap(W.st); const size_t some = std::max<size_t>(1, std::min<size_t>(32, st.size() / (2 * T))); std::atomic<size_t> nx{0}; std::atomic<u64> sum{W.steps};
-#pragma omp parallel num_threads(T)
-            { std::vector<Hit> mine; std::vector<u32> back; Work w; for (size_t i; (i = nx.fetch_add(some)) < st.size();) { const size_t e = std::min(st.size(), i + some); const u64 was = sum; if (was >= most) { back.insert(back.end(), &st[i], &st[0] + e); continue; } w.nd.clear(); w.st.clear(); w.end.clear(); w.steps = 0; for (size_t x = i; x < e; x++) { const Nd& a = W.nd[st[x]]; add(w, a.par == ~0u ? ~0u : a.par | OUT, a.c, a.lo, a.hi, a.R); }
+            std::vector<u32> st; st.swap(W.st); const size_t some = std::max<size_t>(1, std::min<size_t>(32, st.size() / (2 * T))); std::atomic<size_t> nx{0}; std::atomic<u64> sum{W.steps}; std::mutex mu;
+            parallel(T, [&](int) { std::vector<Hit> mine; std::vector<u32> back; Work w; for (size_t i; (i = nx.fetch_add(some)) < st.size();) { const size_t e = std::min(st.size(), i + some); const u64 was = sum; if (was >= most) { back.insert(back.end(), &st[i], &st[0] + e); continue; } w.nd.clear(); w.st.clear(); w.end.clear(); w.steps = 0; for (size_t x = i; x < e; x++) { const Nd& a = W.nd[st[x]]; add(w, a.par == ~0u ? ~0u : a.par | OUT, a.c, a.lo, a.hi, a.R); }
                   const bool all = walk(w, most - was); sum += w.steps; if (all) for (u32 e : w.end) mine.push_back(hit(w, e)); else back.insert(back.end(), &st[i], &st[0] + e); }
-#pragma omp critical
-              { hits.insert(hits.end(), mine.begin(), mine.end()); W.st.insert(W.st.end(), back.begin(), back.end()); } }
+              std::lock_guard<std::mutex> l(mu); hits.insert(hits.end(), mine.begin(), mine.end()); W.st.insert(W.st.end(), back.begin(), back.end()); });
             W.steps = sum; if (!W.st.empty()) return false; }
         else if (!walk(W, most)) return false;
         for (u32 e : W.end) hits.push_back(hit(W, e)); if (left && left < m) rest(T); for (auto& h : hits) total += h.hi - h.lo; return done = true; }
     // the strings that start with the first `left` bytes of p and have k edits after them, from the text after every row of those
     void rest(int T) {
-        std::vector<u64> r; u64 lo = 0, hi = s.h.n; for (int i = left; i-- > 0;) s.bstep((u8)f.p[i], lo, hi); for (u64 x = lo; x < hi; x++) r.push_back(x); u64 F[256] = {}; for (int j = 0; j < m; j++) F[(u8)f.p[j]] |= 1ULL << j; Strs v; const int U = (int)std::min<size_t>(T, (r.size() + 511) / 512);
-#pragma omp parallel for schedule(static, 1) num_threads(U) if (U > 1)
-        for (int u = 0; u < U; u++) { const std::vector<u64> a(r.begin() + r.size() * u / U, r.begin() + r.size() * (u + 1) / U); std::vector<u64> p; std::string y; Strs o; s.locate_rows(a, p);
-            for (u64 x : p) { const u64 n = std::min<u64>(m - left + k, s.h.n - 1 - std::min(s.h.n - 1, x + left)); y.clear(); s.text.copy(x + left, n, y); u64 R[3] = {}; for (int e = 0; e <= k; e++) R[e] = (left + e < 64 ? 1ULL << (left + e) : 0) - (1ULL << (left - 1));  // bit j: j + 1 bytes used
+        std::vector<u64> r; u64 lo = 0, hi = s.h.n; for (int i = left; i-- > 0;) s.bstep((u8)f.p[i], lo, hi); s.places((const u8*)f.p.data(), left, lo, hi, r, T); u64 F[256] = {}; for (int j = 0; j < m; j++) F[(u8)f.p[j]] |= 1ULL << j; Strs v; const int U = (int)std::min<size_t>(T, (r.size() + 511) / 512);
+        std::mutex mu; par(U, U, [&](size_t u, int) { const std::vector<u64> a(r.begin() + r.size() * u / U, r.begin() + r.size() * (u + 1) / U); std::string y; Strs o;
+            for (u64 x : a) { const u64 n = std::min<u64>(m - left + k, s.h.n - 1 - std::min(s.h.n - 1, x + left)); y.clear(); s.text.copy(x + left, n, y); u64 R[3] = {}; for (int e = 0; e <= k; e++) R[e] = (left + e < 64 ? 1ULL << (left + e) : 0) - (1ULL << (left - 1));  // bit j: j + 1 bytes used
                 for (u64 i = 0; i <= n; i++) { if (R[k] >> (m - 1) & 1) { o.push_back(f.p.substr(0, left) + y.substr(0, i)); break; } if (i == n || (u8)y[i] >= 0xFA) break; const u64 b = F[(u8)y[i]]; u64 Q[3]; Q[0] = R[0] << 1 & b; for (int e = 1; e <= k; e++) Q[e] = (R[e] << 1 & b) | R[e - 1] | R[e - 1] << 1 | Q[e - 1] << 1; memcpy(R, Q, sizeof R); } }
             std::sort(o.begin(), o.end()); o.erase(std::unique(o.begin(), o.end()), o.end());
-#pragma omp critical
-            v.insert(v.end(), o.begin(), o.end()); }
+            std::lock_guard<std::mutex> l(mu); v.insert(v.end(), o.begin(), o.end()); });
         for (auto& h : hits) v.push_back(h.x); std::sort(v.begin(), v.end()); std::vector<Hit> all; std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.x < b.x; }); size_t q = 0;
         for (size_t i = 0; i < v.size(); i++) { if (i && v[i] == v[i - 1]) continue; while (q < hits.size() && hits[q].x < v[i]) q++; if (q < hits.size() && hits[q].x == v[i]) { all.push_back(hits[q]); continue; } u64 lo = 0, hi = s.h.n; for (size_t j = v[i].size(); j-- > 0 && lo < hi;) s.bstep((u8)v[i][j], lo, hi); if (lo < hi) all.push_back({v[i], lo, hi}); }
         hits.swap(all); }

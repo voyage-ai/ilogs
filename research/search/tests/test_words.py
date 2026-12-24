@@ -20,12 +20,15 @@ for n in range(int(sys.argv[2]) if len(sys.argv) > 2 else 150):
         i = r.randrange(len(m))
         if after and r.random() < .1: d, at = r.choice(after); m = list(W.finditer(bare(d))); i = next(j for j, x in enumerate(m) if x.end() > at)
         two = r.random() < .25 and i + 1 < len(m) and b"\\" not in d[m[i].end():m[i + 1].start()]; w = d[m[i].start():m[i + 1].end()] if two else m[i].group(0)
+        if r.random() < .25:  # what stands between spaces, with its punctuation: in no list
+            m = [x for x in re.findall(rb"[^\s\\\xff\xfa]{2,40}", d) if W.search(x) and not W.fullmatch(x)]
+            if m: w = r.choice(m); w = w[r.choice([0, 0, 1]):]; two = False
         if len(w) < 60 and w not in ws: ws.append(w); ex.append(two)
     if not ws: continue
     wt = [r.choice([1, 1, .5, 2]) for _ in ws]; f = ["source", "Eq", r.choice(src)] if r.random() < .3 else None; k = r.choice([1, 10, 50]); must = [r.choice(docs)[:r.randrange(2, 5)]] if r.random() < .2 else []; no = [r.choice(docs)[5:][:r.randrange(2, 9)] or b"zz"] if r.random() < .2 else []
     a = S.rank_raw(ws, wt, ex, text=must, none=no, where=f, limit=k, threads=r.choice([1, 4])); T = []
     for w, e in zip(ws, ex):
-        q = w if e else re.sub(rb"[A-Z]", lambda m: m.group(0).lower(), w); R = re.compile((rb"(?<!" + wc + rb")" if wd(q[:1]) else b"") + rb"(?=" + re.escape(q) + (rb"(?!" + wc + rb")" if wd(q[-1:]) else b"") + rb")"); T.append({i: len(R.findall(d)) for i, d in enumerate(cased if e else low) if q in d and R.search(d)})
+        q = w if e else re.sub(rb"[A-Z]", lambda m: m.group(0).lower(), w); R = re.compile((rb"(?<!" + wc + rb")" if not e or wd(q[:1]) else b"") + rb"(?=" + re.escape(q) + (rb"(?!" + wc + rb")" if not e or wd(q[-1:]) else b"") + rb")"); T.append({i: len(R.findall(d)) for i, d in enumerate(cased if e else low) if q in d and R.search(d)})
     idf = [math.log(1 + (N - len(t) + .5) / (len(t) + .5)) for t in T]; assert [len(t) for t in T] == [int(x) for x in a["df"]], (n, ws, ex, [len(t) for t in T], a["df"])
     sc = collections.defaultdict(float)
     for t, u, z in zip(T, wt, idf):

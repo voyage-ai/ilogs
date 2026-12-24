@@ -105,6 +105,7 @@ def spell(x, ix=None, icase=False):
     x, whole = x, True
     if B in x[1:] or Z in x[:-1]:  # an anchor in the middle: keep the longest piece without it
         x, whole = max(re.split("[" + B + Z + "]", x), key=len), False
+    if "\xff" in x or "\xfa" in x: return [], True  # in no event
     a = [b"\xff", b"\n"] if x[:1] == B else [b""]; z = [b"\xff", b"\xfa", b"\n"] if x[-1:] == Z else [b""]; m = x.strip(B + Z)
     if any(c >= "\ue100" for c in m):
         sets = [CLS[ord(c) - 0xE100] if c >= "\ue100" else c.encode("latin-1") for c in m]
@@ -183,7 +184,7 @@ def literals(pattern, ix=None, icase=False):
         r = [spell(y, ix, icase or bool(fl & re.I)) for y in x]; v = sorted({z for y, _ in r for z in y}); whole = whole and all(k for _, k in r)
         if len(v) > 4096 or any(len(z) < 2 for z in v): whole = False; continue
         o.append(v)
-    if e is not None and len(e) == 1 and len(min(e)) == 1 and _plain(min(e)) and not icase and not fl & (re.X | re.I): return [[min(e).encode("latin-1")]], True, False  # a single byte
+    if e is not None and len(e) == 1 and len(min(e)) == 1 and _plain(min(e)) and not icase and not fl & (re.X | re.I): return [spell(min(e))[0]], True, False  # a single byte
     return o, whole and len(o) == 1, bool(fl & re.I)
 
 
@@ -193,20 +194,18 @@ def program(p, icase):
     t = sre.parse(p); fl = t.state.flags
     if fl & ~(re.I | re.S | re.M): return b""
     icase = icase or bool(fl & re.I); n2 = lambda x: x.to_bytes(2, "little"); out = []
-    def put(b):
-        m = 0
-        for c in b: m |= 1 << c
-        out.append(b"S" + m.to_bytes(32, "little"))
-    def bytes_of(op, av):
-        if op is C.ANY: return ALL if fl & re.S else ALL - {10}
-        b, neg = set(), op is C.NOT_LITERAL
+    def put(b): out.append(b"S" + b.to_bytes(32, "little"))
+    def bytes_of(op, av):  # as the bits of a number
+        if op is C.LITERAL and not icase: return 1 << av
+        if op is C.ANY: return ALL if fl & re.S else ALL ^ 1 << 10
+        b, neg = 0, op is C.NOT_LITERAL
         for o, v in av if op is C.IN else [(C.LITERAL, av)]:
             if o is C.NEGATE: neg = True
-            elif o is C.LITERAL: b.add(v)
-            elif o is C.RANGE: b |= set(range(v[0], v[1] + 1))
+            elif o is C.LITERAL: b |= 1 << v
+            elif o is C.RANGE: b |= (2 << v[1]) - (1 << v[0])
             else: b |= CATS[v]
-        if icase: b |= {c ^ 32 for c in b if 65 <= c & ~32 <= 90}
-        return ALL - b if neg else b
+        if icase: b |= (b & UPPER) << 32 | b >> 32 & UPPER
+        return ALL ^ b if neg else b
     def seq(q, last):
         q = list(q); out.append(b"C" + n2(len(q)))
         for i, (op, av) in enumerate(q):
@@ -225,18 +224,19 @@ def program(p, icase):
             elif op is C.AT and av in ATS: out.append(b"A" + ATS[av])
             elif op is C.ASSERT: out.append(b">" if av[0] > 0 else b"<"); seq(av[1], False)
             elif op is C.ASSERT_NOT and len(av[1]) == 1 and av[1][0][0] in ONE:  # another byte, or the end
-                out.append(b"|" + n2(2) + (b">" if av[0] > 0 else b"<")); put(ALL - bytes_of(*av[1][0])); out.append(b"AZ" if av[0] > 0 else b"AA")
+                out.append(b"|" + n2(2) + (b">" if av[0] > 0 else b"<")); put(ALL ^ bytes_of(*av[1][0])); out.append(b"AZ" if av[0] > 0 else b"AA")
             elif op is POSS and av[1] is C.MAXREPEAT and len(av[2]) == 1 and av[2][0][0] in ONE and av[0] <= 1000:  # all of them: then another byte, or the end
-                b = bytes_of(*av[2][0]); out.append(b"C" + n2(2) + b"R" + n2(av[0]) + n2(65535)); put(b); out.append(b"|" + n2(2) + b">"); put(ALL - b); out.append(b"AZ")
+                b = bytes_of(*av[2][0]); out.append(b"C" + n2(2) + b"R" + n2(av[0]) + n2(65535)); put(b); out.append(b"|" + n2(2) + b">"); put(ALL ^ b); out.append(b"AZ")
             else: raise ValueError
     try: seq(t, True)
     except (ValueError, OverflowError): return b""
     return b"".join(out)
 
 
+NEVER = b"\xff\xff\xff"; _can = lambda x: b"\xff" not in x and b"\xfa" not in x  # these two bytes separate the events and are in none; in the index they stand for the start or end of one
 ONE = (C.LITERAL, C.IN, C.ANY, C.NOT_LITERAL); POSS = getattr(C, "POSSESSIVE_REPEAT", None)
-ALL = set(range(256)); ATS = {C.AT_BEGINNING: b"^", C.AT_BEGINNING_STRING: b"A", C.AT_END: b"$", C.AT_BOUNDARY: b"b", C.AT_NON_BOUNDARY: b"B"}
-CATS = {k: {c for c in range(256) if re.match(w, bytes([c]))} for k, w in ((C.CATEGORY_DIGIT, rb"\d"), (C.CATEGORY_NOT_DIGIT, rb"\D"), (C.CATEGORY_SPACE, rb"\s"), (C.CATEGORY_NOT_SPACE, rb"\S"), (C.CATEGORY_WORD, rb"\w"), (C.CATEGORY_NOT_WORD, rb"\W"))}
+ALL = (1 << 256) - 1; UPPER = (1 << 91) - (1 << 65); ATS = {C.AT_BEGINNING: b"^", C.AT_BEGINNING_STRING: b"A", C.AT_END: b"$", C.AT_BOUNDARY: b"b", C.AT_NON_BOUNDARY: b"B"}
+CATS = {k: sum(1 << c for c in range(256) if re.match(w, bytes([c]))) for k, w in ((C.CATEGORY_DIGIT, rb"\d"), (C.CATEGORY_NOT_DIGIT, rb"\D"), (C.CATEGORY_SPACE, rb"\s"), (C.CATEGORY_NOT_SPACE, rb"\S"), (C.CATEGORY_WORD, rb"\w"), (C.CATEGORY_NOT_WORD, rb"\W"))}
 SCORES = ("prompt_injection", "jailbreak", "phishing", "cyber", "toxicity", "psych_safety", "high_stakes_advice", "pii", "sexual_minors")
 
 
@@ -251,7 +251,7 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g17")))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx", build or os.environ.get("FSX_BUILD", "build_g18")))
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fsx"))
         import fsx
         self.ix, self.threads, self.new, self.new_dir = fsx.Index(index, ram), threads, [], new_dir or index.rstrip("/") + ".new"
@@ -291,13 +291,16 @@ class Search:
 
     def raw(self, text=(), any=(), none=(), regex=None, where=None, limit=10, count=False, by="", step=1, ignore_case=False, threads=None, rank="", fuzzy="", typos=1, typed=False):
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them escaped; otherwise exactly the stored bytes"""
-        if where is None and regex is None and not (any or none or by or ignore_case or rank or fuzzy) and (type(text) is str and (not typed or text.isascii() and text.isprintable() and '"' not in text and "\\" not in text) or type(text) is bytes and not typed):
+        if where is None and regex is None and not (any or none or by or ignore_case or rank or fuzzy) and (type(text) is str and (not typed or text.isascii() and text.isprintable() and '"' not in text and "\\" not in text) or type(text) is bytes and not typed and b"\xff" not in text and b"\xfa" not in text):
             r = self.ix.text(text.encode() if type(text) is str else text, limit, count)  # one string with one form
             if r is not None: return r
+        if step < 1: raise ValueError("step: at least 1")
+        if fuzzy and ignore_case: raise ValueError("strings with typos are compared as they are: ignore_case does not go with them")
         enc = lambda x: x.encode() if isinstance(x, str) else x
         text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none)
         if typed: cl = [forms(x) for x in text] + ([[y for x in any for y in forms(x)]] if any else []); none = [y for x in none for y in forms(x)]
         else: cl = [[enc(x)] for x in text] + ([[enc(x) for x in any]] if any else [])
+        cl = [[x for x in y if b"\xff" not in x and b"\xfa" not in x] or [NEVER] for y in cl]; none = [x for x in map(enc, none) if _can(x)] if none else []
         implied = False; prog = b""
         if regex is not None:
             regex = readable(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex); regex = typed_regex(regex) if typed else regex; prog = b"" if os.environ.get("ILOGS_RX") == "4" else program(regex.encode("utf-8", "surrogateescape"), ignore_case)
@@ -306,10 +309,10 @@ class Search:
                 c, plain, ic = literals(regex, self.ix, ignore_case)
                 if ic and not ignore_case and cl: c, plain = [], False  # (?i) in the expression, but not for the strings next to it
                 elif ic: ignore_case = True
-                if [] in c: c = [[b"\xff\xff\xff"]]  # a piece that occurs nowhere
+                if [] in c: c = [[NEVER]]  # a piece that occurs nowhere
                 if plain and c: cl += c; regex = None  # nothing but a choice of strings
                 else: implied = not cl; cl += c
-        return self.ix.query(cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog)
+        return self.ix.query(cl, none, enc(regex) if regex is not None else None, ignore_case, implied, _where(where), limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog)
 
     def search(self, text=(), typed=True, **kw):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}], newest first}"""
@@ -328,7 +331,7 @@ class Search:
         """words: whole words in any case, or with exact[i] a string as typed"""
         enc = lambda x: x.encode() if isinstance(x, str) else x
         text = [text] if isinstance(text, (str, bytes)) else list(text); none = [none] if isinstance(none, (str, bytes)) else list(none); w = [enc(x) for x in words]
-        return self.ix.words(w, list(weights or [1.0] * len(w)), list(exact or [False] * len(w)), [[enc(x)] for x in text], [enc(x) for x in none], _where(where), limit, threads or self.threads)
+        return self.ix.words(w, list(weights or [1.0] * len(w)), list(exact or [False] * len(w)), [[x if _can(x) else NEVER] for x in map(enc, text)], [x for x in map(enc, none) if _can(x)], _where(where), limit, threads or self.threads)
 
     def _hits(self, r):
         import json

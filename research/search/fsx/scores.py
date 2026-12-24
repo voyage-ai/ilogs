@@ -1,8 +1,8 @@
 """Scores of every event for text classifiers (ilogs.classify: n-gram dictionaries, no language model), as fields one can rank and filter by.
   ILOGS_HOME=... python fsx/scores.py INDEX_SHARD [--classifiers phishing,cyber,... or files] [--procs N]      (a Python with the ilogs package)
-Writes scores.bin / scores.txt: one byte per event and classifier, the logit of its probability from -8 to 8 (0 to 255). A text's score is that of its highest window.
+Writes scores.bin / scores.txt: one byte per event and classifier, the logit of its probability from -8 to 8 (0 to 255). A text's score is that of its highest window. Then best.bin (fsx_grams best): which 3 bytes the events with the highest scores hold.
 """
-import argparse, json, multiprocessing as mp, os, sys, time
+import argparse, json, multiprocessing as mp, os, subprocess, sys, time
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 from ilogs import classifier as C
@@ -31,7 +31,9 @@ def main():
     with open(a.index + "/scores.bin.tmp", "wb") as f, open(a.index + "/scores.txt.tmp", "w") as g:
         for k, nm in enumerate(res[0][1]):
             pad = -at % 64; f.write(b"\0" * pad); at += pad; g.write(f"{nm} uint8 {at} {s.shape[1]} 0\n"); f.write(s[k].tobytes()); at += s.shape[1]
+    if os.path.exists(a.index + "/best.bin"): os.remove(a.index + "/best.bin")  # of other scores
     for x in ("scores.bin", "scores.txt"): os.replace(f"{a.index}/{x}.tmp", f"{a.index}/{x}")
+    subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), os.environ.get("FSX_BUILD", "build"), "fsx_grams"), a.index, str(a.procs), "best"], check=True, stdout=sys.stderr)
     print(json.dumps({"docs": int(s.shape[1]), "bytes": at, "seconds": round(time.time() - t0, 1), "share_flagged": {nm: float((s[k] >= 128).mean().round(5)) for k, nm in enumerate(res[0][1])}}))
 
 
