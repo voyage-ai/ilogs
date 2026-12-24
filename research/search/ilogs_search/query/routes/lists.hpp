@@ -475,7 +475,7 @@ inline void Runner::turns(Out& o, u64 from, int T) {
         (force < 3 || force > 5)) {  // a common value of a field: the newest event with it in every 1024 rows tells
                                      // which few to read
         const Ranges R = ranges(q.all[0]);
-        std::vector<const u32*> N;
+        std::vector<NearCol> N;
         u64 c = 0;
         Direct D(s.row_events, q.f, s.newest.of64, s.newest.of4096, {}, 1);
         if (Direct::values(q.f, N, c) && (force > 5 || Direct::worth(R))) {
@@ -519,10 +519,9 @@ inline void Runner::turns(Out& o, u64 from, int T) {
             if (force != 4 && force != 3 && D.cost() > all) {
                 if (D.some.empty())
                     D.sample();
-                a = std::partition_point(D.some.begin(), D.some.end(), [&](u32 x) { return x >= from; }) -
-                    D.some.begin();
+                a = D.newer(from);
                 if (a + w < D.some.size())
-                    cut = std::max<u64>(D.some[a + w], d0);
+                    cut = std::max<u64>(D.nth(a + w), d0);
                 if (cut >= from)
                     cut = from - 1;
                 if (cut == d0)
@@ -563,13 +562,14 @@ inline void Runner::turns(Out& o, u64 from, int T) {
         std::unique_ptr<Direct> D;
         int i;
         bool a;
+        Marks::P m;  // its events so far (Direct::more), kept from turn to turn
     };
     std::vector<Str> v;
     for (int i = 0; i < (int)(q.all.size() + q.none.size()); i++) {
         const bool a = i < (int)q.all.size();
         v.push_back({std::unique_ptr<Direct>(new Direct(s.row_events, q.f, s.newest.of64, s.newest.of4096,
                                                         ranges(a ? q.all[i] : Strs{q.none[i - q.all.size()]}), T)),
-                     a ? i : i - (int)q.all.size(), a});
+                     a ? i : i - (int)q.all.size(), a, Marks::P()});
     }
     size_t A = 0;
     for (size_t i = 0; i < v.size(); i++)
@@ -579,6 +579,12 @@ inline void Runner::turns(Out& o, u64 from, int T) {
     const u64 d0 = q.f.d0;
     bool l = false, d = false;
     const double ex = force && !exact_only() ? 1e300 : exact_cost(T);
+    if (switches().trace) {
+        fprintf(stderr, "[turns from %lu, exact %.3f ms, rows", from, ex * 1e3);
+        for (auto& x : v)
+            fprintf(stderr, " %s%.0f", x.a ? "" : "-", (double)x.D->rows);
+        fprintf(stderr, "] ");
+    }
     while (from > d0 && o.top.size() < q.k) {
         const u64 was = from;
         const double t0 = now(), all = 1e-4 + tl + td;
@@ -592,7 +598,6 @@ inline void Runner::turns(Out& o, u64 from, int T) {
         }
         const u64 cut = force == 4 ? from : force == 3 ? d0 : v[A].D->reach(from, d0, all / 2);
         std::vector<char> have(q.all.size(), 0), haven(q.none.size(), 0);
-        std::vector<Marks::P> keep;
         std::vector<Scan::Set> sets;
         if (cut >= from || (force != 3 && !(cut == d0 && td == 0) &&
                             (tl < td / 3   ? true
@@ -604,23 +609,30 @@ inline void Runner::turns(Out& o, u64 from, int T) {
             const double t = now() - t0;
             tl += t;
             rl = t / (was - from + 1);
+            if (switches().trace)
+                fprintf(stderr, "[lists %.3f ms, %lu events, %zu found] ", t * 1e3, was - from, o.top.size());
             continue;
         }
         {
             for (auto& x : v)
                 if (&x == &v[A] || force == 3 || x.D->cost(cut) < all / 2) {
-                    keep.push_back(Marks::get(n));
-                    x.D->marks(cut, from, *keep.back());
-                    sets.push_back({keep.back().get(), !x.a});
+                    if (!x.m)
+                        x.m = Marks::get(n);
+                    x.D->more(cut, from, *x.m);
+                    sets.push_back({x.m.get(), !x.a});
                     (x.a ? have : haven)[x.i] = 1;
                 }
         }
+        const double t_marks = switches().trace ? now() : 0;
         Scan S(g, q.f, C.n, sets, have, haven);
-        newest(S, g, from, cut, o.top, T, keep.size() == v.size() || force == 3 ? 1e9 : 4 * all, force ? 1 : tl + td);
+        newest(S, g, from, cut, o.top, T, sets.size() == v.size() || force == 3 ? 1e9 : 4 * all, force ? 1 : tl + td);
         d = true;
         const double t = now() - t0;
         td += t;
         rd = t / (was - from + 1);
+        if (switches().trace)
+            fprintf(stderr, "[sets %zu of %zu, %.3f ms (marks %.3f, %zu blocks), %lu events, %zu found] ", sets.size(),
+                    v.size(), t * 1e3, (t_marks - t0) * 1e3, v[A].D->opened, was - from, o.top.size());
     }
     if (l)
         o.plan += "+lists";

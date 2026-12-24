@@ -12,7 +12,7 @@ CXXFLAGS = -DLIBSAIS_OPENMP $(EXTRA) -O3 -march=native -std=c++17 -fopenmp -Wall
 SUFFIX := $(shell $(PY) -c "import sysconfig;print(sysconfig.get_config_var('EXT_SUFFIX'))")
 HEADERS := $(wildcard *.hpp audit/*.hpp core/*.hpp index/*.hpp query/*.hpp query/*/*.hpp python/*.hpp)
 # ilogs_build2 writes the text index; the others add one index file each (ilogs_search/add.py runs them in order)
-PROGRAMS := build2 qtab anchor heavy compact embed ztext words grams rows near starts sets shapes counts typos patterns evunique base
+PROGRAMS := build2 qtab anchor heavy compact embed ztext words grams rows near starts sets shapes counts typos patterns sieve evunique base
 SAIS := $(B)/libsais.o $(B)/libsais64.o
 
 all: module $(PROGRAMS:%=$(B)/ilogs_%)

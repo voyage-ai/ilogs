@@ -189,8 +189,32 @@ struct Direct {
             if (some.size() > 8192)
                 break;
         }
-        std::sort(some.rbegin(), some.rend());
         each = some.empty() ? 0 : (double)blocks / some.size();
+    }
+    // The sample is put in order only as far as it is read: a search over many segments takes one in each, and
+    // mostly looks at its first few. some[0, sorted) are its newest, newest first
+    size_t sorted = 0;
+    void order(size_t m) {
+        if (m <= sorted)
+            return;
+        if (m > some.size() / 16) {  // much of it: all the rest at once
+            std::sort(some.begin() + sorted, some.end(), std::greater<u32>());
+            sorted = some.size();
+            return;
+        }
+        std::partial_sort(some.begin() + sorted, some.begin() + m, some.end(), std::greater<u32>());
+        sorted = m;
+    }
+    u32 nth(size_t i) {
+        if (i >= sorted)
+            order(std::max(i + 1, 2 * sorted));
+        return some[i];
+    }
+    size_t newer(u64 x) const {  // how many of the sample are at least x
+        size_t c = 0;
+        for (u32 y : some)
+            c += y >= x;
+        return c;
     }
     // of 16 events those that may pass: one condition of the filter that all must meet, looked up at once
     const u64* bm = nullptr;
@@ -249,29 +273,50 @@ struct Direct {
                 }
         }
     }
-    // seconds to collect the events of [cut, ..), about; and the oldest cut below upto that takes at most b seconds
+    // seconds to collect the events of [cut, ..), about; and the oldest cut below upto that takes at most b seconds.
+    // Events from `marked` on are collected already (more): only the blocks between count
     static constexpr double SET = 3.5e-7;
+    u64 marked = ~0ULL;
     double cost(u64 cut) {
         if (some.empty())
             sample();
-        const size_t c = std::partition_point(some.begin(), some.end(), [&](u32 x) { return x >= cut; }) - some.begin();
-        return few.size() * 2e-9 + blocks * 2e-10 + (c + (each > 1.5)) * each * SET;
+        if (marked == ~0ULL)
+            return few.size() * 2e-9 + blocks * 2e-10 + (newer(cut) + (each > 1.5)) * each * SET;
+        if (cut >= marked)
+            return 0;
+        return blocks * 2e-10 + (newer(cut) - newer(marked) + (each > 1.5)) * each * SET;
     }
     u64 reach(u64 upto, u64 d0, double b) {
-        if (few.size() * 2e-9 + blocks * SET <= b)
+        if (marked == ~0ULL) {
+            if (few.size() * 2e-9 + blocks * SET <= b)
+                return d0;
+            if (some.empty())
+                sample();
+            const size_t i = (size_t)(std::max(0.0, b - blocks * 2e-10) / SET / each);
+            return i < 2                                   ? upto
+                   : i >= some.size()                      ? d0
+                   : std::max<u64>(d0, nth(i) + 1) < upto ? std::max<u64>(d0, nth(i) + 1)
+                                                           : upto;
+        }
+        if (marked <= d0)
             return d0;
         if (some.empty())
             sample();
-        const size_t i = (size_t)(std::max(0.0, b - blocks * 2e-10) / SET / each);
-        return i < 2                                   ? upto
-               : i >= some.size()                      ? d0
-               : std::max<u64>(d0, some[i] + 1) < upto ? std::max<u64>(d0, some[i] + 1)
-                                                       : upto;
+        if (each <= 0)
+            return d0;
+        const size_t c = newer(marked);
+        if ((blocks - std::min<double>(blocks, c * each)) * SET + blocks * 2e-10 <= b)
+            return d0;
+        const size_t i = c + (size_t)(std::max(0.0, b - blocks * 2e-10) / SET / each);
+        const u64 r = i >= some.size() ? d0 : std::max<u64>(d0, nth(i) + 1);
+        return std::min(std::min(r, marked), upto);  // what is marked costs nothing more
     }
-    void blocks_from(u64 cut) {  // todo: the 64 rows whose newest event is at least cut
+    void blocks_from(u64 cut, u64 below = ~0ULL) {  // todo: the 64 rows whose newest event is in [cut, below)
         todo.clear();
         alignas(64) u32 y[16];
         const __m512i C = _mm512_set1_epi32((int)cut);
+        const bool all = below > 0xFFFFFFFFULL;
+        const __m512i Bl = _mm512_set1_epi32((int)(u32)(all ? 0 : below));
         for (auto& r : mid)
             for (u64 a = r.first, e = r.second; a < e;) {
                 if (a % 64 == 0 && a + 64 <= e && X2[a / 64] < cut) {
@@ -283,6 +328,8 @@ struct Direct {
                     const __mmask16 in = z - a >= 16 ? 0xFFFF : (1u << (z - a)) - 1;
                     const __m512i x = _mm512_maskz_loadu_epi32(in, X1 + a);
                     __mmask16 m = _mm512_mask_cmpge_epu32_mask(in, x, C);
+                    if (!all)
+                        m = _mm512_mask_cmplt_epu32_mask(m, x, Bl);
                     if (!m)
                         continue;
                     _mm512_store_si512(y, x);
@@ -294,33 +341,58 @@ struct Direct {
                 a = z;
             }
     }
-    void marks(u64 cut, u64 upto, Marks& m) {
-        blocks_from(cut);
+    // m gets the events of [cut, upto). A later call, with a lower cut and no higher upto, only reads the 64 rows
+    // whose newest event is below the last cut: the older events of the rows read so far wait in `older`
+    std::vector<u32> older;
+    size_t opened = 0;  // 64 rows read by the last call
+    void more(u64 cut, u64 upto, Marks& m) {
+        if (cut >= marked)
+            return;
+        const bool first = marked == ~0ULL;
+        blocks_from(cut, marked);
+        marked = cut;
+        opened = todo.size();
         const int U = team(todo.size());
-        const auto put = [&](const u32* d, size_t n) {
+        const auto put = [&](const u32* d, size_t n, std::vector<u32>& rest) {
             u32 last = ~0u;
             for (size_t i = 0; i < n; i++) {
                 const u32 x = d[i];
-                if (x != last && x >= cut && x < upto) {
+                if (x == last)
+                    continue;
+                last = x;
+                if (x < cut)
+                    rest.push_back(x);
+                else if (x < upto) {
                     if (U > 1)
                         m.add_shared(x);
                     else
                         m.add(x);
                 }
-                last = x;
             }
         };
-        put(few.data(), few.size());
+        {
+            std::vector<u32> was;
+            was.swap(older);
+            older.reserve(was.size());
+            put(was.data(), was.size(), older);
+        }
+        if (first)
+            put(few.data(), few.size(), older);
         std::atomic<size_t> nx{0};
+        std::mutex mx;
         parallel(U, [&](int) {
-            std::vector<u32> o(64 * 64 + 8);
+            std::vector<u32> o(64 * 64 + 8), rest;
             std::pair<u64, u64> v[64];
             for (size_t a; (a = nx.fetch_add(64)) < todo.size();) {
                 const int c = (int)std::min<size_t>(64, todo.size() - a);
                 for (int i = 0; i < c; i++)
                     v[i] = {todo[a + i].second * 64, todo[a + i].second * 64 + 64};
                 E.docs(v, c, o.data());
-                put(o.data(), 64 * c);
+                put(o.data(), 64 * c, U > 1 ? rest : older);
+            }
+            if (U > 1 && !rest.empty()) {
+                std::lock_guard<std::mutex> l(mx);
+                older.insert(older.end(), rest.begin(), rest.end());
             }
         });
     }
@@ -375,7 +447,7 @@ struct Direct {
         out.insert(out.end(), t.v.begin(), t.v.end());
     }
     // the tables (near.hpp) of the rarest condition of the filter that has them for all its values
-    static bool values(const Filt& f, std::vector<const u32*>& N, u64& count) {
+    static bool values(const Filt& f, std::vector<NearCol>& N, u64& count) {
         if (f.k == Filt::AND) {
             bool any = false;
             for (auto& x : f.sub)
@@ -406,7 +478,7 @@ struct Direct {
     }
     // the newest k events before upto that pass, from tables of the newest event with a value in every 1024 rows.
     // false: b seconds used up; upto: all from there on are in out
-    bool near(const Ranges& R, const std::vector<const u32*>& N, u64 n1, u64& upto, size_t k, double b,
+    bool near(const Ranges& R, const std::vector<NearCol>& N, u64 n1, u64& upto, size_t k, double b,
               std::vector<u64>& out) {
         const double end = now() + b;
         from = upto;
@@ -417,10 +489,10 @@ struct Direct {
         typedef std::pair<u32, u64> It;
         std::vector<It> v, up;
         Ranges loose, full;
-        const auto best = [&](u64 i) {
+        const auto best = [&](u64 i) {  // of group i
             u32 x = 0;
-            for (auto* p : N)
-                x = std::max(x, p[i]);
+            for (auto& p : N)
+                x = std::max(x, p.top[i]);
             return x;
         };
         const auto offer = [&](u32 x) {
@@ -433,12 +505,47 @@ struct Direct {
                 }
             }
         };
-        const auto see = [&](u64 a, u64 e) {
-            for (; a < e; a++) {
-                const u32 x = best(a);
-                if (x > t.lo) {
-                    offer(x);
-                    v.push_back({x, a});
+        const auto see = [&](u64 a, u64 e) {  // blocks [a, e)
+            while (a < e) {
+                const u64 g = a / L2, z = std::min(e, (g + 1) * L2);
+                const u64 in = (z - a == 64 ? ~0ULL : ((1ULL << (z - a)) - 1) << (a % L2));
+                a = z;
+                if (N.size() == 1) {
+                    const NearGroup& y = N[0].g[g];
+                    if (y.top <= t.lo)
+                        continue;
+                    u64 m = y.has & in;
+                    const u32* p = m ? N[0].e + y.at + __builtin_popcountll(y.has & ((m & -m) - 1)) : nullptr;
+                    for (; m; m &= m - 1) {
+                        const u32 x = *p++;
+                        if (x > t.lo) {
+                            offer(x);
+                            v.push_back({x, g * L2 + __builtin_ctzll(m)});
+                        }
+                    }
+                    continue;
+                }
+                u32 w[64];
+                u64 any = 0;
+                for (auto& c : N) {
+                    const NearGroup& y = c.g[g];
+                    if (y.top <= t.lo)
+                        continue;
+                    u64 m = y.has & in;
+                    const u32* p = m ? c.e + y.at + __builtin_popcountll(y.has & ((m & -m) - 1)) : nullptr;
+                    for (; m; m &= m - 1) {
+                        const int j = __builtin_ctzll(m);
+                        w[j] = any >> j & 1 ? std::max(w[j], *p) : *p;
+                        any |= 1ULL << j;
+                        p++;
+                    }
+                }
+                for (; any; any &= any - 1) {
+                    const int j = __builtin_ctzll(any);
+                    if (w[j] > t.lo) {
+                        offer(w[j]);
+                        v.push_back({w[j], g * L2 + j});
+                    }
                 }
             }
         };
@@ -463,7 +570,7 @@ struct Direct {
             see(r.first, a * L2);
             see(e * L2, r.second);
             for (u64 i = a; i < e; i++) {
-                const u32 x = best(n1 + i);
+                const u32 x = best(i);
                 if (x > t.lo) {
                     offer(x);
                     up.push_back({x, i});

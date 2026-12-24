@@ -378,6 +378,45 @@ def check_own(a, sessions, copied, n):
         assert a.outline(where=["source", "Eq", fmt], budget=None, own=False)["scope"]["events"] >= 0
 
 
+def check_torn(work, r):
+    """A record that the log holds cut over two or three lines, none of them JSON, comes once from unit.events(), under
+    the event of its first line and with lines=<how many>; the records around it are as ever."""
+    from add import build
+
+    sessions, want, torn, n = [], {}, {}, 0
+    for k, fmt in enumerate(FORMATS):
+        w = Writer(fmt, f"torn_{fmt}.jsonl", 3000 * k, r)
+        w.add(steps_of(r, r.randrange(8, 20), f"x{k}"))
+        sessions.append(w)
+    with open(f"{work}/torn.jsonl", "w") as f:
+        for w in sessions:
+            want[w.name] = []
+            for i, d in enumerate(w.lines):
+                text = json.dumps(d)
+                pieces = [text]
+                while i % 4 == 1 and len(text) > 40 and text[0] == "{":
+                    cuts = sorted(r.sample(range(5, len(text) - 5), r.randrange(1, 3)))
+                    pieces = [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
+                    if not any(p[0] == "{" for p in pieces[1:]):
+                        break
+                want[w.name] += [(n, expected(s)) for s in w.held[i]]
+                if len(pieces) > 1:
+                    torn[n] = len(pieces)
+                for piece in pieces:
+                    f.write(json.dumps({"text": piece, "source": w.fmt, "session": w.name, "line": n}) + "\n")
+                    n += 1
+    build([f"{work}/torn.jsonl"], f"{work}/index_torn", threads=8)
+    a = Audit(Search(f"{work}/index_torn", threads=4, new_dir=f"{work}/new_torn"), threads=4)
+    assert a.ix.ndocs() == n and torn
+    got = dict(a.each_parallel(normal_events, by="session", procs=2, args=(False,)))
+    for w in sessions:
+        have = [(e, what) for e, what, *_ in got[w.name]]
+        assert have == want[w.name], (w.name, [x for x in zip(have, want[w.name]) if x[0] != x[1]][:3])
+    lines = {p["event"]: p.get("lines") for p in a.each(f"e0..e{n - 1}", text="events", own=False)}
+    assert {e: k for e, k in lines.items() if k} == torn, (lines, torn)
+    return len(torn)
+
+
 def main():
     work, seed = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
     r = random.Random(seed)
@@ -409,6 +448,16 @@ def main():
     assert {x["session"]: x["inherited"] for x in rows} == {w.name: w.copied[1] - w.copied[0] for w in forks_}
     card = a.outline(forks_[0].name)["card"]
     assert card["inherited"].startswith(f"{forks_[0].copied[1] - forks_[0].copied[0]} events"), card
+    # "most errors" of the survey counts what a session did itself: of a fork, not the errors in its copied history
+    errors_of = lambda name, own: sum(
+        1 for _ in a.each({"where": ["And", [["session", "Eq", name], ["error", "Eq", "error"]]]}, text=None, own=own)
+    )
+    by_own = sorted(((errors_of(w.name, True), w.name) for w in sessions), key=lambda x: -x[0])
+    most = next(x for x in a.outline(budget=None)["sections"] if x["title"] == "most errors")["rows"]
+    assert [x["errors"] for x in most] == [n for n, _ in by_own[:3]], (most, by_own[:4])
+    assert all(x["errors"] == errors_of(x["session"], True) for x in most)
+    whole = next(x for x in a.outline(budget=None, own=False)["sections"] if x["title"] == "most errors")["rows"]
+    assert all(x["errors"] == errors_of(x["session"], False) for x in whole)
     print(f"forks: {len(forks_)} forks with {int(copied.sum())} inherited events found, none elsewhere")
 
     check_own(a, sessions, copied, n)
@@ -426,6 +475,7 @@ def main():
     loop = sum(len([x for x in v if x[0] >= 6]) for v in got.values())
     assert storm["total"] == loop, (storm["total"], loop)
     print("storms: six tries with changing waits and numbers are one row; a.storms() agrees with the loop")
+    print(f"torn: {check_torn(work, r)} records cut over several lines come as one event each")
     print("ok")
 
 

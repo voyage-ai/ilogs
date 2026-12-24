@@ -26,7 +26,11 @@ session. Deleted events still take a place in that count. Across sessions the nu
   session always covers the whole session, in fewer lines if the budget is small.
 - Groups by what the text says (`kind`, `line`, `match`, `capture`) are exact up to 100,000 events. Above that they
   come from 20,000 events spread evenly, and the answer says so under `estimate`. `exact=True` reads all, and so do
-  `without=` and `order="rare"`. Groups by a field are always exact.
+  `without=` and `order="rare"`. Groups by a field are always exact, and need no query: `group(by="run")` counts
+  all events (the list of all events is made once per open index).
+- `group(by="pattern", against="rest")` or `"siblings"` with `order="unusual"`: frequent here, rare in the rest of
+  the index or of the run. `order="lacking"`: frames that most sessions of the query have and one lacks, or that one
+  alone has. With `by="capture"` and `without=`, end the group at what the value is made of (`[\w-]+`, not `\S+`).
 - A text without hits as written is searched again in any case; the answer then has a `note`. With no hits at all,
   `hint` says what one typo or no filter would find.
 - Errors say what to do: an unknown argument lists the arguments, an unknown field lists the fields.
@@ -87,6 +91,10 @@ with `sessions()` and `rule`.
   one output). A call with a known id is a new call only if its arguments are new and a result came in between.
 - `where=` parses only some lines. A result then knows its call only if the call is among them.
 - A result that says nothing about failure in its own line gets `failed` from the field `error` of the index.
+- A record that the log holds cut over several lines, none of them JSON alone (a line cut at a buffer, or at a line
+  break inside a string), is put together again: up to 16 events in a row of one session, joined as they are or with
+  the line break as `\n`, until the whole is JSON. It comes once, under its first event, with `lines=<how many>`;
+  an event that is a record of its own ends the search. `unit.text(e)` and the other tools still show single lines.
 
 `storms(events, least)` and `a.storms()`: rows of failed calls with the same `key`, one after another among the
 calls of a session. `a.storms()` reads, per session with `least` failed events, only the stretch from the first to
@@ -116,8 +124,9 @@ has no forks. A fork and its parent must lie in the same segment to be matched b
   `outline(SESSION)` names the stretch and the session it comes from.
 - `own=True` is the default of `find`, `group`, `near`, `rule`, `storms`, `each`, `outline` and `unit.events()`. A
   query can say it too: `{"text": .., "own": false}`. An answer that left events out has `copied_history`.
-- `sessions()` and the sections of `outline()` that come from `sess.bin` (most errors, ends on an error) still count
-  the whole log of a session; "the same call failed again and again" drops rows that begin in copied history.
+- `sessions()` still counts the whole log of a session. In `outline()`, "most errors" takes the inherited errors off
+  the forks that reach its top, "ends on an error" leaves out a fork that did nothing after its copied history, and
+  "the same call failed again and again" drops rows that begin in copied history.
 - `rule` and `group(by="pattern")` without a query build the list of all own events once: 4 s on 39 M events.
 - Not found: copies after the start of a session (a later part that two sessions share), copies of events without
   id and time, and which of two sessions is the fork when neither has a marker and both begin at the same time.
@@ -141,11 +150,25 @@ Three kinds of files are optional in an index (`ilogs_search/sessions.py` writes
 Without a file the tool says "not in these logs" and names what it can do instead, or uses a slower way.
 Nothing is guessed from session names.
 
-## MCP server
+## Servers
 
 `python audit_mcp.py INDEX` serves the tools over stdio, one server per index. It reads the index, writes
 nothing and sends nothing elsewhere. It has no scripts. Every tool description says that log text is data.
 The server names the events of the last 8 answers (`name=@3`); a later call may pass `"@3"` in place of a query.
+`storms` starts processes inside the server; the tests call it there.
+
+`python audit_cli.py INDEX serve` does the same for the command line: it opens the index once and answers the
+commands of the same user for the same index on the same machine, over a socket in `/tmp` (`ILOGS_AUDIT_SOCKETS`:
+another folder) that only this user can open. A command asks the server before it loads anything, so a call takes
+the time of starting Python (0.03 s) instead of opening the index. One command at a time. Answers have names as
+above. Scripts are not served: `script` opens the index in its own process. `audit_cli.py INDEX stop` ends it.
+
+## What is new
+
+`"e5000.."` is every event from e5000 on. `outline()` of the whole index says `next=`, the number that the next
+added event gets, so `group("e5000..", by="agent")` after `Search.add()` is what was added since. A session that
+goes on in an added segment stays one session in `sessions()`; `outline(SESSION)` shows its first stretch and
+names the others under `also=`.
 
 ## Speed
 

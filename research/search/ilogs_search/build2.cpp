@@ -5,7 +5,9 @@
 // moff.bin). TEXTREF=1: write parts.txt (the prepare parts hold text and metadata) instead of copying them to text.bin
 // / meta.bin. Two stages overlap: segment i+1 is read and sorted while segment i gets its files. Prints "[step] name:
 // seconds" (per segment) and "shard ... text_bytes N" lines. The first and fourth argument are fixed (earlier versions
-// had choices).
+// had choices). With TEXTREF the files that need no sorting (parts.txt, doff.bin, moff.bin and a first hdr.bin) are
+// written as soon as the text is read, and "[early] OUT_DIR" is printed: from then on the builders that read only the
+// events can run (ILOGS_TEXT_ONLY), while the suffixes are sorted.
 #include "builders.hpp"
 #include "libsais.h"
 #include "libsais64.h"
@@ -37,6 +39,7 @@ struct Stage1 {
     Line* MK = nullptr;
     u64 nl = 0;  // which rows have a stored position
     double t_read = 0, t_bwt = 0;
+    std::thread docs;  // writes the document of every row (save_docs) while the BWT is packed and written
 };
 
 static void read_chunks(Stage1& st, int threads) {
@@ -149,6 +152,70 @@ template <class I> static void save_docs(const Stage1& st, const I* SA, int thre
     munmap(o, n * 4);
 }
 
+static bool g_textref = false;
+
+static void write_header(const std::string& dir, const Header& h) {  // readers never see half of it
+    const std::string f = dir + "/hdr.bin";
+    FILE* g = fopen((f + ".tmp").c_str(), "wb");
+    if (!g || fwrite(&h, sizeof(h), 1, g) != 1 || fclose(g) || rename((f + ".tmp").c_str(), f.c_str()))
+        throw std::runtime_error("write " + f);
+}
+
+// what finish_stage writes about the events themselves, already now; the header lacks only what the sorting gives
+// (rows per block, bytes per stored position), which no reader of the events uses
+static void write_early(const Stage1& st, u64 S, int threads) {
+    const u64 n = st.n;
+    const std::string& o = st.job.out;
+    mkdir(o.c_str(), 0755);
+    Header* hp = new Header();
+    Header& h = *hp;
+    h.n = n;
+    h.s = S;
+    h.ndocs = st.ndocs;
+    std::vector<u64> freq(256, 0);
+#pragma omp parallel num_threads(threads)
+    {
+        u64 f[256] = {};
+#pragma omp for schedule(static) nowait
+        for (u64 i = 0; i < n; i++)
+            f[st.T[i]]++;
+#pragma omp critical
+        for (int c = 0; c < 256; c++)
+            freq[c] += f[c];
+    }
+    for (int c = 0; c < 256; c++) {
+        h.C[c + 1] = h.C[c] + freq[c];
+        h.code_len[c] = freq[c] ? 2 : 0;
+        h.code[c] = c;
+    }
+    h.arity = 1;
+    h.nnodes = 1;
+    h.samp_mode = 1;
+    FILE* pf = fopen((o + "/parts.txt").c_str(), "w");
+    for (size_t k = 0; k < st.job.pre.size(); k++) {
+        char* rp = realpath(st.job.pre[k].c_str(), nullptr);
+        fprintf(pf, "%llu %llu %s\n", (unsigned long long)st.tb[k], (unsigned long long)st.mb[k],
+                rp ? rp : st.job.pre[k].c_str());
+        free(rp);
+    }
+    fclose(pf);
+    pwrite_all(o + "/doff.bin", st.D, st.ndocs * 8, threads);
+    pwrite_all(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8, threads);
+    write_header(o, h);
+    delete hp;
+    printf("[early] %s\n", o.c_str());
+    fflush(stdout);
+}
+
+// with TEXTREF the text and the metadata are not written again: their memory goes as soon as the BWT is taken
+static void free_text(Stage1& st) {
+    if (!g_textref)
+        return;
+    big_free(st.T, st.n);
+    big_free(st.Mt, st.msz);
+    st.T = st.Mt = nullptr;
+}
+
 static void sa_stage(Stage1& st, u64 S, int threads) {
     const u64 n = st.n;
     if (n < (1ULL << 31) - 16) {
@@ -156,19 +223,23 @@ static void sa_stage(Stage1& st, u64 S, int threads) {
         if (libsais_omp(st.T, SA, (int32_t)n, 0, nullptr, threads) != 0)
             abort();
         from_sa(st, SA, S, threads);
-        save_docs(st, SA, threads);
-        big_free(SA, n * 4);
+        free_text(st);
+        st.docs = std::thread([&st, SA, n, threads] {
+            save_docs(st, SA, threads);
+            big_free(SA, n * 4);
+        });
     } else {
         int64_t* SA = (int64_t*)big_alloc(n * 8);
         if (libsais64_omp(st.T, SA, (int64_t)n, 0, nullptr, threads) != 0)
             abort();
         from_sa(st, SA, S, threads);
-        save_docs(st, SA, threads);
-        big_free(SA, n * 8);
+        free_text(st);
+        st.docs = std::thread([&st, SA, n, threads] {
+            save_docs(st, SA, threads);
+            big_free(SA, n * 8);
+        });
     }
 }
-
-static bool g_textref = false;
 
 static void finish_stage(Stage1& st, u64 S, int threads) {
     Timer tm;
@@ -206,28 +277,19 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
     h.sb = st.sb;
     h.samp_unit = st.unit;
     const std::string& o = st.job.out;
-    FILE* f = fopen((o + "/hdr.bin").c_str(), "wb");
-    fwrite(&h, sizeof(h), 1, f);
-    fclose(f);
     pwrite_all(o + "/wt.bin", L, wt_bytes, threads);
     pwrite_all(o + "/marks.bin", st.MK, st.nl * sizeof(Line), threads);
     pwrite_all(o + "/samp.bin", st.SP, st.nsamp * h.sb, threads);
-    if (g_textref) {  // text and metadata stay in the prepare parts (absolute paths)
-        FILE* pf = fopen((o + "/parts.txt").c_str(), "w");
-        for (size_t k = 0; k < st.job.pre.size(); k++) {
-            char* rp = realpath(st.job.pre[k].c_str(), nullptr);
-            fprintf(pf, "%llu %llu %s\n", (unsigned long long)st.tb[k], (unsigned long long)st.mb[k],
-                    rp ? rp : st.job.pre[k].c_str());
-            free(rp);
-        }
-        fclose(pf);
-    } else {
+    if (!g_textref) {  // else text and metadata stay in the prepare parts: write_early named them (absolute paths)
         pwrite_all(o + "/text.bin", st.T, n, threads);
         pwrite_all(o + "/meta.bin", st.Mt, st.msz, threads);
+        pwrite_all(o + "/doff.bin", st.D, st.ndocs * 8, threads);
+        pwrite_all(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8, threads);
     }
-    pwrite_all(o + "/doff.bin", st.D, st.ndocs * 8, threads);
-    pwrite_all(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8, threads);
+    write_header(o, h);  // last: the header of the whole index replaces the early one
     tm.step("write");
+    st.docs.join();  // it reads the starts of the events, which go now
+    tm.step("documents of the rows");
     big_free(L, wt_bytes);
     big_free(st.MK, st.nl * sizeof(Line));
     big_free(st.SP, st.nsamp * h.sb);
@@ -273,6 +335,8 @@ int main(int argc, char** argv) {
             st->job = j;
             double t0 = now();
             read_chunks(*st, std::max(1, threads / 4));
+            if (g_textref)
+                write_early(*st, S, threads);
             double t1 = now();
             sa_stage(*st, S, threads);
             st->t_read = t1 - t0;

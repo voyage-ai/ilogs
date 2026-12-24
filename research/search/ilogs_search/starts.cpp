@@ -21,9 +21,11 @@ struct Prefix {
     u32 k;
     u8 t[32];
 };
-// a string for the table: its hash and the two words of its slot (SbSlot)
+// a string for the table: its hash, first row 36 | rows 28, and a place in the text
 struct Entry {
-    u64 hash, a, b;
+    u64 hash, a, at;
+    u64 lo() const { return a & Starts::M36; }
+    u64 rows() const { return a >> 36; }
 };
 
 // x with every byte before it that leaves at least min_rows rows, to out
@@ -88,7 +90,7 @@ static std::vector<std::vector<Entry>> frequent_strings(const Shard& s, const Op
         for (size_t i = 0; i < kept.size(); i++) {
             const Prefix& x = kept[i];
             const u64 g = Starts::hash(x.t + 32 - x.k, x.k);
-            out.push_back({g, (g & Starts::MOST) << 36 | x.lo, (x.hi - x.lo) << 36 | places[i]});
+            out.push_back({g, (x.hi - x.lo) << 36 | x.lo, places[i]});
         }
         kept.clear();
     };
@@ -142,32 +144,70 @@ static std::vector<std::vector<Entry>> frequent_strings(const Shard& s, const Op
     return all;
 }
 
-// every entry into the first free slot from its line on (the slots end up 0.82 full)
-static void fill_table(const std::vector<std::vector<Entry>>& all, const SbHeader& h, SbSlot* slots, int threads) {
-#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-    for (int t = 0; t < threads; t++)
-        for (auto& e : all[t])
-            for (u64 x = 4 * reduce(e.hash, h.lines);; x = x + 1 == 4 * h.lines ? 0 : x + 1) {
-                u64 z = 0;
-                if (__atomic_compare_exchange_n(&slots[x].b, &z, e.b, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                    slots[x].a = e.a;
-                    break;
-                }
+// Every entry into the first free slot from its line on (the slots end up 0.82 full); one with MANY rows or more
+// needs the slot after it too, and where that is taken the free slot is filled with a second slot of nothing. Each
+// thread fills its own stretch of lines; the entries that would leave it are put in at the end
+static void fill_table(const std::vector<std::vector<Entry>>& all, const SbHeader& h, u8* S, int threads) {
+    const u64 lines = h.lines, slots = Starts::PER * lines;
+    const auto taken = [&](u64 x) {
+        return Starts::taken(S + 64 * (x / Starts::PER), (u32)(x % Starts::PER));
+    };
+    const auto put = [&](u64 x, u64 g, u64 lo, u64 n, u64 at, bool second) {
+        Starts::put(S + 64 * (x / Starts::PER), (u32)(x % Starts::PER), g, lo, n, at, second);
+    };
+    // false: it would need a slot from `end` on (the stretch of another thread; after the last slot comes the first)
+    const auto insert = [&](const Entry& e, u64 end) {
+        const bool many = e.rows() >= Starts::MANY;
+        for (u64 x = Starts::PER * reduce(e.hash, lines);; x++) {
+            if (x == end)
+                return false;
+            if (x == slots)
+                x = 0;
+            if (taken(x))
+                continue;
+            if (!many) {
+                put(x, e.hash, e.lo(), e.rows(), e.at, false);
+                return true;
             }
+            if (x + 1 == end)
+                return false;
+            const u64 x2 = x + 1 == slots ? 0 : x + 1;
+            if (taken(x2)) {
+                put(x, 0, 0, Starts::MANY, 0, true);
+                continue;
+            }
+            put(x, e.hash, e.lo(), Starts::MANY, e.at, false);
+            put(x2, 0, e.rows(), Starts::MANY, 0, true);
+            return true;
+        }
+    };
+    std::vector<std::vector<Entry>> late(threads);
+#pragma omp parallel for schedule(static, 1) num_threads(threads)
+    for (int t = 0; t < threads; t++) {
+        const u64 from = lines * t / threads, to = lines * (t + 1) / threads;
+        for (auto& v : all)
+            for (auto& e : v) {
+                const u64 y = reduce(e.hash, lines);
+                if (y >= from && y < to && !insert(e, Starts::PER * to))
+                    late[t].push_back(e);
+            }
+    }
+    for (auto& v : late)
+        for (auto& e : v)
+            insert(e, ~0ULL);
 }
 
-// a sample of the entries is looked up again; returns how many are missing
-static u64 missing_entries(const std::vector<std::vector<Entry>>& all, const SbHeader& h, const SbSlot* slots,
-                           int threads) {
+// every entry is looked up again as a search does; returns how many are missing
+static u64 missing_entries(const std::vector<std::vector<Entry>>& all, const SbHeader& h, const u8* S, int threads) {
     u64 bad = 0;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
     for (int t = 0; t < threads; t++)
-        for (size_t i = 0; i < all[t].size(); i += 1009) {
+        for (size_t i = 0; i < all[t].size(); i++) {
             const Entry& e = all[t][i];
-            bool ok = false;
-            for (u64 x = 4 * reduce(e.hash, h.lines); slots[x].b; x = x + 1 == 4 * h.lines ? 0 : x + 1)
-                ok |= slots[x].a == e.a && slots[x].b == e.b;
-            bad += !ok;
+            Starts::Hit o;
+            bad += !Starts::probe(S, h.lines, e.hash, reduce(e.hash, h.lines), o, [&](const Starts::Hit& x) {
+                return x.lo == e.lo() && x.n == e.rows() && x.at == e.at;
+            });
         }
     return bad;
 }
@@ -178,6 +218,7 @@ int main(int argc, char** argv) {
     const std::string dir = argv[1];
     const int threads = atoi(argv[2]);
     const Options opt;
+    unlink((dir + "/starts.bin").c_str());  // an older one, of any format, is not read
     Shard s;
     s.open(dir, false);
     for (auto* r : {&s.wt, &s.samp})
@@ -192,15 +233,19 @@ int main(int argc, char** argv) {
         h.lens |= 1ULL << L;
 
     const std::vector<std::vector<Entry>> all = frequent_strings(s, opt, h, threads);
-    for (auto& v : all)
+    u64 many = 0;
+    for (auto& v : all) {
         h.ent += v.size();
-    h.lines = h.ent * 10 / 33 + 2;
+        for (auto& e : v)
+            many += e.rows() >= Starts::MANY;
+    }
+    h.lines = (h.ent + many) * 8 / 33 + 2;
     const double t1 = now();
 
     const u64 bytes = 64 + h.lines * 64;
     u8* file = big_alloc(bytes);
     memcpy(file, &h, 64);
-    SbSlot* slots = (SbSlot*)(file + 64);
+    u8* slots = file + 64;
     fill_table(all, h, slots, threads);
     const double t2 = now();
     if (missing_entries(all, h, slots, threads))

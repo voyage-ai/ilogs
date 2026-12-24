@@ -50,14 +50,10 @@ int main(int argc, char** argv) {
     h.m = v.size();
     h.n1 = (n + Near::BL - 1) / Near::BL;
     h.n2 = (h.n1 + Near::L2 - 1) / Near::L2;
-    const u64 B = Near::at(h, h.m);
-    u8* m = big_alloc(B);
-    memset(m, 0, sizeof h);
-    memcpy(m, &h, sizeof h);
-    memcpy(m + sizeof h, v.data(), v.size() * sizeof(NearValue));
-    std::vector<u32*> P;
-    for (u64 i = 0; i < h.m; i++)
-        P.push_back((u32*)(m + Near::at(h, i)));
+    // the newest event of every block and group of every value; then only the blocks that have one are written
+    std::vector<std::vector<u32>> P(h.m);
+    for (auto& x : P)
+        x.assign(h.n1 + h.n2, 0);
 #pragma omp parallel
     {
         std::vector<u32> o(Near::BL * Near::L2 + 8);
@@ -84,6 +80,37 @@ int main(int argc, char** argv) {
             for (u64 j = 0; j < h.m; j++)
                 P[j][h.n1 + g] = up[j];
         }
+    }
+    std::vector<u64> st(h.m + 1, 0);
+#pragma omp parallel for schedule(dynamic, 1)
+    for (u64 j = 0; j < h.m; j++)
+        st[j + 1] = h.n1 - std::count(P[j].begin(), P[j].begin() + h.n1, 0u);
+    for (u64 j = 0; j < h.m; j++)
+        st[j + 1] += st[j];
+    const u64 B = Near::bytes(h, st[h.m]);
+    u8* m = big_alloc(B);
+    memset(m, 0, Near::at_tops(h));
+    memcpy(m, &h, sizeof h);
+    memcpy(m + sizeof h, v.data(), v.size() * sizeof(NearValue));
+    memcpy(m + sizeof h + v.size() * sizeof(NearValue), st.data(), st.size() * 8);
+    memset(m + Near::at_tops(h) + h.m * h.n2 * 4, 0, Near::at_groups(h) - (Near::at_tops(h) + h.m * h.n2 * 4));
+#pragma omp parallel for schedule(dynamic, 1)
+    for (u64 j = 0; j < h.m; j++) {
+        u32* top = (u32*)(m + Near::at_tops(h)) + j * h.n2;
+        NearGroup* gr = (NearGroup*)(m + Near::at_groups(h)) + j * h.n2;
+        u32* e = (u32*)(m + Near::at_numbers(h)) + st[j];
+        u32 k = 0;
+        for (u64 g = 0; g < h.n2; g++) {
+            top[g] = P[j][h.n1 + g];
+            gr[g] = {0, k, top[g]};
+            for (u64 b = g * Near::L2; b < std::min(h.n1, (g + 1) * Near::L2); b++)
+                if (P[j][b]) {
+                    gr[g].has |= 1ULL << (b - g * Near::L2);
+                    e[k++] = P[j][b];
+                }
+        }
+        if (k != st[j + 1] - st[j])
+            abort();
     }
     const std::string f = dir + "/near.bin";
     const int fd = ::open((f + ".tmp").c_str(), O_RDWR | O_CREAT | O_TRUNC, 0644);

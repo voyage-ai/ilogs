@@ -2,6 +2,7 @@
 // string alone (text) and the terms of events (terms).
 #pragma once
 #include "python/index.hpp"
+#include "query/regex/local.hpp"
 
 namespace ilogs_search {
 
@@ -18,7 +19,7 @@ inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::
             w.f.dead = dead[i].get();
             w.re = re;  // q has none when it is met by every other event
             const auto x = std::make_shared<Rx>(re->prog, s.h.C, true);
-            x->check(re->tests(re));
+            x->check(RxLocalTest::tests(re, s.h.C, true));
             w.rx = x->ok ? x : nullptr;
             runner.reset(new Runner(s, *cols[i], w));
         }
@@ -81,7 +82,7 @@ inline void Index::regex_for_segment(size_t i, const Compiled& c, Query& q, std:
     if (no && no->many)
         no = nullptr;
     auto x = std::make_shared<Rx>(re->prog, s.h.C, !no);
-    x->check(re->tests(re));
+    x->check(RxLocalTest::tests(re, s.h.C, !no));
     if (x->ok && x->pairs) {
         auto y = no ? odd_of(i, true) : nullptr;
         if (y && !y->many)
@@ -156,9 +157,90 @@ inline bool Index::strings_for_segment(size_t i, const Ask& a, const Compiled& c
     return !never;
 }
 
+// Strings that every match of an expression holds, in whatever segment: for each of its alternatives (ways) the
+// stretches of at least `least` places that allow one byte each, a letter in both cases counting as one (the strings
+// have a-z for them, as the sieves do). False: an alternative has none, or the expression is too large.
+static inline bool rx_literals(const std::string& prog, size_t least, std::vector<Strs>& ways) {
+    u64 C[257];
+    for (int c = 0; c <= 256; c++)
+        C[c] = c;  // every byte occurs: nothing of the expression is dropped for a segment that lacks it
+    std::vector<RxChain> all;
+    try {
+        RxTree T;
+        T.open(prog, C, true);
+        all = RxChains{T, 32, true}.all();
+    } catch (const std::exception&) {
+        return false;
+    }
+    if (all.empty() || all.size() > 256)
+        return false;
+    for (auto& ch : all) {
+        Strs v;
+        for (auto& r : ch.r) {
+            std::string cur;
+            for (size_t i = 0; i <= r.s.size(); i++) {
+                int b = -1;  // the one byte of the place, or -1
+                if (i < r.s.size())
+                    for (int c = 0; c < 256; c++)
+                        if (r.s[i].has((u8)c)) {
+                            const int f = c >= 0xFA ? -2 : Sieve::fold((u8)c);
+                            if (b == -1)
+                                b = f;
+                            else if (b != f)
+                                b = -2;
+                        }
+                if (b >= 0) {
+                    cur += (char)b;
+                    continue;
+                }
+                if (cur.size() >= least)
+                    v.push_back(cur);
+                cur.clear();
+            }
+        }
+        if (v.empty())
+            return false;
+        ways.push_back(std::move(v));
+    }
+    return true;
+}
+
+// What all segments share of a query: the compiled expression and string with typos, and the pieces of its strings
+// for the sieves. The strings that search.py took from an expression are left out: strings_for_segment drops them
+// where the expression turns out to match every event.
+inline void Index::compile(const Ask& a, Compiled& c) const {
+    if (!a.fuzzy.empty())
+        c.fuzzy = std::make_shared<Fuzzy>(a.fuzzy, a.typos);
+    if (a.regex)
+        c.regex = std::make_shared<Regex>(a.re, a.icase, a.prog);
+    c.sift.open(shards, [&](Sieved& x) {
+        x.plain = a.icase;
+        if (!(a.regex && a.implied))
+            for (auto& clause : a.all)
+                x.add(clause);
+        if (!a.fuzzy.empty())
+            x.add_typos(a.fuzzy, a.typos);
+        std::vector<Strs> ways;
+        if (a.regex && !a.prog.empty() && shards.size() > 1 && rx_literals(a.prog, x.g + x.w - 1, ways))
+            x.add_ways(ways);
+    });
+}
+
 // Segment i alone: its newest k (or best k), numbers and what shown() needs, with T threads.
 inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, size_t k, SegmentAnswer& r) const {
     const Shard& s = *shards[i];
+    if (!a.rank.empty() && (!cols[i]->c.count(a.rank) || !cols[i]->c.at(a.rank).values.empty()))
+        throw std::runtime_error("no number field " + a.rank);
+    if (!a.group.empty() && !cols[i]->c.count(a.group))
+        throw std::runtime_error("no field " + a.group);
+    // nothing of the segment can match: no event passes the filter, or a string is not in its text
+    const bool none = a.filt && (*a.filt)[i].d1 <= (*a.filt)[i].d0;
+    if (none || c.sift.refuses(i)) {
+        r.out.docs = 0;
+        r.out.plan = none ? "empty" : "no match";
+        r.done = true;
+        return;
+    }
     Query q;
     q.none = a.none;
     q.re = c.regex;
@@ -175,11 +257,8 @@ inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, si
     q.per = a.per;
     q.rank = a.rank;
     q.every = a.every;
-    if (!a.rank.empty() && (!cols[i]->c.count(a.rank) || !cols[i]->c.at(a.rank).values.empty()))
-        throw std::runtime_error("no number field " + a.rank);
+    q.probe = shards.size() > 1;
     q.T = std::max(1, T);
-    if (!a.group.empty() && !cols[i]->c.count(a.group))
-        throw std::runtime_error("no field " + a.group);
     std::shared_ptr<Odd> no;
     Strs piece;
     if (c.regex && !c.regex->prog.empty())
@@ -251,10 +330,7 @@ inline void Index::run(Ask& a, Answer& ans) const {
     const bool ranked = !a.rank.empty();
     const bool newest_only = !a.count && a.group.empty();
     Compiled c;
-    if (!a.fuzzy.empty())
-        c.fuzzy = std::make_shared<Fuzzy>(a.fuzzy, a.typos);
-    if (a.regex)
-        c.regex = std::make_shared<Regex>(a.re, a.icase, a.prog);
+    compile(a, c);
     std::vector<SegmentAnswer> got(shards.size());
     if (a.count || !a.group.empty() || ranked)
         search_small_segments(a, c, got);
@@ -308,10 +384,7 @@ inline void Index::run(Ask& a, Answer& ans) const {
 // by the plan of a count (Query::every), the oldest segment first, so a limit can end the search early.
 inline void Index::every(Ask& a, size_t limit, std::vector<u64>& out, u64& gave_up) const {
     Compiled c;
-    if (!a.fuzzy.empty())
-        c.fuzzy = std::make_shared<Fuzzy>(a.fuzzy, a.typos);
-    if (a.regex)
-        c.regex = std::make_shared<Regex>(a.re, a.icase, a.prog);
+    compile(a, c);
     a.count = true;
     a.every = true;
     for (size_t i = 0; i < shards.size(); i++) {
@@ -515,10 +588,16 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
         return false;
     static thread_local One o;
     static thread_local std::vector<u32> d;
+    static thread_local Sifter sift;
+    sift.open(shards, [&](Sieved& x) { x.add({q}); });
     for (size_t i = shards.size(); i-- > 0;) {
         const Shard& s = *shards[i];
         if (dead[i])
             return false;
+        if (sift.refuses(i)) {
+            plan += plan.empty() ? "no match" : ";no match";
+            continue;
+        }
         const size_t left = k - std::min(k, top.size());
         find_one(s, (const u8*)q.data(), q.size(), true, o);
         const char* how;

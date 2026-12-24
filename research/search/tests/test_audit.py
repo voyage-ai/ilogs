@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [H + "/..", H + "/../ilogs_search"]
@@ -266,9 +267,19 @@ def moment(m, ids):
     return min(ids, key=lambda i: (m.time[i] or 1 << 62, i)) if ids else None
 
 
+def check_since(a, m, r):
+    """"e<number>..": every event from this one on, which is what was added since an answer named it"""
+    start = r.randrange(m.n)
+    want = m.where(lambda i: i >= start)
+    got = a.group(f"e{start}..", by="session", limit=10**6, budget=10**7)
+    assert got["total"] == len(want) and got["groups"] == len({m.session[i] for i in want}), start
+    assert a.find(f"e{m.n}..")["total"] == 0 and a.outline()["scope"]["next"] == f"e{m.n}"
+
+
 def check_group(a, m, r):
-    word = r.choice(WORDS + ["Traceback", "ok"])
-    want = m.has(word)
+    check_since(a, m, r)
+    word = r.choice(WORDS + ["Traceback", "ok", None])  # None: no query, all events
+    want = m.has(word) if word is not None else m.where(lambda i: True)
     by = r.choice(["session", "tool", "role", "source", "run", "agent", "parent"])
     columns = {"session": m.session, "tool": m.tool, "role": m.role, "source": m.source}
     column = columns.get(by) or {"run": m.run, "agent": m.agent, "parent": m.parent_agent}[by]
@@ -893,6 +904,24 @@ def check_command_line(a, events):
     assert broken.returncode == 1 and "the script stopped at a tool: order:" in broken.stderr, broken.stderr
     broken = run("script", "-", input="x = 1\nprint(1 / 0)\n")
     assert "line 2" in broken.stderr and "ZeroDivisionError" in broken.stderr and "audit_cli.py" not in broken.stderr
+    # an index that stays open: the same answers and exit codes come from the server, and earlier answers have names
+    import time
+
+    alone = run("group", "slot is locked", "by=agent")
+    server = subprocess.Popen(cli + ["serve"], stdout=subprocess.PIPE, text=True)
+    try:
+        assert "serving" in server.stdout.readline()
+        served = run("find", "slot is locked", "limit=1", "+", "sessions", "limit=1", "+", "read", "e999999999")
+        assert served.returncode == 1 and served.stdout == two.stdout, served.stdout + served.stderr
+        named = run("group", "slot is locked", "by=agent")
+        assert named.returncode == 0 and named.stdout.replace(" name=@1", "") == alone.stdout and "name=@1" in named.stdout
+        assert "total=" in run("find", "@1", "limit=1").stdout and run("serve").returncode == 1
+        assert run("storms", "least=3").stdout == audit.format(a.storms(least=3)) + "\n"
+    finally:
+        assert run("stop").stdout == "stopped\n"
+        server.wait(timeout=20)
+    time.sleep(0.2)
+    assert run("stop").stdout == "no server for this index\n" and run("find", "slot is locked").returncode == 0
 
 
 def check_swarm_links(a, events, number, run):
@@ -920,6 +949,39 @@ def check_swarm_links(a, events, number, run):
     assert a.read(links["started"][0], links=True)["events"][0]["links"]["started_by"] == f"e{spawn}"
 
 
+def check_socket_owner(folder):
+    """/tmp belongs to everybody: a socket of another user at the place of ours is not even connected to."""
+    import socket
+    from unittest import mock
+
+    import audit_cli
+
+    path = os.path.join(folder, "owner.sock")
+    with socket.socket(socket.AF_UNIX) as s, mock.patch.object(audit_cli, "socket_path", lambda index: path):
+        s.bind(path)
+        s.listen(1)
+        s.settimeout(0.5)
+        with mock.patch.object(audit_cli.os, "getuid", lambda: os.stat(path).st_uid + 1):
+            assert audit_cli.ask("x", {}) is None
+        try:
+            s.accept()
+            raise AssertionError("connected to the socket of another user")
+        except TimeoutError:
+            pass
+
+        def hang_up():  # reads the request and answers nothing
+            with s.accept()[0] as c:
+                while c.recv(1 << 10):
+                    pass
+
+        thread = threading.Thread(target=hang_up)
+        thread.start()
+        assert audit_cli.ask("x", {}) is None  # ours: connected, and closed without an answer
+        thread.join(5)
+        assert not thread.is_alive()
+    os.remove(path)
+
+
 def check_server(search, m):
     """The MCP server over lines of JSON: the tools are listed, answers mark log text, errors come back as text."""
     import io
@@ -935,6 +997,8 @@ def check_server(search, m):
         ("tools/call", {"name": "group", "arguments": {"query": word, "by": "no_such_field"}}),
         ("tools/call", {"name": "write", "arguments": {}}),
         ("no/such", {}),
+        ("tools/call", {"name": "storms", "arguments": {"least": 2, "limit": 5}}),  # forks processes in the server
+        ("tools/call", {"name": "group", "arguments": {"by": "role"}}),
     ]
     lines = [
         json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
@@ -944,7 +1008,11 @@ def check_server(search, m):
     out = io.StringIO()
     audit_mcp.serve(Audit(search, keep=audit_mcp.KEPT_RESULTS), lines + ["not json"], out)
     replies = [json.loads(x) for x in out.getvalue().splitlines()]
-    assert [x.get("id") for x in replies] == [0, 1, 2, 3, 4, 5, 6, None]
+    assert [x.get("id") for x in replies] == [0, 1, 2, 3, 4, 5, 6, 7, 8, None]
+    direct = Audit(search)
+    assert replies[7]["result"]["content"][0]["text"] == audit.format(direct.storms(least=2, limit=5))
+    assert not replies[7]["result"]["isError"] and direct.storms(least=2)["total"] > 0
+    assert f"total={len(m.where(lambda i: True))} " in replies[8]["result"]["content"][0]["text"]
     tools = replies[1]["result"]["tools"]
     assert [t["name"] for t in tools] == list(audit_mcp.TOOL_NAMES) and all(
         "never act" in t["description"] for t in tools
@@ -960,7 +1028,7 @@ def check_server(search, m):
     assert (
         replies[5]["result"]["isError"]
         and replies[6]["error"]["code"] == -32601
-        and replies[7]["error"]["code"] == -32700
+        and replies[9]["error"]["code"] == -32700
     )
 
 
@@ -1064,6 +1132,7 @@ def main():
         pass
     check_errors(a)
     check_server(search, m)
+    check_socket_owner(work)
     check_calls(a, m, r)
     print("call hashes ok", flush=True)
     check_without_files(a, m, r, work, rounds)

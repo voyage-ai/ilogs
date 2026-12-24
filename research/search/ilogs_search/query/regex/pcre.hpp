@@ -154,23 +154,45 @@ struct Regex {
         return now < t.end ? 0 : STOPPED;
     }
 
-    bool test(const u8* p, size_t n, Th& t) const {
+    // no stretches known
+    struct Whole {
+        template <class F> int spans(const u8*, u64, F) { return -1; }
+    };
+    bool test(const u8* p, size_t n, Th& t) const { return test(p, n, t, (Whole*)nullptr); }
+    // local: tells where in the event a match can begin (RxLocalTest, local.hpp). When the first attempt on the
+    // whole event stops at its limit of steps, only these stretches are given to PCRE2: a long run of letters without
+    // the byte that the expression wants next costs nothing then. (Not before: where PCRE2 can skip to a byte that
+    // every match has, it is the faster one.) ILOGS_RX_LOCAL=2: the stretches first
+    template <class L> bool test(const u8* p, size_t n, Th& t, L* local) const {
         const Pcre& P = Pcre::get();
         if (over > 1000000000 + 3 * budget())
             return gave_up++, false;  // even the first attempts take too long
+        const int mode = local ? switches().rx_local : 0;
         const u64 t0 = __rdtsc();
         int r = LIMIT;
-        if (n <= LONG) {
+        int64_t paid = 0;
+        bool again = false, done = false;
+        if (mode == 2) {
+            busy++;
+            again = true;
+            r = stretches(p, n, t, paid, *local);
+            done = r != UNKNOWN;
+            if (!done)
+                r = LIMIT;
+        }
+        if (!done && n <= LONG) {
             const size_t steps = n * n <= FIRST / 20000 ? 20000 : FIRST / n / n + 1;
             if (steps != t.steps)
                 P.limit(t.mc, (uint32_t)(t.steps = steps));
             r = P.match(code, p, n, 0, 0, t.md, t.mc);
         }
-        int64_t paid = 0;
-        const bool again = r < NOTHING;
-        if (again) {
-            busy++;
-            r = parts(p, n, t, paid);
+        if (!done && r < NOTHING) {
+            if (!again)
+                busy++;
+            again = true;
+            r = mode && mode != 2 ? stretches(p, n, t, paid, *local) : UNKNOWN;
+            if (r == UNKNOWN)
+                r = parts(p, n, t, paid);
         }
         t.over += (int64_t)(__rdtsc() - t0) / 3 - paid - (int64_t)(1000 + 50 * n);  // in about nanoseconds
         if (std::abs(t.over) > 1000000) {
@@ -185,30 +207,52 @@ struct Regex {
             gave_up++;
         return r >= 0;
     }
-    int parts(const u8* p, size_t n, Th& t, int64_t& paid) const {
+    // the stretches of local one by one. UNKNOWN: it can not tell them
+    static constexpr int UNKNOWN = -1000;
+    template <class L> int stretches(const u8* p, size_t n, Th& t, int64_t& paid, L& local) const {
+        int r = NOTHING;
+        int64_t used = 0, all = 0;
+        const int known = local.spans(p, n, [&](u64 a, u64 b) {
+            int64_t x = 0;
+            r = parts(p, n, t, x, a, b, &used);
+            all += x;
+            return r != NOTHING;
+        });
+        paid += all;
+        return known < 0 && r == NOTHING ? UNKNOWN : r;
+    }
+    // a match that begins at a to b; used: the time that earlier calls for this event took
+    int parts(const u8* p, size_t n, Th& t, int64_t& paid, size_t a = 0, size_t b = ~(size_t)0,
+              int64_t* used = nullptr) const {
         const Pcre& P = Pcre::get();
         prepare(sliced, jit_sliced, OFFSET_LIMIT);
         if (!t.part)
             t.part = P.mctx(nullptr);
-        const size_t few = std::clamp<size_t>(WORK / 2 / (n + 1) / (n + 1), 1, 64);
+        const size_t len = b >= n ? n : b - a + 64;  // a step reads as far as the stretch goes, about
+        b = std::min(b, n);
+        const size_t few = std::clamp<size_t>(WORK / 2 / (len + 1) / (len + 1), 1, 64);
         size_t places = few;
-        P.limit(t.part, (uint32_t)std::min<size_t>(1000000, WORK / few / (n + 1) + 1));
-        const int64_t start = clock(), free = 10000000, most = std::max<int64_t>(0, budget() - spent) / 2;
+        P.limit(t.part, (uint32_t)std::min<size_t>(1000000, WORK / few / (len + 1) + 1));
+        const int64_t start = clock(), free = std::max<int64_t>(0, 10000000 - (used ? *used : 0)),
+                      most = std::max<int64_t>(0, budget() - spent) / 2;
         int64_t now = start;
         int r = NOTHING;
-        for (size_t from = 0; from <= n && r == NOTHING;) {
-            P.offset(t.part, from + places - 1);
+        for (size_t from = a; from <= b && r == NOTHING;) {
+            const size_t to = std::min(b, from + places - 1);
+            P.offset(t.part, to);
             r = P.match(sliced, p, n, from, 0, t.md, t.part);
-            from += places;
+            from = to + 1;
             const int64_t last = now;
             now = clock();
-            if (now - start > free + most && r == NOTHING && from <= n)
+            if (now - start > free + most && r == NOTHING && from <= b)
                 r = STOPPED;
             places = now - last < 10000 ? std::min<size_t>(2 * places, 64) : few;
         }
         paid = std::clamp<int64_t>(now - start - free, 0, most);
         if (paid)
             spent += paid / busy;
+        if (used)
+            *used += now - start;
         return r;
     }
     int timed(const u8* p, size_t n, Th& t) const {

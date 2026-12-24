@@ -237,6 +237,26 @@ inline bool Runner::counts_and_newest(const Plan& p, Out& o) {
     return true;
 }
 
+// The newest events of one frequent string under a filter on fields with few values: true when the numbers per class
+// say that no event passes. A search over several segments asks this first (q.probe): the newest events of a segment
+// without any are otherwise only known to be none after all its lists or rows, which costs as much in a small
+// segment as in a large one, while the numbers take a few microseconds.
+inline bool Runner::nothing_passes(const Plan& p) const {
+    if (!(q.probe && !p.all && !p.force && E->h && q.k && p.alone && !p.plain && !q.every && q.rank.empty() &&
+          D().size() == 1 && C.counts && C.counts->list(got[0].z, s.tree.slots)))
+        return false;
+    ByClass k;
+    if (!by_class(nullptr, k))
+        return false;
+    Query numbers = q;
+    numbers.k = 0;
+    numbers.count = true;
+    numbers.probe = false;
+    Out x;
+    Runner(s, C, numbers, G, E).by_sets(x, nullptr, 0);
+    return x.docs == 0;
+}
+
 // The newest events of an expression whose rows are known (P.ok). True: o is the answer.
 inline bool Runner::regex_newest(Plan& p, Out& o) {
     o.docs = -1;
@@ -549,6 +569,8 @@ inline void Runner::run(Out& o) {
         return;
     if (counts_and_newest(p, o))
         return;
+    if (nothing_passes(p))
+        return no_match(o);
     if (p.sets && !(p.plain && !p.group && s.tree.header))
         return by_sets(o, p.group, force);
     if (!P.tried)

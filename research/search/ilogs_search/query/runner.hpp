@@ -463,6 +463,7 @@ struct Runner {
     void stored_newest(Plan& p, Out& o, u32 few);
     bool regex_first(Plan& p, Out& o);
     bool counts_and_newest(const Plan& p, Out& o);
+    bool nothing_passes(const Plan& p) const;
     bool regex_newest(Plan& p, Out& o);
     void lists_and_rows_in_turns(Plan& p, Gate& gate, Out& o);
     void back_or_rows(Plan& p, Out& o);

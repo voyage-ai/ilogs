@@ -54,6 +54,7 @@ The newest events with a string inside a `Bash` call take {{q_tool}}, a regular 
 Some queries are far slower: 1% of the regular expressions take over {{q_rx99}}, mostly those without any fixed text to look up. Counting the events that match {{rx_n}} of the expressions gave the same numbers as ripgrep, in {{rx_c}} instead of {{rx_rg}}.
 
 **Finding a kind of event.** Not solved yet. Our [classifiers](../classify/) can score every event while the logs are indexed, but on these logs almost everything they flag is a false alarm, such as progress bars & encoded data: of 507 flagged pieces of events, a language model that read them judged 10 to be right. Real cases are very rare here, and the classifiers were trained on other kinds of text.
+What works better is to write three made-up examples of the event & search with their words: a third of the first 10 results were right, against a sixth for a short description. This comes from 30 kinds of event in a sample of the logs, judged by language models that did not know which search found what.
 
 ::: details More on the measurements
 - *Same answers.* Six other engines for exact strings (the trigram index, the suffix array, a plain scan, ripgrep, grep & DuckDB) found the same number of events for every search they finished. infini-gram mini agreed on all counts of matches, but reported slightly fewer events for {{igd0}} of the {{igd1}} strings it finished. tantivy searches for whole words in any case, so it answers a different question.

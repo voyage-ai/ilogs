@@ -106,6 +106,17 @@ def fields(d):
             bad(m[k])
     if isinstance(m.get("exitCode"), int):
         bad(m["exitCode"] != 0)
+    p = d.get("payload")
+    if m is d and isinstance(p, dict):  # a rollout line of Codex: the item is in "payload"
+        if p.get("type") == "message":
+            role = role or ROLE.get(p.get("role") or "", "")
+        for call in sessions.agents._codex_calls(p):
+            role = "assistant"
+            if S(call.name):
+                tools.append(call.name)
+        for _, failed in sessions.agents._codex_result(p):
+            role = "tool"
+            bad(failed)
     if not role and d.get("type") in ROLE:
         role = ROLE[d["type"]]
     return role, list(dict.fromkeys(tools)), err, model, t

@@ -18,6 +18,7 @@
 #include "index/header.hpp"
 #include "index/marks.hpp"
 #include "index/rows.hpp"
+#include "index/sieve.hpp"
 #include "index/starts.hpp"
 #include "index/tables.hpp"
 #include "index/text.hpp"
@@ -49,6 +50,7 @@ struct Shard {
     BlockNewest newest;
     Anchors anchors;
     RowTab row_events;
+    Sieve sieve;
     // set when the index has grams.bin (grams.hpp): offsets in the text of event d, len bytes long, where q may start
     // (first, past the last), from the lists of 3 bytes
     const Grams* grams = nullptr;
@@ -58,6 +60,17 @@ struct Shard {
     void open(const std::string& d, bool ram) {
         dir = d;
         read_header();
+        if (switches().text_only) {
+            open_text(ram);
+            doff.open_file(d + "/doff.bin", ram);
+            moff.open_file(d + "/moff.bin", ram);
+            doc_start = (const u64*)doff.p;
+            meta_start = (const u64*)moff.p;
+            doc_hint.resize((h.n >> 20) + 2);
+            for (u64 b = 0; b < doc_hint.size(); b++)
+                doc_hint[b] = (uint32_t)(std::upper_bound(doc_start, doc_start + h.ndocs, b << 20) - doc_start);
+            return;
+        }
         wt.open_file(d + "/wt.bin", ram);
         samp.open_file(d + "/samp.bin", ram);
         open_text(ram);
@@ -89,6 +102,8 @@ struct Shard {
             row_events.open(d + "/rows.bin", ram, h.n, h.ndocs);
         if (!switches().no_starts)
             starts.open(d + "/starts.bin", ram, h.n);
+        if (!switches().no_sieve)
+            sieve.open(d, ram, h.n);
     }
 
     void read_header() {
@@ -176,10 +191,10 @@ struct Shard {
     inline size_t start(const u8* q, size_t m, u64& lo, u64& hi) const {
         if (starts && !text.z && m >= 4) {
             u32 L;
-            const SbSlot* z = starts.find(q, m, L);
-            if (z && text.eq(z->b & Starts::M36, q + m - L, L)) {
-                lo = z->a & Starts::M36;
-                hi = lo + (z->b >> 36);
+            Starts::Hit z;
+            if (starts.find(q, m, L, z, [&](const Starts::Hit& x, u32 l) { return text.eq(x.at, q + m - l, l); })) {
+                lo = z.lo;
+                hi = lo + z.n;
                 return m - L;
             }
         }
@@ -220,6 +235,12 @@ struct Shard {
         return h.C[c] + bwt.head(c, i) + in;
     }
     inline u64 sample(u64 slot) const { return get_sample(samp.p + slot * h.sb, h.sb) * h.samp_unit; }
+    // A walk back from a row reaches a row with a stored position within h.s steps. One that does not would never end:
+    // the files do not belong together (written, replaced or cut while they were read, or by another build)
+    [[gnu::cold, noreturn]] void lost_walk() const {
+        throw std::runtime_error("no stored position within " + std::to_string(h.s) + " steps of a row: the files of " +
+                                 dir + " do not fit together");
+    }
 
     // text position of row i
     inline u64 locate(u64 i) const {
@@ -228,7 +249,8 @@ struct Shard {
             u64 sl;
             while (!sampled(i, sl)) {
                 i = lf(i);
-                k++;
+                if (k++ >= h.s)
+                    lost_walk();
             }
             return (sample(sl) + k) % h.n;
         }
@@ -236,7 +258,8 @@ struct Shard {
         u64 r = bit_rank1(mark_bits, i, b);
         while (!b) {  // the marks line of the next row is fetched while its step reads the BWT
             i = lf(i);
-            k++;
+            if (k++ >= h.s)
+                lost_walk();
             __builtin_prefetch(mark_bits + i / LB);
             r = bit_rank1(mark_bits, i, b);
         }
@@ -422,16 +445,11 @@ struct Shard {
         for (u32 i = 0; i < n; i++) {
             const size_t e = m - (m - L) * i / (n - 1);
             g[i] = Starts::hash(q + e - L, L);
-            y[i] = 4 * reduce(g[i], starts.h->lines);
-            __builtin_prefetch(starts.S + y[i]);
+            y[i] = reduce(g[i], starts.h->lines);
+            __builtin_prefetch(starts.S + 64 * y[i]);
         }
         for (u32 i = 0; i < n; i++) {
-            u64 c = 0;
-            for (u64 x = y[i]; starts.S[x].b; x = x + 1 == 4 * starts.h->lines ? 0 : x + 1)
-                if (starts.S[x].a >> 36 == (g[i] & Starts::MOST)) {
-                    c = starts.S[x].b >> 36;
-                    break;
-                }
+            const u64 c = starts.guess(g[i], y[i]);
             if (c < least) {
                 least = c;
                 end = m - (m - L) * i / (n - 1);
@@ -654,6 +672,8 @@ struct Shard {
             }
             act.clear();
             for (const Ch& c : ch) {
+                if (c.k >= h.s)
+                    lost_walk();
                 const Gr g{h.C[c.c] + bwt.head(c.c, c.row) + c.in, c.mask, c.base, c.k + 1};
                 if (act.size() < 2 * G)
                     take(g);
@@ -722,7 +742,8 @@ struct Shard {
                     a.phase = COUNTS_FETCHED;
                 } else {
                     a.row = h.C[a.c] + bwt.head(a.c, a.row) + a.in;
-                    a.steps++;
+                    if (a.steps++ >= h.s)
+                        lost_walk();
                     a.phase = AT_ROW;
                     fetch_marks(a.row);
                 }
@@ -858,17 +879,14 @@ struct Shard {
         }
         static thread_local std::vector<u64> c;
         c.clear();
-        hint(anchors.positions + 5 * r1.y0);
         const bool two = r1.n > 3 && r2.n <= anchors.header->lim && r2.n < 32 * r1.n;
-        if (two)
-            hint(anchors.positions + 5 * r2.y0);
         const int64_t d = (int64_t)r2.off - r1.off;
-        for (u64 y = r1.y0, z = r2.y0, ze = r2.y0 + (two ? r2.n : 0); y < r1.y0 + r1.n; y++) {
-            const u64 p = anchors.position(y);
+        for (u32 y = 0, z = 0, ze = two ? r2.n : 0; y < r1.n; y++) {
+            const u64 p = r1.at(y);
             if (two) {
-                while (z < ze && (int64_t)anchors.position(z) < (int64_t)p + d)
+                while (z < ze && (int64_t)r2.at(z) < (int64_t)p + d)
                     z++;
-                if (z == ze || (int64_t)anchors.position(z) != (int64_t)p + d)
+                if (z == ze || (int64_t)r2.at(z) != (int64_t)p + d)
                     continue;
             }
             if (p < r1.off || p - r1.off + m > text.end())

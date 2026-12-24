@@ -157,8 +157,8 @@ struct ZoneWalk {
     }
 
 private:
-    std::vector<const u32*> tables;  // near.hpp: the newest event that may pass the filter in every unit of rows
-    u64 unit = 64;                   // rows
+    std::vector<NearCol> tables;  // near.hpp: the newest event that may pass the filter in every unit of rows
+    u64 unit = 64;                // rows
     // the work of one step: `zones`, for each of them 64 words per alternative (then those of `sure`, then those of the
     // filter), and which are not empty
     std::vector<u32> zones;
@@ -185,8 +185,8 @@ private:
         if (tables.empty())
             return s.newest.of64[b];
         u32 x = 0;
-        for (const u32* t : tables)
-            x = std::max(x, t[b]);
+        for (const NearCol& t : tables)
+            x = std::max(x, t.at(b));
         return x ? x - 1 : 0;
     }
     void take_sample(Source& x) const {
@@ -244,6 +244,15 @@ private:
         Ranges v;
         for (auto& r : rows)
             for (u64 b = r.first / unit; b * unit < r.second; b++) {
+                if (!tables.empty() && b % Near::L2 == 0) {  // a group of blocks without such an event
+                    u32 x = 0;
+                    for (const NearCol& t : tables)
+                        x = std::max(x, t.top[b / Near::L2]);
+                    if (lo && x <= lo) {
+                        b += Near::L2 - 1;
+                        continue;
+                    }
+                }
                 if (newest(b) < lo)
                     continue;
                 const u64 a = std::max(r.first, b * unit), e = std::min(r.second, b * unit + unit);

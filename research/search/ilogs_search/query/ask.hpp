@@ -26,6 +26,7 @@ struct Query {
     size_t k = 10;
     bool count = false;
     bool every = false;  // all events are wanted (with count and k = all): no shortcut for the newest few
+    bool probe = false;  // one of several segments: first ask the numbers per class whether any event passes the filter
     std::string group;
     u64 per = 1;
     int T = 1;

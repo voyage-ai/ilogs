@@ -76,9 +76,12 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
         fwrite(dict.data(), 1, dict.size(), f);
         fclose(f);
     }
-    f = fopen((base + ".zix").c_str(), "wb");  // written last: its presence switches the index to the blocks
+    // written last: its presence switches the index to the blocks. It appears whole: other builders open the segment
+    // meanwhile
+    f = fopen((base + ".zix.tmp").c_str(), "wb");
     fwrite(ix.data(), 8, ix.size(), f);
     fclose(f);
+    rename((base + ".zix.tmp").c_str(), (base + ".zix").c_str());
     printf("{\"shard\": \"%s\", \"kind\": \"%s\", \"raw\": %llu, \"stored\": %llu, \"blocks\": %llu, \"dict\": %zu, "
            "\"train_s\": %.3f, \"compress_s\": %.3f}\n",
            dir.c_str(), kind, (unsigned long long)n, (unsigned long long)(o + ix.size() * 8 + dict.size()),

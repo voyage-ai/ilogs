@@ -584,7 +584,8 @@ struct RxTree {
         }
     }
     // counts of the bytes of a segment: C[c + 1] - C[c]
-    void open(const std::string& prog, const u64* C, bool lines) {
+    // whole: nothing is cut off at the ends, so that a match of the tree is a match of the expression, byte for byte
+    void open(const std::string& prog, const u64* C, bool lines, bool whole = false) {
         for (int c = 0; c < 0xFA; c++)
             if (C[c + 1] > C[c])
                 P.add((u8)c);
@@ -598,7 +599,8 @@ struct RxTree {
         root = parse(p, p + prog.size());
         for (int i = 0; i < 3; i++) {
             root = simple(decide(simple(root), {}, BSet(), false));
-            root = simple(trim(trim(root, true), false));
+            if (!whole)
+                root = simple(trim(trim(root, true), false));
         }
         if (always(root))
             root = empty();

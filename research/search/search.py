@@ -38,6 +38,7 @@ given.
 import collections, json, math, os, re, sys, time, warnings
 
 from rxparse import MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
+from rxparse import ONE_BYTE, ONE_BYTE_NEWEST
 
 # the words of a ranking query: two letters or more, in lower case, each once
 words = lambda q: list(dict.fromkeys(x.lower() for x in re.findall(r"\w\w+", q)))
@@ -105,7 +106,7 @@ class Search:
 
         os.makedirs(self.new_dir, exist_ok=True)
         out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
-        parts, took = build(files, out, threads, self.ix.mean, self.ix.scored)
+        parts, took = build(files, out, threads, self.ix.mean, self.ix.scored, several=True)
         self.new.append((out, parts))
         self._state(self.ix.with_segments(self.ix.num_shards, [out]))
         return took
@@ -118,7 +119,7 @@ class Search:
         from add import build
 
         out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
-        parts, took = build([p for _, x in self.new for p in x], out, threads, self.ix.mean, self.ix.scored)
+        parts, took = build([p for _, x in self.new for p in x], out, threads, self.ix.mean, self.ix.scored, several=True)
         old = self.new
         self.new = [(out, parts)]
         self._state(self.ix.with_segments(self.ix.num_shards - len(old), [out]).without(sorted(self.dead)))
@@ -247,7 +248,11 @@ class Search:
             prog = (
                 b""
                 if os.environ.get("ILOGS_RX") == "4"
-                else program(regex.encode("utf-8", "surrogateescape"), ignore_case)
+                else program(
+                    regex.encode("utf-8", "surrogateescape"),
+                    ignore_case,
+                    ONE_BYTE if count or by or rank or every is not None else ONE_BYTE_NEWEST,
+                )
             )
             if prog:
                 implied = not cl  # the index finds the pieces itself

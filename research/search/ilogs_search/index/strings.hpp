@@ -206,16 +206,23 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One
     const u64 T = s.tree ? s.tree.header->T : 0;
     if (s.starts && m >= 4 && !s.text.z) {
         u32 L;
-        if (const SbSlot* x = s.starts.find(q, m, L)) {
-            const u64 n = x->b >> 36, at = x->b & Starts::M36;
-            if (L == m && (n < T || !rec || !tree)) {
-                if (s.text.eq(at, q, m)) {
-                    o.H.lo = x->a & Starts::M36;
-                    o.H.hi = o.H.lo + n;
-                    o.occ = n;
-                    return;
-                }
-            } else if (tree && n < T && s.text.eq(at, q + m - L, L))
+        Starts::Hit x;
+        // the text is compared only where the entry is of use
+        const auto whole = [&](const Starts::Hit& x, u32 l) {
+            return l == m && (x.n < T || !rec || !tree);
+        };
+        const auto rare = [&](const Starts::Hit& x, u32 l) {
+            return !whole(x, l) && tree && x.n < T;
+        };
+        if (s.starts.find(q, m, L, x, [&](const Starts::Hit& x, u32 l) {
+                return !(whole(x, l) || rare(x, l)) || s.text.eq(x.at, q + m - l, l);
+            })) {
+            if (whole(x, L)) {
+                o.H.lo = x.lo;
+                o.H.hi = o.H.lo + x.n;
+                o.occ = x.n;
+                return;
+            } else if (rare(x, L))
                 tree = false;
         }
     }

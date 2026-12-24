@@ -27,6 +27,10 @@ struct Switches {
     bool no_rows = is_set("ILOGS_NOROWS");
     bool no_starts = is_set("ILOGS_NOSTARTS");
     bool no_near = is_set("ILOGS_NONEAR");
+    bool no_sieve = is_set("ILOGS_NOSIEVE");
+    // ILOGS_TEXT_ONLY: a segment is opened with its events only (text, metadata and where they start), for the
+    // builders that read nothing else: add.py runs them while the suffixes are still being sorted
+    bool text_only = is_set("ILOGS_TEXT_ONLY");
     // ILOGS_RX=N: how regular expressions run (1 to 3: one engine only; 4: parsed by search.py, not in C++)
     int rx = (int)number("ILOGS_RX", 0);
     // ILOGS_SHAPES=1 or 2: the shapes of words (shapes.bin) never, or for every expression they fit (0: the planner)
@@ -35,6 +39,9 @@ struct Switches {
     bool no_scan = is_set("ILOGS_NOSCAN");
     // ILOGS_REGEX_SECONDS: the time PCRE2 gets per query for what the automata cannot decide
     double regex_seconds = is_set("ILOGS_REGEX_SECONDS") ? atof(getenv("ILOGS_REGEX_SECONDS")) : 2.0;
+    // ILOGS_RX_LOCAL=0, 1 or 2: PCRE2 looks at whole events only, at the stretches where the loose automaton has a
+    // match when that is less to read or the event takes long (the default), or always at these (local.hpp)
+    int rx_local = (int)number("ILOGS_RX_LOCAL", 1);
     // ILOGS_RX_STEPS: budget of steps for the rows of an expression (0: the default of the planner)
     u64 rx_steps = number("ILOGS_RX_STEPS", 0);
     // ILOGS_RX_WAY=1..4: one way to read an event for pieces with gaps (0: the cheapest)

@@ -70,6 +70,7 @@ RECENT_EVENTS = 8_000_000  # at most so many events in all (8 bytes each)
 ALL = int(NO_EVENT)
 WHOLE = 1 << 40  # what limit=None and budget=None stand for: nothing is left out
 EACH_CHUNK = 4096  # events that each() reads at a time
+JOIN_LINES = 16  # a record cut over lines that are no JSON is looked for in so many events in a row
 TEXT_FIELDS = ("kind", "line", "match", "capture")  # groups by what the text says
 PATTERN_LEVELS = 4  # of a pattern: 0 frame, 1 + first words, 2 + first line, 3 + last line
 NO_PATTERN = 0xFFFFFFFF
@@ -263,6 +264,7 @@ class Audit:
         self._own, self._left = True, 0  # leave out copied history; how many events the running tool left out
         self._copied = None  # (index, inherited events ascending, the event each one copies)
         self._all_own = None  # (index, all events that are no copied history)
+        self._all = None  # (index, all events)
         self._deep = False  # outline(deep=True): the survey reads all events, whatever their number
 
     @property
@@ -299,6 +301,11 @@ class Audit:
             return self._kept[query]
         if isinstance(query, str) and re.fullmatch(r"p\d+", query):
             query = {"pattern": query}
+        if isinstance(query, str) and re.fullmatch(r"e\d+\.\.", query):  # from this event on: what was added since
+            newest = self._tools.size(self.ix) - 1
+            if int(query[1:-2]) > newest:
+                return self._guarded(self._tools.events_of, self.ix, np.zeros(0, np.uint64))
+            query = f"{query}e{newest}"
         if isinstance(query, dict) and "pattern" in query:
             rest = {k: v for k, v in query.items() if k != "pattern"}
             within = self.events(rest, limit) if rest else None
@@ -693,8 +700,11 @@ class Audit:
         reads all. `cut` says when rows were left out for limit or budget."""
         if by == "pattern":
             return self._group_pattern(query, order or "count", limit, level, against, failed, budget)
-        found, note = self._in_any_case(query, self.events(query))
         base = by.split(":")[0]
+        if query is None and base not in TEXT_FIELDS:
+            found, note = self._everything(), None  # the whole index per value of a field
+        else:
+            found, note = self._in_any_case(query, self.events(query))
         if without is not None and base not in TEXT_FIELDS:
             raise AuditError('without= compares what the text says: use by="capture", "match", "line" or "kind"')
         if base in TEXT_FIELDS:
@@ -705,7 +715,7 @@ class Audit:
             result = self._stretches(found, limit)
         else:
             result = self._group_field(found, by, order or ("key" if by == "time" else "count"), limit, step)
-        if not found.total and self._hint(query):
+        if not found.total and query is not None and self._hint(query):
             result["hint"] = self._hint(query)
         if note:
             result["note"] = note
@@ -894,10 +904,7 @@ class Audit:
             errors = self._tools.values_at(self.ix, "error", chunk) if "error" in known else [""] * len(chunk)
             times = self._tools.times(self.ix, chunk).tolist()
             copied = self.inherited(chunk).tolist()
-            rows = zip(chunk.tolist(), sessions, agents_, errors, times, copied)
-            for e, session, agent, error, time, was_copied in rows:
-                linker = linkers.setdefault(session, normal.Linker())
-                yield from _normal_parts(self.ix, e, session, agent, error, time, was_copied, linker)
+            yield from _normal_stream(self.ix, list(zip(chunk.tolist(), sessions, agents_, errors, times, copied)), linkers)
 
     @own_events
     def outline(self, session=None, where=None, budget=None, width=70, own=True, deep=False):
@@ -1000,6 +1007,16 @@ class Audit:
             self._all_own = (self.ix, own)
         self._left += len(copied)
         return self._all_own[1]
+
+    def _everything(self):
+        """all events of the index as a set, made once per index; without copied history unless own=False"""
+        own = self._scope(None)
+        if own is not None:
+            return own
+        if self._all is None or self._all[0] is not self.ix:
+            every = np.arange(self._tools.size(self.ix), dtype=np.uint64)
+            self._all = (self.ix, self._guarded(self._tools.events_of, self.ix, every))
+        return self._all[1]
 
     def _pattern_rows(self, ids, numbers):
         """rows of patterns: `numbers` are dicts of what the caller counted, in the order of ids"""
@@ -1283,6 +1300,8 @@ class Audit:
             scope["from"], scope["to"] = when(started[started > 0].min()), when(t["time_to"][picked].max())
         if "run" in t:
             scope["runs"] = len(set(t["run"][picked].tolist()) - {""})
+        if where is None:
+            scope["next"] = ref(self._tools.size(self.ix))  # "e<this>.." is, later, what was added since
         sections = [self._most_errors(t, picked), self._stuck(t, picked), self._open_errors(t, picked)]
         events_of_scope = self._event_filter(where)
         if events_of_scope is False:
@@ -1361,11 +1380,21 @@ class Audit:
         return row
 
     def _most_errors(self, t, picked):
-        top = picked[np.argsort(-t["errors"][picked].astype(np.int64), kind="stable")][:3]
+        errors = t["errors"][picked].astype(np.int64)
+        fork = t["inherited"][picked] > 0 if self._own and "inherited" in t else np.zeros(len(picked), bool)
+        while True:  # the log of a fork holds the errors of the session it copies: those are not its own
+            top = np.argsort(-errors, kind="stable")[:3]
+            copies = [p for p in top if fork[p] and errors[p]]
+            if not copies:
+                break
+            for p in copies:
+                found = self._all_events({"where": ["And", [["session", "Eq", t["names"][picked[p]]], ERROR]]})
+                errors[p] -= min(int(errors[p]), int(self.inherited(found.ids).sum()))
+                fork[p] = False
         rows = [
-            {**self._who(t, i), "errors": int(t["errors"][i]), "first": ref(t["first"][i])}
-            for i in top
-            if t["errors"][i]
+            {**self._who(t, picked[p]), "errors": int(errors[p]), "first": ref(t["first"][picked[p]])}
+            for p in top
+            if errors[p]
         ]
         return {"title": "most errors", "rows": rows}
 
@@ -1398,6 +1427,8 @@ class Audit:
         newest = candidates[np.argsort(-t["last_error"][candidates].astype(np.int64), kind="stable")]
         for i in newest[: self._cap(OPEN_ERROR_CHECKS)]:
             last = int(t["last_error"][i])
+            if self._own and self.inherited(np.array([last], np.uint64))[0]:
+                continue  # the fork did nothing after the history it copied
             if self._ends_session(t["names"][i], last):
                 rows.append({**self._who(t, i), "ref": ref(last)})
         title = "ends on an error"
@@ -2173,13 +2204,10 @@ class Unit:
         agents_ = tools.values_at(audit.ix, "agent", picked) if "agent" in known else [""] * len(picked)
         errors = tools.values_at(audit.ix, "error", picked) if "error" in known else [""] * len(picked)
         times = tools.times(audit.ix, picked).tolist()
-        linkers = {}
-        rows = zip(picked.tolist(), sessions, agents_, errors, times, copied[places].tolist())
-        for e, session, agent, error, time, was_copied in rows:
-            linker = linkers.setdefault(session, normal.Linker())
-            for part in _normal_parts(audit.ix, e, session, agent, error, time, was_copied, linker):
-                if kinds is None or part["kind"] in kinds:
-                    yield part
+        rows = list(zip(picked.tolist(), sessions, agents_, errors, times, copied[places].tolist()))
+        for part in _normal_stream(audit.ix, rows, {}):
+            if kinds is None or part["kind"] in kinds:
+                yield part
 
     @property
     def inherited(self):
@@ -2192,17 +2220,58 @@ class Unit:
         return self._audit._tools.show(self._audit.ix, np.array([event], np.uint64), None, show, WHOLE, 1)[0]["text"]
 
 
-def _normal_parts(ix, event, session, agent, error, time, copied, linker):
-    """the parts of one event of the index in the common form, linked to the calls seen so far in its session"""
-    raw = ix.doc_text(int(event))
+def _parsed(raw):
     try:
-        d = orjson.loads(raw) if raw[:1] == b"{" else raw.decode("utf-8", "replace")
+        return orjson.loads(raw)
     except orjson.JSONDecodeError:
-        d = raw.decode("utf-8", "replace")
-    for part in normal.parts(d, error):
-        part.update(event=event, ref=f"e{event}", session=session, agent=agent, time=time, inherited=copied)
-        linker.see(part, event)
-        yield part
+        return None
+
+
+def _joined(ix, rows, i):
+    """A record that the log holds cut over several lines: (the record, how many events it takes), or (None, 1).
+    rows[i] is no JSON although it begins like a record. The events after it in the same session are added, as they
+    are or with the line break that a string of the record held, until the whole is JSON; an event that is a record
+    of its own ends the search."""
+    whole = glued = ix.doc_text(int(rows[i][0]))
+    for j in range(i + 1, min(i + JOIN_LINES, len(rows))):
+        if rows[j][0] != rows[j - 1][0] + 1 or rows[j][1] != rows[i][1]:
+            break
+        more = ix.doc_text(int(rows[j][0]))
+        if more[:1] == b"{" and _parsed(more) is not None:
+            break
+        whole, glued = whole + more, glued + b"\\n" + more
+        for raw in (whole, glued):
+            d = _parsed(raw)
+            if isinstance(d, dict):
+                return d, j - i + 1
+    return None, 1
+
+
+def _normal_stream(ix, rows, linkers):
+    """rows: (event, session, agent, error, time, copied) in the order of the log. The parts of every event in the
+    common form, linked to the calls seen so far in its session. A record cut over several lines comes once, under
+    its first event, with lines=<how many>."""
+    i = 0
+    while i < len(rows):
+        event, session, agent, error, time, copied = rows[i]
+        raw, used = ix.doc_text(int(event)), 1
+        d = _parsed(raw) if raw[:1] == b"{" else None
+        if d is None and raw[:1] == b"{":
+            d, used = _joined(ix, rows, i)
+            if used > 1:  # the index read its fields line by line, and a piece says nothing
+                from fields import fields as fields_of_event
+
+                error = fields_of_event(d)[2]
+        if d is None:
+            d = raw.decode("utf-8", "replace")
+        linker = linkers.setdefault(session, normal.Linker())
+        for part in normal.parts(d, error):
+            part.update(event=event, ref=f"e{event}", session=session, agent=agent, time=time, inherited=copied)
+            if used > 1:
+                part["lines"] = used
+            linker.see(part, event)
+            yield part
+        i += used
 
 
 def _storms_of_unit(unit, least, wanted, own):

@@ -1,5 +1,5 @@
 // ilogs_sets SHARD THREADS [check]: writes sets.bin (sets.hpp) from the events of the rows (rows.bin); needs ht.bin.
-// check: compares sets with the index.
+// check: compares sets with the index. ilogs_sets test: the zones of a set, written and read back.
 // Options: SET_TOP (strings with at least 1 / SET_TOP of the rows get a set, 200000)
 #include "index/sets.hpp"
 #include "events.hpp"
@@ -41,13 +41,42 @@ static void put_places(const u64* m, u64 flip, u32 all, std::vector<u8>& o) {
     if (bits)
         o.push_back((u8)have);
 }
+// the same as how many there are in each 256 events, then a byte each (sets.hpp, mark_bytes)
+static void put_bytes(const u64* m, u64 flip, u32 all, std::vector<u8>& o) {
+    const size_t at = o.size();
+    o.resize(at + 16, 0);
+    int full = -1;
+    for (int g = 0; g < 16; g++) {
+        u64 y[4];
+        u32 k = 0;
+        for (int j = 0; j < 4; j++) {
+            const int i = 4 * g + j;
+            y[j] = m[i] ^ flip;
+            if (flip && all < 64u * i + 64)
+                y[j] &= all <= 64u * i ? 0 : ~0ULL >> (64 - (all & 63));
+            k += __builtin_popcountll(y[j]);
+        }
+        if (k == 256) {
+            full = g;
+            continue;
+        }
+        o[at + g] = (u8)k;
+        for (int j = 0; j < 4; j++)
+            for (; y[j]; y[j] &= y[j] - 1)
+                o.push_back((u8)(64 * j + __builtin_ctzll(y[j])));
+    }
+    if (full >= 0) {
+        o.push_back((u8)full);
+        o.resize(o.size() + 255, 0);
+    }
+}
 // a zone on its own: 512 bytes, or the places of the few events in it or missing from it
 static void put_raw(const u64* m, u32 c, u32 all, std::vector<u8>& o) {
     const u32 k = std::min(c, all - c);
     if (k > Sets::FEW)
         o.insert(o.end(), (const u8*)m, (const u8*)m + 512);
     else
-        put_places(m, c <= all - c ? 0 : ~0ULL, all, o);
+        (k > Sets::SHORT ? put_bytes : put_places)(m, c <= all - c ? 0 : ~0ULL, all, o);
 }
 
 // the events of rows R as bits of w
@@ -308,45 +337,71 @@ struct SetBuilder {
             num[ord[i]] = (u32)i;
     }
 
-    // Which set to refer to: the shorter strings inside it, a few steps away; a step has to save 40% to 65% of the
-    // bytes, as it takes about 0.1 us per zone.
-    void choose_references() {
+    // bytes of set i if it is stored against set t
+    double bytes_against(int i, int t) const {
+        const uint16_t *a = raw[i].c.data(), *p = raw[t].c.data();
+        u64 b = 0;
+        for (u64 z = 0; z < nz; z++) {
+            const int c = a[z], P = p[z], f = std::min(c, 4096 - c), r = (int)Sets::raw_bytes(f, 4096),
+                      l = (3 * (P - c) + 1) / 2, x = (P + 7) / 8, e = std::min(r, std::min(l, x));
+            b += c ? e : 0;
+        }
+        return (double)b;
+    }
+
+    // The sets that set i may refer to, to o: those of the shorter strings inside its string, the nearest first, that
+    // `ok` lets pass; no more are looked for once there are `most`. q: the strings seen
+    template <class F> void nearest_sets(int i, size_t most, F ok, std::vector<int>& q, std::vector<int>& o) const {
         const std::vector<int>& up = nesting.up;
         const std::vector<int>& suf = nesting.suf;
+        q.assign(1, i);
+        o.clear();
+        for (size_t k = 0; k < q.size() && o.size() < most; k++)
+            for (int y : {up[q[k]], suf[q[k]]})
+                if (y >= 0 && std::find(q.begin(), q.end(), y) == q.end()) {
+                    q.push_back(y);
+                    if (const int t = to[y];
+                        t != i && ok(t) && raw[t].docs > raw[i].docs && std::find(o.begin(), o.end(), t) == o.end())
+                        o.push_back(t);
+                }
+    }
+
+    // Which set to refer to: the shorter strings inside it, a few steps away; a step has to save 40% to 65% of the
+    // bytes, as it takes about 0.1 us per zone. A set can only refer to one that is not DEPTH steps deep itself, which
+    // is known when the sets with more events are done: so the sets are taken in turn. What takes the time, the bytes
+    // against each set that it may refer to, is counted before, for all sets at once and without that rule; the few
+    // pairs that the rule adds are counted in the turn of the set.
+    void choose_references() {
         ref.assign(m, -1);
         deep.assign(m, 0);
-        for (int i : ord) {
-            std::vector<int> q{i}, o;  // q: strings seen; o: the sets that may be referred to
-            for (size_t k = 0; k < q.size() && o.size() < 24; k++)
-                for (int y : {up[q[k]], suf[q[k]]})
-                    if (y >= 0 && std::find(q.begin(), q.end(), y) == q.end()) {
-                        q.push_back(y);
-                        if (const int t = to[y]; t != i && deep[t] < (int)Sets::DEPTH && raw[t].docs > raw[i].docs &&
-                                                 std::find(o.begin(), o.end(), t) == o.end())
-                            o.push_back(t);
-                    }
-            std::vector<double> b(o.size());  // bytes of set i if stored against o[k]
-            const uint16_t* a = raw[i].c.data();
-#pragma omp parallel for schedule(static) if (nz > 1000)
-            for (size_t k = 0; k < o.size(); k++) {
-                const uint16_t* p = raw[o[k]].c.data();
-                u64 t = 0;
-                for (u64 z = 0; z < nz; z++) {
-                    const int c = a[z], P = p[z], f = std::min(c, 4096 - c),
-                              r = f > (int)Sets::FEW ? 512 : (3 * f + 1) / 2, l = (3 * (P - c) + 1) / 2,
-                              x = (P + 7) / 8, e = std::min(r, std::min(l, x));
-                    t += c ? e : 0;
-                }
-                b[k] = (double)t;
+        std::vector<std::vector<std::pair<int, double>>> counted(m);
+#pragma omp parallel
+        {
+            std::vector<int> q, o;
+#pragma omp for schedule(dynamic, 64)
+            for (size_t j = 0; j < ord.size(); j++) {
+                const int i = ord[j];
+                nearest_sets(i, 32, [](int) { return true; }, q, o);
+                for (int t : o)
+                    counted[i].push_back({t, bytes_against(i, t)});
             }
+        }
+        std::vector<int> q, o;  // q: strings seen; o: the sets that may be referred to
+        for (int i : ord) {
+            nearest_sets(i, 24, [&](int t) { return deep[t] < (int)Sets::DEPTH; }, q, o);
             double best = (double)raw[i].d.size();
-            for (size_t k = 0; k < o.size(); k++)
-                if (const double x = b[k] * (1.7 + 0.6 * deep[o[k]]); x < best) {
+            for (size_t k = 0; k < o.size(); k++) {
+                const auto c = std::find_if(counted[i].begin(), counted[i].end(),
+                                            [&](const std::pair<int, double>& x) { return x.first == o[k]; });
+                const double b = c != counted[i].end() ? c->second : bytes_against(i, o[k]);  // bytes against o[k]
+                if (const double x = b * (1.7 + 0.6 * deep[o[k]]); x < best) {
                     best = x;
                     ref[i] = o[k];
                 }
+            }
             if (ref[i] >= 0)
                 deep[i] = deep[ref[i]] + 1;
+            std::vector<std::pair<int, double>>().swap(counted[i]);
         }
     }
 
@@ -497,7 +552,44 @@ struct SetBuilder {
     }
 };
 
+// ilogs_sets test: zones of every kind of number of events are written and read back; returns how many differ
+static u64 test_zones() {
+    u64 bad = 0, n = 0, seed = 88172645463325252ULL;
+    const auto rnd = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    for (u32 all : {4096u, 4095u, 3000u, 257u, 64u, 1u})
+        for (u32 round = 0; round < 3000; round++) {
+            u64 m[64] = {}, back[64];
+            const u32 want = round < 600 ? round : (u32)(rnd() % (all + 1)), kind = round % 5;
+            for (u32 i = 0; i < want; i++)
+                if (const u64 x = rnd() % all; kind < 3 || x >> 8 != 2)
+                    m[x >> 6] |= 1ULL << (x & 63);
+            if (kind >= 3 && all > 1024)  // all events of one stretch of 256
+                for (int i = 8; i < 12; i++)
+                    m[i] = ~0ULL;
+            if (kind == 2 || kind == 4)  // the other events instead
+                for (u32 i = 0; i < all; i++)
+                    m[i >> 6] ^= 1ULL << (i & 63);
+            const u32 c = ones(m);
+            std::vector<u8> o;
+            put_raw(m, c, all, o);
+            bad += o.size() != Sets::raw_bytes(c, all);
+            o.resize(o.size() + 64, 0xA5);
+            Sets::raw(o.data(), c, all, back);
+            bad += memcmp(m, back, 512) != 0;
+            n++;
+        }
+    printf("%lu zones written and read back, %lu wrong\n", n, bad);
+    return bad;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "test"))
+        return test_zones() != 0;
     if (argc < 3)
         return 1;
     const std::string dir = argv[1];

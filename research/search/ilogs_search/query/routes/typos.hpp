@@ -92,6 +92,27 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
         d.erase(std::unique(d.begin(), d.end()), d.end());
         return d;
     };
+    // a count and nothing else to test: the events of the rows are counted where they are marked
+    const auto counted = [&](const Rs& R, const char* plan) {
+        if (!all || gc || q.k || !q.rank.empty() || !s.row_events || !q.all.empty() || !q.none.empty() || q.re ||
+            q.fz || q.f.k != Filt::ALL || q.f.dead)
+            return false;
+        u64 rows = 0;
+        for (auto& x : R)
+            rows += x.second - x.first;
+        if (rows <= 2000)
+            return false;
+        const EvSet::P e = EvSet::get(s.h.ndocs);
+        Sets::fill(s, R, *e, q.T, q.f.d0, q.f.d1);
+        long long c = 0;
+        for (u64 z = 0; z < e->zones(); z++)
+            if (e->z[z])
+                for (int i = 0; i < 64; i++)
+                    c += __builtin_popcountll(e->w[z * 64 + i]);
+        o.docs = c;
+        o.plan = plan;
+        return true;
+    };
     const auto finish = [&](const std::vector<u64>& d, const char* plan) {
         const Runner W(s, C, q, G);
         long long c = 0;
@@ -120,7 +141,19 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
             o.score.push_back(x.first);
         }
     };
+    const bool tr = switches().trace;
+    double tr0 = tr ? now() : 0;
+    const auto TR = [&](const char* what, u64 x) {
+        if (tr) {
+            const double y = now();
+            fprintf(stderr, "%s %.3f ms (%lu), ", what, (y - tr0) * 1e3, x);
+            tr0 = y;
+        }
+    };
     bool listed = V.run(std::min<u64>(most, V.rows <= few ? 500 + 8 * V.rows : 1000), q.T);
+    if (tr)
+        fprintf(stderr, "[%lu rows of pieces, left %d] ", V.rows, V.left);
+    TR(listed ? "listed" : "not listed", V.W.steps);
     u64 from = q.f.d1;
     if (!listed && V.rows <= few) {
         Rs R;
@@ -148,6 +181,7 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
             if ((listed = V.run(std::min(n, most), q.T)) || n >= most)
                 break;
         }
+        TR(listed ? "listed later" : "not listed", V.W.steps);
     }
     q.f.d1 = from;
     const std::vector<u64> first = o.top;
@@ -173,8 +207,16 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
             if (!first.empty())
                 o.docs = -1;
         };
+        TR("strings", V.hits.size());
         if (V.total <= few) {
-            finish(docs(R, nullptr), "rare");
+            if (counted(R, "rare")) {
+                TR("counted", (u64)o.docs);
+                return;
+            }
+            const std::vector<u64> d = docs(R, nullptr);
+            TR("events", d.size());
+            finish(d, "rare");
+            TR("finish", 0);
             put();
             return;
         }
@@ -191,8 +233,10 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
                 rare += R[i].second - R[i].first;
             }
         }
+        TR("stored", rare);
         if (newest && rare <= std::max(2 * few, many)) {
             d = docs(R2, nullptr);
+            TR("events", d.size());
             for (auto r : rec)
                 if (r) {
                     for (int m = 0; m < 10 && r->top[m] != ~0u; m++)
@@ -212,6 +256,7 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
             o.top = first;
             o.top.insert(o.top.end(), got.begin(), got.end());
             o.plan = plan + "stored";
+            TR("test", got.size());
             if (!q.k || q.f.d1 <= q.f.d0)
                 return;
             Out o2;
@@ -222,7 +267,14 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
             return;
         }
         if (V.total <= many) {
-            finish(docs(R, nullptr), "rare");
+            if (counted(R, "rare")) {
+                TR("counted", (u64)o.docs);
+                return;
+            }
+            const std::vector<u64> d = docs(R, nullptr);
+            TR("events", d.size());
+            finish(d, "rare");
+            TR("finish", 0);
             put();
             return;
         }

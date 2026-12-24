@@ -580,6 +580,14 @@ struct Ranker {
         }  // few events meet the filter
         return o;
     }
+    // g with 32 significant bits: a sum of a few weights times factors (8 bits) is then exact, the same in any order of
+    // the words, so events with equal scores stay equal and come newest first
+    static double short_weight(double g) {
+        int e = 0;
+        const double m = std::frexp(g, &e);
+        return std::ldexp(std::nearbyint(m * 0x1p32), e - 32);
+    }
+
     // Kept between queries: per zone the highest score any event in it can have (bound), and for the words with a list
     // of their own the stretches of it per zone (few), chained per zone from head (1 + index in few, 0: none)
     static std::vector<float>& zone_bound() {
@@ -608,7 +616,7 @@ struct Ranker {
         for (auto& x : w) {
             if (!x.df || x.weight * x.idf <= 0)
                 continue;
-            const double g = x.weight * x.idf / 255;
+            const double g = short_weight(x.weight * x.idf / 255);
             const float gf = (float)g;
             Lst l;
             l.x = &x;
@@ -1257,9 +1265,11 @@ struct Ranker {
         const u64 nz = N / Z + 1;
         std::vector<float>& bound = zone_bound();
         std::vector<Lst> ws;
+        const double tr0 = switches().trace ? now() : 0;
         const bool lists = word_lists(nz, ws);
         if (ws.empty())
             return {};
+        const double tr1 = switches().trace ? now() : 0;
         bool rest, tested;
         const std::vector<Must> must = musts(rest, tested);
         const bool some = !tested && (q.f.k != Filt::ALL || q.f.dead);
@@ -1294,6 +1304,13 @@ struct Ranker {
                      [&](int) { ZoneScorer(sc).run(nx); });
         }
         std::sort(sc.best.begin(), sc.best.end(), std::greater<Scored>());
+        if (switches().trace) {
+            u64 own = 0, stored = 0;
+            for (auto& l : ws)
+                (l.top ? stored : own) += l.x->df;
+            fprintf(stderr, "[rank: %zu words, lists %.3f ms (%lu events in own lists, %lu in stored), zones %.3f ms] ",
+                    ws.size(), (tr1 - tr0) * 1e3, own, stored, (now() - tr1) * 1e3);
+        }
         plan = std::to_string(sc.did.load()) + " of " + std::to_string(nz) + " groups";
         return std::move(sc.best);
     }

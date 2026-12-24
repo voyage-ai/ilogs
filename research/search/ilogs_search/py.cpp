@@ -449,6 +449,20 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
                  return py::bytes(m);
              })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })
+        // per segment: does its sieve refuse a clause (one of the strings must occur)? For tests and measurements
+        .def("sieve_refuses",
+             [](const Index& x, const Strs& any, bool icase) {
+                 Sifter s;
+                 s.open(x.shards, [&](Sieved& y) {
+                     y.plain = icase;
+                     y.add(any);
+                 });
+                 std::vector<bool> r;
+                 for (size_t i = 0; i < x.shards.size(); i++)
+                     r.push_back(s.refuses(i));
+                 return r;
+             },
+             "any"_a, "icase"_a = false)
         .def_property_readonly("n", &Index::n)
         .def_property_readonly("mean", &Index::mean)
         .def_property_readonly("scored", &Index::scored)

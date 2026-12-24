@@ -82,25 +82,26 @@ AUDITS = [
     ("invented, 8 MB", "21 planted cases in 3 runs", "21", "21", "76 s", "58 s"),
     ("invented, 1.3 GB", "116 planted cases in 1,200 runs", "116", "116", "378 s", "93 s"),
     ("invented, 1.5 GB, three log formats", "222 planted cases in 600 runs", "222, 222", "222, 222", "240 s, 227 s", "232 s, 184 s"),
+    ("invented, 18 GB, 4 cores", "52 questions", "52", "52", "362 s", "162 s"),
     ("real, 54 GB", "10 questions", "10, 10", "10, 10", "173 s, 133 s", "131 s, 161 s"),
 ]
 NEXT = [
     (
-        "Audits where scripts are weak",
-        "agents with the tools were no better than agents with scripts",
-        "test logs on disk, few cores, many small questions and smaller models; keep only the tools that help there",
-        "2",
+        "Search by example events",
+        "it finds twice as many right events as a description",
+        "one call in the tools for agents; time it with long examples on the full index",
+        "1",
     ),
     (
         "Smaller at the same speed",
-        "the index takes 5.2x the logs, twice as much as before the slow queries were fixed",
-        "drop the event of rows that the stored sets already answer; measure each part by what it saves per GB",
+        "the index takes 4.9x the logs; most parts were tested, and what is left to save slows searches down",
+        "a cheaper form of the event of every row, the largest part",
         "3",
     ),
     (
         "Many segments",
-        "counts and searches ask every segment",
-        "skip segments that cannot hold a string or a time; test 1 TB in 20 segments",
+        "a filter now skips segments that cannot hold a string; with 20 segments a plain search still takes 2.4 times as long as with one",
+        "test 1 TB in 21 segments on 7 nodes (running)",
         "3",
     ),
     (
@@ -131,7 +132,7 @@ NEXT = [
 NOT = [
     (
         "Vectors for every event",
-        "a guess: on CPU, computing them would take longer than all other steps, and they would take about as much space as the text; classifiers and examples cover the cases we could name",
+        "on a sample, exact vector search found no more right events than plain words (Sec. 2)",
     ),
     ("A second index for ignoring case", "looking up the spellings that occur is fast enough"),
     ("Lists for word pairs", "larger than the word lists; the text index already finds pairs"),
@@ -146,14 +147,28 @@ NOT = [
 ]
 
 
+def blind():
+    """events of a kind, judged by language models that did not know the method"""
+    b = jl("types/blind.json")
+    iv = lambda v: f"{v[0] * 100:.0f}%" + (f" ({v[1] * 100:.0f} to {v[2] * 100:.0f})" if v[1] is not None else "")
+    return table(
+        "tab-2",
+        f"<b>Table 2.</b> Finding events of a kind that has no classifier: share of right results among the first 10, for {b['needs']} needs that the searches were not tuned on, in a random sample of a million pieces of events (at most 512 characters each). Language models judged each result without knowing which search found it (95% intervals in parentheses, where computed). "
+        "Vectors: Luxical 2.0, compared with every piece. No person checked the results.",
+        ["how to ask", "right in the first 10"],
+        [(k, iv(v)) for k, v in b["p10"].items()],
+    )
+
+
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("v8/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v9/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
     )
-    con, best = concept()
+    _, best = concept()
+    bl = jl("types/blind.json")
     sh = g["share"]
     import ast
 
@@ -173,7 +188,7 @@ def render():
         ["query", "example", "state", "time", "how", "limit"],
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
-    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v8", "files.txt")))}
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v9", "files.txt")))}
     parts = [
         ("Event of every row", "for each place in the sorted text, the event it is in", fs["rows.bin"], "every query with a string: no search for places"),
         ("Pieces of 3 bytes", "for each piece, the 4 KB blocks of events that hold it", fs["grams.bin"], "regular expressions, common strings that must occur together"),
@@ -185,7 +200,7 @@ def render():
         ("Typo tables", "helper tables for looking up misspellings", fs["typos.bin"], "typos"),
         ("Word shapes", "events of each shape, such as digits-digits-digits", fs["shapes.bin"], "expressions for dates, ids and addresses"),
         ("Sessions and calls", "calls with their results, sessions, runs, agents and messages", sum(fs[x] for x in ("calls.bin", "sess.bin", "swarm.bin", "swarm.vals", "swarm.txt")), "tools for auditing"),
-        ("Message patterns and copies", "which message pattern each event has; which events a session copied from another. Added after the size in report 01 was measured", 283015902 + 8078888, "tools for auditing"),
+        ("Message patterns and copies", "which message pattern each event has; which events a session copied from another", fs["patterns.bin"] + fs["forks.bin"], "tools for auditing"),
         ("Columns of fields", f"source, session, role, tool, error, model, time, size", fl["bytes"], "filters, groups"),
         (
             "Word lists",
@@ -235,10 +250,10 @@ When all conditions are common, it reads events from the newest back, or opens t
 <li><b>Classifiers.</b> The <a href="../../classify/index.html">ilogs classifiers</a> read short pieces of words and are fast enough to score all logs while they are indexed ({sc["seconds"]:.0f} s for {gb / 1e9:.0f} GB on 120 threads). The lookup is fast, but the scores are not accurate on these logs: a language model read 507 pieces of events that they flag, and judged 10 to be right (at most 7 of 46 in one category, none in six of the nine). The rest are mostly progress bars, encoded data and code. Real cases are rare here, so it is unknown how many the classifiers miss.</li>
 <li><b>Words.</b> For anything without a classifier, describe it in a few words, or give example events: the words and word pairs that they share, and that are rare elsewhere, become a weighted search.</li>
 </ul>
-<p><b>The shares in this table are not a measure of quality.</b> They were scored with the classifiers above, before those were checked.</p>
-{con}
-<p>A short description beats examples for most kinds, probably because an example event is long and mostly about something else. It fails where there are no typical words: none of the first 10 results for jailbreaks were right, and 30% for personal data, where examples do better.
-The numbers favor words, because the classifiers that serve as reference read pieces of words too, and we wrote one description per kind. All of this finds wording, not meaning. Labels from people are still missing; a comparison with vectors is under way.</p>
+{blind()}
+<p><b>Examples beat descriptions.</b> An agent that looks for a kind of event can invent three examples of it and search with their words: {bl["p10"]["words of three invented example events"][0] * 10:.1f} of the first 10 results were right instead of {bl["p10"]["words of a description"][0] * 10:.1f} (difference {bl["difference"][0]:.2f}, 95% interval {bl["difference"][1]:.2f} to {bl["difference"][2]:.2f}). It costs no space and works today through the search by words. Most results are still wrong, so someone has to read them, and on the full logs, where right events are rarer among more others, this is untested.</p>
+<p><b>A graph of similar events did not help.</b> We computed vectors of the same million pieces with Luxical 2.0 on CPU and linked each piece to its nearest others. Searches through these links found as many right events as exact vector search and as plain words ({bl["graph"]["stored neighbours"]:.2f}, {bl["p10"]["nearest vectors to a description"][0]:.2f} and {bl["p10"]["words of a description"][0]:.2f} of the first 10); differences this small are within chance for {bl["needs"]} searches.
+For more events like a given one, stored links were somewhat better than shared words ({bl["like"]["stored neighbours"]:.2f} against {bl["like"]["shared words"]:.2f} of the first 5). For all 50 GB they would take about {bl["neighbour_gb"]:.1f} GB and {bl["neighbour_min"]} minutes on 64 CPUs, so we leave them out for now.</p>
 
 <h2 id=sec-3>3. Tools for agents that audit logs</h2>
 <p>Agents get the index as a set of tools, from Python, a shell or an MCP server (<code>audit.py</code>). They return short answers in which every line names its event:</p>
@@ -249,14 +264,14 @@ The numbers favor words, because the classifiers that serve as reference read pi
 <li><b>Scripts:</b> a script over the index gets the same clean events for every log format, and knows which part of a session was copied from another one.</li>
 </ul>
 {table("tab-7", "<b>Table 7.</b> Agents that audit logs with these tools, against the same kind of agent with grep and scripts of its own. Neither knew the answers. Time: from start to final answer, one or two agents each.", ["logs", "task", "found, tools", "found, scripts", "time, tools", "time, scripts"], AUDITS)}
-<p><b>Agents with the tools did not do better.</b> Both sides found everything, and took about as long. A capable agent writes one script that reads all logs, which takes 10 to 30 seconds for 54 GB in memory on 32 threads. The tools were also changed between the tests, and the first three logs are invented.
-We expect the index to pay off for single questions, which take microseconds to milliseconds instead of seconds, and when logs do not fit in memory or there are few cores; the second part is untested. Less capable agents are untested too.</p>
+<p><b>Agents with the tools did not do better.</b> Both sides found everything, and the scripts were often faster. A capable agent writes one script that reads all logs, which takes 10 to 30 seconds for 54 GB in memory on 32 threads. With 4 cores and 18 GB, scripts were twice as fast: the agent with the tools read every event through the index, which is slower than reading the files. The tools printed a third of the text (36,000 tokens against 96,000), so they save reading, not time. The tools were also changed between the tests, and the first four logs are invented.
+We expect the index to pay off for single questions, which take microseconds to milliseconds instead of seconds, and when logs do not fit in memory, which is untested. For a question about every event, a script over the raw files is the better way. Less capable agents are untested too.</p>
 
 <h2 id=sec-4>4. Size</h2>
 <ul>
 <li><b>Newest events of common strings.</b> Of 199 million records, 87 million are different, because many strings always occur together. Storing each once saves 5.4 GB (0.11x the text) and changes no search.</li>
-<li><b>Table for long strings</b> (22 GB, 0.44x). Without it, counting a string of the benchmark takes 15 &micro;s instead of 3 (median). Thinner tables of 4 to 15 GB take 4.5 to 6.3 &micro;s. The searches of agents hardly use it. It stays, since speed comes first; the thinnest one would make the index 0.35x smaller.</li>
-<li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. It is an option for old segments.</li>
+<li><b>Table for long strings</b> ({fs['an.bin'] / 1e9:.0f} GB, {fs['an.bin'] / gb:.2f}x). Without it, counting a string of the benchmark takes 15 &micro;s instead of 3 (median). Tables with fewer entries take 4.5 to 6.3 &micro;s. The searches of agents hardly use it. It stays, since speed comes first.</li>
+<li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. Storing repeated blocks once would save 8 to 18 GB, but looking up where each block is made plain searches 7 to 9% slower. Both are options for old segments.</li>
 </ul>
 
 <h2 id=sec-5>5. Next</h2>

@@ -281,19 +281,41 @@ def literals(pattern, ix=None, icase=False):
     return o, whole and len(o) == 1, bool(fl & re.I)
 
 
-def _choices(q, most=16):
-    """the strings (tuples of bytes) that q stands for when they are few and it is made of nothing else; None"""
+def _one_of(op, av, dot, icase):
+    """the bytes of a class, . or [^x], in order"""
+    if op is C.ANY:
+        return [c for c in range(256) if dot or c != 10]
+    b, neg = 0, op is C.NOT_LITERAL
+    for o, v in av if op is C.IN else [(C.LITERAL, av)]:
+        if o is C.NEGATE:
+            neg = True
+        elif o is C.LITERAL:
+            b |= 1 << v
+        elif o is C.RANGE:
+            b |= (2 << v[1]) - (1 << v[0])
+        else:
+            b |= CATS[v]
+    if icase:
+        b |= (b & UPPER) << 32 | b >> 32 & UPPER
+    return [c for c in range(256) if (b >> c & 1) != neg]
+
+
+def _choices(q, most=16, dot=None, icase=False):
+    """the strings (tuples of bytes) that q stands for when they are few and it is made of nothing else; None.
+    dot: classes too (\\w, ., [^x]: a group of one byte with what refers to it); true: . is also a line break"""
     v = [()]
     for op, av in q:
         if op is C.LITERAL:
             w = [(av,)]
         elif op is C.IN and all(o is C.LITERAL for o, _ in av):
             w = [(x,) for _, x in av]
+        elif dot is not None and op in (C.IN, C.ANY, C.NOT_LITERAL):
+            w = [(x,) for x in _one_of(op, av, dot, icase)]
         elif op is C.BRANCH:
-            w = [_choices(x, most) for x in av[1]]
+            w = [_choices(x, most, dot, icase) for x in av[1]]
             w = None if None in w else [y for x in w for y in x]
         elif op is C.SUBPATTERN and not av[1] and not av[2]:
-            w = _choices(av[3], most)
+            w = _choices(av[3], most, dot, icase)
         else:
             return None
         if w is None or len(v) * len(w) > most:
@@ -302,8 +324,25 @@ def _choices(q, most=16):
     return list(dict.fromkeys(v))
 
 
-def _unroll(q, most=32):
-    """('|")x\\1 as 'x'|"x": groups that are one of a few strings, with what refers to them"""
+def _size(q):
+    """places of the automaton of q, about"""
+    n = 0
+    for op, av in q:
+        if op in (C.MAX_REPEAT, C.MIN_REPEAT, POSS):
+            n += _size(av[2]) * max(1, av[0] if av[1] is C.MAXREPEAT else av[1])
+        else:
+            n += 1 + sum(_size(x) for x in _inner(op, av))
+    return n
+
+
+ONE_BYTE = 256  # choices of a group of one byte that is unrolled
+ONE_BYTE_NEWEST = 64  # when only the newest events are asked for: with more, reading back from the newest is quicker
+ONE_BYTE_PLACES = 2400  # at most, in all its alternatives
+
+
+def _unroll(q, most=32, dot=False, wide=ONE_BYTE, icase=False):
+    """('|")x\\1 as 'x'|"x": groups that are one of a few strings, with what refers to them. A group of one byte of a
+    class ((\\w)\\1\\1 is aaa|bbb|..) may be one of `wide` bytes; dot: . is also a line break; icase: case is ignored"""
     refers = lambda q, k: any(op is C.GROUPREF and av == k or any(refers(x, k) for x in _inner(op, av)) for op, av in q)
 
     def put(q, k, v):
@@ -329,6 +368,24 @@ def _unroll(q, most=32):
     for i, (op, av) in enumerate(q):
         if op is C.SUBPATTERN and av[0] and not av[1] and not av[2] and refers(q[i + 1 :], av[0]):
             v = _choices(av[3], most)
+            if not v and wide:  # one byte of a class, once in the expression
+                v = _choices(av[3], wide, dot, icase)
+                v = v if v and all(len(x) == 1 for x in v) and len(v) * _size(q) <= ONE_BYTE_PLACES else None
+                if v:
+                    return [
+                        (
+                            C.BRANCH,
+                            (
+                                None,
+                                [
+                                    _unroll(
+                                        q[:i] + [(C.LITERAL, x[0])] + put(q[i + 1 :], av[0], x), most, dot, 0, icase
+                                    )
+                                    for x in v
+                                ],
+                            ),
+                        )
+                    ]
             if v:
                 return [
                     (
@@ -336,7 +393,13 @@ def _unroll(q, most=32):
                         (
                             None,
                             [
-                                _unroll(q[:i] + [(C.LITERAL, c) for c in x] + put(q[i + 1 :], av[0], x), most // len(v))
+                                _unroll(
+                                    q[:i] + [(C.LITERAL, c) for c in x] + put(q[i + 1 :], av[0], x),
+                                    most // len(v),
+                                    dot,
+                                    wide // len(v),
+                                    icase,
+                                )
                                 for x in v
                             ],
                         ),
@@ -371,9 +434,9 @@ def _atomic(q):
     return bool(v) and not any(a is not b and b.startswith(a) for a in v for b in v)
 
 
-def program(p, icase):
+def program(p, icase, wide=ONE_BYTE):
     """The parsed expression for rx.hpp, which finds matches without PCRE2; b"" when it has something that Python and
-    PCRE2 read differently.
+    PCRE2 read differently. wide: a group of one byte is unrolled when its class has at most so many bytes.
     Where something is not regular (a back reference, an atomic group) the program lets more through and says so with
     "?": then PCRE2 decides on the events that are left"""
     if re.search(rb"(?<!\\)(?:\\\\)*\\v|\{\s*,|\{[\d,]* [\d, ]*\}|\[:(?s:.)*:\]", p):
@@ -522,7 +585,11 @@ def program(p, icase):
                 raise ValueError
 
     try:
-        seq(_unroll(t), icase or bool(fl & re.I), bool(fl & re.S))
+        seq(
+            _unroll(t, dot=bool(fl & re.S), wide=wide, icase=icase or bool(fl & re.I)),
+            icase or bool(fl & re.I),
+            bool(fl & re.S),
+        )
     except (ValueError, OverflowError):
         return b""
     return b"".join(out)

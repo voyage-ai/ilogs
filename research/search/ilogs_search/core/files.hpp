@@ -59,7 +59,8 @@ static inline void pwrite_all(const std::string& p, const void* src_, u64 n, int
             a += r;
         }
     }
-    close(fd);
+    if (close(fd) != 0)  // over a network, a full disk may only show here; the file would hold zeros
+        throw std::runtime_error("close " + p);
 }
 
 static inline u8* big_alloc(u64 n) {  // zeroed, page aligned, huge pages if possible

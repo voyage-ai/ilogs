@@ -1,0 +1,50 @@
+{
+ "needs": 30,
+ "p10": {
+  "words of a description": [
+   0.167,
+   0.083,
+   0.263
+  ],
+  "nearest vectors to a description": [
+   0.193,
+   null,
+   null
+  ],
+  "keywords": [
+   0.28,
+   null,
+   null
+  ],
+  "nearest vectors to three examples": [
+   0.26,
+   null,
+   null
+  ],
+  "words of three invented example events": [
+   0.333,
+   0.217,
+   0.457
+  ]
+ },
+ "difference": [
+  0.167,
+  0.053,
+  0.293
+ ],
+ "hit": [
+  14,
+  22
+ ],
+ "graph": {
+  "stored neighbours": 0.2,
+  "walk": 0.19,
+  "concepts": 0.177
+ },
+ "like": {
+  "stored neighbours": 0.87,
+  "shared words": 0.79
+ },
+ "neighbour_gb": 0.78,
+ "neighbour_min": 26
+}

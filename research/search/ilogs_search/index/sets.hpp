@@ -1,6 +1,7 @@
 // The exact events of frequent strings (sets.bin, optional; needs ht.bin), one zone of 4096 events at a time: every
 // string of the tree with at least 1 / 200000 of all rows has the set of its events. Equal sets are stored once. In a
-// zone a set is a list of 12-bit places (of its events or of the others) or 4096 bits. The events of a string also hold
+// zone a set is a list of places (of its events or of the others: up to 64 with 12 bits each; more with a byte each
+// after how many there are in each 256 events, 16 bytes) or 4096 bits. The events of a string also hold
 // every shorter string inside it, so a set may refer to one that holds it (its string without the last or the first
 // bytes) and give less: nothing (the same events), the places that go, or one bit per event of the other; at most DEPTH
 // such steps. Directory of a set: per 14 zones 32 bytes, where their data starts and per zone the number of events and
@@ -22,7 +23,7 @@ static inline u32 ones(const u64* m) {
         c = _mm512_add_epi64(c, _mm512_popcnt_epi64(_mm512_loadu_si512(m + i)));
     return (u32)_mm512_reduce_add_epi64(c);
 }
-constexpr u64 ST_MAGIC = 0x32737465736c69ULL;  // "ilsets2"
+constexpr u64 ST_MAGIC = 0x33737465736c69ULL;  // "ilsets3"
 struct StHeader {
     u64 magic, n, ndocs, ntop, nsets, at_sets, at_dir, at_data, bytes;
 };  // then ntop x StTop; places in the file
@@ -187,9 +188,53 @@ struct Lists {
     }
     Lists(const Lists&) = delete;
 };
+// sets the bits of n sorted places in m, which is emptied first: p holds how many there are in each 256 events (16
+// bytes), then a byte for each. All 256 of one stretch (0 in its byte): they are left out, and where the others end
+// stands which stretch it is (the n bytes are kept). One loop over the places, as in mark: `up` tells at which of them
+// the next stretch of 256 starts
+static inline void mark_bytes(const u8* p, u32 n, u64* m) {
+    const __m512i zero = _mm512_setzero_si512();
+    alignas(64) u64 t[256];
+    for (int i = 0; i < 256; i += 8)
+        _mm512_store_si512(t + i, zero);
+    alignas(64) u8 up[384 + 64];
+    for (u32 i = 0; i <= n; i += 64)
+        _mm512_store_si512(up + i, zero);
+    u32 have = 0;
+    for (u32 g = 0; g < 15; g++) {
+        have += p[g];
+        up[have]++;
+    }
+    have += p[15];
+    const u8* q = p + 16;
+    u32 g = 0, i = 0;
+    const auto put = [&](u32 k, u32 i) {
+        g += up[i];
+        const u32 x = q[i];
+        t[(k << 6) + 4 * g + (x >> 6)] |= 1ULL << (x & 63);
+    };
+    for (; i + 4 <= have; i += 4) {
+        put(0, i);
+        put(1, i + 1);
+        put(2, i + 2);
+        put(3, i + 3);
+    }
+    for (; i < have; i++)
+        put(i & 3, i);
+    if (have != n)
+        for (int j = 0; j < 4; j++)
+            t[4 * (q[have] & 15) + j] = ~0ULL;
+    for (int i = 0; i < 64; i += 8)
+        _mm512_storeu_si512(
+            m + i, _mm512_or_si512(_mm512_ternarylogic_epi64(_mm512_load_si512(t + i), _mm512_load_si512(t + 64 + i),
+                                                             _mm512_load_si512(t + 128 + i), 0xFE),
+                                   _mm512_load_si512(t + 192 + i)));
+}
 struct Sets {
     enum { RAW, SAME, LESS, BITS };
-    static constexpr u32 NOREF = ~0u, DEPTH = 3, PER = 14, FEW = 341;  // more than 341 places take more than 4096 bits
+    // SHORT: up to so many places have 12 bits each (a byte each would be smaller from 33 on, but is read as fast
+    // only from 64 on); FEW: more places are stored as 4096 bits, which are read faster than any list
+    static constexpr u32 NOREF = ~0u, DEPTH = 3, PER = 14, SHORT = 64, FEW = 341;
     Region r;
     const StHeader* h = nullptr;
     const StTop* top = nullptr;
@@ -221,7 +266,7 @@ struct Sets {
     // bytes of a zone with entry e; f: entry of the set it refers to; events: how many the zone has
     static u32 raw_bytes(u32 c, u32 events) {
         const u32 k = std::min(c, events - c);
-        return k > FEW ? 512 : (3 * k + 1) / 2;
+        return k > FEW ? 512 : k > SHORT ? 16 + k : (3 * k + 1) / 2;
     }
     static u32 bytes(u32 e, u32 f, u32 events) {
         const u32 c = e & 8191, p = f & 8191;
@@ -237,12 +282,16 @@ struct Sets {
         }
     }
     static void raw(const u8* p, u32 c, u32 all, u64* m) {  // c of a zone's events
-        if (std::min(c, all - c) > FEW)
+        const u32 k = std::min(c, all - c);
+        const auto places = [&] {
+            k > SHORT ? mark_bytes(p, k, m) : mark(p, k, m);
+        };
+        if (k > FEW)
             memcpy(m, p, 512);
         else if (c <= all - c)
-            mark(p, c, m);
+            places();
         else {
-            mark(p, all - c, m);
+            places();
             for (u32 i = 0; i < 64; i++)
                 m[i] = all >= 64 * i + 64 ? ~m[i] : all <= 64 * i ? 0 : ~m[i] & ~0ULL >> (64 - (all & 63));
         }
@@ -280,8 +329,11 @@ struct Sets {
                 const __m256i few = _mm256_min_epu16(c, _mm256_sub_epi16(_mm256_set1_epi16(4096), c)),
                               l0 = _mm256_mask_blend_epi16(
                                   _mm256_cmpgt_epu16_mask(few, _mm256_set1_epi16(FEW)),
-                                  _mm256_srli_epi16(
-                                      _mm256_add_epi16(_mm256_add_epi16(few, few), _mm256_add_epi16(few, one)), 1),
+                                  _mm256_mask_blend_epi16(
+                                      _mm256_cmpgt_epu16_mask(few, _mm256_set1_epi16(SHORT)),
+                                      _mm256_srli_epi16(
+                                          _mm256_add_epi16(_mm256_add_epi16(few, few), _mm256_add_epi16(few, one)), 1),
+                                      _mm256_add_epi16(few, _mm256_set1_epi16(16))),
                                   _mm256_set1_epi16(512));
                 const __m256i w = _mm256_sub_epi16(p, c),
                               l2 = _mm256_srli_epi16(_mm256_add_epi16(_mm256_add_epi16(w, w), _mm256_add_epi16(w, one)),

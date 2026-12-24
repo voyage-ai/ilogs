@@ -50,10 +50,67 @@ struct Answer {
     std::vector<Seg> seg;
     std::vector<std::shared_ptr<void>> hold;
 };
-// The expression and the string with typos of a query, compiled once for all segments
+// Which segments can hold the strings of a query, by their sieves (index/sieve.hpp). The pieces of the strings are
+// hashed once for all segments; a segment is asked when the search comes to it, and by then the lines of its sieve
+// are in the cache, as each question sends for those of the segment AHEAD older. An index with one segment does
+// not ask its sieve.
+struct Sifter {
+    static constexpr size_t AHEAD = 4;
+    const std::vector<Shard*>* shards = nullptr;
+    std::vector<Sieved> kinds;      // one per size of pieces among the sieves: as a rule one
+    std::vector<signed char> kind;  // of every segment; -1: no sieve, or nothing that it could refuse
+    bool on = false;
+    // fill(Sieved&): adds the clauses of the query
+    template <class F> void open(const std::vector<Shard*>& all, F fill) {
+        shards = &all;
+        kinds.clear();
+        kind.assign(all.size(), -1);
+        on = false;
+        if (all.size() < 2)
+            return;  // one segment: its own lookup says as fast that a string is not there (0.3 us for the sieve)
+        for (size_t i = all.size(); i-- > 0;) {
+            const Sieve& s = all[i]->sieve;
+            if (!s)
+                continue;
+            size_t k = 0;
+            while (k < kinds.size() && (kinds[k].g != s.h->g || kinds[k].w != s.h->w))
+                k++;
+            if (k == kinds.size()) {
+                kinds.emplace_back();
+                kinds[k].g = s.h->g;
+                kinds[k].w = s.h->w;
+                fill(kinds[k]);
+            }
+            if (kinds[k].empty())
+                continue;
+            kind[i] = (signed char)k;
+            on = true;
+        }
+        for (size_t i = all.size(), n = 0; on && i-- > 0 && n < AHEAD;)
+            n += ahead(i);
+    }
+    bool ahead(size_t i) const {
+        if (kind[i] < 0)
+            return false;
+        kinds[kind[i]].fetch((*shards)[i]->sieve);
+        return true;
+    }
+    // true: no event of segment i can match
+    bool refuses(size_t i) const {
+        if (!on)
+            return false;
+        for (size_t j = i, n = 0; j-- > 0 && n < AHEAD;)
+            if (kind[j] >= 0 && ++n == AHEAD)
+                ahead(j);
+        return kind[i] >= 0 && kinds[kind[i]].refuses((*shards)[i]->sieve);
+    }
+};
+// The expression and the string with typos of a query, compiled once for all segments, and the segments that its
+// strings leave
 struct Compiled {
     std::shared_ptr<Fuzzy> fuzzy;
     std::shared_ptr<Regex> regex;
+    Sifter sift;
 };
 // What one segment gave: its events and numbers, and what shown() needs to mark the matches in their texts
 struct SegmentAnswer {
@@ -307,6 +364,7 @@ struct Index {
     static const std::vector<PyObject*>& names(const Col& c);
     std::unique_ptr<std::vector<Filt>> filts(const py::handle& h, const std::string& key) const;
     void run(Ask& a, Answer& ans) const;
+    void compile(const Ask& a, Compiled& c) const;
     void add_odd(size_t i, const Odd& odd, const Query& q, const std::shared_ptr<Regex>& re, Out& o) const;
     template <class F> static void add_ranked(u64 score, u32 d, size_t k, Out& o, F matches);
     bool lacks_field(size_t i, const Ask& a) const;
@@ -358,6 +416,8 @@ struct Index {
                 f.push_back(s->dir + "/typos.bin");
             if (s->anchors.header)
                 f.push_back(s->dir + "/an.bin");
+            if (s->sieve)
+                f.push_back(s->dir + "/sieve.bin");
             for (auto& p : s->text.paths)
                 f.push_back(p);
             for (auto& p : s->meta.paths)

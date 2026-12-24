@@ -21,7 +21,7 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
     (rows of a string, their places and events, text of an event) on top of `header.hpp`, `bwt.hpp`, `marks.hpp`,
     `text.hpp`, `tables.hpp`, `starts.hpp`, `tree.hpp`, `anchors.hpp` and `rows.hpp`; `strings.hpp` searches many
     strings at a time. `grams.hpp`, `sets.hpp`, `shapes.hpp`, `near.hpp`, `words.hpp` and `typos.hpp` are the further
-    tables of a segment; `fields.hpp`, `runs.hpp`, `swarm.hpp` and `sessions.hpp` read the fields of the events and
+    tables of a segment, `sieve.hpp` says which segments a search over many can skip; `fields.hpp`, `runs.hpp`, `swarm.hpp` and `sessions.hpp` read the fields of the events and
     the tables of sessions and calls.
   - `query.hpp` and `query/`: queries on one segment. `query.hpp` only includes the parts:
     - `ask.hpp` (`Query`, `Out`), `filter.hpp` (the filter on fields, deleted events), `needle.hpp`, `classes.hpp`
@@ -37,18 +37,19 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
       `cover.hpp` (the rows of every string an expression can match), `rows.hpp` and `order.hpp` (Runner's steps
       for them), `zones.hpp` and `turns.hpp` (candidates zone by zone, the ways in turns), `looks.hpp`
       (lookarounds), `shapes.hpp` and `scan.hpp` (shapes of words, where a match can start), `literals.hpp`,
-      `fixed.hpp`.
+      `fixed.hpp`, `local.hpp` (the stretches of an event that PCRE2 has to read for a back reference).
   - `audit/`: the module `ilogs_search.audit`, the audit tools in C++ (sets of events, groups, outlines, links between
     agents); see `docs/AUDIT_REFERENCE.md`.
   - `python/` and `py.cpp`: the Python module. `index.hpp` (the segments of an index), `strings.hpp` (plain strings),
     `filters.hpp`, `queries.hpp`, `args.hpp`, `results.hpp`, `hits.hpp` (a hit that reads its text when asked).
   - Builders: one program per index file (`build2.cpp` the text index, then `qtab`, `anchor`, `heavy`, `compact`,
-    `embed`, `ztext`, `words`, `grams`, `rows`, `near`, `starts`, `sets`, `counts`, `typos`), with `builders.hpp` and
-    `events.hpp` shared. `add.py` is the recipe: it runs them in order on new log files, with `prepare.py` (jsonl to
+    `embed`, `ztext`, `words`, `grams`, `rows`, `near`, `starts`, `sets`, `counts`, `sieve`, `typos`), with `builders.hpp` and
+    `events.hpp` shared. `add.py` is the recipe: it runs them on new log files, each as soon as the files it reads
+    are there, with `prepare.py` (jsonl to
     text, offsets and metadata), `fields.py` and `scores.py`. A segment built by it holds its text (`text.bin`) and can
     be moved; the prepared parts are only read again by a merge. `base.cpp` and `evunique.cpp` are for the report.
 - `tests/`: every test compares with brute force over the stored text. `test_query.py`, `test_counts.py`,
-  `test_words.py`, `test_regex.py`, `test_front.py`, `test_rxorder.py`, `test_break.py` and `test_add.py` test the
+  `test_words.py`, `test_regex.py`, `test_backref.py`, `test_front.py`, `test_rxorder.py`, `test_break.py` and `test_add.py` test the
   API; `test_text_index.py`, `test_anchor.py`, `test_batch.py`, `test_events.py`, `test_htree.py` and `test_typed.py` the
   plain string functions.
 - `scripts/`: benchmarks (`bench_*.py`), evaluations (`eval_*.py`, `rx_*.py`), the corpus (`agent_*.py`) and the Slurm

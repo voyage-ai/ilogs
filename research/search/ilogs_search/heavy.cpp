@@ -7,6 +7,7 @@
 // reaches all.
 #include "builders.hpp"
 #include "events.hpp"
+#include <atomic>
 #include <parallel/algorithm>
 using namespace ilogs_search;
 
@@ -66,7 +67,8 @@ static bool extend(const Shard& s, u8 a, const Nd& w, u64 T, Nd& r) {
 
 // All nodes with at least T rows, from the root by one byte to the left at a time. Work sharing: every thread walks
 // depth-first on a private stack that it fills from the pool; a thread whose stack is large while others idle hands
-// the older half back.
+// the older half back. The end: every thread of the team is idle (the team may be smaller than `threads`: a limit on
+// threads, OMP_DYNAMIC). `idle` and `done` are read outside the lock.
 static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, std::vector<std::vector<N>>& out) {
     std::vector<u8> sym;
     for (int c = 0; c < 256; c++)
@@ -78,10 +80,11 @@ static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, 
         if (pool[0].b.empty() || s.h.C[c] > pool[0].b.back())
             pool[0].b.push_back(s.h.C[c]);
     std::vector<St> st(threads);
-    int idle = 0;
-    bool done = false;
+    std::atomic<int> idle{0};
+    std::atomic<bool> done{false};
 #pragma omp parallel num_threads(threads)
     {
+        const int team = omp_get_num_threads();
         St& z = st[omp_get_thread_num()];
         std::vector<Nd> stk;
         Nd r;
@@ -105,10 +108,9 @@ static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, 
                             idle++;
                             was_idle = true;
                         }
-                        if (idle == threads)
+                        if (idle == team)
                             done = true;
                     }
-#pragma omp flush
                 }
                 if (stk.empty()) {
                     usleep(50);
@@ -133,7 +135,7 @@ static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, 
                     if (extend(s, a, w, T, r))
                         stk.push_back(r);
             }
-            if (stk.size() > 8 && *(volatile int*)&idle > 0) {
+            if (stk.size() > 8 && idle.load(std::memory_order_relaxed) > 0) {
 #pragma omp critical(pool)
                 {
                     const size_t h = stk.size() / 2;
@@ -228,8 +230,13 @@ static u64 fill_slots(const Shard& s, const std::vector<N>& v, HtSlot* HS, u64 n
                 const u64 h = ht_hash((const u8*)tmp.data(), k ? f2 : f1);
                 const HtSlot z{((h & ((1ULL << 30) - 1)) << 34) | ((u64)x.d << 21) | ((u64)x.pd << 8) | (cnt >> 28),
                                ((cnt & ((1ULL << 28) - 1)) << 36) | p};
+                u64 tried = 0;
                 for (u64 y = reduce(h, ns);; y = y + 1 == ns ? 0 : y + 1) {
                     u64 zero = 0;
+                    if (tried++ == ns) {  // never with a table of zeros that has a slot per key
+                        fprintf(stderr, "ilogs_heavy: no free slot among %llu\n", (unsigned long long)ns);
+                        abort();
+                    }
                     if (!HS[y].a &&
                         __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
                         HS[y].b = z.b;

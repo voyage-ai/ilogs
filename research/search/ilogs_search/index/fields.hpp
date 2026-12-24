@@ -27,8 +27,7 @@ struct Col {
                                        // a list for values of less than 1/256 of the events in fields with many
     mutable std::shared_ptr<void>
         names;  // of the values, as objects of Python (py.cpp), made for the first query that counts per value
-    std::vector<const u32*>
-        near;  // of a value: the newest event in every 1024 rows of the text index (near.hpp), or null
+    std::vector<NearCol> near;  // of a value: the newest event in every 1024 rows of the text index (near.hpp), or null
     u32 at(u64 d) const { return w == 1 ? p[d] : w == 2 ? ((const uint16_t*)p)[d] : ((const uint32_t*)p)[d]; }
 };
 struct Best;
@@ -341,7 +340,7 @@ struct Cols {
             r3.open_file(dir + "/near.bin", ram);
             nh = (const NearHeader*)r3.p;
             if (r3.n < sizeof(NearHeader) || nh->magic != NearHeader::MAGIC || nh->ndocs != n ||
-                r3.n != Near::at(*nh, nh->m)) {
+                r3.n < Near::at_tops(*nh) || r3.n != Near::bytes(*nh, Near::starts(*nh)[nh->m])) {
                 nh = nullptr;
                 return;
             }
@@ -353,8 +352,8 @@ struct Cols {
                 Col& k = x->second;
                 if (v[i].code >= k.bm.size() || k.bm[v[i].code].empty() || Near::hash(k.bm[v[i].code], n) != v[i].hash)
                     continue;
-                k.near.resize(k.bm.size(), nullptr);
-                k.near[v[i].code] = (const u32*)(r3.p + Near::at(*nh, i));
+                k.near.resize(k.bm.size());
+                k.near[v[i].code] = Near::col(*nh, i);
             }
         }
     }
