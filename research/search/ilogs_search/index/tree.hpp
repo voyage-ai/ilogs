@@ -69,7 +69,7 @@ struct HeavyTree {
         if (access((dir + "/ht.bin").c_str(), F_OK) != 0)
             return;
         file.open_file(dir + "/ht.bin", ram);
-        header = (const HtHeader*)file.p;
+        header = (const HtHeader*)file.held(0, sizeof(HtHeader));
         if (header->magic != HT_MAGIC)
             throw std::runtime_error("bad ht.bin " + dir);
         slots = (const HtSlot*)(file.p + sizeof(HtHeader));
@@ -96,6 +96,62 @@ struct HeavyTree {
                 return &slots[x];
         }
     }
+    // The slot of the node that string q belongs to, its number of rows and a place of q; eq(place): q is there. Null:
+    // q is not in the tree (or a hash collision): nothing known
+    template <class Eq> const HtSlot* find(const u8* q, size_t m, u64& cnt, u64& pos, Eq eq) const {
+        if (!header || m < 1 || m > header->maxd)
+            return nullptr;
+        u64 st[HT_MAXD / 8 + 1];  // hash states after every 8 bytes, extended as longer prefixes are asked for
+        st[0] = 0x243F6A8885A308D3ULL;
+        uint32_t have = 0;
+        auto H = [&](uint32_t f) {
+            for (; have < f / 8; have++) {
+                u64 w;
+                memcpy(&w, q + 8 * have, 8);
+                st[have + 1] = ht_mix(st[have], w);
+            }
+            return ht_tail(st[f / 8], q, f);
+        };
+        auto check = [&](const HtSlot* z) {  // z is the locus of q?
+            const uint32_t d = (z->a >> 21) & 8191, pd = (z->a >> 8) & 8191;
+            if (!(pd < m && m <= d))
+                return false;
+            pos = z->b & ((1ULL << 36) - 1);
+            if (g_on_disk && record_of)
+                hint(record_of + (z - slots));
+            if (!eq(pos))
+                return false;
+            cnt = ((z->a & 255) << 28) | (z->b >> 36);
+            return true;
+        };
+        // on a disk: all keys that a short string may need in one round; of a longer one those that are tried first
+        if (g_on_disk)
+            for (uint32_t f = 1; f <= m; f++)
+                if (m <= 16 || f % 8 == 0)
+                    ask(H(f));
+        uint32_t a = 0, b = (uint32_t)
+                            m;  // q[0, a) is a node's string (or empty); no key found for the fattest lengths above b
+        while (a < b) {
+            const uint32_t f = fattest(a, b);
+            const HtSlot* z = probe(H(f));
+            if (!z) {
+                b = f - 1;
+                continue;
+            }
+            const uint32_t d = (z->a >> 21) & 8191;
+            if (d >= m)
+                return check(z) ? z : nullptr;
+            if (d < f)
+                return nullptr;  // collision
+            a = d;
+        }
+        if (a >= m)
+            return nullptr;
+        const HtSlot* z = probe(H(a + 1));  // the child of q[0, a) that q enters
+        return z && check(z) ? z : nullptr;
+    }
+    // on a disk: the slot of a key, ahead of probe()
+    void ask(u64 h) const { hint(slots + slot_of(h)); }
     // the events of the node of a slot, or null (no slot, or the index has no ev.bin)
     const EvRec* record(const HtSlot* z) const { return z && record_of ? records + record_of[z - slots] : nullptr; }
 };
@@ -113,7 +169,7 @@ struct BlockNewest {
         if (m->magic != MX_MAGIC || m->n != rows)
             throw std::runtime_error("bad mx.bin " + dir);
         of64 = (const uint32_t*)(file.p + sizeof(MxHeader));
-        of4096 = of64 + m->n1;
+        of4096 = (const uint32_t*)file.held(sizeof(MxHeader) + m->n1 * 4, m->n2 * 4);
     }
     explicit operator bool() const { return of64; }
 };

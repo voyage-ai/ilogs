@@ -181,6 +181,13 @@ struct Direct {
     void sample() {
         const u64 st = std::max<u64>(1, blocks / 1024);
         u64 left = 0;
+        if (g_on_disk)
+            for (auto& r : mid) {
+                for (left = r.first + left * 16; left + 16 <= r.second; left += 16 * st)
+                    hint_pages(X1 + left, 64);
+                left = (left - r.second) / 16 % st;
+            }
+        left = 0;
         for (auto& r : mid) {
             u64 a = r.first + left * 16;
             for (; a + 16 <= r.second; a += 16 * st)
@@ -254,6 +261,10 @@ struct Direct {
         alignas(64) u32 o[16];
         const __m512i F = _mm512_set1_epi32((int)from);
         for (size_t i = 0; i < n; i += 16) {
+            if (g_on_disk && i % 256 == 0 && !bm)
+                for (size_t j = i; j < std::min(n, i + 256); j++)
+                    if (d[j] >= t.lo && d[j] < from)
+                        f.ask(d[j]);
             const __mmask16 in = n - i >= 16 ? 0xFFFF : (1u << (n - i)) - 1;
             const __m512i x = _mm512_maskz_loadu_epi32(in, d + i);
             __mmask16 m =
@@ -293,10 +304,10 @@ struct Direct {
             if (some.empty())
                 sample();
             const size_t i = (size_t)(std::max(0.0, b - blocks * 2e-10) / SET / each);
-            return i < 2                                   ? upto
-                   : i >= some.size()                      ? d0
+            return i < 2                                  ? upto
+                   : i >= some.size()                     ? d0
                    : std::max<u64>(d0, nth(i) + 1) < upto ? std::max<u64>(d0, nth(i) + 1)
-                                                           : upto;
+                                                          : upto;
         }
         if (marked <= d0)
             return d0;
@@ -317,6 +328,11 @@ struct Direct {
         const __m512i C = _mm512_set1_epi32((int)cut);
         const bool all = below > 0xFFFFFFFFULL;
         const __m512i Bl = _mm512_set1_epi32((int)(u32)(all ? 0 : below));
+        if (g_on_disk)
+            for (auto& r : mid)
+                for (u64 b = r.first / 64; b * 64 < r.second; b++)
+                    if (X2[b] >= cut)
+                        hint_pages(X1 + b * 64, 256);
         for (auto& r : mid)
             for (u64 a = r.first, e = r.second; a < e;) {
                 if (a % 64 == 0 && a + 64 <= e && X2[a / 64] < cut) {
@@ -561,6 +577,29 @@ struct Direct {
                 loose.push_back({e * BL, r.second});
             full.push_back({a, e});
         }
+        // on a disk: groups [a, e) of all tables, then their numbers
+        const auto soon = [&](u64 a, u64 e) {
+            for (auto& c : N)
+                hint_pages(c.g + a, (e - a) * sizeof(NearGroup));
+        };
+        const auto numbers = [&](u64 i) {
+            for (auto& c : N)
+                if (c.g[i].top > t.lo)
+                    hint_pages(c.e + c.g[i].at, __builtin_popcountll(c.g[i].has) * 4);
+        };
+        if (g_on_disk) {
+            const auto both = [&](auto f) {
+                for (auto& r : full) {
+                    f(r.first / L2);
+                    f((r.second - 1) / L2);
+                }
+            };
+            for (auto& r : full)
+                for (auto& c : N)
+                    hint_pages(c.top + r.first / L2, (r.second / L2 - r.first / L2) * 4);
+            both([&](u64 i) { soon(i, i + 1); });
+            both(numbers);
+        }
         for (auto& r : full) {
             const u64 a = (r.first + L2 - 1) / L2, e = r.second / L2;
             if (a >= e) {
@@ -579,7 +618,16 @@ struct Direct {
         }
         {
             u32 i = 0;
+            if (g_on_disk)  // the newest first, so that few groups are read, 16 at a time
+                std::sort(up.rbegin(), up.rend());
             for (auto& x : up) {
+                if (g_on_disk && i % 16 == 0 && x.first > t.lo) {
+                    const size_t z = std::min<size_t>(up.size(), i + 16);
+                    for (size_t j = i; j < z; j++)
+                        soon(up[j].second, up[j].second + 1);
+                    for (size_t j = i; j < z; j++)
+                        numbers(up[j].second);
+                }
                 if (++i % 64 == 0 && now() > end)
                     return false;
                 if (x.first > t.lo)
@@ -611,6 +659,8 @@ struct Direct {
             }
         };
         for (auto& r : loose)
+            hint_pages(X1 + r.first / 64, ((r.second - 1) / 64 - r.first / 64 + 1) * 4);
+        for (auto& r : loose)
             open(r.first, r.second);
         flush();
         v.erase(std::remove_if(v.begin(), v.end(), [&](const It& x) { return x.first <= t.lo; }), v.end());
@@ -625,10 +675,15 @@ struct Direct {
                 all = false;
                 break;
             }
-            const u64 a = v.front().second * BL;
-            std::pop_heap(v.begin(), v.end(), less);
-            v.pop_back();
-            open(a, a + BL);
+            u64 a[8];
+            int na = 0;
+            do {  // on a disk several blocks at a time
+                hint(X1 + (a[na++] = v.front().second * BL) / 64);
+                std::pop_heap(v.begin(), v.end(), less);
+                v.pop_back();
+            } while (g_on_disk && na < 8 && !v.empty() && v.front().first > t.lo);
+            for (int j = 0; j < na; j++)
+                open(a[j], a[j] + BL);
             flush();
         }
         t.trim();
@@ -743,16 +798,23 @@ struct Scan {
             }
             return r;
         }
-        if (b <= 32) {
+        if (b <= Grams::FEW_BYTES || Grams::form(b) == Grams::BYTES) {
             u64 t[GW];
             for (u32 x = gr; x; x &= x - 1) {
                 const int g = __builtin_ctz(x);
                 _mm256_storeu_si256((__m256i*)(t + 4 * g), _mm256_setzero_si256());
             }
-            const u16* v = (const u16*)p;
-            for (u32 i = 0; i < b / 2; i++)
-                if (gr >> (v[i] >> 8) & 1)
-                    t[v[i] >> 6] |= 1ULL << (v[i] & 63);
+            if (b > Grams::FEW_BYTES)
+                Grams::spread(p, [&](u32 i, __m512i x) { _mm512_storeu_si512(t + 8 * i, x); });
+            else {
+                alignas(32) u16 v[16];
+                __m256i x;
+                const u32 n = Grams::few(p, b, x);
+                _mm256_store_si256((__m256i*)v, x);
+                for (u32 i = 0; i < n; i++)
+                    if (gr >> (v[i] >> 8) & 1)
+                        t[v[i] >> 6] |= 1ULL << (v[i] & 63);
+            }
             for (; gr; gr &= gr - 1) {
                 const int g = __builtin_ctz(gr);
                 keep(g, _mm256_loadu_si256((const __m256i*)(t + 4 * g)));
@@ -859,6 +921,11 @@ struct Scan {
                 left++;
             }
         }
+        if (g_on_disk)
+            for (auto& c : x.c)
+                for (int i = 0; i < k; i++)
+                    if (l.seen[i])
+                        G.ask(c, s[i].z);
         for (auto& c : x.c) {
             if (!left)
                 break;
@@ -868,9 +935,9 @@ struct Scan {
                     const u8* p = Grams::at(c, s[i].z, b);
                     at[i] = {p, b};
                     for (u32 o = 0; o < b; o += 64)
-                        __builtin_prefetch(p + o);
+                        hint(p + o);
                     if (b)
-                        __builtin_prefetch(p + b - 1);
+                        hint(p + b - 1);
                 }
             for (int i = 0; i < k; i++)
                 if (l.seen[i]) {
@@ -999,7 +1066,7 @@ struct Scan {
         };
         for (int i = 0; i < k; i++)
             for (u32 o = 0; o < GW; o += 8)
-                __builtin_prefetch(G.starts + zs[i] * GW + o);
+                hint(G.starts + zs[i] * GW + o);
         for (int i = 0; i < k; i++) {
             Slot& x = s[i];
             x.z = zs[i];

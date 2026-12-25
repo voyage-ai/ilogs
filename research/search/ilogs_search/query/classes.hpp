@@ -34,12 +34,12 @@ struct Counts {
         if (!s.tree.header || access(f.c_str(), F_OK))
             return;
         r.open_file(f, ram);
-        h = (const CtHeader*)r.p;
+        h = (const CtHeader*)r.held(0, sizeof(CtHeader));
         if (h->magic != CT_MAGIC || h->n != s.h.n || h->ndocs != s.h.ndocs || h->nslots != s.tree.header->nslots)
             throw std::runtime_error("bad " + f);
-        cl = (const CtClass*)(h + 1);
+        cl = (const CtClass*)r.held(sizeof(CtHeader), h->at_bits - sizeof(CtHeader));  // and all that is per class
         extra = (const u32*)(cl + h->nclass);
-        total = (const CtTotal*)(r.p + h->at_total);
+        total = (const CtTotal*)((const u8*)cl + h->at_total - sizeof(CtHeader));
         bits = (const u64*)(r.p + h->at_bits);
         rank = (const u32*)(r.p + h->at_rank);
         ptr = (const u32*)(r.p + h->at_ptr);
@@ -49,7 +49,9 @@ struct Counts {
     const u8* list(const HtSlot* z, const HtSlot* HS) const {
         if (!h || !z)
             return nullptr;
-        const u64 i = z - HS, w = bits[i >> 6];
+        const u64 i = z - HS;
+        hint(rank + (i >> 6));
+        const u64 w = bits[i >> 6];
         if (!(w >> (i & 63) & 1))
             return nullptr;
         return d + ((u64)ptr[rank[i >> 6] + __builtin_popcountll(w & ((1ULL << (i & 63)) - 1))] << h->shift);

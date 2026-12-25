@@ -1,0 +1,22 @@
+{
+ "prepare": 15.62,
+ "metadata": 53.13,
+ "words": 135.36,
+ "fields": 142.0,
+ "patterns": 18.18,
+ "pieces": 109.44,
+ "scores": 105.14,
+ "anchors": 301.26,
+ "shapes": 137.5,
+ "text": 76.81,
+ "tables": 10.82,
+ "starts": 75.19,
+ "index": 710.08,
+ "tree": 224.64,
+ "rows": 229.51,
+ "typos": 50.8,
+ "near": 61.66,
+ "counts": 89.29,
+ "sets": 98.22,
+ "all": 1010.82
+}

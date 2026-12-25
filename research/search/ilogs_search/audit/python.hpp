@@ -402,8 +402,7 @@ inline void bind(py::module_& m) {
         options.absent = absent;
         options.threads = threads;
         const bool is_set = py::isinstance<EventSet>(b);
-        std::unique_ptr<std::vector<Filt>> tests =
-            is_set ? nullptr : ix.filts(b, "");  // b: a filter as search() takes it
+        std::unique_ptr<Filts> tests = is_set ? nullptr : ix.filts(b, "");  // b: a filter as search() takes it
         const EventSet* set_b = is_set ? b.cast<const EventSet*>() : nullptr;
         NearResult result;
         auto kept = std::make_shared<EventSet>();

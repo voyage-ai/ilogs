@@ -192,6 +192,11 @@ private:
     void take_sample(Source& x) const {
         const u64 step = std::max<u64>(1, x.rows / unit / 1024);
         u64 b = 0;
+        if (g_on_disk && tables.empty())
+            for (auto& r : x.loose)
+                for (b = std::max(b, r.first / unit); b * unit < r.second; b += step)
+                    hint(s.newest.of64 + b);
+        b = 0;
         for (auto& r : x.loose)
             for (b = std::max(b, r.first / unit); b * unit < r.second; b += step)
                 x.sample.push_back((u32)newest(b));

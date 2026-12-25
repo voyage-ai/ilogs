@@ -7,6 +7,7 @@
 #pragma once
 #include "query/ask.hpp"
 #include "index/fields.hpp"
+#include "index/peaks.hpp"
 #include "query/filter.hpp"
 #include "query/runner.hpp"
 #include "query/routes/rows.hpp"

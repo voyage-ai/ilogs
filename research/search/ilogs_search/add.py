@@ -95,6 +95,35 @@ def prepare(files, out, threads, step):
     return sorted(p[:-5] for p in glob.glob(prep + "/*.moff"))
 
 
+def leave_out(parts, gone, to):
+    """The prepared parts without the events `gone` (numbers in the order of the parts, ascending): a part that has some
+    of them is written again, into the folder `to`. Returns the parts"""
+    import numpy as np
+
+    gone, first, new = np.asarray(gone, np.int64), 0, []
+    for k, p in enumerate(parts):
+        n = os.path.getsize(p + ".doff") // 8
+        here = gone[np.searchsorted(gone, first) : np.searchsorted(gone, first + n)] - first
+        first += n
+        if not len(here):
+            new.append(p)
+            continue
+        if len(here) == n:
+            continue
+        os.makedirs(to, exist_ok=True)
+        q = f"{to}/rest_{k:06d}"
+        kept = np.ones(n, bool)
+        kept[here] = False
+        for data, starts in ((".text", ".doff"), (".meta", ".moff")):
+            x = np.fromfile(p + data, np.uint8)
+            at = np.append(np.fromfile(p + starts, np.uint64).astype(np.int64), len(x))
+            size = np.diff(at)
+            x[np.repeat(kept, size)].tofile(q + data)
+            (np.cumsum(size[kept]) - size[kept]).astype(np.uint64).tofile(q + starts)
+        new.append(q)
+    return new
+
+
 def keep_text(out):
     """The text of the segment into the segment itself (text.bin), so that it can be moved and no longer needs the
     prepared parts. parts.txt names them, by their paths; the builders read them through it, until it is removed"""
@@ -107,13 +136,14 @@ def keep_text(out):
                 shutil.copyfileobj(f, to, 1 << 24)
 
 
-def build(files, out, threads=16, mean=0, scores=(), several=False):
+def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     """Returns the prepared parts of the segment (only a merge reads them again) and the seconds of each step.
 
     mean: bytes per event of the index that the segment is added to, for the scores of words; scores: its classifiers.
     Without the ilogs package or its classifiers (ILOGS_PYTHON: a Python that has them) the new events get no such
-    scores. several: the segment will be searched together with others, so it gets the filter (sieve.bin, 0.1 bytes per
-    byte of text) by which a search skips the segments that cannot match; a search of one segment never reads it.
+    scores. several: the segment will be searched together with others, so it gets the bits (route.bin, 0.01 bytes per
+    byte of text) by which a search skips the segments that cannot match; a search of one segment never reads them.
+    gone: events of prepared parts to leave out (deleted ones, in a merge), as ascending numbers.
 
     The steps overlap: a builder starts when the files it reads are there. Those that read only the events run while
     the suffixes are sorted; of the others, those that read the same finished files run side by side. Every builder
@@ -135,32 +165,45 @@ def build(files, out, threads=16, mean=0, scores=(), several=False):
 
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    parts = prepare(files, out, threads, step) if files[0].endswith(".jsonl") else files
+    parts = prepare(files, out, threads, step) if files[0].endswith(".jsonl") else leave_out(files, gone, out + ".prep")
     with open(out + ".plan", "w") as f:
         f.write(" ".join([out] + parts) + "\n")
+    if not any(os.path.getsize(p + ".doff") for p in parts):
+        shutil.rmtree(out)
+        shutil.rmtree(out + ".prep", ignore_errors=True)
+        raise ValueError("no events in " + ", ".join(map(str, files[:3])))
     small = sum(os.path.getsize(p + ".text") for p in parts) < 5e8
     da = SHM["ILOGS_DA_DIR"] + "/ilogs_da" + os.path.realpath(out).replace("/", "_")  # as da_name of builders.hpp
+    DENSE = dict(ILOGS_DENSE=da + ".index")  # the text index with more stored places, in memory for the builders
     TEXT = dict(ILOGS_TEXT_ONLY="1")  # for the builders that open the segment before its text index is there
 
-    # 1. The text index. ilogs_build2 says "[early]" when the events of the segment can be read
-    steps.done["events"] = threading.Event()
+    # 1. The text index. ilogs_build2 says "[early]" when the events of the segment can be read, "[rows]" when the event
+    # of every row and the frequent strings are in memory (SHM), and "[index]" when the index with the stored places of
+    # rows for every 16th byte of the text is written; the one that stays, with fewer places, follows
+    marks = {"[early]": "events", "[rows]": "places", "[index]": "index"}
+    steps.done = {name: threading.Event() for name in marks.values()}
 
-    def index():
+    def mark(line):
+        if line.split(" ")[0] in marks:
+            steps.done[marks[line.split(" ")[0]]].set()
+
+    def text_index():
         try:
-            step("index", X + "/ilogs_build2", "cpu", threads, 16, 1, out + ".plan", 1, **SHM,
-                 on_line=lambda line: line.startswith("[early]") and steps.done["events"].set())  # fmt: skip
+            step("index", X + "/ilogs_build2", "cpu", threads, 16, 1, out + ".plan", 1, 1024, **SHM,
+                 on_line=mark)  # fmt: skip
             os.remove(out + ".plan")
         except BaseException as e:
             steps.failed.append(e)  # before the steps that wait for the events look
             raise
         finally:
-            steps.done["events"].set()
+            for name in marks.values():
+                steps.done[name].set()
 
-    steps.after("", "index", index)
+    steps.after("", "text index", text_index)
 
-    # 2. What reads only the events (text, metadata), meanwhile: in two rows, one after the other in each, so that
-    # they are done long before the index (together they take half its time) and at most two hold memory beside the
-    # suffix array (all at once took a third more memory than the index alone)
+    # 2. What reads only the events (text, metadata), meanwhile: in three rows, one after the other in each, so that
+    # they are done before the index and at most two hold much memory beside it (all at once took a third more memory
+    # than the index alone)
     after("events", "anchors", X + "/ilogs_anchor", out, threads, 24, 24, **TEXT)
     after("anchors", "shapes", X + "/ilogs_shapes", out, threads, **TEXT)  # the events of the shapes of words
 
@@ -170,12 +213,10 @@ def build(files, out, threads=16, mean=0, scores=(), several=False):
         took["text"] = round(time.time() - t, 2)
 
     steps.after("shapes", "text", text)
-    if several:  # the pieces of its text: which segments a search can skip
-        after("text", "sieve", X + "/ilogs_sieve", out, threads, **TEXT)
     after("events", "metadata", X + "/ilogs_ztext", out, 9, 1024, 0 if small else 64, threads, "meta", **TEXT)
     after("metadata", "fields", sys.executable, H + "/fields.py", out, "--procs", threads)
     after("fields", "patterns", X + "/ilogs_patterns", out, threads)  # the pattern of every event, for audits
-    after("patterns", "words", X + "/ilogs_words", out, threads, WD_MEAN=repr(mean), **TEXT)
+    after("events", "words", X + "/ilogs_words", out, threads, WD_MEAN=repr(mean), **TEXT)
     after("words", "pieces", X + "/ilogs_grams", out, threads, **TEXT)
 
     def score():
@@ -190,26 +231,26 @@ def build(files, out, threads=16, mean=0, scores=(), several=False):
             warnings.warn(f"the added events have no classifier scores: {why}")
 
     if scores:
-        steps.after("pieces", "scores", score)
+        steps.after("fields", "scores", score)  # best.bin reads the columns
+    if several:  # what its text and fields have: which segments a search can skip
+        after("text fields" + (" scores" if scores else ""), "route", X + "/ilogs_route", out, threads, **TEXT)
 
-    # 3. What reads the text index. The stored places of rows (every 16th byte of the text, from the suffix array)
-    # are rewritten twice (compact, embed): nothing else reads the index meanwhile
+    # 3. What reads the text index, with the stored places of rows for every 16th byte of the text
     if not small:  # 270 MB whatever the size of the segment; saves the first steps of a search
-        after("index", "tables", X + "/ilogs_qtab", out, threads)
+        after("index", "tables", X + "/ilogs_qtab", out, threads, **DENSE)
     else:
         steps.after("index", "tables", lambda: None)
-    after("tables", "compact", X + "/ilogs_compact", out, threads, 16)
-    after("compact", "embed", X + "/ilogs_embed", out, threads, 16)
-    # the event of every row is in memory (SHM) for the tree and the rows; both keep it
-    after("embed", "tree", X + "/ilogs_heavy", out, threads, 256, 4096, "write", ILOGS_DA_KEEP="1", **SHM)
-    after("embed", "rows", X + "/ilogs_rows", out, threads, ILOGS_DA_KEEP="1", **SHM)  # the event of every row
-    after("embed", "starts", X + "/ilogs_starts", out, threads)  # where a backward search starts
-    after("rows fields", "near", X + "/ilogs_near", out, threads)  # the newest events per value of a field
-    after("rows tree starts", "sets", X + "/ilogs_sets", out, threads)  # the events of the most frequent strings
-    # their numbers of events per class
-    after("rows tree starts fields", "counts", X + "/ilogs_counts", out, threads)
+    # the event of every row is in memory (SHM) for the tree and the rows; both keep it. The tree and the starts need
+    # no text index. rows: the event of every row; starts: where a backward search starts; near: the newest events per
+    # value of a field; sets: the events of the most frequent strings; counts: their numbers of events per class
+    after("places", "tree", X + "/ilogs_heavy", out, threads, 256, 4096, "write", ILOGS_DA_KEEP="1", **SHM)
+    after("tables", "rows", X + "/ilogs_rows", out, threads, ILOGS_DA_KEEP="1", **SHM, **DENSE)
+    after("places", "starts", X + "/ilogs_starts", out, threads, **SHM)
+    after("rows fields", "near", X + "/ilogs_near", out, threads, **DENSE)
+    after("rows tree starts", "sets", X + "/ilogs_sets", out, threads, **DENSE)
+    after("rows tree starts fields", "counts", X + "/ilogs_counts", out, threads, **DENSE)
     if not small:
-        after("rows tree starts", "typos", X + "/ilogs_typos", out, threads)  # what search with typos needs
+        after("rows tree starts", "typos", X + "/ilogs_typos", out, threads, **DENSE)  # what search with typos needs
 
     def forget(f):
         if os.path.exists(f):
@@ -219,10 +260,9 @@ def build(files, out, threads=16, mean=0, scores=(), several=False):
     try:
         steps.wait()
     finally:
-        forget(da)
-        forget(out + ".plan")
-    # most stored places of rows go: only the steps before needed them
-    step("samples", X + "/ilogs_embed", out, threads, 1024)
+        for f in (da, da + ".starts", da + ".nodes", out + ".plan"):
+            forget(f)
+        shutil.rmtree(DENSE["ILOGS_DENSE"], ignore_errors=True)
     os.remove(out + "/parts.txt")  # the text is in text.bin, the metadata in meta.zix: a search reads no part any more
     took["all"] = round(time.time() - t0, 2)
     return parts, took

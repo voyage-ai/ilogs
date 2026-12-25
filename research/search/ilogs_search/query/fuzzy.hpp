@@ -131,11 +131,11 @@ struct Variants {
                 for (int l = 1; l <= 3 && l < j && t->num[(u8)p[j - l]] != 255; l++) {
                     u64 y = 0;
                     memcpy(&y, p.data() + j - l, l);
-                    __builtin_prefetch(t->at + (id[4 * j + l] = t->id(y, l)));
+                    hint(t->at + (id[4 * j + l] = t->id(y, l)));
                 }
             for (u64 i : id)
                 if (i != ~0ULL)
-                    __builtin_prefetch(t->e + (t->at[i] + t->at[i + 1]) / 2);
+                    hint(t->e + (t->at[i] + t->at[i + 1]) / 2);
             for (; len <= 4 && !a.empty(); len++) {
                 b.clear();
                 for (auto& x : a) {
@@ -416,7 +416,7 @@ struct Variants {
         u32 x[256];
         for (u8 c : by) {
             at[c] = t->place(bytes(j, 7, c), x[c]);
-            __builtin_prefetch(t->F + at[c]);
+            hint(t->F + at[c]);
         }
         memset(fol[j], 0, sizeof fol[j]);
         for (u8 c : by)
@@ -541,17 +541,17 @@ struct Variants {
                     q.U = u;
                     for (; u; u &= u - 1, q.n++) {
                         q.pl[q.n] = t->place(bytes(m - 1 - __builtin_ctzll(u), 4, a.y << 8), q.x[q.n]);
-                        __builtin_prefetch(t->F + q.pl[q.n]);
+                        hint(t->F + q.pl[q.n]);
                     }
                 }
             }
             if (t && a.len <= 3) {
                 q.e0 = (const TyNext*)(t->at + t->id(a.y, a.len));
-                __builtin_prefetch(q.e0);
+                hint(q.e0);
             } else if (rl) {
                 q.one = a.hi >> V.block_shift == a.lo >> V.block_shift;
-                __builtin_prefetch(V.pointers + (a.lo >> V.block_shift));
-                __builtin_prefetch(V.pointers + (a.hi >> V.block_shift));
+                hint(V.pointers + (a.lo >> V.block_shift));
+                hint(V.pointers + (a.hi >> V.block_shift));
             }
         }
     }
@@ -574,7 +574,7 @@ struct Variants {
                 q.e0 = t->e + z[0];
                 q.e1 = t->e + z[1];
                 for (const char* x = (const char*)q.e0; x < (const char*)q.e1; x += 64)
-                    __builtin_prefetch(x);
+                    hint(x);
                 continue;
             }
             if (rl)
@@ -599,9 +599,9 @@ struct Variants {
                 continue;
             const u64 *H = V.supers + q.a.lo / RSB * 256, *H2 = V.supers + q.a.hi / RSB * 256;
             for (u32 x = cr[i].first; x < cr[i].second; x++) {
-                __builtin_prefetch(H + cs[x]);
+                hint(H + cs[x]);
                 if (H2 != H)
-                    __builtin_prefetch(H2 + cs[x]);
+                    hint(H2 + cs[x]);
             }
         }
     }
@@ -617,7 +617,7 @@ struct Variants {
                     const u32 nr = ((const uint16_t*)blk)[0];
                     const u8* e = blk + 4 + 2 * ((const uint16_t*)blk)[1] + (nr == 0xFFFF ? V.block_rows : 2 * nr);
                     for (const u8* x = b0 + 384; x < e; x += 64)
-                        __builtin_prefetch(x);
+                        hint(x);
                     if (q.one)
                         break;
                 }
@@ -648,7 +648,7 @@ struct Variants {
                 const u64 v = g.y | (u64)c << 8 * O[g.o];
                 r.l.at = t->place(v, r.l.x);
                 r.l.c = (u8)(v >> 32);
-                __builtin_prefetch(t->F + r.l.at);
+                hint(t->F + r.l.at);
                 pr.push_back(r);
             }
             return;
@@ -678,7 +678,7 @@ struct Variants {
                 y.ok |= bit;
                 continue;
             }
-            __builtin_prefetch(t->F + r.l.at);
+            hint(t->F + r.l.at);
             pr.push_back(r);
         }
         if (y.ok || pr.size() > p0)
@@ -746,7 +746,7 @@ struct Variants {
                     kid[r.kid].ok |= r.b;
                     continue;
                 }
-                __builtin_prefetch(t->F + r.l.at);
+                hint(t->F + r.l.at);
                 pr[n++] = r;
             }
             pr.resize(n);
@@ -773,7 +773,7 @@ struct Variants {
                 y.n = count(q, y.c, y.lo);
                 if (!y.n)
                     continue;
-                __builtin_prefetch(V.supers + (q.a.lo / RSB) * 256 + y.c);
+                hint(V.supers + (q.a.lo / RSB) * 256 + y.c);
             }
             kid[n++] = y;
         }

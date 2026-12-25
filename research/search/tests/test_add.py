@@ -9,7 +9,7 @@ from search import Search
 W = sys.argv[3]
 os.makedirs(W, exist_ok=True)
 S = Search(sys.argv[1], new_dir=W + "/new")
-r = random.Random(3)
+r = random.Random(int(os.environ.get("SEED", 3)))
 docs = []
 
 
@@ -21,6 +21,7 @@ def texts(ix, a=0):
 
 
 docs = texts(S.ix)
+T0 = S.ix.num_shards
 new = open(sys.argv[2], "rb").read().splitlines(keepends=True)
 B = int(sys.argv[4]) if len(sys.argv) > 4 else 3
 bad, stop, done = [], False, [0]
@@ -63,6 +64,15 @@ for b in range(B):
     print(f"batch {b}: {len(part)} events, {os.path.getsize(f) / 1e6:.1f} MB, {t}", flush=True)
     assert len(docs) == S.ix.ndocs() and texts(S.ix) == docs
     check(60)
+    S.tabulate(4)  # the second time: the new segment is added to the table
+    assert S.ix.tables[0][1:] == (0, S.ix.num_shards)
+    check(60)
+open(W + "/empty.jsonl", "w").close()
+try:
+    S.add(W + "/empty.jsonl")
+    raise AssertionError("an empty file was added")
+except ValueError as e:
+    assert "no events" in str(e) and texts(S.ix) == docs
 gone = set(r.sample(range(len(docs)), 300))
 assert S.delete(gone) == 300 and S.delete(list(gone)[:5]) == 0
 
@@ -83,15 +93,26 @@ def gone_ok(X):
 
 
 gone_ok(S)
-t = S.merge()
-assert texts(S.ix) == docs
+for last in [2, 0] if B > 2 else [0]:  # the newest two, then all
+    first = base + (len(new) * (B - last) // B if last else 0)
+    drop = r.random() < 0.5
+    t = S.merge(last=last, drop=drop)
+    if drop:  # the deleted events of the merged segments are gone, the others are left out as before
+        keep = [i for i in range(len(docs)) if i < first or i not in gone]
+        docs, gone = [docs[i] for i in keep], {i for i in gone if i < first}
+    assert texts(S.ix) == docs and S.dead == gone and S.ix.num_shards == T0 + (B - last + 1 if last else 1)
+    if last:
+        gone_ok(S)
+gone_ok(S)
+assert not S.ix.tables  # its segments are not all there any more
+S.tabulate(4)
 gone_ok(S)
 print("merged", t["all"], "s, segments", S.ix.num_shards)
 stop = True
 [t.join() for t in T]
 assert not bad
 Y = Search(sys.argv[1], new_dir=W + "/new")
-assert Y.ix.num_shards == S.ix.num_shards and Y.dead == gone and texts(Y.ix) == docs
+assert Y.ix.tables == S.ix.tables and Y.ix.num_shards == S.ix.num_shards and Y.dead == gone and texts(Y.ix) == docs
 gone_ok(Y)
 src = json.loads(Y.ix.meta_line(5))["metadata"]["session"]
 n = count(Y, docs[5][:4])
@@ -99,4 +120,9 @@ Y.delete(where=["session", "Eq", src])
 assert not Y.raw(where=["session", "Eq", src])["top"]
 f = [h["id"] for h in Y.fuse(("search", "error", {}), ("rank", "error file", {}), limit=20)["hits"]]
 assert len(f) == len(set(f)) == 20
-print("ok, deleted, merged, opened again;", done[0], "searches meanwhile")
+print(
+    "ok, deleted, merged, dropped" if drop else "ok, deleted, merged, kept",
+    "opened again;",
+    done[0],
+    "searches meanwhile",
+)

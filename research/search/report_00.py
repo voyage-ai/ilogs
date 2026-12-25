@@ -94,14 +94,14 @@ NEXT = [
     ),
     (
         "Smaller at the same speed",
-        "the index takes 4.9x the logs; most parts were tested, and what is left to save slows searches down",
+        "the index takes 4.8x the logs; most parts were tested, and what is left to save slows searches down",
         "a cheaper form of the event of every row, the largest part",
         "3",
     ),
     (
         "Many segments",
-        "at 1 TB plain searches stay fast, but ranking, scores with a filter and time ranges grow faster than the data (report 01, Sec. 4)",
-        "order segments by the best score or newest time they can hold, and stop early",
+        "searches over many segments skip those that cannot match, and servers merge their answers (report 01, Sec. 5), but only simulated servers were tested at scale",
+        "run the servers on real machines, with segments of 50 GB",
         "3",
     ),
     (
@@ -112,15 +112,15 @@ NEXT = [
     ),
     (
         "Logs on disk",
-        "today everything is in memory",
+        "searches from a cold disk now wait for fewer reads, but many at once and object storage are untested",
         "keep the newest segments in memory and the rest on local disk; compress the text of old segments with ilogs compress",
-        "5",
+        "4",
     ),
     (
         "Deleting for privacy",
-        "the text of deleted events stays in the files",
-        "build the segment again without them, in the background",
-        "2",
+        "merging added segments can drop deleted events, but in the first segment their text stays in the files",
+        "build that segment again without them, in the background",
+        "1",
     ),
     (
         "Better labels",
@@ -162,7 +162,7 @@ def blind():
 
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("v9/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v10/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
@@ -188,7 +188,7 @@ def render():
         ["query", "example", "state", "time", "how", "limit"],
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
-    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v9", "files.txt")))}
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v10", "files.txt")))}
     parts = [
         ("Event of every row", "for each place in the sorted text, the event it is in", fs["rows.bin"], "every query with a string: no search for places"),
         ("Pieces of 3 bytes", "for each piece, the 4 KB blocks of events that hold it", fs["grams.bin"], "regular expressions, common strings that must occur together"),
@@ -277,7 +277,7 @@ We expect the index to pay off for single questions, which take microseconds to 
 <h2 id=sec-5>5. Next</h2>
 {table("tab-5", "<b>Table 5.</b> Next steps, most useful first. Days are guesses.", ["step", "why", "how", "days"], NEXT)}
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
-<p>Beyond one machine: 1 TB of agent logs takes 5.3 TB and needs the memory of seven nodes; report 01 tests it on eight. Above that, older segments have to go to disk or object storage, and a small summary per segment has to tell which ones can be skipped. Segments on object storage are untested.</p>
+<p>Beyond one machine: 1 TB of agent logs takes 5.3 TB and needs the memory of seven nodes; report 01 tests it on eight. Above that, older segments have to go to disk or object storage. Report 01 estimates what 1 PB would take. Segments on object storage are untested.</p>
 
 <details id=sec-cost><summary>Computational cost</summary><p>Runs on one node with 128 threads, no GPU; the Slurm jobs are listed with those of report 01.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary><pre>{E(REPRO)}</pre></details>

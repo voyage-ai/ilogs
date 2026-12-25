@@ -2,6 +2,7 @@
 // 50 GB index in memory (nanoseconds unless the name says otherwise) and only steer: every way is exact.
 // Each constant keeps the type of the arithmetic it is used in.
 #pragma once
+#include "core/disk.hpp"
 #include "core/switches.hpp"
 
 namespace ilogs_search::cost {
@@ -14,11 +15,21 @@ constexpr double EVENT_OPEN_NS = 150;     // per different event: the first line
 constexpr double SCAN_BYTES_PER_NS = 12;  // bytes of an event that are compared per ns
 constexpr double BIG_EVENT_NS = 2500;     // an event over BIG_EVENT bytes with lists of 3 bytes: only parts are read
 constexpr u64 BIG_EVENT = 12288;          // bytes
-constexpr u64 FEW_ROWS = 256;             // more rows than this are never turned into events during a search
-constexpr u64 FEW_ROWS_LONG = 32;         // the same when the anchor table finds long strings first
-constexpr u64 LONG_PATTERN = 44;          // from this length on a string is looked up by its rarest part
-constexpr u32 PARTS = 8;                  // at most this many parts of a long string are looked up, one per 12 bytes
-constexpr u32 PART_STEPS = 24;            // steps back from a part before the search gives up on it
+// the same with the files on a disk: a step is a wait of 80 us and 3 pages of 5 us, the events of the rows are 4 waits
+struct RowsOrSteps {
+    u64 step, to_events, row_event;
+    double event_open;
+};
+static inline const RowsOrSteps& rows_or_steps() {
+    static constexpr RowsOrSteps memory{STEP_NS, TO_EVENTS_NS, ROW_EVENT_NS, EVENT_OPEN_NS},
+        disk{95000, 360000, 5000, 5000};
+    return g_on_disk ? disk : memory;
+}
+constexpr u64 FEW_ROWS = 256;      // more rows than this are never turned into events during a search
+constexpr u64 FEW_ROWS_LONG = 32;  // the same when the anchor table finds long strings first
+constexpr u64 LONG_PATTERN = 44;   // from this length on a string is looked up by its rarest part
+constexpr u32 PARTS = 8;           // at most this many parts of a long string are looked up, one per 12 bytes
+constexpr u32 PART_STEPS = 24;     // steps back from a part before the search gives up on it
 
 // ---- a long string through the anchor table: candidates that are compared with the text before the search goes
 // back to the text index instead. A step back costs about 600 ns, a comparison 40 and 10 per line of 64 bytes
@@ -40,7 +51,9 @@ constexpr double ROW_WALK_S = 8e-7;       // per row without it: a walk to a sto
 // ---- ranking by words (rank.hpp)
 constexpr double RANK_ROW_S = 6e-9;        // per row of a phrase whose events are read from rows.bin
 constexpr double RANK_ROWS_MOST_S = 1e-2;  // phrases that take longer are compared with the text of the candidates
-constexpr double RANK_PARALLEL_S = 1e-4;   // scoring that took longer so far goes on with more threads
+constexpr double RANK_FEW_PASS = 0.005;  // share of the events: when fewer pass the filter, all of them are found first
+constexpr double RANK_FEW_PASS_MOST = 5000;  // but at most this many: finding more takes longer than the ranking
+constexpr double RANK_PARALLEL_S = 1e-4;     // scoring that took longer so far goes on with more threads
 
 // ---- the highest score first (query/answers/scored.hpp, Runner::ranked): the time of each way, in seconds
 constexpr double SCORE_FILTER_TEST_S = 1.5e-8;    // per event that is tested against the filter

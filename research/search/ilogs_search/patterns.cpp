@@ -16,7 +16,7 @@ struct EventText {
     u64 events = 0;
     explicit EventText(const std::string& dir) {
         shard.dir = dir;
-        shard.read_header();
+        shard.read_header(dir);
         shard.open_text(false);
         shard.doff.open_file(dir + "/doff.bin", false);
         shard.doc_start = (const u64*)shard.doff.p;

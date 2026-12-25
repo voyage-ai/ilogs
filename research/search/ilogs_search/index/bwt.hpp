@@ -9,7 +9,7 @@
 //                of the 65536 rows | u8 run heads, u8 run lengths - 1 (a longer run is split), or 1024 raw bytes
 // A rank reads the super entry and the pointer (independent of each other), then the block (a few adjacent lines).
 #pragma once
-#include "core/types.hpp"
+#include "core/disk.hpp"
 
 namespace ilogs_search {
 
@@ -155,11 +155,13 @@ struct RunLengthBwt {
         return h[find_run(h + nr, nr, o, at)];
     }
     inline void fetch_counts(u8 c, u64 i) const {
-        __builtin_prefetch(supers + (i / RSB) * 256 + c);
-        __builtin_prefetch(pointers + (i >> block_shift));
+        hint(supers + (i / RSB) * 256 + c);
+        hint(pointers + (i >> block_shift));
     }
     inline void fetch_block(u64 i) const {
         const char* b = (const char*)block_start(i);
+        if (g_on_disk)
+            hint_pages(b, std::min(pointer_of(i)[1] - *pointer_of(i), 160u) * 16);  // (all of it: at most 2.5 KB)
         for (int k = 0; k < (block_rows > 1024 ? 9 : marks ? 6 : 5); k++)
             __builtin_prefetch(b + 64 * k);
     }

@@ -18,7 +18,6 @@
 #include "index/header.hpp"
 #include "index/marks.hpp"
 #include "index/rows.hpp"
-#include "index/sieve.hpp"
 #include "index/starts.hpp"
 #include "index/tables.hpp"
 #include "index/text.hpp"
@@ -50,17 +49,16 @@ struct Shard {
     BlockNewest newest;
     Anchors anchors;
     RowTab row_events;
-    Sieve sieve;
     // set when the index has grams.bin (grams.hpp): offsets in the text of event d, len bytes long, where q may start
     // (first, past the last), from the lists of 3 bytes
     const Grams* grams = nullptr;
     void (*narrow)(const Grams&, const u8* q, size_t m, u64 d, u64 len, std::vector<std::pair<u64, u64>>&) = nullptr;
     const struct Shapes* shapes = nullptr;  // set when the index has shapes.bin (index/shapes.hpp)
 
-    void open(const std::string& d, bool ram) {
+    void open(const std::string& d, bool ram, bool text_only = switches().text_only) {
         dir = d;
-        read_header();
-        if (switches().text_only) {
+        read_header(!text_only && switches().dense ? switches().dense : d);
+        if (text_only) {
             open_text(ram);
             doff.open_file(d + "/doff.bin", ram);
             moff.open_file(d + "/moff.bin", ram);
@@ -71,8 +69,9 @@ struct Shard {
                 doc_hint[b] = (uint32_t)(std::upper_bound(doc_start, doc_start + h.ndocs, b << 20) - doc_start);
             return;
         }
-        wt.open_file(d + "/wt.bin", ram);
-        samp.open_file(d + "/samp.bin", ram);
+        const std::string rows = switches().dense ? switches().dense : d;
+        wt.open_file(rows + "/wt.bin", ram);
+        samp.open_file(rows + "/samp.bin", ram);
         open_text(ram);
         doff.open_file(d + "/doff.bin", ram);
         moff.open_file(d + "/moff.bin", ram);
@@ -90,6 +89,7 @@ struct Shard {
         tree.open(d, ram);
         tables.open(d, ram);
         bwt.init(wt.p, h.n, h.nlines);
+        bwt.pointers = (const uint32_t*)wt.held((const u8*)bwt.pointers - wt.p, rl_blocks(h.n, bwt.block_rows) * 4);
         bwt.marks = h.rl_marks == 1;
         if (bwt.marks && bwt.block_rows != 1024)
             throw std::runtime_error("marks need blocks of 1024 rows " + d);
@@ -102,12 +102,10 @@ struct Shard {
             row_events.open(d + "/rows.bin", ram, h.n, h.ndocs);
         if (!switches().no_starts)
             starts.open(d + "/starts.bin", ram, h.n);
-        if (!switches().no_sieve)
-            sieve.open(d, ram, h.n);
     }
 
-    void read_header() {
-        FILE* f = fopen((dir + "/hdr.bin").c_str(), "rb");
+    void read_header(const std::string& from) {
+        FILE* f = fopen((from + "/hdr.bin").c_str(), "rb");
         if (!f || fread(&h, 1, sizeof(h), f) < offsetof(Header, arity))
             throw std::runtime_error("hdr " + dir);
         fclose(f);
@@ -164,7 +162,11 @@ struct Shard {
     // A step back with byte c is two waits for memory: the blocks of both ends of the range (fetch_step), then the
     // counts of c in them (count_step). Callers that run several searches in turn do one wait per turn.
     inline bool occurs(u8 c) const { return h.code_len[c]; }
-    inline void fetch_step(u64 lo, u64 hi) const {
+    inline void fetch_step(u8 c, u64 lo, u64 hi) const {
+        if (g_on_disk) {
+            bwt.fetch_counts(c, lo);
+            bwt.fetch_counts(c, hi);
+        }
         bwt.fetch_block(lo);
         if (hi >> bwt.block_shift != lo >> bwt.block_shift)
             bwt.fetch_block(hi);
@@ -179,7 +181,7 @@ struct Shard {
             lo = hi = 0;
             return;
         }
-        fetch_step(lo, hi);
+        fetch_step(c, lo, hi);
         count_step(c, lo, hi);
         lo += h.C[c];
         hi += h.C[c];
@@ -189,6 +191,7 @@ struct Shard {
     // Rows of the longest end of q that a table lists (starts.bin, q8.bin, q3.bin; else of its last byte); returns the
     // bytes of q that are still to be stepped over
     inline size_t start(const u8* q, size_t m, u64& lo, u64& hi) const {
+        bool rare = false;
         if (starts && !text.z && m >= 4) {
             u32 L;
             Starts::Hit z;
@@ -197,8 +200,9 @@ struct Shard {
                 hi = lo + z.n;
                 return m - L;
             }
+            rare = g_on_disk && tables.q8 && starts.all_from(tables.q8->thresh) && tables.last3(q, m) < Starts::MOST;
         }
-        if (const size_t len = tables.find(q, m, lo, hi))
+        if (const size_t len = tables.find(q, m, lo, hi, rare))
             return m - len;
         lo = h.C[q[m - 1]];
         hi = h.C[q[m - 1] + 1];
@@ -217,7 +221,7 @@ struct Shard {
             const u8 c = q[k];
             if (!occurs(c))
                 return {0, 0};
-            fetch_step(lo, hi);
+            fetch_step(c, lo, hi);
             count_step(c, lo, hi);
             lo += h.C[c];
             hi += h.C[c];
@@ -260,7 +264,7 @@ struct Shard {
             i = lf(i);
             if (k++ >= h.s)
                 lost_walk();
-            __builtin_prefetch(mark_bits + i / LB);
+            hint(mark_bits + i / LB);
             r = bit_rank1(mark_bits, i, b);
         }
         return (sample(r) + k) % h.n;
@@ -299,9 +303,10 @@ struct Shard {
             return H;
         }
         uint32_t run = 0;
+        const auto& ns = cost::rows_or_steps();
         u64 few = ev ? an ? cost::FEW_ROWS_LONG : cost::FEW_ROWS : 0;
         for (size_t k = k0; k-- > 0;) {
-            if (hi - lo <= few && cost::TO_EVENTS_NS + (hi - lo) * cost::ROW_EVENT_NS < (k + 1) * cost::STEP_NS) {
+            if (hi - lo <= few && ns.to_events + (hi - lo) * ns.row_event < (k + 1) * ns.step) {
                 if (by_events(q, m, k + 1, lo, hi, H.pos)) {
                     H.direct = true;
                     return H;
@@ -311,11 +316,7 @@ struct Shard {
             const u8 c = q[k];
             if (!occurs(c))
                 return H;
-            if (g_params.willneed)
-                hint2(bwt.pointer_of(lo), bwt.pointer_of(hi));  // two pages: their faults overlap
-            fetch_step(lo, hi);
-            if (g_params.willneed)
-                hint2(bwt.pointer_of(lo), bwt.pointer_of(hi));
+            fetch_step(c, lo, hi);
             count_step(c, lo, hi);
             lo += h.C[c];
             hi += h.C[c];
@@ -345,20 +346,21 @@ struct Shard {
     // the text of the events of these rows. q must lie within an event
     bool by_events(const u8* q, size_t m, size_t k, u64 lo, u64 hi, std::vector<u64>& pos) const {
         const u64 r = hi - lo;
-        const double most = k * (double)cost::STEP_NS - (double)cost::TO_EVENTS_NS;
+        const auto& ns = cost::rows_or_steps();
+        const double most = k * (double)ns.step - (double)ns.to_events;
         uint32_t d[cost::FEW_ROWS + 8];
         row_events.docs(lo, hi, d);
         std::sort(d, d + r);
         const size_t nd = std::unique(d, d + r) - d;
         double t = 0;
         for (size_t i = 0; i < nd; i++)
-            __builtin_prefetch(doc_start + d[i]);
+            hint(doc_start + d[i]);
         const auto end = [&](u64 x) {
             return x + 1 < h.ndocs ? doc_start[x + 1] : h.n - 1;
         };
         for (size_t i = 0; i < nd; i++) {
             const u64 n = end(d[i]) - doc_start[d[i]];
-            t += cost::EVENT_OPEN_NS +
+            t += ns.event_open +
                  std::min(n / cost::SCAN_BYTES_PER_NS, grams && n > cost::BIG_EVENT ? cost::BIG_EVENT_NS : 1e18);
             if (t > most)
                 return false;
@@ -375,8 +377,8 @@ struct Shard {
         constexpr size_t AHEAD = 32;
         for (size_t i = 0; i < std::min(nd, AHEAD); i++) {
             const u8* p = text.addr(doc_start[d[i]]);
-            __builtin_prefetch(p);
-            __builtin_prefetch(p + 64);
+            hint(p);
+            hint(p + 64);
         }
         const auto f = [&](size_t i) {
             return h.C[q[i] + 1] - h.C[q[i]];
@@ -391,15 +393,21 @@ struct Shard {
             if (i != a && f(i) < f(b))
                 b = i;  // the two rarest bytes
         const __m512i A = _mm512_set1_epi8((char)q[a]), Z = _mm512_set1_epi8((char)q[b]);
+        if (g_on_disk && text.parts.size() == 1) {
+            for (size_t i = 0; i < nd; i++)
+                hint(doc_start + d[i]);
+            for (size_t i = 0; i < nd; i++)
+                hint_pages(text.addr(doc_start[d[i]]), std::min<u64>(end(d[i]) - doc_start[d[i]], cost::BIG_EVENT));
+        }
         std::string own;
         std::vector<std::pair<u64, u64>> part;
         for (size_t i = 0; i < nd; i++) {
             if (i + AHEAD < nd) {
                 if (i + 2 * AHEAD < nd)
-                    __builtin_prefetch(doc_start + d[i + 2 * AHEAD]);
+                    hint(doc_start + d[i + 2 * AHEAD]);
                 const u8* p = text.addr(doc_start[d[i + AHEAD]]);
-                __builtin_prefetch(p);
-                __builtin_prefetch(p + 64);
+                hint(p);
+                hint(p + 64);
             }
             const u64 at = doc_start[d[i]], n = end(d[i]) - at;
             if (n < m)
@@ -446,7 +454,7 @@ struct Shard {
             const size_t e = m - (m - L) * i / (n - 1);
             g[i] = Starts::hash(q + e - L, L);
             y[i] = reduce(g[i], starts.h->lines);
-            __builtin_prefetch(starts.S + 64 * y[i]);
+            hint(starts.S + 64 * y[i]);
         }
         for (u32 i = 0; i < n; i++) {
             const u64 c = starts.guess(g[i], y[i]);
@@ -481,16 +489,21 @@ struct Shard {
         const auto b = [&](size_t i) {
             return doc_start + doc_hint[std::min<u64>(p[i] >> 20, doc_hint.size() - 1)];
         };
+        if (g_on_disk)
+            for (size_t i = 0; i < n; i++)
+                hint_pages(b(i), (doc_hint[std::min<u64>((p[i] >> 20) + 1, doc_hint.size() - 1)] -
+                                  doc_hint[std::min<u64>(p[i] >> 20, doc_hint.size() - 1)] + 1) *
+                                     8);
         for (size_t i = 0; i < n; i++) {
             if (i + 16 < n)
-                __builtin_prefetch(&doc_hint[p[i + 16] >> 20]);
+                hint(&doc_hint[p[i + 16] >> 20]);
             if (i + 8 < n) {
                 const u64* a = b(i + 8);
-                __builtin_prefetch(a);
+                hint(a);
                 const u64* e = doc_start + doc_hint[std::min<u64>((p[i + 8] >> 20) + 1, doc_hint.size() - 1)];
-                __builtin_prefetch(a + (e - a) / 2);
-                __builtin_prefetch(a + (e - a) / 4);
-                __builtin_prefetch(a + (e - a) * 3 / 4);
+                hint(a + (e - a) / 2);
+                hint(a + (e - a) / 4);
+                hint(a + (e - a) * 3 / 4);
             }
             p[i] = doc_of(p[i]);
         }
@@ -603,8 +616,6 @@ struct Shard {
                 if (mark_count)
                     hint(mark_low + mark_count[g.row >> 8]);
                 bwt.fetch_block(g.row);
-                if (g_params.willneed)
-                    hint(bwt.block_start(g.row));
             }
             ch.clear();
             for (Gr& g : act) {
@@ -629,7 +640,7 @@ struct Shard {
                             continue;
                         g.mask &= ~(1ULL << j);
                         const u64 sl = (u64)a + y + t;
-                        __builtin_prefetch(samp.p + sl * h.sb);
+                        hint(samp.p + sl * h.sb);
                         out[g.base + j] = sl << 16 | g.k;
                     }
                 }
@@ -738,7 +749,7 @@ struct Shard {
                     a.phase = BLOCK_FETCHED;
                 } else if (a.phase == BLOCK_FETCHED) {
                     a.c = bwt.sym_in(a.row, a.in);
-                    __builtin_prefetch(bwt.supers + (a.row / RSB) * 256 + a.c);
+                    hint(bwt.supers + (a.row / RSB) * 256 + a.c);
                     a.phase = COUNTS_FETCHED;
                 } else {
                     a.row = h.C[a.c] + bwt.head(a.c, a.row) + a.in;
@@ -800,49 +811,11 @@ struct Shard {
     // position, and its length lies in the node's span, both checked whatever the hashes say. false: not found (fewer
     // than T occurrences, too deep, or a hash collision), nothing known.
     const HtSlot* ht_find(const u8* q, size_t m, u64& cnt, u64& pos) const {
-        if (!tree || text.z || m < 1 || m > tree.header->maxd)
-            return nullptr;
-        u64 st[HT_MAXD / 8 + 1];  // hash states after every 8 bytes, extended as longer prefixes are asked for
-        st[0] = 0x243F6A8885A308D3ULL;
-        uint32_t have = 0;
-        auto H = [&](uint32_t f) {
-            for (; have < f / 8; have++) {
-                u64 w;
-                memcpy(&w, q + 8 * have, 8);
-                st[have + 1] = ht_mix(st[have], w);
-            }
-            return ht_tail(st[f / 8], q, f);
-        };
-        auto check = [&](const HtSlot* z) {  // z is the locus of q?
-            const uint32_t d = (z->a >> 21) & 8191, pd = (z->a >> 8) & 8191;
-            if (!(pd < m && m <= d))
-                return false;
-            pos = z->b & ((1ULL << 36) - 1);
-            if (!text.eq(pos, q, m))
-                return false;
-            cnt = ((z->a & 255) << 28) | (z->b >> 36);
-            return true;
-        };
-        uint32_t a = 0, b = (uint32_t)
-                            m;  // q[0, a) is a node's string (or empty); no key found for the fattest lengths above b
-        while (a < b) {
-            const uint32_t f = fattest(a, b);
-            const HtSlot* z = tree.probe(H(f));
-            if (!z) {
-                b = f - 1;
-                continue;
-            }
-            const uint32_t d = (z->a >> 21) & 8191;
-            if (d >= m)
-                return check(z) ? z : nullptr;
-            if (d < f)
-                return nullptr;  // collision
-            a = d;
-        }
-        if (a >= m)
-            return nullptr;
-        const HtSlot* z = tree.probe(H(a + 1));  // the child of q[0, a) that q enters
-        return z && check(z) ? z : nullptr;
+        return text.z ? nullptr : tree.find(q, m, cnt, pos, [&](u64 at) {
+            if (g_on_disk)
+                text.fetch(at);
+            return text.eq(at, q, m);
+        });
     }
     bool ht_count(const u8* q, size_t m, u64& cnt, u64& pos) const { return m >= 2 && ht_find(q, m, cnt, pos); }
     // Events of a string with at least T occurrences, stored with its node: distinct documents, distinct groups
@@ -905,8 +878,8 @@ struct Shard {
             for (; x < std::min(c.size(), e); x++) {
                 const u8* p = text.addr(c[x]);
                 for (size_t y = 0; y < len; y += 64)
-                    __builtin_prefetch(p + y);
-                __builtin_prefetch(p + len - 1);
+                    hint(p + y);
+                hint(p + len - 1);
             }
         };
         for (size_t i = 0; i < c.size(); i++) {
@@ -924,6 +897,8 @@ struct Shard {
     // doff.bin
     inline u64 doc_of(u64 pos) const {
         const u64 b = pos >> 20;
+        if (g_on_disk && b + 1 < doc_hint.size())
+            hint_pages(doc_start + doc_hint[b], (doc_hint[b + 1] - doc_hint[b] + 1) * 8);
         if (b + 1 >= doc_hint.size())
             return (u64)(std::upper_bound(doc_start, doc_start + h.ndocs, pos) - doc_start) - 1;
         return (u64)(std::upper_bound(doc_start + doc_hint[b], doc_start + doc_hint[b + 1], pos) - doc_start) - 1;

@@ -8,19 +8,34 @@ namespace ilogs_search {
 // of words in 2 or more events have their events stored; those of any other string come from the rows of the text
 // index. The highest possible score of 4096 events (a zone) is the sum of the words' largest factors there. Zones are
 // scored from the highest one on, until none can bring an event into the best k: equal scores go to the newer event, so
-// a zone whose highest score only equals the k-th best has to be newer too.
+// a zone whose highest score only equals the k-th best has to be newer too. The zones of all segments are one pool
+// (best_of_all): a segment whose zones all stay below the k-th best is never scored.
 struct Word {
     std::string text;
-    bool phrase = false;
+    bool phrase = false, absent = false;
     double weight = 1, idf = 0;
     const WdWord* w = nullptr;
     const u8* few = nullptr;
     std::vector<u32> doc;
     std::vector<u8> fac, tf;
     u64 df = 0;
-};  // phrase: exact string, as typed. w, few: stored list, frequent or rare; doc, fac: the list read or located; tf, if
-    // not empty: how often the event has it (0: more than 255 times), then fac is that of an event without length,
-    // never below the event's own, see fac_of
+};  // phrase: exact string, as typed; absent: known not to be in this segment. w, few: stored list, frequent or rare;
+    // doc, fac: the list read or located; tf, if not empty: how often the event has it (0: more than 255 times), then
+    // fac is that of an event without length, never below the event's own, see fac_of
+// The best k events so far, of all segments; events count from the first one of the first segment
+struct Leaders {
+    typedef std::pair<double, u64> Scored;  // score, event
+    const size_t k;
+    std::vector<Scored> best;  // a heap, the worst first
+    std::mutex mu;
+    // bar: k-th best score; last: its event, written before bar and read after it, so never too new for the bar that
+    // was read
+    alignas(64) std::atomic<double> bar{-1};
+    std::atomic<u64> last{0};
+    alignas(64) std::atomic<u64> did{0};  // zones scored
+    // floor: lower scores are of no use
+    explicit Leaders(size_t k, double floor = -1) : k(k), bar(floor) {}
+};
 struct Ranker {
     const Runner& R;
     const Shard& s;
@@ -39,11 +54,25 @@ struct Ranker {
     static bool all_rows() {
         return switches().rank_rows;
     }  // tests: words that are not stored always from ranges of rows, sorted by parts
+    // Asks for the memory that find and find_rare read for these words (in lower case) and pairs in every segment, so
+    // that the segments do not wait for it one after the other
+    static void read_ahead(const std::vector<std::shared_ptr<Words>>& all, const std::vector<std::string>& words) {
+        std::vector<u64> hash;
+        for (auto& x : words)
+            hash.push_back(whash((const u8*)x.data(), (u32)x.size()));
+        for (int step = 0; step < 3; step++)
+            for (auto& W : all)
+                for (u64 h : hash)
+                    W->ahead(h, step);
+    }
+    static void lower(std::string& t) {
+        for (char& c : t)
+            if (c >= 'A' && c <= 'Z')
+                c |= 32;
+    }
     void list(Word& x) const {
         if (!x.phrase)
-            for (char& c : x.text)
-                if (c >= 'A' && c <= 'Z')
-                    c |= 32;
+            lower(x.text);
         const std::string& t = x.text;
         const bool kept = W.h && (x.phrase ? is_pair(t)
                                            : t.size() >= 2 && t.size() <= 64 &&
@@ -57,11 +86,14 @@ struct Ranker {
                 x.df = *x.few;
                 return;
             }
+            if (x.absent)
+                return;
             std::vector<u64> d;
             W.find_one(t, d);
             if (one(x, d) || !x.phrase)
                 return;
-        }  // a word in no list is nowhere
+        } else if (x.absent)
+            return;  // a word in no list is nowhere
         Strs forms;
         if (x.phrase)
             forms.push_back(x.text);
@@ -183,6 +215,10 @@ struct Ranker {
         return x;
     }
     ~Ranker() {
+        for (auto& x : at.few)  // head stays all 0 between queries
+            at.head[ws[x.i].x->doc[x.at] / WZ] = 0;
+        if (spare_zones().size() < 64 && at.head.size() < 1000000)
+            spare_zones().push_back(std::move(at));
         auto& g = spare();
         for (auto& x : w)
             if (!x.tf.empty() && g.size() < 4 && x.doc.size() < 4000000) {
@@ -567,7 +603,7 @@ struct Ranker {
             add(c, true);
         tested = false;
         const double few = std::min(q.f.est, (double)(q.f.d1 - q.f.d0) / N) * N;
-        if (q.f.k != Filt::ALL && few < 200000) {
+        if (q.f.k != Filt::ALL && few < std::min(cost::RANK_FEW_PASS_MOST, cost::RANK_FEW_PASS * N)) {
             std::vector<u32> v;
             if (R.filtered(v, 2000)) {
                 Must m;
@@ -588,53 +624,61 @@ struct Ranker {
         return std::ldexp(std::nearbyint(m * 0x1p32), e - 32);
     }
 
-    // Kept between queries: per zone the highest score any event in it can have (bound), and for the words with a list
-    // of their own the stretches of it per zone (few), chained per zone from head (1 + index in few, 0: none)
-    static std::vector<float>& zone_bound() {
-        static thread_local std::vector<float> v;
+    // The highest score any event of 16 neighboring zones can have (top16), and for the words with a list of their own
+    // the stretches of it per zone (few), chained per zone from head (1 + index in few, 0: none). The memory is kept
+    // between queries
+    struct Zones {
+        std::vector<float> top16;
+        std::vector<u32> head;
+        std::vector<Few> few;
+    };
+    static std::vector<Zones>& spare_zones() {
+        static thread_local std::vector<Zones> v;
         return v;
     }
-    static std::vector<u32>& zone_head() {
-        static thread_local std::vector<u32> v;
-        return v;
-    }
-    static std::vector<Few>& zone_few() {
-        static thread_local std::vector<Few> v;
-        return v;
-    }
+    Zones at;
     // The words that count, each as stored (very frequent: its largest factor per zone) or with its own list of events,
-    // read here if it was not; adds each word's largest possible score to the bound of every zone. Returns whether a
-    // word has its own list
+    // read here if it was not; adds each word's largest possible score to the bound of every 16 zones. Returns whether
+    // a word has its own list
     bool word_lists(u64 nz, std::vector<Lst>& ws) {
         constexpr u32 Z = WZ;
-        std::vector<float>& bound = zone_bound();
-        std::vector<u32>& head = zone_head();
-        std::vector<Few>& few = zone_few();
-        bound.assign((nz + 15) / 16 * 16, 0);
+        std::vector<float>& top16 = at.top16;
+        std::vector<u32>& head = at.head;
+        std::vector<Few>& few = at.few;
         few.clear();
-        bool lists = false;
         for (auto& x : w) {
             if (!x.df || x.weight * x.idf <= 0)
                 continue;
-            const double g = short_weight(x.weight * x.idf / 255);
-            const float gf = (float)g;
             Lst l;
             l.x = &x;
-            l.g = g;
-            l.gf = gf;
+            l.g = short_weight(x.weight * x.idf / 255);
+            l.gf = (float)l.g;
             if (x.w && x.w->top) {
                 l.top = W.top(*x.w);
                 l.at = W.top_at(*x.w);
                 l.rec = W.d + x.w->block;
-                ws.push_back(l);
-                const __m512 G = _mm512_set1_ps(gf);
-                for (u64 z = 0; z < nz; z += 16)
-                    _mm512_storeu_ps(&bound[z], _mm512_fmadd_ps(G,
-                                                                _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                                                                    _mm_loadu_si128((const __m128i*)(l.top + z)))),
-                                                                _mm512_loadu_ps(&bound[z])));
-                continue;
             }
+            ws.push_back(l);
+        }
+        if (ws.empty())
+            return false;
+        std::vector<std::pair<const u8*, __m512>> tops;
+        for (auto& l : ws)
+            if (l.top)
+                tops.push_back({W.top16(*l.x->w), _mm512_set1_ps(l.gf)});
+        top16.resize((nz + 255) / 256 * 16);
+        for (size_t g = 0; g < top16.size(); g += 16) {
+            __m512 v = _mm512_setzero_ps();
+            for (auto& t : tops)
+                v = _mm512_fmadd_ps(t.second, factors16(t.first + g), v);
+            _mm512_storeu_ps(&top16[g], v);
+        }
+        bool lists = false;
+        for (u32 id = 0; id < ws.size(); id++) {
+            if (ws[id].top)
+                continue;
+            Word& x = const_cast<Word&>(*ws[id].x);
+            const float gf = ws[id].gf;
             if (x.doc.empty()) {
                 x.doc.resize(x.df + WBLK + 16);
                 x.fac.resize(x.df);
@@ -650,21 +694,25 @@ struct Ranker {
                 x.doc.resize(x.df);
             }
             if (!lists) {
-                head.assign(nz, 0);
+                if (head.size() < nz + 16)
+                    head.resize(nz + 16, 0);
                 lists = true;
             }
-            const u32 id = (u32)ws.size();
-            ws.push_back(l);
             const u32* d = x.doc.data();
             const u8* f = x.fac.data();
             const u32 n = (u32)x.df;
-            u32 a = 0;
+            u32 a = 0, group = d[0] / Z / 16, most = 0;
             const auto zone = [&](u32 e) {
                 const u32 z = d[a] / Z;
                 const u8 v = most_of(f + a, e - a);
                 few.push_back({head[z], id, a, e - a, v});
                 head[z] = (u32)few.size();
-                bound[z] += gf * v;
+                if (z / 16 != group) {
+                    top16[group] += gf * most;
+                    group = z / 16;
+                    most = 0;
+                }
+                most = std::max<u32>(most, v);
                 a = e;
             };  // events a .. e are those of one zone
             __m512i last = _mm512_set1_epi32((int)(d[0] / Z));
@@ -676,66 +724,103 @@ struct Ranker {
                 last = v;
             }
             zone(n);
+            top16[group] += gf * most;
         }
         return lists;
     }
-    // The zones of one round, into ord: those whose bound is in [lo, hi), where lo is raised so that about `want` of
-    // them reach it, or a few times more. Returns that lo. Zones that the filter or a condition rules out are left out
-    float next_zones(u32 want, float lo, float hi, float mx, const std::vector<Must>& must, bool some,
-                     std::vector<std::pair<float, u32>>& ord, std::vector<std::pair<float, u32>>& tmp) const {
-        constexpr u32 Z = WZ;
-        const Query& q = R.q;
-        const std::vector<float>& bound = zone_bound();
-        const u64 z0 = q.f.d0 / Z, z1 = (q.f.d1 - 1) / Z, y0 = z0 / 16 * 16;
-        const auto within = [&](u64 z, float from, float to) {
-            const __m512 v = _mm512_loadu_ps(&bound[z]);
-            return (u32)_mm512_mask_cmp_ps_mask(_mm512_cmp_ps_mask(v, _mm512_set1_ps(from), _CMP_GE_OQ), v,
-                                                _mm512_set1_ps(to), _CMP_LT_OQ);
-        };
-        ord.clear();
-        float up = hi;
-        // lo: about `want` zones reach it, or a few times more
-        for (int i = 0; i < 12; i++) {
-            const float y = (lo + up) / 2;
-            u32 c = 0;
-            for (u64 z = y0; z <= z1; z += 16)
-                c += __builtin_popcount(within(z, y, hi));
-            if (c < want)
-                up = y;
-            else {
-                lo = y;
-                if (c <= 3 * want)
-                    break;
+    static __m512 factors16(const u8* p) {
+        return _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)p)));
+    }
+    // the highest score any event can have in each of the 16 zones from z on
+    __m512 bounds(u64 z) const {
+        __m512 v = _mm512_setzero_ps();
+        for (auto& l : ws)
+            if (l.top)
+                v = _mm512_fmadd_ps(_mm512_set1_ps(l.gf), factors16(l.top + z), v);
+        if (!lists)
+            return v;
+        const __m512i h = _mm512_loadu_si512(&at.head[z]);
+        if (u32 some = _mm512_test_epi32_mask(h, h)) {
+            alignas(64) float x[16];
+            _mm512_store_ps(x, v);
+            for (; some; some &= some - 1) {
+                const int i = __builtin_ctz(some);
+                for (u32 y = at.head[z + i]; y; y = at.few[y - 1].next)
+                    x[i] += ws[at.few[y - 1].i].gf * at.few[y - 1].most;
             }
+            v = _mm512_load_ps(x);
         }
+        return v;
+    }
+    // How many times 16 zones may have one whose bound reaches y
+    u32 groups_from(float y) const {
+        u32 c = 0;
+        for (size_t i = 0; i < at.top16.size(); i += 16)
+            c += __builtin_popcount(_mm512_cmp_ps_mask(_mm512_loadu_ps(&at.top16[i]), _mm512_set1_ps(y), _CMP_GE_OQ));
+        return c;
+    }
+    // The zones of one round, into ord: those whose bound is in [lo, hi), from about the highest on. Zones that the
+    // filter or a condition rules out are left out
+    void next_zones(float lo, float hi, std::vector<std::pair<float, u32>>& ord,
+                    std::vector<std::pair<float, u32>>& tmp) const {
+        const Query& q = R.q;
+        ord.clear();
         // from the highest on, those of one of 64 steps between lo and hi from the newest on: no sort by the exact
         // bound, which would take as long as many a zone
         u32 n[65] = {};
         tmp.clear();
         const float top = std::min(hi, mx), step = 63.99f / std::max(top - lo, 1e-30f);
-        for (u64 y = z1 / 16 * 16 + 16; y > y0;)
-            for (u32 r = within(y -= 16, lo, hi); r; r &= ~(1u << (31 - __builtin_clz(r)))) {
-                const u64 z = y + 31 - __builtin_clz(r);
-                if (z < z0 || z > z1 || !(bound[z] > 0) || (some && !q.f.zone_may(z)))
+        const __m512 L = _mm512_set1_ps(std::max(lo, 1e-30f)), H = _mm512_set1_ps(hi);  // never a bound of 0
+        static thread_local std::vector<u32> from;  // the first of 16 zones that may have some, the newest first
+        from.clear();
+        for (size_t i = at.top16.size(); i > 0;) {
+            i -= 16;
+            for (u32 g = _mm512_cmp_ps_mask(_mm512_loadu_ps(&at.top16[i]), L, _CMP_GE_OQ); g;) {
+                const int j = 31 - __builtin_clz(g);
+                g ^= 1u << j;
+                from.push_back((u32)(16 * (i + j)));
+            }
+        }
+        const auto read_ahead = [&](u64 y) {
+            for (auto& l : ws)
+                if (l.top)
+                    hint(l.top + y);
+            if (lists)
+                hint(&at.head[y]);
+        };
+        for (size_t g = 0; g < std::min<size_t>(from.size(), 8); g++)
+            read_ahead(from[g]);
+        for (size_t g = 0; g < from.size(); g++) {
+            if (g + 8 < from.size())
+                read_ahead(from[g + 8]);
+            const u64 y = from[g];
+            const __m512 v = bounds(y);
+            alignas(64) float bound[16];
+            _mm512_store_ps(bound, v);
+            for (u32 r = _mm512_mask_cmp_ps_mask(_mm512_cmp_ps_mask(v, L, _CMP_GE_OQ), v, H, _CMP_LT_OQ); r;) {
+                const int i = 31 - __builtin_clz(r);
+                const u64 z = y + i;
+                r ^= 1u << i;
+                if (z < q.f.d0 / WZ || z > (q.f.d1 - 1) / WZ || (some && !q.f.zone_may(z)))
                     continue;
                 bool no = false;
                 for (auto& x : must)
                     no |= !x.no && x.own && x.m.empty() && !x.own->z[z];
                 if (!no) {
-                    const u32 s = (u32)std::min(63.f, (top - bound[z]) * step);
+                    const u32 s = (u32)std::min(63.f, (top - bound[i]) * step);
                     n[s + 1]++;
-                    tmp.push_back({bound[z], (u32)z | s << 26});
+                    tmp.push_back({bound[i], (u32)z | s << 26});
                 }
             }
+        }
         for (int i = 0; i < 64; i++)
             n[i + 1] += n[i];
         ord.resize(tmp.size());
         for (auto& x : tmp)
             ord[n[x.second >> 26]++] = {x.first, x.second & ((1u << 26) - 1)};
-        return lo;
     }
     // ---- scoring the zones
-    typedef std::pair<double, u64> Scored;  // score, event
+    typedef Leaders::Scored Scored;
 
     // sums of 16 bits for a first look at a slot: `unit` is their 1, l.q: 256 units of a word's factor 1. Every sum is
     // too low by less than 2 per word. Returns the unit
@@ -749,35 +834,29 @@ struct Ranker {
         return unit;
     }
 
-    // One call of `top`: what its threads share. They read everything but the answer so far
+    // One segment of a ranking: what its threads share. They read everything but the best events so far
     struct Scoring {
         const Ranker& rk;
         const Query& q;
-        const size_t k;
+        Leaders& lead;
+        const u64 base;  // the first event of the segment
         const std::vector<Lst>& ws;
         const std::vector<Must>& must;
         const Gate& gate0;      // the conditions that are tested on the text, if `rest`
         const bool some, rest;  // some: the filter is tested per zone
-        const float mx;         // the highest bound of a zone
+        const float mx;         // no zone has a higher bound
         const double unit;
         std::vector<u32> first;                  // the words, the heaviest first
         std::vector<const Col*> use;             // what the filter reads
         const Few* FW;                           // few - 1: 0 ends a chain
         const u32* HD;                           // head, if a word has its own list
         std::vector<std::pair<float, u32>> ord;  // the zones of this turn: bound, zone
-        std::vector<Scored> best;                // a heap, the worst of the best k first
-        std::mutex mu;
-        // bar: k-th best score; last: its event, written before bar and read after it, so never too new for the bar
-        // that was read
-        alignas(64) std::atomic<double> bar;
-        std::atomic<u64> last;
-        alignas(64) std::atomic<u64> did{0};  // zones scored
+        std::atomic<size_t> next{0};             // the first of them that no thread has taken
 
-        Scoring(const Ranker& rk, size_t k, double bar0, const std::vector<Lst>& ws, const std::vector<Must>& must,
-                const Gate& gate0, bool some, bool rest, bool lists, float mx, double unit)
-            : rk(rk), q(rk.R.q), k(k), ws(ws), must(must), gate0(gate0), some(some), rest(rest), mx(mx), unit(unit),
-              first(ws.size()), FW(zone_few().data() - 1), HD(lists ? zone_head().data() : nullptr), bar(bar0),
-              last(bar0 >= 0 ? ~0ULL : 0) {
+        Scoring(const Ranker& rk, Leaders& lead, u64 base, double unit)
+            : rk(rk), q(rk.R.q), lead(lead), base(base), ws(rk.ws), must(rk.must), gate0(rk.gate0), some(rk.some),
+              rest(rk.rest), mx(rk.mx), unit(unit), first(ws.size()), FW(rk.at.few.data() - 1),
+              HD(rk.lists ? rk.at.head.data() : nullptr) {
             if (some)
                 rk.R.fields(q.f, use);
             for (u32 i = 0; i < first.size(); i++)
@@ -789,24 +868,26 @@ struct Ranker {
         // events c of one slot, best first, into the answer; raises the bar when the answer is full
         void offer(const std::vector<Scored>& c, Runner::Th& t) {
             const auto better = std::greater<Scored>();
-            for (const Scored& x : c) {
-                const double now_ = bar.load();
-                if (x.first < now_ || (x.first == now_ && x.second <= last.load()))
+            Leaders& l = lead;
+            for (const Scored& y : c) {
+                const double now_ = l.bar.load();
+                const Scored x{y.first, base + y.second};
+                if (x.first < now_ || (x.first == now_ && x.second <= l.last.load()))
                     break;
-                if (rest && !rk.R.text_ok(x.second, -1, t))
+                if (rest && !rk.R.text_ok(y.second, -1, t))
                     continue;
-                std::lock_guard<std::mutex> g(mu);
-                if (best.size() == k) {
-                    if (!(x > best.front()))
+                std::lock_guard<std::mutex> g(l.mu);
+                if (l.best.size() == l.k) {
+                    if (!(x > l.best.front()))
                         break;
-                    std::pop_heap(best.begin(), best.end(), better);
-                    best.pop_back();
+                    std::pop_heap(l.best.begin(), l.best.end(), better);
+                    l.best.pop_back();
                 }
-                best.push_back(x);
-                std::push_heap(best.begin(), best.end(), better);
-                if (best.size() == k) {
-                    last = best.front().second;
-                    bar = best.front().first;
+                l.best.push_back(x);
+                std::push_heap(l.best.begin(), l.best.end(), better);
+                if (l.best.size() == l.k) {
+                    l.last = l.best.front().second;
+                    l.bar = l.best.front().first;
                 }
             }
         }
@@ -814,10 +895,10 @@ struct Ranker {
 
 #define ILOGS_STEP __attribute__((always_inline)) inline  // a named step of a hot loop: no call
 
-    // One thread of a call of `top`. It takes 16 zones at a time and does each step for all of them before the next
-    // step, so that the memory one step asks for has arrived when the next step reads it:
-    // read ahead -> the words of each zone (list_parts) -> the highest score of each slot (slot_bounds) -> the events
-    // of the slots that can reach the bar (score_zone: allowed_events, screen, exact_scores, offer).
+    // One thread on the zones of a segment. It takes 16 zones at a time and does each step for all of them before the
+    // next step, so that the memory one step asks for has arrived when the next step reads it: read ahead -> the words
+    // of each zone (list_parts) -> the highest score of each slot (slot_bounds) -> the events of the slots that can
+    // reach the bar (score_zone: allowed_events, screen, exact_scores, offer).
     struct ZoneScorer {
         static constexpr int A = 16;  // zones at a time
         static constexpr u32 Z = WZ, NS = WZ / SL;
@@ -856,7 +937,7 @@ struct Ranker {
 
         // the slots of zone j whose highest score reaches the bar (with some room for rounding)
         ILOGS_STEP u64 cut(int j) const {
-            const __m512 L = _mm512_set1_ps((float)sh.bar.load()), O = _mm512_set1_ps(1.00001f),
+            const __m512 L = _mm512_set1_ps((float)sh.lead.bar.load()), O = _mm512_set1_ps(1.00001f),
                          O0 = _mm512_setzero_ps();
             u64 r = 0;
             for (u32 a = 0; a < NS; a += 16) {
@@ -872,14 +953,14 @@ struct Ranker {
             const Few* const FW = sh.FW;
             for (auto& l : sh.ws)
                 if (l.top) {
-                    __builtin_prefetch(l.top + z);
-                    __builtin_prefetch(l.at + z);
+                    hint(l.top + z);
+                    hint(l.at + z);
                 }
             if (sh.HD)
                 for (u32 y = sh.HD[z]; y; y = FW[y].next) {
                     const Word& x = *sh.ws[FW[y].i].x;
-                    __builtin_prefetch(&x.doc[FW[y].at]);
-                    __builtin_prefetch(&x.fac[FW[y].at]);
+                    hint(&x.doc[FW[y].at]);
+                    hint(&x.fac[FW[y].at]);
                 }
         }
 
@@ -889,7 +970,7 @@ struct Ranker {
             const std::vector<Lst>& ws = sh.ws;
             const Few* const FW = sh.FW;
             const u32* const HD = sh.HD;
-            const double lim = sh.bar.load();
+            const double lim = sh.lead.bar.load();
             const u64 z = o.second;
             if (o.first * 1.00001f < lim)
                 return 0;
@@ -906,7 +987,7 @@ struct Ranker {
                 for (u32 i = 0; i < W0; i++)
                     if (top[i])
                         S = std::fma(ws[i].g, (double)top[i], S);
-                if (S < lim || (S == lim && sh.last.load() >= (z + 1) * Z))
+                if (S < lim || (S == lim && sh.lead.last.load() >= sh.base + (z + 1) * Z))
                     return 0;
             }
             Part* p = zp + j * W0;
@@ -917,8 +998,8 @@ struct Ranker {
                         continue;
                     p->i = i;
                     p->r = ws[i].rec + ws[i].at[z];
-                    __builtin_prefetch(p->r);
-                    __builtin_prefetch(p->r + 64);
+                    hint(p->r);
+                    hint(p->r + 64);
                     p++;
                 } else if (y && FW[y].i == i) {
                     p->i = i;
@@ -975,7 +1056,7 @@ struct Ranker {
                 u64 y = sl;
                 for (int i = 0; y && i < 16; i++, y &= y - 1)
                     for (u32 b = 0; b < (u32)c->w; b++)
-                        __builtin_prefetch(c->p + (base + SL * __builtin_ctzll(y)) * c->w + 64 * b);
+                        hint(c->p + (base + SL * __builtin_ctzll(y)) * c->w + 64 * b);
             }
             for (u32 x = 0; x < np[j]; x++)
                 if (Q[x].r) {
@@ -985,7 +1066,7 @@ struct Ranker {
                         y &= ~(1ULL << a);
                         u32 n;
                         const u8* e = Words::slot(Q[x].r, Q[x].slots, a, n);
-                        __builtin_prefetch(e);
+                        hint(e);
                     }
                 }
         }
@@ -1180,7 +1261,7 @@ struct Ranker {
             const Query& q = sh.q;
             const std::vector<Lst>& ws = sh.ws;
             const float mx = sh.mx;
-            double lim = sh.bar.load();
+            double lim = sh.lead.bar.load();
             if (o.first * 1.00001f < lim)
                 return;
             const u64 z = o.second;
@@ -1200,7 +1281,7 @@ struct Ranker {
             if (dense)
                 slot_places(Q, nq);
             while (S1) {
-                lim = sh.bar.load();
+                lim = sh.lead.bar.load();
                 u32 a;
                 if (lim <= 0) {
                     a = __builtin_ctzll(S1);
@@ -1223,7 +1304,7 @@ struct Ranker {
                     double S = 0;  // near the bar: the bound again, as for the zone
                     for (u32 x = nq; x-- > 0;)
                         S = std::fma(ws[Q[x].i].g, (double)Q[x].most[a], S);
-                    if (S < lim || (S == lim && sh.last.load() >= hi))
+                    if (S < lim || (S == lim && sh.lead.last.load() >= sh.base + hi))
                         continue;
                 }
                 const u64 can = screen(Q, nq, S[j][a], a, lo, hi, low, ok, again, dense);
@@ -1234,10 +1315,11 @@ struct Ranker {
             }
         }
 
-        // zones of sh.ord, 16 at a time, until none is left
-        void run(std::atomic<size_t>& nx) {
+        // zones of sh.ord, 16 at a time, until none is left; false: some are at the time `end`
+        bool run(double end) {
             const std::vector<std::pair<float, u32>>& ord = sh.ord;
-            for (size_t o0; (o0 = nx.fetch_add(A)) < ord.size();) {
+            bool all = true;
+            for (size_t o0; (all = now() < end) && (o0 = sh.next.fetch_add(A)) < ord.size();) {
                 const int m = (int)std::min<size_t>(A, ord.size() - o0);
                 for (int j = 0; j < m; j++)
                     read_ahead(ord[o0 + j].second);
@@ -1250,69 +1332,113 @@ struct Ranker {
                     if (np[j])
                         score_zone(j, ord[o0 + j]);
             }
-            sh.did.fetch_add(zones);
+            sh.lead.did.fetch_add(zones);
+            return all || sh.next >= ord.size();
         }
     };
 #undef ILOGS_STEP
 
-    // the k best events, scores as sums of weight * idf * factor / 255 in the order of the words; bar0: only higher
-    // scores count (newer events have them)
-    std::vector<Scored> top(size_t k, double bar0 = -1) {
+    // What a ranking needs of this segment, ready once the idf of the words are known
+    std::vector<Lst> ws;
+    std::vector<Must> must;
+    bool lists = false, some = false, rest = false;
+    float mx = 0;  // no zone has a higher bound; 0: no event can have a score
+    Gate gate0;
+    std::unique_ptr<Scoring> scoring;
+    void prepare(Leaders& lead, u64 base) {
         const Query& q = R.q;
         constexpr u32 Z = WZ;
-        if (q.f.d1 <= q.f.d0 || !k)
-            return {};
-        const u64 nz = N / Z + 1;
-        std::vector<float>& bound = zone_bound();
-        std::vector<Lst> ws;
-        const double tr0 = switches().trace ? now() : 0;
-        const bool lists = word_lists(nz, ws);
+        if (q.f.d1 <= q.f.d0)
+            return;
+        if (!spare_zones().empty()) {
+            at = std::move(spare_zones().back());
+            spare_zones().pop_back();
+        }
+        lists = word_lists(N / Z + 1, ws);
         if (ws.empty())
-            return {};
-        const double tr1 = switches().trace ? now() : 0;
-        bool rest, tested;
-        const std::vector<Must> must = musts(rest, tested);
-        const bool some = !tested && (q.f.k != Filt::ALL || q.f.dead);
-        const Gate gate0 = rest ? Gate(s, R.G ? *R.G : NOGRAMS, q.all, q.none) : Gate();
-        // only the zones of the query's range count; mx: the highest bound of all
-        const u64 z0 = q.f.d0 / Z, z1 = (q.f.d1 - 1) / Z, nb = bound.size();
-        std::fill(bound.begin(), bound.begin() + z0, 0.f);
-        std::fill(bound.begin() + z1 + 1, bound.end(), 0.f);
-        __m512 M = _mm512_setzero_ps();
-        for (u64 z = 0; z < nb; z += 16)
-            M = _mm512_max_ps(M, _mm512_loadu_ps(&bound[z]));
-        const float mx = _mm512_reduce_max_ps(M);
-        if (mx <= 0)
-            return {};
+            return;
+        // only the zones of the query's range count
+        std::vector<float>& t = at.top16;
+        std::fill(t.begin(), t.begin() + q.f.d0 / Z / 16, 0.f);
+        std::fill(t.begin() + (q.f.d1 - 1) / Z / 16 + 1, t.end(), 0.f);
+        __m512 m = _mm512_setzero_ps();
+        for (size_t g = 0; g < t.size(); g += 16)
+            m = _mm512_max_ps(m, _mm512_loadu_ps(&t[g]));
+        mx = _mm512_reduce_max_ps(m);
+        scoring_base = base;
+        this->lead = &lead;
+    }
+    Leaders* lead = nullptr;
+    u64 scoring_base = 0;
+    // before the first zones are scored: most segments never get here
+    void open() {
+        if (scoring)
+            return;
+        bool tested;
+        must = musts(rest, tested);
+        some = !tested && (R.q.f.k != Filt::ALL || R.q.f.dead);
+        if (rest)
+            gate0 = Gate(s, R.G ? *R.G : NOGRAMS, R.q.all, R.q.none);
+        const double unit = set_units(ws);
+        scoring.reset(new Scoring(*this, *lead, scoring_base, unit));
+    }
+
+    // The best k events of all segments (prepared): scores are sums of weight * idf * factor / 255. The zones of all
+    // segments by their highest score, a part at a time: most queries need few of them
+    static void best_of_all(std::vector<Ranker*> all, Leaders& lead, int T) {
+        std::sort(all.begin(), all.end(), [](const Ranker* a, const Ranker* b) {
+            return a->mx != b->mx ? a->mx > b->mx : a->scoring_base > b->scoring_base;
+        });
+        while (!all.empty() && all.back()->mx <= 0)
+            all.pop_back();
+        if (all.empty() || !lead.k)
+            return;
         const double t0 = now();
-        // several threads for what takes longer than 0.1 ms: the caller does not wait for them to wake up (crew.hpp);
-        // more than 8 gain nothing. par: always, for tests
-        const bool par = switches().rank_par;
-        Scoring sc(*this, k, bar0, ws, must, gate0, some, rest, lists, mx, set_units(ws));
-        // the zones by their highest score, a part at a time: most queries need few of them
         std::vector<std::pair<float, u32>> tmp;
-        float hi = 2 * mx;
-        for (u32 want = 32; hi > 0; want *= 4) {
-            const float lim = (float)std::max(0., sc.bar.load());
-            float lo = lim / 1.0001f;
+        float hi = 2 * all[0]->mx;
+        for (u32 want = 16; hi > 0; want *= 4) {
+            float lo = (float)std::max(0., lead.bar.load()) / 1.0001f, up = std::min(hi, all[0]->mx * 1.0001f);
             if (lo >= hi)
                 break;
-            lo = next_zones(want, lo, hi, mx, must, some, sc.ord, tmp);
+            // lo: about `want` groups of zones reach it, or a few times more
+            for (int i = 0; i < 12; i++) {
+                const float y = (lo + up) / 2;
+                u32 c = 0;
+                for (size_t j = 0; j < all.size() && all[j]->mx >= y; j++)
+                    c += all[j]->groups_from(y);
+                if (c < want)
+                    up = y;
+                else {
+                    lo = y;
+                    if (c <= 3 * want)
+                        break;
+                }
+            }
+            size_t segments = 0;
+            for (; segments < all.size() && all[segments]->mx >= lo; segments++) {
+                Ranker& r = *all[segments];
+                r.open();
+                r.next_zones(lo, hi, r.scoring->ord, tmp);
+                r.scoring->next = 0;
+            }
+            const auto score = [&](double end) {  // false: not all zones by then
+                for (size_t j = 0; j < segments; j++) {
+                    Scoring& x = *all[j]->scoring;
+                    if (x.next < x.ord.size() && x.mx * 1.0001f >= lead.bar.load() && !ZoneScorer(x).run(end))
+                        return false;
+                }
+                return true;
+            };
+            // several threads for what takes longer than 0.1 ms: the caller does not wait for them to wake up
+            // (crew.hpp); more than 8 gain nothing. rank_par: always, for tests
+            if (!score(T < 2 ? 1e300 : switches().rank_par ? 0 : t0 + cost::RANK_PARALLEL_S))
+                parallel(std::min(T, 8), [&](int) { score(1e300); });
             hi = lo;
-            std::atomic<size_t> nx{0};
-            parallel(par || (sc.ord.size() >= 32 && now() - t0 > cost::RANK_PARALLEL_S) ? std::min(T, 8) : 1,
-                     [&](int) { ZoneScorer(sc).run(nx); });
         }
-        std::sort(sc.best.begin(), sc.best.end(), std::greater<Scored>());
-        if (switches().trace) {
-            u64 own = 0, stored = 0;
-            for (auto& l : ws)
-                (l.top ? stored : own) += l.x->df;
-            fprintf(stderr, "[rank: %zu words, lists %.3f ms (%lu events in own lists, %lu in stored), zones %.3f ms] ",
-                    ws.size(), (tr1 - tr0) * 1e3, own, stored, (now() - tr1) * 1e3);
-        }
-        plan = std::to_string(sc.did.load()) + " of " + std::to_string(nz) + " groups";
-        return std::move(sc.best);
+        std::sort(lead.best.begin(), lead.best.end(), std::greater<Scored>());
+        if (switches().trace)
+            fprintf(stderr, "[rank: %lu zones of %zu segments in %.3f ms] ", (unsigned long)lead.did.load(), all.size(),
+                    (now() - t0) * 1e3);
     }
 };
 }  // namespace ilogs_search

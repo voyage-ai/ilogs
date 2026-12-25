@@ -3,8 +3,9 @@
 // OVER bytes, so a string of at most OVER bytes lies in one part, and only that part has to be read to check it. Bytes
 // are mapped to 64 classes (case is ignored, rare bytes share one), so there are 2^18 keys. Per key and zone of 4096
 // parts (all parts of an event are in one zone; unused parts at the end of a zone):
-//   up to 16 parts: u16 each | 16 counts (parts per 256) and one byte per part, padded to 2 | 512 bytes: a bitmap. The
-//   size tells which (<= 32, < 512, 512).
+//   up to 16 parts: 12 bits each, the last one again when the size has room for more | 16 counts (parts per 256) and
+//   one byte per part | the bitmap without its empty bytes: 512 bits, which bytes there are, then those bytes | 512
+//   bytes: the bitmap. The size tells which: <= 24; a multiple of 4; not a multiple of 4; 512 (all are even)
 // A key's zones: dense: u32 offsets[nz + 1]; else u32 offsets[zones + 1], u16 zone numbers (padded to 4 bytes). Offsets
 // count 2 bytes from the end of this directory.
 #pragma once
@@ -12,7 +13,7 @@
 namespace ilogs_search {
 typedef uint32_t u32;
 typedef uint16_t u16;
-constexpr u64 GR_MAGIC = 0x326d617267736c69ULL;  // "ilsgram2"
+constexpr u64 GR_MAGIC = 0x336d617267736c69ULL;  // "ilsgram3"
 constexpr u32 GKEYS = 1u << 18, GZ = 4096, GW = GZ / 64;
 struct GrHeader {
     u64 magic, ndocs, nz, bytes, part, first, start, x;
@@ -67,12 +68,12 @@ struct Grams {
         if (access((dir + name).c_str(), F_OK))
             return;
         r.open_file(dir + name, ram);
-        h = (const GrHeader*)r.p;
+        h = (const GrHeader*)r.held(0, sizeof(GrHeader));
         if (h->magic != GR_MAGIC || h->ndocs != ndocs)
             throw std::runtime_error("bad " + dir + name);
-        k = (const GrKey*)(h + 1);
-        first = (const u32*)(r.p + h->first);
-        starts = (const u64*)(r.p + h->start);
+        k = (const GrKey*)r.held(sizeof(GrHeader), GKEYS * sizeof(GrKey));
+        first = (const u32*)r.held(h->first, (h->nz + 1) * 4);
+        starts = (const u64*)r.held(h->start, h->nz * GW * 8);
     }
     u64 zone_of(u64 d) const { return std::upper_bound(first, first + h->nz + 1, (u32)d) - first - 1; }
     struct Cur {
@@ -122,19 +123,62 @@ struct Grams {
         bytes = (c.o[i + 1] - c.o[i]) * 2;
         return c.d + 2 * (u64)c.o[i];
     }
+    // on a disk: where the directory of a key has zone z, or about there
+    void ask(const Cur& c, u64 z) const {
+        const u64 i = c.z ? z * c.n / h->nz : z;
+        hint(c.o + i);
+        if (c.z)
+            hint(c.z + i);
+    }
     static void ahead(const Cur& c, u64 z) {
         if (!c.z) {
             const u8* p = c.d + 2 * (u64)c.o[z];
-            __builtin_prefetch(p);
-            __builtin_prefetch(p + 64);
-            __builtin_prefetch(p + 128);
+            hint(p);
+            hint(p + 64);
+            hint(p + 128);
         }
     }  // of a dense key
+    enum Form { FEW, COUNTS, BYTES, ALL };
+    static constexpr u32 FEW_BYTES = 24;  // 16 parts of 12 bits
+    static Form form(u32 b) { return b <= FEW_BYTES ? FEW : b == 512 ? ALL : b & 3 ? BYTES : COUNTS; }
+    // the parts of a container of the form FEW as 16-bit numbers; returns how many
+    static u32 few(const u8* p, u32 b, __m256i& v) {
+        alignas(32) static const auto X = [] {
+            std::array<u8, 32> a;
+            for (int i = 0; i < 16; i++) {
+                a[2 * i] = (u8)(i * 12 >> 3);
+                a[2 * i + 1] = (u8)((i * 12 >> 3) + 1);
+            }
+            return a;
+        }();
+        v = _mm256_permutexvar_epi8(_mm256_load_si256((const __m256i*)X.data()),
+                                    _mm256_maskz_loadu_epi8((1u << b) - 1, p));
+        v = _mm256_and_si256(_mm256_mask_srli_epi16(v, 0xAAAA, v, 4), _mm256_set1_epi16(4095));
+        return b * 2 / 3;
+    }
+    // f(i, x): words 8i .. 8i + 7 of the bitmap of a container of the form BYTES. The file has 64 bytes after the last
+    // container, which may be read
+    template <class F> static void spread(const u8* p, F f) {
+        const u8* q = p + 64;
+        for (u32 i = 0; i < 8; i++) {
+            u64 k;
+            memcpy(&k, p + 8 * i, 8);
+            f(i, _mm512_maskz_expand_epi8(k, _mm512_loadu_si512(q)));
+            q += __builtin_popcountll(k);
+        }
+    }
     static void set(const u8* p, u32 b, u64* m) {  // adds the parts in a container to the bitmap m
-        if (b <= 32) {
-            const u16* v = (const u16*)p;
-            for (u32 i = 0; i < b / 2; i++)
+        if (b <= FEW_BYTES) {
+            alignas(32) u16 v[16];
+            __m256i x;
+            const u32 n = few(p, b, x);
+            _mm256_store_si256((__m256i*)v, x);
+            for (u32 i = 0; i < n; i++)
                 m[v[i] >> 6] |= 1ULL << (v[i] & 63);
+        } else if (form(b) == BYTES) {
+            spread(p, [&](u32 i, __m512i x) {
+                _mm512_storeu_si512(m + 8 * i, _mm512_or_si512(x, _mm512_loadu_si512(m + 8 * i)));
+            });
         } else if (b == 512) {
             const u64* v = (const u64*)p;
             for (u32 i = 0; i < GW; i++)
@@ -160,14 +204,31 @@ struct Grams {
             return x & all;
         }
         u64 r = 0;
-        if (b <= 32) {
-            const u16* v = (const u16*)p;
-            for (u32 i = 0; i < b / 2; i++) {
+        if (b <= FEW_BYTES) {
+            alignas(32) u16 v[16];
+            __m256i y;
+            const u32 k = few(p, b, y);
+            _mm256_store_si256((__m256i*)v, y);
+            for (u32 i = 0; i < k; i++) {
                 const u32 x = v[i] - u;
                 if (x < n)
                     r |= 1ULL << x;
             }
             return r;
+        }
+        if (form(b) == BYTES) {
+            for (u32 i = u >> 3; i <= (u + n - 1) >> 3; i++) {  // up to 9 bytes of the bitmap
+                u64 k[8];
+                memcpy(k, p, 64);
+                if (!(k[i >> 6] >> (i & 63) & 1))
+                    continue;
+                u32 at = 64 + __builtin_popcountll(k[i >> 6] & ((1ULL << (i & 63)) - 1));
+                for (u32 j = 0; j < i >> 6; j++)
+                    at += __builtin_popcountll(k[j]);
+                const int d = (int)(8 * i) - (int)u;
+                r |= d >= 0 ? (u64)p[at] << d : (u64)p[at] >> -d;
+            }
+            return r & all;
         }
         u32 at = 16, g = 0;
         for (; g < u >> 8; g++)
@@ -197,15 +258,15 @@ struct Grams {
         u32 n = 0;
         for (u32 i = 0; i < GW; i++)
             n += __builtin_popcountll(m[i]);
-        if (n <= 16 || n * 4 <= b) {  // few parts: each is looked up
+        if ((n <= 16 || n * 4 <= b) && form(b) != BYTES) {  // few parts: each is looked up
             u64 any = 0;
-            if (b <= 32) {
-                const __m512i v = _mm512_maskz_loadu_epi8((1ULL << b) - 1, p);
-                const __mmask32 in = (__mmask32)((1ULL << (b / 2)) - 1);
+            if (b <= FEW_BYTES) {
+                __m256i v;
+                const __mmask16 in = (__mmask16)((1u << few(p, b, v)) - 1);
                 for (u32 i = 0; i < GW; i++)
                     for (u64 x = m[i]; x; x &= x - 1)
-                        if (_mm512_mask_cmpeq_epi16_mask(in, v,
-                                                         _mm512_set1_epi16((short)(64 * i + __builtin_ctzll(x)))))
+                        if (_mm256_mask_cmpeq_epi16_mask(in, v,
+                                                         _mm256_set1_epi16((short)(64 * i + __builtin_ctzll(x)))))
                             any = 1;
                         else
                             m[i] &= ~(x & -x);
@@ -280,15 +341,15 @@ struct Grams {
         u32 b[5];
         for (u32 i = 0; i < k; i++) {
             c[i] = G.cur(v[i].second);
-            __builtin_prefetch(c[i].z ? (const void*)(c[i].z + c[i].n / 2) : (const void*)(c[i].o + zone));
+            hint(c[i].z ? (const void*)(c[i].z + c[i].n / 2) : (const void*)(c[i].o + zone));
         }
         for (u32 i = 0; i < k; i++) {
             p[i] = at(c[i], zone, b[i]);
             if (!b[i])
                 return;
-            __builtin_prefetch(p[i]);
-            __builtin_prefetch(p[i] + 64);
-            __builtin_prefetch(p[i] + 128);
+            hint(p[i]);
+            hint(p[i] + 64);
+            hint(p[i] + 128);
         }
         for (u32 s = 0; s < n; s += 64) {
             const u32 y = std::min(64u, n - s);

@@ -60,15 +60,17 @@ inline size_t Runner::check(const Gate& g, const std::vector<Cand>& v, int skip,
     const bool raw = !(sure && !(q.re && skip != ROWS) && !q.fz) && !s.text.z;
     if (raw)
         for (size_t i = 0; i < std::min<size_t>(v.size(), 24); i++)
-            __builtin_prefetch(&s.doc_start[v[i].d]);
+            hint(&s.doc_start[v[i].d]);
     const auto pf = [&](size_t i) {
         const u64 a = s.doc_start[v[i].d] + 1;
+        if (g_on_disk && s.text.parts.size() == 1 && v[i].d + 1 < n)
+            hint_pages(s.text.addr(a), std::min<u64>(s.doc_start[v[i].d + 1] - a, 1 << 16));
         const auto& B = s.text.base;
         const size_t j = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
         if (a + 640 <= B[j + 1]) {
             const u8* p = s.text.addr(a);
             for (int l = 0; l < 10; l++)
-                __builtin_prefetch(p + 64 * l);
+                hint(p + 64 * l);
         }
     };
     if (raw)
@@ -77,7 +79,7 @@ inline size_t Runner::check(const Gate& g, const std::vector<Cand>& v, int skip,
     for (size_t i = 0; i < v.size(); i++) {
         if (raw) {
             if (i + 24 < v.size())
-                __builtin_prefetch(&s.doc_start[v[i + 24].d]);
+                hint(&s.doc_start[v[i + 24].d]);
             if (i + 6 < v.size())
                 pf(i + 6);
             if (i % 8 == 7 && (now() > end || (stop && stop())))
@@ -247,6 +249,15 @@ inline bool Runner::newest(Scan& S, Gate& g, u64& from, u64 lo, std::vector<u64>
                 return false;
             int k = 0;
             while (z > z0 && k < b) {
+                if (S.fields) {  // over the zones where no event passes the filter
+                    const u64 d = G->first[z], e = q.f.upto(lo / Cols::Z, (d + Cols::Z - 1) / Cols::Z) * Cols::Z;
+                    if (e <= lo) {
+                        z = z0;
+                        break;
+                    }
+                    if (e < d)
+                        z = G->zone_of(e - 1) + 1;
+                }
                 z--;
                 if (S.may(g, z, lo))
                     zs[k++] = z;
@@ -356,8 +367,8 @@ inline bool Runner::newest(Scan& S, Gate& g, u64& from, u64 lo, std::vector<u64>
 inline void Runner::pf(const Gate& g, const std::vector<Cand>& v, size_t i, size_t n) const {
     if (s.text.z)
         return;
-    for (size_t j = i + 12; j < std::min(v.size(), i + n + 12); j++)
-        __builtin_prefetch(&s.doc_start[v[j].d]);
+    for (size_t j = g_on_disk ? i : i + 12; j < std::min(v.size(), i + n + 12); j++)
+        hint(&s.doc_start[v[j].d]);
     for (; n-- && i < v.size(); i++) {
         u64 a = s.doc_start[v[i].d] + 1;
         if (!g.all.empty() && !g.all[0].v.empty() && g.all[0].v[0].seen) {
@@ -376,7 +387,7 @@ inline void Runner::pf(const Gate& g, const std::vector<Cand>& v, size_t i, size
         if (a + 640 <= B[b + 1]) {
             const u8* p = s.text.addr(a);
             for (int l = 0; l < 10; l++)
-                __builtin_prefetch(p + 64 * l);
+                hint(p + 64 * l);
         }
     }
 }
@@ -467,6 +478,77 @@ inline Ranges Runner::ranges(const Strs& x) const {
     return R;
 }
 
+// The newest events under a filter from the stored sets of the strings of the only clause: zone by zone from the
+// newest, those alone where the filter can pass and a string occurs. So it costs a few reads per zone until enough are
+// found, however many rows the strings have. false: `budget` seconds used up, or a string without a set; from: where to
+// go on
+inline bool Runner::walk_sets(u64& from, std::vector<u64>& out, double budget) const {
+    constexpr u64 Z = Cols::Z;
+    constexpr size_t MOST = 8, AHEAD = 4;
+    const Filt& f = q.f;
+    if (!E->h || q.all[0].size() > 4 * MOST)
+        return false;
+    Sets::View v[MOST];
+    size_t nv = 0;
+    for (auto& r : ranges(q.all[0])) {
+        const StTop* const t = E->stored(r.first, r.second);
+        if (!t || nv == MOST)
+            return false;
+        v[nv++] = E->view(t->set);
+    }
+    struct Ready {
+        u64 z;
+        Sets::View::At at[MOST];
+    } ring[AHEAD];  // the next zones, whose data was asked for
+    const double end = now() + budget;
+    const u64 z0 = f.d0 / Z;
+    u64 z = from > f.d0 ? (from - 1) / Z + 1 : z0;  // zones from here on are in the ring or done
+    size_t a = 0, e = 0;
+    const auto next = [&] {
+        while ((z = f.upto(z0, z)) > z0) {
+            z--;
+            u32 c = 0;
+            for (size_t i = 0; i < nv; i++)
+                c |= v[i].count(z);
+            if (!c)
+                continue;
+            Ready& r = ring[e++ % AHEAD];
+            r.z = z;
+            for (size_t i = 0; i < nv; i++)
+                v[i].find(z, r.at[i]);
+            return;
+        }
+    };
+    for (size_t i = 0; i < AHEAD; i++)
+        next();
+    for (; a < e; next()) {
+        if (a % 8 == 7 && now() > end) {
+            from = std::min(from, (ring[a % AHEAD].z + 1) * Z);
+            return false;
+        }
+        const Ready& r = ring[a++ % AHEAD];
+        alignas(64) u64 m[64];
+        memset(m, 0, sizeof m);
+        for (size_t i = 0; i < nv; i++)
+            v[i].add(r.at[i], r.z, m);
+        if (!f.mask(r.z, m))
+            continue;
+        for (int i = 63; i >= 0; i--)
+            for (u64 x = m[i]; x;) {
+                const int j = 63 - __builtin_clzll(x);
+                x ^= 1ULL << j;
+                const u64 d = r.z * Z + 64 * i + j;
+                if (d >= from || d < f.d0)
+                    continue;
+                out.push_back(d);
+                if (out.size() >= q.k)
+                    return true;
+            }
+    }
+    from = f.d0;
+    return true;
+}
+
 inline void Runner::turns(Out& o, u64 from, int T) {
     const int force = switches().plan;
     const bool one = q.all.size() == 1 && q.none.empty() && !q.re && !q.fz;
@@ -490,6 +572,14 @@ inline void Runner::turns(Out& o, u64 from, int T) {
                     return;
             }
         }
+    }
+    if (one && !force && q.f.k != Filt::ALL && !exact_never()) {
+        const u64 was = from;
+        const bool all = walk_sets(from, o.top, 2e-5);
+        if (all || from < was)
+            o.plan += "+walk";
+        if (all)
+            return;
     }
     if (one) {  // stretches of events, from the newest, each by the way that was faster so far
         Direct D(s.row_events, q.f, s.newest.of64, s.newest.of4096, ranges(q.all[0]), T);

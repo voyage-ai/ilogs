@@ -63,6 +63,7 @@ struct RowTab {
         if (r.n < sizeof(RtHeader) || x->magic != RT_MAGIC || x->n != n || x->ndocs != ndocs || r.n < bytes(*x))
             throw std::runtime_error("bad " + f);
         set(r.p);
+        h = (const RtHeader*)r.held(0, sizeof(RtHeader));
     }
     explicit operator bool() const { return h; }
     u64 piece(u64 i) const {
@@ -72,9 +73,11 @@ struct RowTab {
     }
     void pf(u64 e, u32 n) const {
         const u8 *a = E + (e * w >> 3), *z = E + ((e + n) * w >> 3);
+        if (g_on_disk)
+            hint_pages(a, z - a + 64);  // copy reads whole vectors
         for (; a < z; a += 64)
-            __builtin_prefetch(a);
-        __builtin_prefetch(z);
+            hint(a);
+        hint(z);
     }
     // entries [e, e + n) to o (which has room for 7 more)
     void copy(u64 e, u32 n, u32* o) const {
@@ -169,7 +172,7 @@ struct RowTab {
         size_t i2 = 0;
         const auto ahead = [&](u32 k) {
             while (k-- && i2 < n) {
-                __builtin_prefetch(L + a2 / LR);
+                hint(L + a2 / LR);
                 a2 = (a2 / LR + 1) * LR;
                 if (a2 >= v[i2].second) {
                     if (++i2 < n)
@@ -188,8 +191,8 @@ struct RowTab {
                     const RtLine& x = L[y / LR];
                     if (x.k == 255) {
                         const RtBits* o = O + get5(x.at);
-                        __builtin_prefetch(o);
-                        __builtin_prefetch((const u8*)o + 64);
+                        hint(o);
+                        hint((const u8*)o + 64);
                     }
                     y = (y / LR + 1) * LR;
                     if (y >= v[j].second && ++j < n)
@@ -205,7 +208,7 @@ struct RowTab {
                         if (s[y].own)
                             pf(s[y].at, s[y].n);
                         else
-                            __builtin_prefetch(P + ((s[y].at & M40) * pw >> 3));
+                            hint(P + ((s[y].at & M40) * pw >> 3));
                 }
                 a = z;
                 if (a >= v[i].second) {
@@ -224,6 +227,8 @@ struct RowTab {
             }
         }
     }
+    // on a disk: the lines of rows [lo, lo + n), ahead of docs()
+    void ask(u64 lo, u64 n) const { hint_pages(L + lo / LR, ((lo + n - 1) / LR - lo / LR + 1) * sizeof(RtLine)); }
     void docs(u64 lo, u64 hi, u32* out) const {
         const std::pair<u64, u64> x{lo, hi};
         docs(&x, 1, out);

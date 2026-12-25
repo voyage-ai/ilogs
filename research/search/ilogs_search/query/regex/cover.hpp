@@ -333,8 +333,14 @@ struct RxCover {
                 const size_t a = p * P, e = std::min(z.size(), a + P);
                 if (rl)
                     for (size_t i = a; i < e; i++) {
-                        __builtin_prefetch(R.pointers + (z[i].lo >> R.block_shift));
-                        __builtin_prefetch(R.pointers + (z[i].hi >> R.block_shift));
+                        hint(R.pointers + (z[i].lo >> R.block_shift));
+                        hint(R.pointers + (z[i].hi >> R.block_shift));
+                        hint_pages(R.supers + (z[i].lo / RSB) * 256, 2048);
+                        hint_pages(R.supers + (z[i].hi / RSB) * 256, 2048);
+                        if (g_on_disk) {
+                            R.fetch_block(z[i].lo);
+                            R.fetch_block(z[i].hi);
+                        }
                     }
                 for (size_t i = a; i < e; i++) {
                     if (rl) {
@@ -401,7 +407,7 @@ struct RxCover {
             while (act.size() < G && !wait.empty()) {
                 act.push_back(wait.back());
                 wait.pop_back();
-                __builtin_prefetch(R.pointers + (act.back().row >> R.block_shift));
+                hint(R.pointers + (act.back().row >> R.block_shift));
             }
             for (size_t i = 0; i < act.size(); i++) {
                 Gr& g = act[i];
@@ -435,7 +441,7 @@ struct RxCover {
                         return;
                     }
                     ch.push_back({g.row + f, part, rank(), g.at + f, x & ~RxDfa::FAST, g.k + 1, c});
-                    __builtin_prefetch(R.supers + ((g.row + f) / RSB) * 256 + c);
+                    hint(R.supers + ((g.row + f) / RSB) * 256 + c);
                 };
                 if (nr == 0xFFFF)
                     while (g.mask) {
@@ -469,7 +475,7 @@ struct RxCover {
                 const Gr g{s.h.C[c.c] + R.head(c.c, c.row) + c.in, c.mask, c.at, c.x, c.k};
                 if (act.size() < 2 * G) {
                     act.push_back(g);
-                    __builtin_prefetch(R.pointers + (g.row >> R.block_shift));
+                    hint(R.pointers + (g.row >> R.block_shift));
                 } else
                     wait.push_back(g);
             }

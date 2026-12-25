@@ -3,6 +3,7 @@
 // parents before children; par: parent (~0: none).
 #pragma once
 #include "builders.hpp"
+#include <mutex>
 #include <parallel/algorithm>
 namespace ilogs_search {
 // document of every row, by LF walks between the sampled positions (all of them, so every row is visited once)
@@ -205,12 +206,16 @@ static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N
     const double t1 = now();
     u64 ng;
     const std::vector<uint32_t> gr = doc_groups(s, T, key, ng);
-    const int C = std::min<int>(T, 64);
+    const int C = (int)std::max<u64>(T, (n >> 31) + 1);  // stretches of the rows, below 2^32 rows each
+    const auto from = [&](int c) {
+        return c == C ? n : n / C * c;
+    };
     std::vector<EvRec> rec(m);
     std::vector<uint32_t> dup[2] = {std::vector<uint32_t>(m, 0), std::vector<uint32_t>(m, 0)};
     const u64 nv[2] = {s.h.ndocs, ng};
     std::vector<std::vector<std::pair<uint32_t, Top>>> part(C);
-    std::vector<std::vector<u64>> fst[2], lst[2];
+    // per stretch and document or group: its first and last row there (+ 1 - the first row of the stretch; 0: none)
+    std::vector<std::vector<uint32_t>> fst[2], lst[2];
     for (int k = 0; k < 2; k++) {
         fst[k].resize(C);
         lst[k].resize(C);
@@ -233,25 +238,26 @@ static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N
         std::reverse(st.begin(), st.end());
         return st;
     };
-    auto lca = [&](const std::vector<uint32_t>& st, u64 prev) {
-        size_t a = 0, b = st.size();
-        while (a < b) {
-            const size_t c = (a + b) / 2;
-            if (N[st[c]].lo <= prev)
-                a = c + 1;
-            else
-                b = c;
-        }
+    // the innermost of the nodes st (their first rows: lo) that holds row prev too
+    auto lca = [&](const std::vector<uint32_t>& st, const std::vector<u64>& lo, u64 prev) {
+        const size_t a = std::upper_bound(lo.begin(), lo.end(), prev) - lo.begin();
         return a ? st[a - 1] : NO;
+    };
+    auto first_rows = [&](const std::vector<uint32_t>& st) {
+        std::vector<u64> lo;
+        for (uint32_t x : st)
+            lo.push_back(N[x].lo);
+        return lo;
     };
 #pragma omp parallel for schedule(static, 1) num_threads(C)
     for (int c = 0; c < C; c++) {
-        const u64 A = n / C * c, B = c + 1 == C ? n : n / C * (c + 1);
+        const u64 A = from(c), B = from(c + 1);
         for (int k = 0; k < 2; k++) {
-            fst[k][c].assign(nv[k], ~0ULL);
-            lst[k][c].assign(nv[k], ~0ULL);
+            fst[k][c].assign(nv[k], 0);
+            lst[k][c].assign(nv[k], 0);
         }
         std::vector<uint32_t> st = chain(A);
+        std::vector<u64> lo_of = first_rows(st);
         std::vector<Top> acc(st.size());
         u64 nx = 0;
         {
@@ -275,13 +281,21 @@ static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N
             if (acc.size() > 1)
                 acc[acc.size() - 2].add(acc.back());
             st.pop_back();
+            lo_of.pop_back();
             acc.pop_back();
         };
         for (u64 r = A; r < B; r++) {
+            if (r + 32 < B) {  // every row reads the places of its document and group
+                const uint32_t far = da[r + 32], near = da[r + 16];
+                __builtin_prefetch(&gr[far]);
+                __builtin_prefetch(&lst[0][c][far], 1);
+                __builtin_prefetch(&lst[1][c][gr[near]], 1);
+            }
             while (!st.empty() && N[st.back()].hi <= r)
                 close();
             while (nx < m && N[nx].lo == r) {
                 st.push_back((uint32_t)nx++);
+                lo_of.push_back(r);
                 acc.emplace_back();
             }
             const uint32_t d = da[r];
@@ -289,15 +303,15 @@ static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N
                 acc.back().add(d);
             const uint32_t id[2] = {d, gr[d]};
             for (int k = 0; k < 2; k++) {
-                u64& l = lst[k][c][id[k]];
-                if (l == ~0ULL)
-                    fst[k][c][id[k]] = r;
+                uint32_t& l = lst[k][c][id[k]];
+                if (!l)
+                    fst[k][c][id[k]] = (uint32_t)(r - A + 1);
                 else if (!st.empty()) {
-                    const uint32_t x = lca(st, l);
+                    const uint32_t x = lca(st, lo_of, A + l - 1);
                     if (x != NO)
                         __atomic_fetch_add(&dup[k][x], 1, __ATOMIC_RELAXED);
                 }
-                l = r;
+                l = (uint32_t)(r - A + 1);
             }
         }
         while (!st.empty())
@@ -305,27 +319,40 @@ static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N
     }
     for (int k = 0; k < 2; k++) {  // same document or group in two chunks: the pair (last row before, first row after)
         std::vector<std::vector<std::pair<u64, u64>>> pr(C);
-        for (auto& v : pr)
-            v.reserve(1024);
-#pragma omp parallel for schedule(static, 1) num_threads(C)
-        for (int c = 1; c < C; c++)
-            for (u64 x = 0; x < nv[k]; x++)
-                if (fst[k][c][x] != ~0ULL)
-                    for (int q = c; q-- > 0;)
-                        if (lst[k][q][x] != ~0ULL) {
-                            pr[c].push_back({fst[k][c][x], lst[k][q][x]});
-                            break;
-                        }
+        std::vector<std::mutex> mu(C);
+        const u64 part_of = 1 << 16;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(T)
+        for (u64 a = 0; a < nv[k]; a += part_of) {
+            const u64 e = std::min(nv[k], a + part_of);
+            std::vector<u64> prev(e - a, ~0ULL);
+            std::vector<std::pair<u64, u64>> o;
+            for (int c = 0; c < C; c++) {
+                o.clear();
+                for (u64 x = a; x < e; x++)
+                    if (fst[k][c][x]) {
+                        if (prev[x - a] != ~0ULL)
+                            o.push_back({from(c) + fst[k][c][x] - 1, prev[x - a]});
+                        prev[x - a] = from(c) + lst[k][c][x] - 1;
+                    }
+                std::lock_guard<std::mutex> g(mu[c]);
+                pr[c].insert(pr[c].end(), o.begin(), o.end());
+            }
+        }
+        for (int c = 0; c < C; c++) {
+            std::vector<uint32_t>().swap(fst[k][c]);
+            std::vector<uint32_t>().swap(lst[k][c]);
+        }
 #pragma omp parallel for schedule(static, 1) num_threads(C)
         for (int c = 1; c < C; c++) {
             std::sort(pr[c].begin(), pr[c].end());
-            std::vector<uint32_t> st = chain(n / C * c);
+            std::vector<uint32_t> st = chain(from(c));
+            std::vector<u64> lo_of = first_rows(st);
             u64 nx = 0;
             {
                 u64 lo = 0, hi = m;
                 while (lo < hi) {
                     const u64 x = (lo + hi) / 2;
-                    if (N[x].lo < n / C * c)
+                    if (N[x].lo < from(c))
                         lo = x + 1;
                     else
                         hi = x;
@@ -334,13 +361,18 @@ static std::vector<EvRec> node_events(const Shard& s, const std::vector<Node>& N
             }
             for (auto& p : pr[c]) {
                 while (nx < m && N[nx].lo <= p.first) {
-                    while (!st.empty() && N[st.back()].hi <= N[nx].lo)
+                    while (!st.empty() && N[st.back()].hi <= N[nx].lo) {
                         st.pop_back();
+                        lo_of.pop_back();
+                    }
+                    lo_of.push_back(N[nx].lo);
                     st.push_back((uint32_t)nx++);
                 }
-                while (!st.empty() && N[st.back()].hi <= p.first)
+                while (!st.empty() && N[st.back()].hi <= p.first) {
                     st.pop_back();
-                const uint32_t x = lca(st, p.second);
+                    lo_of.pop_back();
+                }
+                const uint32_t x = lca(st, lo_of, p.second);
                 if (x != NO)
                     __atomic_fetch_add(&dup[k][x], 1, __ATOMIC_RELAXED);
             }

@@ -6,7 +6,6 @@
 //             (ilogs_search.set_param in Python).
 // Parameters of the builder programs (ROWS_EVERY, SET_TOP, ..) are read by the program that uses them.
 #pragma once
-#include <sys/mman.h>
 #include "core/types.hpp"
 
 namespace ilogs_search {
@@ -27,10 +26,14 @@ struct Switches {
     bool no_rows = is_set("ILOGS_NOROWS");
     bool no_starts = is_set("ILOGS_NOSTARTS");
     bool no_near = is_set("ILOGS_NONEAR");
-    bool no_sieve = is_set("ILOGS_NOSIEVE");
+    bool no_route = is_set("ILOGS_NOROUTE");
+    bool no_peaks = is_set("ILOGS_NOPEAKS");
     // ILOGS_TEXT_ONLY: a segment is opened with its events only (text, metadata and where they start), for the
     // builders that read nothing else: add.py runs them while the suffixes are still being sorted
     bool text_only = is_set("ILOGS_TEXT_ONLY");
+    // ILOGS_DENSE: the folder with the text index (hdr.bin, wt.bin, samp.bin) for the builders, with more stored
+    // places than the one of the segment that stays
+    const char* dense = getenv("ILOGS_DENSE");
     // ILOGS_RX=N: how regular expressions run (1 to 3: one engine only; 4: parsed by search.py, not in C++)
     int rx = (int)number("ILOGS_RX", 0);
     // ILOGS_SHAPES=1 or 2: the shapes of words (shapes.bin) never, or for every expression they fit (0: the planner)
@@ -82,8 +85,6 @@ struct Params {
     u32 early_delay = (u32)Switches::number("ILOGS_EARLY_DELAY", 4);
     // snippets: rows with a position sample are taken first, among this many rows of the range (0: the first rows)
     u64 snip_scan = (u64)Switches::number("ILOGS_SNIP_SCAN", 0);
-    // index not in memory: ask the kernel for the page of every prefetch (madvise). In memory a wasted system call
-    u32 willneed = (u32)Switches::number("ILOGS_WILLNEED", 0);
     // q8.bin, the tree of common strings and the anchor table are used (0: off). tree = 2: only for long strings
     u32 q8 = (u32)Switches::number("ILOGS_Q8", 1);
     u32 tree = (u32)Switches::number("ILOGS_HT", 1);
@@ -108,27 +109,5 @@ struct Params {
     u64 last_candidates = 0;
 };
 inline Params g_params;
-
-// fetch the cache line of p ahead of its use
-static inline void hint(const void* p) {
-    __builtin_prefetch(p);
-    if (g_params.willneed)
-        madvise((void*)((uintptr_t)p & ~(uintptr_t)4095), 64, MADV_WILLNEED);
-}
-// two lines: their pages are asked for only when they differ (one page: one fault, nothing to overlap)
-static inline void hint2(const void* a, const void* b) {
-    if (!g_params.willneed) {
-        __builtin_prefetch(a);
-        __builtin_prefetch(b);
-        return;
-    }
-    if (((uintptr_t)a >> 12) != ((uintptr_t)b >> 12)) {
-        hint(a);
-        hint(b);
-    } else {
-        __builtin_prefetch(a);
-        __builtin_prefetch(b);
-    }
-}
 
 }  // namespace ilogs_search

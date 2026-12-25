@@ -91,7 +91,9 @@ static PyObject* raw_result(const Index& ix, Ask& a, Answer& x) {
                          x.plan.data(), (Py_ssize_t)x.plan.size(), "regex_gave_up", (unsigned long long)x.gave_up);
 }
 static void answer(const Index& ix, Args& r, Answer& x, std::vector<Shown>* v, size_t width) {
-    if (!(r.one && ix.text(r.a.all[0][0], r.a.k, r.a.count, x.docs, x.top, x.plan))) {
+    if (r.plan.on)
+        ix.run_tables(r.a, r.plan, x);
+    else if (!(r.one && ix.text(r.a.all[0][0], r.a.k, r.a.count, x.docs, x.top, x.plan))) {
         x = Answer();
         ix.run(r.a, x);
     }

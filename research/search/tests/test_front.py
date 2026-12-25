@@ -319,7 +319,9 @@ for i in range(n):
             y, z = h["match"]
             assert R.search(t), ("no match", kw)
             # parts that do not decide are not shown: of a whole line only what it has to hold
-            core = R.pattern.replace("^.*", "").replace(".*$", "")
+            core = R.pattern
+            for line in ("^.*", ".*$"):
+                core = core.replace(typed_regex(line), "").replace(line, "")
             assert y <= z <= len(t) and (
                 find["prog"] == b""
                 or any(k in R.pattern for k in ("(?=", "(?!", "(?<", "$", "\\b", "\\B"))

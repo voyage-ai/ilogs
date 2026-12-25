@@ -161,7 +161,7 @@ inline u64 Index::count_il(const std::string& q) const {
             t += q.empty() ? s->h.n : s->h.C[(u8)q[0] + 1] - s->h.C[(u8)q[0]];
         return t;
     }
-    if (g_params.tree == 1 && !g_params.willneed && shards[0]->tree.header) {
+    if (g_params.tree == 1 && shards[0]->tree.header) {
         u64 c = 0;
         if (S == 1 || g_params.segment_threads <= 1) {
             for (auto* s : shards)

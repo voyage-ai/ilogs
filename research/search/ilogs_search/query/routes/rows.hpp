@@ -6,12 +6,36 @@
 namespace ilogs_search {
 
 inline bool Runner::rows(const std::string& x, u64& lo, u64& hi) const {
-    int k = (int)x.size();
-    lo = 0;
-    hi = s.h.n;
-    while (k > 0 && lo < hi)
-        s.bstep((u8)x[--k], lo, hi);
+    if (q.rows)
+        if (const auto i = q.rows->find(x); i != q.rows->end()) {
+            lo = i->second.first;
+            hi = i->second.second;
+            return lo < hi;
+        }
+    std::tie(lo, hi) = s.find((const u8*)x.data(), x.size());
     return lo < hi;
+}
+
+// The rows of several strings into q.rows, those that are not there yet: their searches take turns, so that their
+// waits for memory overlap
+inline void Runner::look_up(const Strs& x) const {
+    if (!q.rows || x.size() < 2)
+        return;
+    std::vector<const std::string*> v;
+    for (auto& y : x)
+        if (!y.empty() && !q.rows->count(y))
+            v.push_back(&y);
+    size_t i = 0;
+    run_tasks(
+        16, false,
+        [&](Task& t) {
+            if (i >= v.size())
+                return false;
+            t = Task{&s, (const u8*)v[i]->data(), (u32)v[i]->size(), false, 0, 0, i};
+            i++;
+            return true;
+        },
+        [&](const Task& t) { q.rows->emplace(*v[t.out], std::make_pair(t.lo, t.hi)); });
 }
 
 // of string i of the driving clause
@@ -276,6 +300,7 @@ inline bool Runner::from_rows(Rows& S, const std::vector<std::pair<u64, u64>>& R
         std::vector<u8> good(fresh.size(), 0);
         parallel_for(fresh.size() > 256 ? T : 1, fresh.size(), 64, [&](size_t a, size_t e, int) {
             Th t;
+            ask(fresh, a, e, drv);
             for (size_t i = a; i < e; i++)
                 good[i] = ok(fresh[i], drv, t);
         });

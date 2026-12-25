@@ -24,7 +24,7 @@ def mod(name, path):
 
 # id in report_01 -> name here, note in the table, key, link, hover text; label place in Fig. 1 (dx, dy, anchor)
 M = {
-    "v9/report": (
+    "v10/report": (
         "ilogs-search",
         "1 thread",
         "ilogs",
@@ -100,7 +100,7 @@ M = {
         (0, 22, "middle"),
     ),
 }
-ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", "v9/report"]
+ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", "v10/report"]
 DARK = ("infini-gram mini", "ripgrep", "grep", "tantivy")
 
 
@@ -155,7 +155,7 @@ def fig(P, R, small=False):
         f'<text transform="translate({10 if small else 14} {(Tp + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" fill="var(--text-2)">Size relative to the logs</text>'
     )
     for n, y, t, k in P:
-        mine, cx, cy, r = k == "v9/report", X(t), Y(y), 5 if small else 6
+        mine, cx, cy, r = k == "v10/report", X(t), Y(y), 5 if small else 6
         num = f"{n} \u00b7 {T(R[k]['events'][0])} per search \u00b7 {y:.2f}x the size of the logs"
         c = "#495057" if n in DARK else "#b4b9be"
         mk = (
@@ -215,7 +215,7 @@ def table(R):
 
     rows = []
     for k in ORDER:
-        r, mine = R[k], k == "v9/report"
+        r, mine = R[k], k == "v10/report"
         lim = lambda c, i: ("over 20 s" if k in ("igm", "infinigram") else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
         fit = "none" if not r["fit"] else f"{r['fit'] / 60:.0f} min"
         rows.append(
@@ -235,7 +235,7 @@ def cards(tmpl):  # compress's hover cards with this post's text
     return (
         m[:i]
         + json.dumps(
-            {v[2]: [v[0] + (" (ours)" if k == "v9/report" else ""), v[3], v[4]] for k, v in M.items()},
+            {v[2]: [v[0] + (" (ours)" if k == "v10/report" else ""), v[3], v[4]] for k, v in M.items()},
             ensure_ascii=False,
         )
         + m[i + end :]
@@ -245,8 +245,8 @@ def cards(tmpl):  # compress's hover cards with this post's text
 def main():
     R, jl, AG = r01.load(), r01.jl, r01.AG
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
-    me, P = R["v9/report"], points(R)
-    fr = jl(f"{AG}/v9/agents.json")["rows"]
+    me, P = R["v10/report"], points(R)
+    fr = jl(f"{AG}/v10/agents.json")["rows"]
     IG2 = [
         (a, b)
         for a, b, s in zip(jl(f"{AG}/base/infinigram.json")["rows"], jl(f"{AG}/base/fsx.json")["rows"], jl(f"{AG}/base/sets.json"))
@@ -279,7 +279,7 @@ def main():
         igd0=sum(a["events"] != b["events"] for a, b in ig),
         igd1=len(ig),
     )
-    ty = jl(f"{AG}/v9/types.json")
+    ty = jl(f"{AG}/v10/types.json")
     m1 = lambda k, x="new1", p=0.5: T(r01.q([y[x] for y in ty[k] if x in y], p))
     rg = jl(f"{AG}/v8/regex_rg.json")
     con = jl(f"{AG}/types/concept.json")

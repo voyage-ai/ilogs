@@ -26,7 +26,8 @@ struct Col {
     std::vector<std::vector<u32>> ls;  // the events of every value (fields with names, without sessions): a bitmap, or
                                        // a list for values of less than 1/256 of the events in fields with many
     mutable std::shared_ptr<void>
-        names;  // of the values, as objects of Python (py.cpp), made for the first query that counts per value
+        names;      // of the values, as objects of Python (py.cpp), made for the first query that counts per value
+    u32 peaks = 0;  // where peaks.bin has this field (index/peaks.hpp), 0: nowhere
     std::vector<NearCol> near;  // of a value: the newest event in every 1024 rows of the text index (near.hpp), or null
     u32 at(u64 d) const { return w == 1 ? p[d] : w == 2 ? ((const uint16_t*)p)[d] : ((const uint32_t*)p)[d]; }
 };
@@ -34,6 +35,7 @@ struct Best;
 struct Counts;
 struct Runs;
 struct SessionFiles;
+struct Peaks;
 struct Cols {
     std::vector<std::string> scored; /* fields of scores.bin */
     Region r, r2, r3;
@@ -60,6 +62,7 @@ struct Cols {
     }
     // per 4096 documents: which codes occur (code mod 64), or least and greatest number
     std::shared_ptr<Best> tops;
+    std::shared_ptr<Peaks> peaks;
     std::shared_ptr<Counts> counts;
     std::shared_ptr<Runs> runs;
     std::shared_ptr<Typos> typos;

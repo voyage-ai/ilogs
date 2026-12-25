@@ -139,6 +139,7 @@ struct Words {
     const WdOne* one = nullptr;
     const u8 *ls = nullptr, *tops = nullptr;
     u64 nz = 0, tsize = 0;
+    std::vector<u8> most16;  // of every word with factors per zone: the largest of every 16 zones, made when opened
     static u64 zones(u64 ndocs) { return ndocs / WZ + 1; }
     static u64 top_bytes(u64 nz) {
         return (nz + 63) / 64 * 64 + (nz + 15) / 16 * 64;
@@ -168,6 +169,13 @@ struct Words {
         of = (const u32*)part(((1ULL << h->obits) + 1) * 4);
         one = (const WdOne*)part(h->nones * sizeof(WdOne));
         d = p;
+        most16.assign(h->ntops * size16(), 0);
+#pragma omp parallel for schedule(static) num_threads(16)
+        for (u64 t = 0; t < h->ntops; t++)
+            for (u64 z = 0; z < nz; z++) {
+                u8& m = most16[t * size16() + z / 16];
+                m = std::max(m, tops[t * tsize + z]);
+            }
     }
     const WdWord* find(const std::string& x) const {
         if (!h || !h->nwords)
@@ -180,6 +188,30 @@ struct Words {
                     return e;
             }
         return nullptr;
+    }
+    // asks for the memory of find and find_rare for a hash: first where the words of the hash start, then those,
+    // then what a word found has: its text and largest factors
+    void ahead(u64 q, int step) const {
+        if (!h || !h->nwords)
+            return;
+        const u32* g = &wf[q >> (64 - h->wbits)];
+        const u64* r = h->nrare ? &rf[q >> (64 - h->rbits)] : nullptr;
+        if (!step) {
+            hint(g);
+            if (r)
+                hint(r);
+        } else if (step == 1) {
+            hint(w + *g);
+            if (r)
+                hint(ls + *r);
+        } else
+            for (const WdWord *e = w + *g, *z = w + g[1]; e < z; e++)
+                if (e->h == q) {
+                    hint(tx + e->text);
+                    if (e->top)
+                        for (u64 i = 0; i < size16(); i += 64)
+                            hint(top16(*e) + i);
+                }
     }
     // the stored list of a rare word or pair (its number of events, then what read_rare reads), or nullptr
     const u8* find_rare(const std::string& x) const {
@@ -246,6 +278,8 @@ struct Words {
     }
     const u8* top(const WdWord& x) const { return tops + (x.top - 1) * tsize; }
     const u32* top_at(const WdWord& x) const { return (const u32*)(top(x) + (nz + 63) / 64 * 64); }
+    const u8* top16(const WdWord& x) const { return &most16[(x.top - 1) * size16()]; }
+    u64 size16() const { return (nz + 1023) / 1024 * 64; }
     // the record of a zone
     static u32 bytes_of(u32 n) { return n < 8 ? 2 * n : 8 + n; }
     static void write_zone(std::vector<u8>& o, const u32* doc, const u8* fac, u32 n, u64 base) {

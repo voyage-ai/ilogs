@@ -24,6 +24,7 @@ struct Filt {
     bool len = false;
     const Runs* runs = nullptr;
     const Runs::List* list = nullptr;
+    const std::vector<Runs::Far>* far = nullptr;
     const u64* D = nullptr;
     u64 nd = 0, end = 0;
     u64 d0 = 0, d1 = ~0ULL;
@@ -57,6 +58,15 @@ struct Filt {
         }
         }
     }
+    // on a disk: what test(d) reads
+    void ask(u64 d) const {
+        if (k == RANGE)
+            hint(len ? (const void*)(D + d) : (const void*)(col->p + d * col->w));
+        else if (k == SET && !one)
+            hint(col->p + d * col->w);
+        for (auto& s : sub)
+            s.ask(d);
+    }
     bool zone_may(u64 b) const {  // can the 4096 documents of zone b hold a match?
         switch (k) {
         case AND:
@@ -74,6 +84,26 @@ struct Filt {
         case RANGE:
             return len ? !runs || runs->may(b, lo, hi)
                        : ((*zone)[b].second >= lo && (lo && list ? list->low[b] : (*zone)[b].first) <= hi);
+        default:
+            return true;
+        }
+    }
+    bool far_may(u64 g) const {  // the same for the 64 zones from 64 * g on
+        switch (k) {
+        case AND:
+            for (auto& s : sub)
+                if (!s.far_may(g))
+                    return false;
+            return true;
+        case OR:
+            for (auto& s : sub)
+                if (s.far_may(g))
+                    return true;
+            return false;
+        case SET:
+            return !far || (*far)[g].a & zmask;
+        case RANGE:
+            return !far || ((*far)[g].c >= lo && (lo ? (*far)[g].b : (*far)[g].a) <= hi);
         default:
             return true;
         }
@@ -161,6 +191,7 @@ struct Filt {
             const int w = col->w;
             const u8* p = col->p + a * w;
             const u64 lim = nd > a ? std::min<u64>(nd - a, Cols::Z) : 0;  // nd: documents
+            hint_pages(p, lim * w);
             if (nc * w <= 32)
                 for (u64 i = 0; i < lim; i += 64) {
                     const u64 have = std::min<u64>(64, lim - i);
@@ -219,7 +250,7 @@ struct Filt {
                             u64 z = m[i] & r.may(v) & ~y;
                             m[i] &= y;
                             for (; z; z &= z - 1)
-                                __builtin_prefetch(D + a + (e[k++] = (u16)(64 * i + __builtin_ctzll(z))));
+                                hint(D + a + (e[k++] = (u16)(64 * i + __builtin_ctzll(z))));
                         }
                     for (u32 j = 0; j < k; j++)
                         m[e[j] >> 6] |= (u64)test_len(a + e[j]) << (e[j] & 63);
@@ -253,6 +284,7 @@ struct Filt {
                 Runs::range(*list, b, m, lo, hi, (const u32*)col->p);
                 break;
             }
+            hint_pages(col->p + a * col->w, (nd > a ? std::min<u64>(nd - a, Cols::Z) : 0) * col->w);
             if (col->w == 4) {
                 const u64 lim = nd > a ? std::min<u64>(nd - a, Cols::Z) : 0;
                 const __m512i l = _mm512_set1_epi32((int)(u32)std::min<u64>(lo, ~0u)),
@@ -372,6 +404,8 @@ struct Filt {
         case SET:
             for (u32 i = 0; i < W; i++)
                 o[i] = 0;
+            if (col->bm.empty() || codes.size() > 16)
+                hint_pages(col->p + a * col->w, (u64)n * col->w);
             if (!col->bm.empty() && codes.size() <= 16)
                 for (u32 c : codes) {
                     if (!col->bm[c].empty()) {
@@ -425,6 +459,7 @@ struct Filt {
                     o[i] = lens(a + 64 * i);
             else {
                 const u64 L = lo, H = hi;
+                hint_pages(col->p + a * col->w, (u64)n * col->w);
                 const auto in = [L, H](u64 x) {
                     return x >= L && x <= H;
                 };
@@ -456,7 +491,7 @@ struct Filt {
                 for (u32 c : codes)
                     if (!col->bm[c].empty())
                         for (u32 o = 0; o <= 64; o += 8)
-                            __builtin_prefetch(&col->bm[c][(a >> 6) + o]);
+                            hint(&col->bm[c][(a >> 6) + o]);
         } else
             for (auto& s : sub)
                 s.fetch(a);
@@ -497,10 +532,39 @@ struct Filt {
         const u64 x = (d + 1 < nd ? D[d + 1] : end) - D[d] - 1;
         return x >= lo && x <= hi;
     }
-    void finish(u64 n) {  // documents that can match lie in [d0, d1); est: guess of the share that does
+    // the zones [a, e) up to the last one that can hold a match; a: there is none
+    u64 upto(u64 a, u64 e) const {
+        constexpr u64 F = Runs::FAR;
+        while (a < e && !zone_may(e - 1))
+            e = far_may((e - 1) / F) ? e - 1 : std::max(a, (e - 1) / F * F);
+        return e;
+    }
+    // [d0, d1) from the first to the last zone that can hold a match. A segment without one (all its events are older
+    // than the time asked for) is left out before anything else is looked up. A range that is hardly smaller stays: to
+    // test events against it would cost more than it saves
+    void narrow() {
+        if (k == ALL || k == NOT || d1 <= d0)
+            return;
+        constexpr u64 Z = Cols::Z, F = Runs::FAR;
+        u64 a = d0 / Z;
+        const u64 e = upto(a, (d1 + Z - 1) / Z);
+        while (a < e && !zone_may(a))
+            a = far_may(a / F) ? a + 1 : std::min(e, (a / F + 1) * F);
+        if (a >= e)
+            d0 = d1 = 0;
+        else if (2 * (e - a) * Z <= d1 - d0) {
+            d0 = std::max(d0, a * Z);
+            d1 = std::min(d1, e * Z);
+        }
+    }
+    void finish(u64 n) {  // documents that can match lie in [d0, d1); est: guess of the share of all that does
+        join(n);
+        narrow();
+    }
+    void join(u64 n) {
         d1 = std::min(d1, n);
         for (auto& s : sub)
-            s.finish(n);
+            s.join(n);
         if (k == SET) {
             nd = n;
             one = codes.size() == 1 && !col->bm.empty() && !col->bm[codes[0]].empty() ? col->bm[codes[0]].data()

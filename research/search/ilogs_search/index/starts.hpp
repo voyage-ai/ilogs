@@ -112,12 +112,15 @@ struct Starts {
         h = (const SbHeader*)r.p;
         if (r.n < 64 || h->magic != SB_MAGIC || h->n != n || r.n < 64 + h->lines * 64)
             throw std::runtime_error("bad " + f);
-        S = (const u8*)(h + 1);
+        h = (const SbHeader*)r.held(0, sizeof(SbHeader));
+        S = r.p + sizeof(SbHeader);
         for (u32 L = 32; L >= 4; L--)
             if (h->lens >> L & 1)
                 len[nlen++] = L;
     }
     explicit operator bool() const { return h; }
+    // Does every string of 4 bytes with at least T rows (and fewer than MOST) have an entry?
+    bool all_from(u64 T) const { return h && h->T <= T && nlen && len[nlen - 1] == 4; }
     // the longest listed end of q[0, m) for which ok(hit, L) holds (the caller compares the text there, as hashes can
     // be equal by chance): true if there is one; L: its length
     template <class F> bool find(const u8* q, size_t m, u32& L, Hit& o, F ok) const {
@@ -129,7 +132,7 @@ struct Starts {
         for (; i < nlen; i++) {
             g[i] = hash(q + m - len[i], len[i]);
             y[i] = reduce(g[i], h->lines);
-            __builtin_prefetch(S + 64 * y[i]);
+            hint(S + 64 * y[i]);
         }
         for (i = i0; i < nlen; i++) {
             L = len[i];

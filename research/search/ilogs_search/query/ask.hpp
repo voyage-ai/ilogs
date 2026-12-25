@@ -2,6 +2,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "query/needle.hpp"
 #include "query/filter.hpp"
@@ -12,18 +13,22 @@
 
 namespace ilogs_search {
 
+// the rows of strings, once they are looked up: {0, 0} for one that does not occur
+typedef std::unordered_map<std::string, std::pair<u64, u64>> RowsOf;
 // own: the clause of `all` that is made of pieces of the expression
 struct Query {
     std::shared_ptr<Fuzzy> fz;
     std::string rank;
     std::vector<Strs> all;
     Strs none;
+    std::shared_ptr<RowsOf> rows;  // set for a clause of several strings, which are looked up together
     std::shared_ptr<Regex> re;
     std::shared_ptr<Rx> rx;
     bool re_implies = false;
     int own = -1;
     Filt f;
     size_t k = 10;
+    u64 least = 0;  // with rank: events with a lower value are of no use, as other segments gave k better ones
     bool count = false;
     bool every = false;  // all events are wanted (with count and k = all): no shortcut for the newest few
     bool probe = false;  // one of several segments: first ask the numbers per class whether any event passes the filter

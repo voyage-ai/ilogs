@@ -83,7 +83,11 @@ inline bool Runner::rare(Plan& p, Out& o) {
     long long c = 0;
     o.top.clear();
     o.plan = drv == ROWS ? "rare rows" : "rare";
-    for (u64 x : d)
+    size_t asked = 0;
+    for (size_t i = 0; i < d.size(); i++) {
+        const u64 x = d[i];
+        if (g_on_disk && i == asked)
+            ask(d, i, asked = i + (p.all ? 64 : std::max<size_t>(16, 2 * i)), drv);
         if (ok(x, drv, p.t0)) {
             c++;
             if (o.top.size() < q.k)
@@ -93,6 +97,7 @@ inline bool Runner::rare(Plan& p, Out& o) {
             if (!p.all && o.top.size() >= q.k)
                 return true;
         }
+    }
     o.docs = c;
     return true;
 }
@@ -141,6 +146,7 @@ inline void Runner::stored_newest(Plan& p, Out& o, u32 few) {
     if (horizon >= n)
         return;
     newest_first(d);
+    ask(d, 0, std::min<size_t>(q.k, 16), drv);
     u32 tries = 0;
     const bool other_conditions = q.all.size() > 1 || !q.none.empty();
     const u64 long_text = q.all.size() < 2 ? cost::STORED_LONG_TEXT : cost::STORED_LONG_TEXT_CLAUSES;
@@ -368,10 +374,11 @@ inline Runner::CountCosts Runner::count_costs(const Plan& p) const {
         drv < 0 && !q.re && q.none.empty() ? cost::COUNT_FIELDS_EVENT_S : cost::COUNT_READ_EVENT_S * strings;
     const double bytes_per_s =
         q.rx && q.rx->fw && q.rx->fw->behind ? cost::RX_BEHIND_BYTES_PER_S : cost::RX_BYTES_PER_S;
-    c.reading = std::max(1.0, q.f.est * (q.f.d1 - q.f.d0)) * per_event +
-                (q.re && q.rx && !q.rx->one
-                     ? q.f.est * (s.doc_start[std::min(q.f.d1, n - 1)] - s.doc_start[q.f.d0]) / bytes_per_s
-                     : 0);
+    c.reading =
+        std::max(1.0, passing()) * per_event +
+        (q.re && q.rx && !q.rx->one ? passing() / std::max<u64>(1, q.f.d1 - q.f.d0) *
+                                          (s.doc_start[std::min(q.f.d1, n - 1)] - s.doc_start[q.f.d0]) / bytes_per_s
+                                    : 0);
     return c;
 }
 

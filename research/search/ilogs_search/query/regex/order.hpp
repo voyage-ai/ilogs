@@ -138,7 +138,7 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
     const size_t k = c.size();
     if (raw)
         for (size_t i = 0; i < std::min<size_t>(k, 24); i++)
-            __builtin_prefetch(&s.doc_start[c[i].d]);
+            hint(&s.doc_start[c[i].d]);
     const auto spans = [&](size_t i, u32 y, u64 len) -> const RxGate::Spans& {
         auto& x = f.at[y];
         if (!o.g[y].on)
@@ -184,7 +184,7 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
             e = std::min(z, p + f.pre);
         if (p < e)
             for (const u8* y = (const u8*)((u64)(x.p + p) & ~63ULL); y < x.p + e; y += 64)
-                __builtin_prefetch(y);
+                hint(y);
     };
     if (raw)
         for (size_t i = 0; i < std::min<size_t>(k, 6); i++)
@@ -192,7 +192,7 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
     for (size_t i = 0; i < k; i++) {
         if (raw) {
             if (i + 24 < k)
-                __builtin_prefetch(&s.doc_start[c[i + 24].d]);
+                hint(&s.doc_start[c[i + 24].d]);
             if (i + 6 < k)
                 ahead(i + 6);
         }
@@ -356,7 +356,7 @@ inline std::vector<u32> Runner::holds(const std::vector<u32>& d, Work& W) const 
         par(U, (d.size() + 7) / 8, [&](size_t i, int who) {
             for (size_t j = i * 8; j < std::min(d.size(), i * 8 + 8); j++) {
                 if (j + 8 < d.size())
-                    __builtin_prefetch(&s.doc_start[d[j + 8]]);
+                    hint(&s.doc_start[d[j + 8]]);
                 if (R.text_ok(d[j], -1, W.own[who].t))
                     W.own[who].good.push_back(d[j]);
             }
@@ -412,15 +412,15 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
             const u8 *y = (const u8*)((u64)(x.p + x.at[0].first) & ~63ULL),
                      *q = x.p + std::min(x.at[0].second, x.at[0].first + 768);
             for (; y < q; y += 64)
-                __builtin_prefetch(y);
+                hint(y);
         };
         for (size_t i = 0; i < std::min<size_t>(k, 24); i++)
-            __builtin_prefetch(&s.doc_start[c[i].d]);
+            hint(&s.doc_start[c[i].d]);
         for (size_t i = 0; i < std::min<size_t>(k, 6); i++)
             ahead(i);
         for (size_t i = 0; i < k; i++) {
             if (i + 24 < k)
-                __builtin_prefetch(&s.doc_start[c[i + 24].d]);
+                hint(&s.doc_start[c[i + 24].d]);
             if (i + 6 < k)
                 ahead(i + 6);
             auto& x = w.next[i % 8];

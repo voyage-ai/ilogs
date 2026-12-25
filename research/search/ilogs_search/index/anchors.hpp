@@ -87,7 +87,7 @@ struct Anchors {
         if (access((dir + "/an.bin").c_str(), F_OK) != 0 || !g_params.anchors)
             return;
         file.open_file(dir + "/an.bin", ram);
-        header = (const AnHeader*)file.p;
+        header = (const AnHeader*)file.held(0, sizeof(AnHeader));
         if (header->magic != AN_MAGIC)
             throw std::runtime_error("an.bin of an older layout (build it again with ilogs_anchor): " + dir);
         buckets = (const AnBucket*)(file.p + sizeof(AnHeader));
@@ -176,8 +176,8 @@ struct Anchors {
                 if (len) {
                     hint(p[i].at);
                     for (u32 y = 64; y < std::min<u32>(len, 384); y += 64)
-                        __builtin_prefetch(p[i].at + y);
-                    __builtin_prefetch(p[i].at + std::min<u32>(len, 384) - 1);
+                        hint(p[i].at + y);
+                    hint(p[i].at + std::min<u32>(len, 384) - 1);
                 }
             }
             for (u32 i = 0; i < np; i++) {
@@ -208,9 +208,9 @@ struct Anchors {
                     r2 = r;
             }
             if (r1.more)
-                __builtin_prefetch(r1.more);
+                hint(r1.more);
             if (r2.more && r2.n != ~0u)
-                __builtin_prefetch(r2.more);
+                hint(r2.more);
             if (r1.n <= g_params.anchor_few)
                 return;
         }

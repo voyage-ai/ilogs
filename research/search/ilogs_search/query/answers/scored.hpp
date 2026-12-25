@@ -14,6 +14,13 @@ template <class V> inline void Runner::add_group(V& g, u64 d, const Col& c) cons
         g[x]++;
 }
 
+// how many of these events, the highest value first, reach q.least
+inline u64 Runner::useful(const Col& c, const u32* events, u64 count) const {
+    if (!q.least)
+        return count;
+    return std::partition_point(events, events + count, [&](u32 d) { return c.at(d) >= q.least; }) - events;
+}
+
 inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const {
     BestAt once;
     if (!at)
@@ -24,23 +31,25 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
         return false;
     const Grams& B = C.tops->g;
     const u32* ev = C.best.at(q.rank).data();
+    const u64 listed = x->o1 - x->o0, last = useful(c, ev, listed);  // events from `last` on are below q.least
+    const bool whole = listed == n || last < listed;                 // no event of use is missing in the list
     const bool any = q.f.k == Filt::ALL && !q.f.dead && !q.f.d0 && q.f.d1 >= n;
     o.plan = "best lists";
     if (q.all.empty() && q.none.empty() && !q.re && !q.fz) {
         std::vector<const Col*> use;
         if (!any)
             fields(q.f, use);
-        for (u64 i = 0; i < x->o1 - x->o0 && o.top.size() < q.k; i++) {
+        for (u64 i = 0; i < last && o.top.size() < q.k; i++) {
             const u64 d = ev[i];
-            if (i + 32 < x->o1 - x->o0)
+            if (i + 32 < last)
                 for (const Col* y : use)
-                    __builtin_prefetch(y->p + (u64)ev[i + 32] * y->w);
+                    hint(y->p + (u64)ev[i + 32] * y->w);
             if (any || (d >= q.f.d0 && d < q.f.d1 && q.f.test(d))) {
                 o.top.push_back(d);
                 o.score.push_back(c.at(d));
             }
         }
-        return o.top.size() >= q.k || x->o1 - x->o0 == n;
+        return o.top.size() >= q.k || whole;
     }
     if (!at->gate) {
         at->gate.reset(new Gate(lists(&B)));
@@ -58,7 +67,7 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
     std::vector<u64>&top = at->found.top, &score = at->found.score;
     const double end = now() + most;
     std::vector<Cand> v;
-    for (u64& z = at->zone; z < x->z1 && top.size() < q.k; z++, at->read = 0) {
+    for (u64& z = at->zone; z < x->z1 && B.first[z] - x->o0 < last && top.size() < q.k; z++, at->read = 0) {
         if (now() > end) {
             at->over = false;
             return false;
@@ -73,7 +82,10 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
         for (u32 w = 0; w < GW; w++) {
             for (u64 y = m[w]; y; y &= y - 1) {
                 const int i = __builtin_ctzll(y);
-                const u64 d = ev[a + __builtin_popcountll(S[w] & ((1ULL << i) - 1))];
+                const u64 y0 = a + __builtin_popcountll(S[w] & ((1ULL << i) - 1));
+                if (y0 >= last)
+                    break;
+                const u64 d = ev[y0];
                 if (any || (d >= q.f.d0 && d < q.f.d1 && q.f.test(d)))
                     v.push_back({d, (u32)(64 * w + i)});
             }
@@ -108,7 +120,7 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
     }
     o.top = top;
     o.score = score;
-    return top.size() >= q.k || x->o1 - x->o0 == n;
+    return top.size() >= q.k || whole;
 }
 
 // the events that meet the filter: from those in the order of a field, or by zones of 4096. false: more than `most`
@@ -137,7 +149,7 @@ inline bool Runner::filtered(std::vector<u32>& v, u64 most) const {
                 for (auto i = a; i < b; i++) {
                     if (i + 32 < b)
                         for (const Col* x : use)
-                            __builtin_prefetch(x->p + (u64)i[32] * x->w);
+                            hint(x->p + (u64)i[32] * x->w);
                     if (*i >= q.f.d0 && *i < q.f.d1 && (only || q.f.test(*i)))
                         v.push_back(*i);
                 }
@@ -281,7 +293,7 @@ inline bool Runner::best_of(Out& o, Falling& f, int skip, bool tested, double mo
         for (size_t i = 0; i < x.size(); i++) {
             if (i + 24 < x.size())
                 for (const Col* y : use)
-                    __builtin_prefetch(y->p + (x[i + 24] & 0xFFFFFFFF) * y->w);
+                    hint(y->p + (x[i + 24] & 0xFFFFFFFF) * y->w);
             const u64 d = (u32)x[i];
             x[m] = x[i];
             m += (any || q.f.test(d)) && sets(d, 0);
@@ -295,13 +307,15 @@ inline bool Runner::best_of(Out& o, Falling& f, int skip, bool tested, double mo
                 continue;
             last = v[i];
             const u64 d = (u32)last;
+            if (last >> 32 < q.least)
+                return true;
             if (more()) {
                 if (i + 12 < e)
-                    __builtin_prefetch(&s.doc_start[(u32)v[i + 12]]);
+                    hint(&s.doc_start[(u32)v[i + 12]]);
                 if (i + 4 < e && !s.text.z) {
                     const u8* p = s.text.addr(s.doc_start[(u32)v[i + 4]]);
                     for (int l = 0; l < 6; l++)
-                        __builtin_prefetch(p + 64 * l);
+                        hint(p + 64 * l);
                 }
             }
             if (good(d)) {
@@ -388,18 +402,19 @@ inline bool Runner::ranked_best(Out& o, const Col& c) {
     if (drv < 0 || total > 20 * q.k * (n / C.most() + 1) / 10) {
         Th t;
         size_t i = 0;
-        for (; i < B.size() && o.top.size() < q.k; i++) {
+        const u64 last = useful(c, B.data(), B.size());
+        for (; i < last && o.top.size() < q.k; i++) {
             if (words && i % 16 == 15 && now() > t1)
                 break;
             if (i + 8 < B.size())
-                __builtin_prefetch(&s.doc_start[B[i + 8]]);
+                hint(&s.doc_start[B[i + 8]]);
             if (ok(B[i], -1, t)) {
                 o.top.push_back(B[i]);
                 o.score.push_back(c.at(B[i]));
             }
         }
         o.plan = "best";
-        if (o.top.size() >= q.k || (i == B.size() && i == n))
+        if (o.top.size() >= q.k || (i == last && (i == n || last < B.size())))
             return true;
         o.top.clear();
         o.score.clear();
@@ -412,7 +427,7 @@ inline void Runner::ranked_exact(Out& o, const Col& c) {
     const auto& z = C.zone.at(q.rank);
     typedef std::pair<u64, u64> P;
     std::vector<std::vector<P>> own(std::max(1, q.T));
-    std::atomic<u64> bar{0};
+    std::atomic<u64> bar{q.least};
     const auto worse = std::greater<P>();
     const auto take = [&](u64 b, const u64* m, int who) {
         auto& h = own[who];
@@ -461,7 +476,7 @@ inline bool Runner::ranked_lists(Out& o, const Col& c, const Gate& gate, double 
     std::vector<std::pair<u32, u32>> ord(z1 - z0 + 1);
     std::vector<P> best;
     std::atomic<size_t> nx{0};
-    std::atomic<u64> bar{0};
+    std::atomic<u64> bar{q.least};
     const int T = q.T;
     const bool sure = gate.sure();
     o.plan = "rank lists";
@@ -544,7 +559,7 @@ inline void Runner::ranked_rare(Out& o, const Col& c, const std::vector<u64>& ca
             v.push_back({c.at(d), d});
     std::sort(v.rbegin(), v.rend());
     for (auto& x : v) {
-        if (best.size() >= q.k)
+        if (best.size() >= q.k || x.first < q.least)
             break;
         if (ok(x.second, drv, t))
             best.push_back(x);
@@ -575,7 +590,7 @@ inline void Runner::ranked_zones(Out& o, const Col& c) {
     std::sort(ord.rbegin(), ord.rend());
     o.plan = "rank zones";
     std::atomic<size_t> nx{0};
-    std::atomic<u64> bar{0};
+    std::atomic<u64> bar{q.least};
     const int T = q.T;
     std::mutex mu;
     parallel((int)std::min<size_t>(T, ord.size()), [&](int) {
@@ -621,10 +636,10 @@ inline void Runner::ranked(Out& o) {
     // by cost: the best events in the order of their scores, through their own lists; all rows of the driving
     // clause; all events that meet the filter; below: the lists of all events
     const int force = switches().plan;
-    const double share = std::max(1e-12, std::min(q.f.est, (double)(q.f.d1 - q.f.d0) / n)),
-                 need = q.k / std::max(1e-12, std::min<double>(drv >= 0 ? total : n, n) * share) *
-                        n;  // need: how many of the best events to look at until k are found, when scores and
-                            // conditions have nothing to do with each other
+    const double share = std::max(1e-12, std::min(q.f.est, (double)(q.f.d1 - q.f.d0) / n));
+    double need = q.k / std::max(1e-12, std::min<double>(drv >= 0 ? total : n, n) * share) *
+                  n;  // need: how many of the best events to look at until k are found, when scores and
+                      // conditions have nothing to do with each other
     const int U = std::min(q.T, 8);
     const double tests =
         q.f.k == Filt::ALL ? 0 : cost::SCORE_FILTER_TEST_S * std::min<double>(total, q.k / std::max(1e-12, q.f.est));
@@ -643,6 +658,17 @@ inline void Runner::ranked(Out& o) {
                                    : std::min(cost::SCORE_TEXT_S * q.k * n / std::max<u64>(1, total),
                                               cost::SCORE_FILTER_ROW_S * total));
     const auto bl = C.best.find(q.rank);
+    if (q.least && bl != C.best.end()) {
+        const u64 all = bl->second.size(), last = useful(c, bl->second.data(), all);
+        if (last < all) {
+            if (!last) {
+                o.docs = 0;
+                o.plan = "none better";
+                return;
+            }
+            need = std::min(need, (double)last);
+        }
+    }
     const bool own = bl != C.best.end() && C.tops && !C.tops->of.empty();
     const auto wipe = [&] {
         o.top.clear();

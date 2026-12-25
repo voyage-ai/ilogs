@@ -413,7 +413,7 @@ struct Shapes {
         const auto add = [&](size_t a, size_t e, EvSet& s) {
             for (size_t j = a; j < e; j++) {
                 if (j + 4 < e)
-                    __builtin_prefetch(data + at[few[j + 4]]);
+                    hint(data + at[few[j + 4]]);
                 const u8* p = data + at[few[j]];
                 u32 x = 0;
                 for (u32 k = docs[few[j]]; k; k--) {

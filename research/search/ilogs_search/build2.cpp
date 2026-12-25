@@ -1,16 +1,19 @@
-// ilogs_build2 cpu THREADS S 1 PLAN [TEXTREF]
+// ilogs_build2 cpu THREADS S 1 PLAN [TEXTREF [LAST]]
 // Builds the text index of the segments listed in PLAN (one line per segment: OUT_DIR PREFIX...): the suffix array of
-// the text (libsais / libsais64 with OpenMP), from it the BWT in runs (wt.bin), the text positions k * S with their
-// rows (samp.bin, marks.bin; ilogs_embed later moves the marks into wt.bin) and the starts of the events (doff.bin,
-// moff.bin). TEXTREF=1: write parts.txt (the prepare parts hold text and metadata) instead of copying them to text.bin
-// / meta.bin. Two stages overlap: segment i+1 is read and sorted while segment i gets its files. Prints "[step] name:
-// seconds" (per segment) and "shard ... text_bytes N" lines. The first and fourth argument are fixed (earlier versions
-// had choices). With TEXTREF the files that need no sorting (parts.txt, doff.bin, moff.bin and a first hdr.bin) are
-// written as soon as the text is read, and "[early] OUT_DIR" is printed: from then on the builders that read only the
-// events can run (ILOGS_TEXT_ONLY), while the suffixes are sorted.
+// the text (suffixes.hpp: in pieces that are merged; a small text with libsais at once), from it the BWT in runs with
+// the marks of the rows whose text position k * S is stored (wt.bin), these positions (samp.bin) and the starts of the
+// events (doff.bin, moff.bin). LAST: these files have only every LAST-th position; those with the positions
+// k * S, which the other builders read (ILOGS_DENSE), go to a folder in ILOGS_DA_DIR. TEXTREF=1: write parts.txt (the
+// prepare parts hold text and metadata) instead of copying them to text.bin / meta.bin. Two stages overlap: segment i+1
+// is read and sorted while segment i gets its files. Prints "[step] name: seconds" (per segment) and "shard ...
+// text_bytes N" lines. The first and fourth argument are fixed (earlier versions had choices). With TEXTREF the files
+// that need no sorting (parts.txt, doff.bin, moff.bin and a first hdr.bin) are written as soon as the text is read, and
+// "[early] OUT_DIR" is printed: from then on the builders that read only the events can run (ILOGS_TEXT_ONLY), while
+// the suffixes are sorted.
 #include "builders.hpp"
-#include "libsais.h"
 #include "libsais64.h"
+#include "prefixes.hpp"
+#include "suffixes.hpp"
 #include <condition_variable>
 #include <fstream>
 #include <mutex>
@@ -19,13 +22,14 @@
 
 using namespace ilogs_search;
 
+constexpr u64 PAD = 128;  // bytes after the text that can be read
+
 struct Job {
     std::string out;
     std::vector<std::string> pre;
 };
 
 struct Stage1 {
-    uint32_t unit = 1;  // Header.samp_unit
     Job job;
     u64 n = 0, ndocs = 0, msz = 0;
     u8* T = nullptr;  // text
@@ -34,12 +38,11 @@ struct Stage1 {
     u8* Mt = nullptr;
     u64* Mo = nullptr;
     std::vector<u64> tb, mb;  // text / meta base offset of each part
-    u8* SP = nullptr;
-    u64 nsamp = 0, sb = 0;  // samples
+    uint32_t* SP = nullptr;   // the stored positions, divided by S
+    u64 nsp = 0;
     Line* MK = nullptr;
     u64 nl = 0;  // which rows have a stored position
     double t_read = 0, t_bwt = 0;
-    std::thread docs;  // writes the document of every row (save_docs) while the BWT is packed and written
 };
 
 static void read_chunks(Stage1& st, int threads) {
@@ -59,7 +62,7 @@ static void read_chunks(Stage1& st, int threads) {
     st.msz = mb[K];
     st.tb = tb;
     st.mb = mb;
-    st.T = big_alloc(st.n);
+    st.T = big_alloc(st.n + PAD);
     st.D = (u64*)big_alloc(st.ndocs * 8);
     st.Mt = big_alloc(st.msz);
     st.Mo = (u64*)big_alloc((st.ndocs + 1) * 8);
@@ -77,84 +80,94 @@ static void read_chunks(Stage1& st, int threads) {
     st.T[st.n - 1] = 0xFA;
 }
 
-// BWT and samples from SA (any integer type), in parallel
-template <class I> static void from_sa(Stage1& st, const I* SA, u64 S, int threads) {
-    const u64 n = st.n;
-    const u8* T = st.T;
-    st.B = big_alloc(n);
-    u8* B = st.B;
-#pragma omp parallel for schedule(static) num_threads(threads)
-    for (u64 i = 0; i < n; i++) {
-        u64 p = (u64)SA[i];
-        B[i] = T[p ? p - 1 : n - 1];
-    }
-    st.nl = n / LB + 1;
-    st.MK = (Line*)big_alloc(st.nl * sizeof(Line));
-    Line* MK = st.MK;
-#pragma omp parallel for schedule(static) num_threads(threads)
-    for (u64 j = 0; j < st.nl; j++)  // each line is owned by one thread
-        for (u64 i = j * LB, e = std::min(n, i + LB); i < e; i++)
-            if ((u64)SA[i] % S == 0)
-                MK[j].w[(i % LB) >> 6] |= 1ULL << (i & 63);
-    line_counts(MK, st.nl, threads);
-    st.unit = (uint32_t)S;  // positions are multiples of S: store position / S
-    st.sb = 1;
-    while ((1ULL << (8 * st.sb)) <= n / S)
-        st.sb++;
-    const u64 sq = st.sb;
-    st.nsamp = (n - 1) / S + 1;
-    st.SP = big_alloc(st.nsamp * sq);
-    u8* SP = st.SP;
-#pragma omp parallel for schedule(static) num_threads(threads)
-    for (u64 j = 0; j < st.nl; j++) {
-        u64 r = MK[j].cnt;
-        for (u64 i = j * LB, e = std::min(n, i + LB); i < e; i++)
-            if ((MK[j].w[(i % LB) >> 6] >> (i & 63)) & 1)
-                put_sample(SP + (r++) * sq, (u64)SA[i] / S, sq);
-    }
-}
-
 // ILOGS_DA_DIR: the document of every row (u32), known here from the suffix array, for ilogs_heavy (events per node): a
 // file in that directory (use one in memory, such as /dev/shm), named after the index directory; ilogs_heavy removes it
-template <class I> static void save_docs(const Stage1& st, const I* SA, int threads) {
+static uint32_t* docs_file(const Stage1& st) {
     const char* dd = getenv("ILOGS_DA_DIR");
     if (!dd || st.ndocs >> 32)
-        return;
-    const u64 n = st.n;
-    std::vector<uint32_t> B((n >> 20) + 2);  // first document that starts after byte b << 20
-    for (u64 b = 0; b < B.size(); b++)
-        B[b] = (uint32_t)(std::upper_bound(st.D, st.D + st.ndocs, b << 20) - st.D);
+        return nullptr;
     mkdir(st.job.out.c_str(), 0755);  // the name is made from the real path
     const std::string fn = da_name(dd, st.job.out);
     const int fd = open(fn.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0 || ftruncate(fd, n * 4)) {
-        fprintf(stderr, "cannot write %s\n", fn.c_str());
-        if (fd >= 0)
-            close(fd);
-        return;
-    }
-    uint32_t* o = (uint32_t*)mmap(nullptr, n * 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    close(fd);
+    void* o = fd < 0 || ftruncate(fd, st.n * 4) ? MAP_FAILED
+                                                : mmap(nullptr, st.n * 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fd >= 0)
+        close(fd);
     if (o == MAP_FAILED) {
+        fprintf(stderr, "cannot write %s\n", fn.c_str());
         unlink(fn.c_str());
-        return;
+        return nullptr;
     }
+    return (uint32_t*)o;
+}
+
+// Which rows have a stored position, these positions, and the document of every row, from the places of the rows in the
+// text: places(a, left, m, o) writes those of rows [a - left, a + m) to o - left ... Also what the frequent strings of
+// the text are (prefixes.hpp)
+template <class F> static void from_places(Stage1& st, F places, u64 S, int threads) {
+    constexpr u64 BLOCK = Suffixes::BLOCK, NEAR = 13;
+    const u64 n = st.n, nb = (n + BLOCK - 1) / BLOCK;
+    if ((n - 1) / S >> 32)
+        throw std::runtime_error("over 2^32 stored positions");
+    st.nl = n / LB + 1;
+    st.MK = (Line*)big_alloc(st.nl * sizeof(Line));
+    std::vector<uint32_t> B((n >> NEAR) + 2);  // first document that starts after byte b << NEAR
 #pragma omp parallel for schedule(static) num_threads(threads)
-    for (u64 i = 0; i < n; i++) {
-        if (i + 24 < n) {
-            __builtin_prefetch(&B[(u64)SA[i + 24] >> 20]);
+    for (u64 b = 0; b < B.size(); b++)
+        B[b] = (uint32_t)(std::upper_bound(st.D, st.D + st.ndocs, b << NEAR) - st.D);
+    uint32_t* docs = docs_file(st);
+    std::vector<std::vector<uint32_t>> part(nb);
+    Prefixes strings(st.T, n, nb, threads);
+#pragma omp parallel num_threads(threads)
+    {
+        std::vector<u64> buffer(Prefixes::LEFT + BLOCK + Prefixes::RIGHT + 32, 0);
+        u64* const o = buffer.data() + Prefixes::LEFT;
+#pragma omp for schedule(dynamic, 1)
+        for (u64 b = 0; b < nb; b++) {
+            const u64 a = b * BLOCK, m = std::min(n - a, BLOCK);
+            places(a, std::min(a, Prefixes::LEFT), std::min(n - a, m + Prefixes::RIGHT), o);
+            Line* const mk = st.MK + b * (BLOCK / LB);
+            part[b].reserve(BLOCK / S * 2);
+            for (u64 i = 0; i < m; i++)
+                if (o[i] % S == 0) {
+                    mk[i / LB].w[(i % LB) >> 6] |= 1ULL << (i % LB & 63);
+                    part[b].push_back((uint32_t)(o[i] / S));
+                }
+            if (docs)
+                for (u64 i = 0; i < m; i++) {
+                    __builtin_prefetch(&B[o[i + 24] >> NEAR]);
+                    __builtin_prefetch(st.D + B[o[i + 12] >> NEAR]);
+                    const u64 p = std::min<u64>(o[i], n - 2), x = p >> NEAR;
+                    docs[a + i] = (uint32_t)(std::upper_bound(st.D + B[x], st.D + B[x + 1], p) - st.D) - 1;
+                }
+            if (docs)
+                strings.read(b, a, m, o, omp_get_thread_num());
         }
-        if (i + 12 < n)
-            __builtin_prefetch(st.D + B[(u64)SA[i + 12] >> 20]);
-        const u64 p = std::min<u64>((u64)SA[i], n - 2), b = p >> 20;
-        o[i] = (uint32_t)(std::upper_bound(st.D + B[b], st.D + B[b + 1], p) - st.D) - 1;
     }
-    munmap(o, n * 4);
+    if (docs) {
+        munmap(docs, n * 4);
+        strings.join();
+        strings.leave(st.job.out, threads);
+        printf("[rows] %s\n", st.job.out.c_str());
+        fflush(stdout);
+    }
+    line_counts(st.MK, st.nl, threads);
+    std::vector<u64> at(nb + 1, 0);
+    for (u64 b = 0; b < nb; b++)
+        at[b + 1] = at[b] + part[b].size();
+    st.nsp = at[nb];
+    st.SP = (uint32_t*)big_alloc(st.nsp * 4);
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u64 b = 0; b < nb; b++) {
+        std::copy(part[b].begin(), part[b].end(), st.SP + at[b]);
+        std::vector<uint32_t>().swap(part[b]);
+    }
 }
 
 static bool g_textref = false;
 
-static void write_header(const std::string& dir, const Header& h) {  // readers never see half of it
+// readers never see half of it
+static void write_header(const std::string& dir, const Header& h) {
     const std::string f = dir + "/hdr.bin";
     FILE* g = fopen((f + ".tmp").c_str(), "wb");
     if (!g || fwrite(&h, sizeof(h), 1, g) != 1 || fclose(g) || rename((f + ".tmp").c_str(), f.c_str()))
@@ -211,35 +224,96 @@ static void write_early(const Stage1& st, u64 S, int threads) {
 static void free_text(Stage1& st) {
     if (!g_textref)
         return;
-    big_free(st.T, st.n);
-    big_free(st.Mt, st.msz);
+    big_drop(st.T, st.n + PAD);
+    big_drop(st.Mt, st.msz);
     st.T = st.Mt = nullptr;
 }
 
 static void sa_stage(Stage1& st, u64 S, int threads) {
-    const u64 n = st.n;
+    // a piece per thread, of 64 MB to 1.9 GB
+    const u64 n = st.n, want = std::max<u64>(std::min<u64>(threads, n >> 26), n / 1900000000 + 1),
+              pieces = option("ILOGS_PIECES", std::min<u64>(want, 250));
+    if (pieces > 1 && Suffixes::fits(st.T, n, st.D, st.ndocs, threads)) {
+        Suffixes s(st.T, n, st.D, st.ndocs, threads);
+        if (s.sort(pieces)) {
+            std::swap(st.B, s.bwt);
+            Timer tm;
+            from_places(st, [&](u64 a, u64 left, u64 m, u64* o) { s.places(a, left, m, o); }, S, threads);
+            tm.step("events of the rows, stored positions");
+            s.release();
+            return free_text(st);
+        }
+    }
+    const auto from_array = [&](const auto* SA) {
+        st.B = big_alloc(n);
+#pragma omp parallel for schedule(static) num_threads(threads)
+        for (u64 i = 0; i < n; i++)
+            st.B[i] = st.T[SA[i] ? SA[i] - 1 : n - 1];
+        from_places(
+            st, [&](u64 a, u64 left, u64 m, u64* o) { std::copy(SA + a - left, SA + a + m, o - left); }, S, threads);
+        big_drop((void*)SA, n * sizeof *SA);
+        free_text(st);
+    };
     if (n < (1ULL << 31) - 16) {
         int32_t* SA = (int32_t*)big_alloc(n * 4);
         if (libsais_omp(st.T, SA, (int32_t)n, 0, nullptr, threads) != 0)
             abort();
-        from_sa(st, SA, S, threads);
-        free_text(st);
-        st.docs = std::thread([&st, SA, n, threads] {
-            save_docs(st, SA, threads);
-            big_free(SA, n * 4);
-        });
+        from_array(SA);
     } else {
         int64_t* SA = (int64_t*)big_alloc(n * 8);
         if (libsais64_omp(st.T, SA, (int64_t)n, 0, nullptr, threads) != 0)
             abort();
-        from_sa(st, SA, S, threads);
-        free_text(st);
-        st.docs = std::thread([&st, SA, n, threads] {
-            save_docs(st, SA, threads);
-            big_free(SA, n * 8);
-        });
+        from_array(SA);
     }
 }
+
+// every k-th of the stored positions only: marks and positions
+static void thin(Stage1& st, u64 k, int threads) {
+    const u64 C = (st.nl + 1023) / 1024;
+    std::vector<std::vector<uint32_t>> part(C);
+#pragma omp parallel for schedule(dynamic, 16) num_threads(threads)
+    for (u64 c = 0; c < C; c++)
+        for (u64 j = c * 1024; j < std::min(st.nl, (c + 1) * 1024); j++) {
+            Line& l = st.MK[j];
+            u64 at = l.cnt;
+            for (u64& w : l.w)
+                for (u64 m = w; m; m &= m - 1, at++)
+                    if (st.SP[at] % k)
+                        w &= ~(m & -m);
+                    else
+                        part[c].push_back((uint32_t)(st.SP[at] / k));
+        }
+    line_counts(st.MK, st.nl, threads);
+    big_drop(st.SP, st.nsp * 4);
+    st.nsp = 0;
+    for (auto& x : part)
+        st.nsp += x.size();
+    uint32_t* o = st.SP = (uint32_t*)big_alloc(st.nsp * 4);
+    for (auto& x : part)
+        o = std::copy(x.begin(), x.end(), o);
+}
+
+// the BWT with its marks, the stored positions and the header, to the folder o; the header last
+static void write_index(const Stage1& st, const u64* freq, Header h, u64 S, const std::string& o, int threads) {
+    mkdir(o.c_str(), 0755);
+    u64 bytes = 0;
+    u8* L = build_rl(st.B, st.n, freq, h, threads, bytes, st.MK);
+    h.s = h.samp_unit = S;
+    h.sb = 1;
+    while ((1ULL << (8 * h.sb)) <= st.n / S)
+        h.sb++;
+    u8* sp = big_alloc(st.nsp * h.sb + 8);
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u64 c = 0; c < st.nsp; c++)
+        memcpy(sp + c * h.sb, &st.SP[c], h.sb);
+    pwrite_all(o + "/wt.bin", L, bytes, threads);
+    pwrite_all(o + "/samp.bin", sp, st.nsp * h.sb, threads);
+    big_drop(sp, st.nsp * h.sb + 8);
+    big_drop(L, bytes);
+    write_header(o, h);
+}
+
+static u64 g_last = 0;
 
 static void finish_stage(Stage1& st, u64 S, int threads) {
     Timer tm;
@@ -269,49 +343,52 @@ static void finish_stage(Stage1& st, u64 S, int threads) {
     printf("[stat] bwt_runs %llu n %llu\n", (unsigned long long)runs, (unsigned long long)n);
     for (int c = 0; c < 256; c++)
         h.C[c + 1] = h.C[c] + freq[c];
-    u64 wt_bytes = 0;
-    u8* L = build_rl(st.B, n, freq.data(), h, threads, wt_bytes);
-    big_free(st.B, n);
-    tm.step("BWT in runs");
     h.samp_mode = 1;
-    h.sb = st.sb;
-    h.samp_unit = st.unit;
+    h.rl_marks = 1;
     const std::string& o = st.job.out;
-    pwrite_all(o + "/wt.bin", L, wt_bytes, threads);
-    pwrite_all(o + "/marks.bin", st.MK, st.nl * sizeof(Line), threads);
-    pwrite_all(o + "/samp.bin", st.SP, st.nsamp * h.sb, threads);
     if (!g_textref) {  // else text and metadata stay in the prepare parts: write_early named them (absolute paths)
         pwrite_all(o + "/text.bin", st.T, n, threads);
         pwrite_all(o + "/meta.bin", st.Mt, st.msz, threads);
         pwrite_all(o + "/doff.bin", st.D, st.ndocs * 8, threads);
         pwrite_all(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8, threads);
     }
-    write_header(o, h);  // last: the header of the whole index replaces the early one
-    tm.step("write");
-    st.docs.join();  // it reads the starts of the events, which go now
-    tm.step("documents of the rows");
-    big_free(L, wt_bytes);
-    big_free(st.MK, st.nl * sizeof(Line));
-    big_free(st.SP, st.nsamp * h.sb);
-    big_free(st.T, n);
-    big_free(st.D, st.ndocs * 8);
-    big_free(st.Mt, st.msz);
-    big_free(st.Mo, (st.ndocs + 1) * 8);
+    if (g_last) {
+        write_index(st, freq.data(), h, S, da_name(getenv("ILOGS_DA_DIR"), o) + ".index", threads);
+        tm.step("BWT in runs, written");
+        printf("[index] %s\n", o.c_str());
+        fflush(stdout);
+        thin(st, g_last / S, threads);
+        write_index(st, freq.data(), h, g_last, o, threads);
+    } else
+        write_index(st, freq.data(), h, S, o, threads);
+    tm.step("BWT in runs, written, with the places that stay");
+    big_drop(st.B, n);
+    big_drop(st.SP, st.nsp * 4);
+    big_drop(st.MK, st.nl * sizeof(Line));
+    big_drop(st.T, n + PAD);
+    big_drop(st.D, st.ndocs * 8);
+    big_drop(st.Mt, st.msz);
+    big_drop(st.Mo, (st.ndocs + 1) * 8);
     delete hp;
 }
 
 int main(int argc, char** argv) {
-    if (argc != 6 && argc != 7) {
-        fprintf(stderr, "usage: ilogs_build2 cpu THREADS S 1 PLAN [TEXTREF]\n");
+    if (argc < 6 || argc > 8) {
+        fprintf(stderr, "usage: ilogs_build2 cpu THREADS S 1 PLAN [TEXTREF [LAST]]\n");
         return 1;
     }
     if (std::string(argv[1]) != "cpu" || atoi(argv[4]) != 1) {
         fprintf(stderr, "ilogs_build2: only \"cpu\" and MODE 1\n");
         return 1;
     }
-    g_textref = argc == 7 && atoi(argv[6]) == 1;
+    g_textref = argc > 6 && atoi(argv[6]) == 1;
     int threads = atoi(argv[2]);
     u64 S = strtoull(argv[3], nullptr, 10);
+    g_last = argc > 7 ? strtoull(argv[7], nullptr, 10) : 0;
+    if (g_last % S || (g_last && !getenv("ILOGS_DA_DIR"))) {
+        fprintf(stderr, "ilogs_build2: LAST is a multiple of S and needs ILOGS_DA_DIR\n");
+        return 1;
+    }
     std::vector<Job> jobs;
     std::ifstream in(argv[5]);
     for (std::string line; std::getline(in, line);) {

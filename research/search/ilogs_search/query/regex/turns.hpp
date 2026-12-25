@@ -366,7 +366,9 @@ private:
     // Events can be long. Instead of reading them, their rows among those that are left of the covers can be followed
     bool by_rows(const std::vector<u32>& d) const {
         const Seconds t = seconds(d);
-        return t.can_follow && (few ? d[0] % 2 : t.follow < t.read);
+        if (few && (s.row_events || t.follow < 1e-3))  // tests; without rows.bin every row takes long to locate
+            return t.can_follow && d[0] % 2;
+        return t.can_follow && t.follow < t.read;
     }
     std::vector<u32> follow_rows(const std::vector<u32>& d) const {
         std::vector<u32> o;
@@ -715,7 +717,7 @@ private:
             if (at % 16 == 15 && now() > end)
                 return false;
             if (at + 8 < order->size())
-                __builtin_prefetch(&R.s.doc_start[(*order)[at + 8]]);
+                hint(&R.s.doc_start[(*order)[at + 8]]);
             const u32 d = (*order)[at];
             if (!R.ok(d, -1, text))
                 continue;

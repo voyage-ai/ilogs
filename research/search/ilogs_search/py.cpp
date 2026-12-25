@@ -4,11 +4,13 @@
 #include "python/args.hpp"
 #include "python/filters.hpp"
 #include "python/index.hpp"
+#include "python/catalogs.hpp"
 #include "python/queries.hpp"
 #include "python/results.hpp"
 #include "python/sessions.hpp"
 #include "audit/python.hpp"  // module ilogs_search.audit: the audit tools
 #include "python/strings.hpp"
+#include "serve.hpp"
 using namespace ilogs_search;
 
 // Methods called for every query, without the argument handling of pybind11 (about 0.2 us)
@@ -78,8 +80,8 @@ static void after_fork() {
     Index::odd_lock().unlock();
 }
 static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
-    if (na != 18) {
-        PyErr_SetString(PyExc_TypeError, "ask: 18 arguments");
+    if (na != 18 && na != 19) {
+        PyErr_SetString(PyExc_TypeError, "ask: 18 or 19 arguments");
         return nullptr;
     }
     const Index& ix = self_of(self);
@@ -95,6 +97,11 @@ static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
         size_t width = 0;
         if (a[17] != Py_None) {
             width = PyLong_AsSize_t(a[17]);
+            if (PyErr_Occurred())
+                return nullptr;
+        }
+        if (na == 19) {
+            r.a.least = PyLong_AsUnsignedLongLong(a[18]);
             if (PyErr_Occurred())
                 return nullptr;
         }
@@ -209,6 +216,7 @@ static void bind_helpers(py::module_& m) {
     m.def("last_seconds", []() {
         return g_params.last_seconds;
     });  // engine time of the last count_many / count_batch, without conversions
+    m.def("forget_pages", []() { g_disk.forget(); });    // after the files of an index were dropped from memory
     m.def("ht_count", [](const Index& x, py::bytes q) {  // tree alone: count, or -1 (tests)
         std::string s = q;
         u64 c, p;
@@ -228,8 +236,6 @@ static void bind_helpers(py::module_& m) {
                 g_params.early_delay = (uint32_t)v;
             else if (k == "snip_scan")
                 g_params.snip_scan = v;
-            else if (k == "willneed")
-                g_params.willneed = (uint32_t)v;
             else if (k == "ht")
                 g_params.tree = (uint32_t)v;
             else if (k == "an_few")
@@ -352,11 +358,11 @@ static void bind_strings(py::class_<Index, std::shared_ptr<Index>>& cls) {
 // queries with conditions, ranking by words, numbers per value
 static void bind_queries(py::class_<Index, std::shared_ptr<Index>>& cls) {
     cls.def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a,
-            "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "")
+            "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "", "least"_a = 0)
         .def("query_events", &Index::query_events, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a,
              "threads"_a, "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "", "limit"_a = 0)
         .def("words", &Index::words, "words"_a, "weight"_a, "exact"_a, "all"_a, "none"_a, "filter"_a, "k"_a,
-             "threads"_a)
+             "threads"_a, "idf"_a = std::vector<double>(), "floor"_a = -1.)
         .def("terms", &Index::terms, "events"_a, "most"_a)
         // the hits for events found in another way. scores: one for each, or none. first: the score comes right after
         // the id. text, regex, fuzzy: what a snippet shows
@@ -407,6 +413,7 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
              })
         .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true,
              py::call_guard<py::gil_scoped_release>())
+        .def("with_routes", &Index::with_routes, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
         .def("expand",
              [](const Index& x, const Strs& sets, u64 most, size_t keep) -> py::object {
                  std::set<std::string> u;
@@ -430,6 +437,22 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
                  return l;
              })
         .def("without", &Index::without, "events"_a, py::call_guard<py::gil_scoped_release>())
+        // tables of numbers (python/totals.hpp); tables: (file, first segment, segments) of those in use
+        .def("with_tables", &Index::with_tables, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
+        .def_property_readonly("tables",
+                               [](const Index& x) {
+                                   std::vector<std::tuple<std::string, size_t, u64>> v;
+                                   for (auto& c : x.covered)
+                                       v.push_back({c.table->path, c.from, c.table->h->nseg});
+                                   return v;
+                               })
+        .def_property_readonly("dirs",
+                               [](const Index& x) {
+                                   std::vector<std::string> v;
+                                   for (auto* s : x.shards)
+                                       v.push_back(s->dir);
+                                   return v;
+                               })
         .def("ndocs",
              [](const Index& x) {
                  u64 n = 0;
@@ -449,20 +472,6 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
                  return py::bytes(m);
              })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })
-        // per segment: does its sieve refuse a clause (one of the strings must occur)? For tests and measurements
-        .def("sieve_refuses",
-             [](const Index& x, const Strs& any, bool icase) {
-                 Sifter s;
-                 s.open(x.shards, [&](Sieved& y) {
-                     y.plain = icase;
-                     y.add(any);
-                 });
-                 std::vector<bool> r;
-                 for (size_t i = 0; i < x.shards.size(); i++)
-                     r.push_back(s.refuses(i));
-                 return r;
-             },
-             "any"_a, "icase"_a = false)
         .def_property_readonly("n", &Index::n)
         .def_property_readonly("mean", &Index::mean)
         .def_property_readonly("scored", &Index::scored)
@@ -490,7 +499,27 @@ PYBIND11_MODULE(ilogs_search, m) {
     bind_queries(cls);
     bind_text(cls);
     bind_sessions(cls);
+    bind_catalogs(m);
     ilogs_search::audit::bind(m);
+    m.attr("LOST_SECONDS") = serve::Server::LOST / 1e9;
+    // answers searches for this machine until the process is ended: serve.hpp, serve.py
+    m.def(
+        "serve",
+        [](u32 me, const std::vector<std::pair<std::string, u16>>& where, std::vector<std::vector<u32>> owners,
+           std::string token, const std::vector<std::pair<u32, int>>& workers, int listening) {
+            std::vector<sockaddr_in> v;
+            for (auto& [host, port] : where) {
+                sockaddr_in a{};
+                a.sin_family = AF_INET;
+                a.sin_port = htons(port);
+                if (inet_pton(AF_INET, host.c_str(), &a.sin_addr) != 1)
+                    throw std::invalid_argument("not an IPv4 address: " + host);
+                v.push_back(a);
+            }
+            py::gil_scoped_release g;
+            serve::Server(me, std::move(v), std::move(owners), std::move(token), workers, listening).run();
+        },
+        "me"_a, "machines"_a, "owners"_a, "token"_a, "workers"_a, "listening"_a);
     for (auto& f : FAST) {
         PyObject* d = PyDescr_NewMethod((PyTypeObject*)cls.ptr(), &f);
         if (!d)

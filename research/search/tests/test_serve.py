@@ -1,0 +1,362 @@
+"""Cluster (serve.py): servers on this machine answer as one Search over the same segments does, for every shape of the
+tree and the waves; also when servers die, stop answering, lose a worker and come back. Where no server has a piece any
+more, the answer must be that of the other pieces and must name the missing one, with the right reason, whenever it
+could have changed it. Half of the queries go only to the pieces that the bits of the segments leave (search.Catalog);
+some pieces count with a table (Search.tabulate).
+  SEED=1 python tests/test_serve.py FILE.jsonl WORKDIR [N]     FILE.jsonl: logs, built as 16 segments in 8 pieces"""
+
+import atexit, json, os, random, re, shutil, signal, socket, struct, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
+from search import Search
+import serve
+
+logs, work = sys.argv[1:3]
+N = int(sys.argv[3]) if len(sys.argv) > 3 else 300
+r = random.Random(int(os.environ.get("SEED", 1)))
+shutil.rmtree(work, ignore_errors=True)
+os.makedirs(work, mode=0o700)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)) + "/../ilogs_search")
+from add import build
+
+lines = open(logs, "rb").read().splitlines(keepends=True)[:4000]
+cuts = [0] + sorted(r.sample(range(30, len(lines)), 15)) + [len(lines)]
+SEG, MACHINES, PIECES = 16, 6, 8
+scores = ("phishing", "cyber", "pii")
+for i in range(SEG):
+    open(f"{work}/{i}.jsonl", "wb").writelines(lines[cuts[i] : cuts[i + 1]])
+    # the last segments have no scores, as logs that were not scored yet
+    build([f"{work}/{i}.jsonl"], f"{work}/seg{i}", 8, 300.0, scores if i < 13 else (), several=True)
+
+
+def several(name, segments):
+    os.makedirs(f"{work}/{name}")
+    json.dump(
+        {"segments": [[f"{work}/seg{i}", []] for i in segments[1:]], "deleted": []},
+        open(f"{work}/{name}/state.json", "w"),
+    )
+    return f"{work}/seg{segments[0]}", f"{work}/{name}"
+
+
+index, new = several("all", range(SEG))
+S = Search(index, new_dir=new, threads=2)
+token = f"{work}/token"
+with open(os.open(token, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as f:
+    f.write(os.urandom(32))
+listen = [socket.socket() for _ in range(MACHINES)]
+for s in listen:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", 0))
+    s.listen(100)
+pieces = []
+for p in range(PIECES):
+    index, new = several(f"piece{p}", range(2 * p, 2 * p + 2))
+    if r.random() < 0.5:
+        os.environ["TOTALS_ROWS"] = "64"
+        Search(index, ram=False, new_dir=new).tabulate(4)
+    pieces.append(
+        {
+            "index": index,
+            "new_dir": new,
+            "events": cuts[2 * p + 2] - cuts[2 * p],
+            "on": [p % MACHINES, (p + 1 + p // MACHINES) % MACHINES],
+        }
+    )
+plan = {"token": token, "machines": [s.getsockname() for s in listen], "pieces": pieces}
+routed = serve.with_routes(plan, work)
+D = S.ix.ndocs()
+assert D == len(lines) == sum(p["events"] for p in pieces)
+
+
+go = work + "/go"
+
+
+def load(*a, **k):
+    while not os.path.exists(go):
+        time.sleep(0.01)
+    return Search(*a, **k)
+
+
+def start(m, wait=False):
+    """wait: it loads its pieces when there is a file `go`"""
+    pid = os.fork()
+    if not pid:
+        try:
+            serve.Search = load if wait else Search
+            for i, s in enumerate(listen):
+                if i != m and s.fileno() >= 0:
+                    s.close()
+            serve.run(plan, m, workers=2, listening=listen[m])
+        finally:
+            os._exit(1)
+    return pid
+
+
+began = time.monotonic()
+pids = {m: start(m, m > 0) for m in range(MACHINES)}
+test = os.getpid()
+atexit.register(lambda: os.getpid() == test and [os.kill(p, signal.SIGKILL) for p in pids.values()])
+# the servers own the sockets now: a dead one refuses connections
+ports = [s.getsockname() for s in listen]
+for s in listen:
+    s.close()
+texts = [json.loads(x)["text"].encode() for x in r.sample(lines, 600)]
+
+
+def string(most=14):
+    t = r.choice(texts)
+    n = r.randint(1, most)
+    a = r.randrange(max(1, len(t) - n))
+    return t[a : a + n]
+
+
+def query():
+    c, q = r.random(), {}
+    if c < 0.6:
+        q["text"] = [string() for _ in range(r.choice([1, 1, 1, 2]))]
+    elif c < 0.7:
+        q["any"] = [string(), string()]
+    elif c < 0.85:
+        q["regex"] = r.choice(
+            [
+                rb"\d+\.\d+",
+                rb"[a-z]+_[a-z]+",
+                rb"err\w*",
+                rb"(\w+)=\1",
+                rb"((",
+                re.escape(re.sub(rb"[^ -~]", b"", string(5))) + rb"\w",
+            ]
+        )
+    elif c < 0.9:
+        q["fuzzy"] = re.sub(rb"[^a-z]", b"e", string(9).lower()).decode() + "ation"
+    if r.random() < 0.15:
+        q["none"] = [string(4)]
+    if r.random() < 0.15 and "fuzzy" not in q:
+        q["ignore_case"] = True
+    if r.random() < 0.2:
+        q["typed"] = True
+    if r.random() < 0.3:
+        q["where"] = r.choice(
+            [
+                ["tool", "Eq", "Bash"],
+                ["role", "Eq", "assistant"],
+                ["phishing", "Gte", 0.01],
+                ["time", "Gte", 1782864000],
+            ]
+        )
+    c = r.random()
+    q["limit"] = r.choice([0, 1, 3, 10, 10, 10, 50, 400])
+    if c < 0.25:
+        q["count"] = True
+    elif c < 0.4:
+        q["by"], q["step"] = r.choice([("tool", 1), ("role", 1), ("time", 3600), ("phishing", 16)])
+    elif c < 0.6:
+        q["rank"] = r.choice([*scores, "time"])
+    return q
+
+
+base = [0]
+for p in pieces:
+    base.append(base[-1] + p["events"])
+seen = {"queries": 0, "whole": 0, "with missing": 0, "rank_raw": 0}
+
+
+def expect(q, dead):
+    """what one Search says; without the dead pieces, by way of all matching events"""
+    if not dead:
+        return S.raw(**q)
+    a = S.raw(**{**q, "limit": D, "count": not q.get("rank")})
+    keep = [i for i, d in enumerate(a["top"]) if not any(base[p] <= d < base[p + 1] for p in dead)]
+    k = q["limit"]
+    w = {
+        "top": [a["top"][i] for i in keep][:k],
+        "scores": [a["scores"][i] for i in keep][:k] if a["scores"] else [],
+        "events": len(keep),
+        "regex_gave_up": 0,
+    }
+    if q.get("by"):
+        w["groups"] = None
+    return w
+
+
+def reason(p):
+    """why a piece without any server is missing: of 1, 4 and `kill` only 4 still has its connections"""
+    return "no reply in 1 s" if 4 in pieces[p]["on"] else "no connection"
+
+
+def check(c, n, dead=(), sure=True):
+    """n queries. sure: the dead pieces are known as dead: they must be named exactly where they matter"""
+    for _ in range(n):
+        q = query()
+        try:
+            w = expect(q, dead)
+        except RuntimeError as e:
+            try:
+                c.raw(**q)
+            except RuntimeError as f:
+                assert str(e) == str(f), (e, f)
+                continue
+            raise AssertionError(("no error", q, e))
+        try:
+            a = c.raw(**q)
+        except RuntimeError as e:
+            raise AssertionError((q.get("where"), q.get("rank"), q.get("by"), q["limit"], c.fan, c.wave)) from e
+        every = q.get("count") or q.get("by") or q.get("rank") or not q["limit"]
+        full = len(w["top"]) == q["limit"]
+        need = [p for p in dead if every or not full or (w["top"] and base[p] > w["top"][-1])]
+        what = {x: y for x, y in q.items() if x in ("limit", "count", "by", "rank", "where")}, c.fan, c.wave, dead
+        if c.catalog:  # fewer pieces were asked: those that are named must be enough
+            assert set(a["missing"]) <= set(need), (what, a["missing"], need)
+            w = expect(q, list(a["missing"]))
+        else:
+            assert list(a["missing"]) == (need if sure else []), (what, a["missing"], need)
+        assert all(a["missing"][p] == reason(p) for p in a["missing"]), a["missing"]
+        assert a["top"] == list(w["top"]), (what, a["top"][:5], w["top"][:5])
+        assert a["scores"] == list(w["scores"]), what
+        assert a.get("regex_as_text") == S.raw(**q).get("regex_as_text"), what
+        if q.get("count") or q.get("by"):
+            assert a["events"] == w["events"], (what, a["events"], w["events"])
+        if q.get("by") and not dead:
+            assert a["groups"] == w["groups"], what
+        seen["queries"] += 1
+        seen["with missing" if need else "whole"] += 1
+
+
+def words(c, n):
+    for _ in range(n):
+        w = list(dict.fromkeys(x.lower() for x in re.findall(r"\w\w+", r.choice(texts).decode("utf-8", "replace"))))[
+            : r.randint(1, 5)
+        ]
+        if w:
+            q = dict(limit=r.choice([1, 10, 40]), where=r.choice([None, None, ["role", "Eq", "assistant"]]))
+            a, b = c.rank_raw(w, **q), S.rank_raw(w, **q)
+            assert not a["missing"] and all(a[x] == list(b[x]) for x in ("top", "scores", "idf", "df")), (
+                q,
+                a["scores"][:3],
+                b["scores"][:3],
+            )
+            seen["rank_raw"] += 1
+
+
+def all_shapes(f):
+    for fan, wave in ((16, 1), (0, 0), (2, 0), (2, 1), (3, 2)):
+        for x in (plan, routed):
+            f(serve.Cluster(x, fan=fan, wave=wave))
+
+
+def up():
+    """waits until every server has loaded its pieces"""
+    t = open(token, "rb").read()
+    for m, port in enumerate(ports):
+        s = socket.create_connection(port)
+        s.sendall(struct.pack("<I", len(t)) + t)
+        for p in [p for p in range(PIECES) if m in pieces[p]["on"]]:
+            q = serve.ASK.pack(1, p, 1, 1, 0, 0, 0, 5000000, 0, p, p + 1, 0, 0) + b'["raw", {"count": true}]'
+            for _ in range(600):  # as from another server: it must answer from its own piece
+                s.sendall(struct.pack("<I", len(q)) + q)
+                f = serve._frames(s, bytearray())[0]
+                if not serve.ANSWER.unpack_from(f)[9]:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("not loaded")
+        s.close()
+
+
+# only server 0 has loaded its pieces: the others are up and say so, also after the time that stands for a lost one
+named = 0
+while time.monotonic() - began < 1.4 or (named < 10 and time.monotonic() - began < 60):
+    a = serve.Cluster(plan).raw(b"e", count=True, limit=5)
+    assert set(a["missing"].values()) <= {"loading"}, a["missing"]
+    named += {p for p in a["missing"]} == {p for p in range(PIECES) if 0 not in pieces[p]["on"]}
+    w = expect(dict(text=b"e", count=True, limit=5), list(a["missing"]))
+    assert a["top"] == list(w["top"]) and a["events"] == w["events"]
+    time.sleep(0.02)
+assert named, "server 0 did not load its pieces"
+open(go, "w").close()
+print("while loading:", named, "answers named the right pieces")
+up()
+all_shapes(lambda c: check(c, N))
+all_shapes(lambda c: words(c, N // 5))
+c = serve.Cluster(plan)
+q = [query() for _ in range(64)]
+q = [x for x in q if x.get("regex") != b"((" and x.get("rank") != "none"]
+for a, x in zip(c.many(q), q):
+    assert a["top"] == list(S.raw(**x)["top"])
+print("all servers up:", seen, flush=True)
+shares = [len(serve.Cluster(routed)._route(dict(text=string(30)), False)[0]) / PIECES for _ in range(100)]
+print(f"pieces that the bits leave for a random string: {sum(shares) / 100:.2f}")
+
+
+def children(pid):
+    return [int(x) for x in open(f"/proc/{pid}/task/{pid}/children").read().split()]
+
+
+def workers(m):
+    """{piece: [processes]} of server m: they are the children of the process that loaded its pieces"""
+    v, own = children(children(pids[m])[0]), [p for p in range(PIECES) if m in pieces[p]["on"]]
+    return {p: v[2 * i : 2 * i + 2] for i, p in enumerate(own)}
+
+
+# searches that hang on servers that are well
+for x in (hang := [w for m in pieces[3]["on"] for w in workers(m)[3]]):
+    os.kill(x, signal.SIGSTOP)
+a = serve.Cluster(plan, seconds=1.5).raw(b"e", count=True)
+assert a["missing"] == {3: "not done in time"}, a["missing"]
+for x in hang:
+    os.kill(x, signal.SIGCONT)
+
+# strangers: a wrong token, broken frames and half a frame must not harm the others
+for b in (b"\x05\0\0\0wrong", b"\xff\xff\xff\xff", os.urandom(300)):
+    s = socket.create_connection(ports[0])
+    s.sendall(b)
+    s.settimeout(2)
+    assert s.recv(10) == b""
+t = open(token, "rb").read()
+for b in (b"\x01\0\0\0\x01", b"\x2c\0\0\0\x01" + b"\xff" * 43, b"\x09\0\0\0\x03" + b"\1" * 8, b"\x30\0\0\0\x02"):
+    s = socket.create_connection(ports[0])
+    s.sendall(struct.pack("<I", len(t)) + t + b)
+    s.close()
+check(c, 30)
+
+os.kill(pids[1], signal.SIGKILL)  # its pieces are on others too
+all_shapes(lambda c: check(c, N // 5))
+all_shapes(lambda c: words(c, N // 20))
+print("one server killed:", seen, flush=True)
+os.kill(pids[4], signal.SIGSTOP)  # says nothing, but its connections stay open
+t = time.monotonic()
+all_shapes(lambda c: check(c, N // 5))
+took = (time.monotonic() - t) / (N // 5 * 10)
+print(f"another one stopped: {seen}, {1e3 * took:.1f} ms per query with the check", flush=True)
+dead = [p for p in range(PIECES) if set(pieces[p]["on"]) <= {1, 4}]
+kill = r.choice([m for m in (0, 2, 3, 5) if any(set(p["on"]) <= {1, 4, m} for p in pieces)])
+os.kill(pids[kill], signal.SIGKILL)
+dead = [p for p in range(PIECES) if set(pieces[p]["on"]) <= {1, 4, kill}]
+assert dead
+time.sleep(0.3)
+for _ in range(3):
+    c.raw(b"\x01nowhere", count=True)  # the stopped server is noticed
+    time.sleep(0.3)
+all_shapes(lambda c: check(c, N // 5, dead))
+print("pieces", dead, "on no server:", seen, flush=True)
+
+os.kill(pids[4], signal.SIGCONT)
+for m in (1, kill):  # back at their old addresses
+    listen[m] = socket.socket()
+    listen[m].setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listen[m].bind(ports[m])
+    listen[m].listen(100)
+    pids[m] = start(m)
+    listen[m].close()
+up()
+time.sleep(1)  # refused connections are tried again after half a second
+for m in range(MACHINES):  # every server has to find the others again
+    c.raw(b"\x01nowhere", count=True)
+time.sleep(1)
+all_shapes(lambda c: check(c, N // 5))
+print("all back:", seen, flush=True)
+for m in range(MACHINES):  # one worker of every server dies
+    os.kill(next(iter(workers(m).values()))[0], signal.SIGKILL)
+all_shapes(lambda c: check(c, N // 5))
+shutil.rmtree(work)
+print("ok", seen)

@@ -459,7 +459,7 @@ def late(*a):
 
 
 signal.signal(signal.SIGALRM, late)
-signal.alarm(900)
+signal.alarm(1800)  # without two of its files an index can need minutes for one expression
 for i in range(N):
     one(S)
 for i in range(N // 5):
@@ -560,6 +560,7 @@ OPT = [
     "typos.bin",
     "near.bin",
     "best.bin",
+    "peaks.bin",
     "counts.bin",
     "rows.bin",
     "starts.bin",

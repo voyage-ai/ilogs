@@ -164,7 +164,8 @@ struct RowsBuilder {
         }
     }
 
-    // What one thread needs to cut lines into own rows and pieces.
+    // Cuts lines into own rows and pieces, for one thread. Nearly all the time goes to waiting for memory, so many
+    // lines are cut in turns: a line asks for the memory of its next step and the others go on meanwhile.
     struct Cutter {
         RowsBuilder& b;
         struct Job {  // rows [row, row + n) of the line have the events of rows at .., k steps back
@@ -175,82 +176,157 @@ struct RowsBuilder {
             u32 row, n;
             u64 at;
         };
-        std::vector<Job> todo;
+        struct Back {  // the rows of a job before the step back from rows from .. with byte c
+            Job j;
+            u64 from;
+            u8 c;
+        };
+        struct Line {
+            Ln* x = nullptr;  // the line and its first row
+            u64 a = 0, l = 0;
+            int next = 0;  // the next step of `job`: 0 none, 1 look for own entries, 2 read the runs, 3 step back
+            Job job;
+            std::vector<Job> todo, off;
+            std::vector<Back> back;
+            std::vector<Piece> v;
+            void mine(u64 row, u32 m) {
+                for (u64 i = row - a; m--; i++)
+                    x->own[i >> 6] |= 1ULL << (i & 63);
+            }
+        };
         std::vector<Run> r;
-        std::vector<Piece> v;
-        u64 st = 0, fr = 0;  // steps taken; rows given up after the most steps
-        Ln* x = nullptr;     // the line and its first row
-        u64 a = 0;
+        std::vector<Line> lines{48};
+        std::vector<std::vector<u64>> out{CH};  // per line of the chunk: where its pieces point
+        u64 st = 0, fr = 0;                     // steps taken; rows given up after the most steps
 
-        void mine(u64 row, u32 m) {
-            for (u64 i = row - a; m--; i++)
-                x->own[i >> 6] |= 1ULL << (i & 63);
-        }
-
-        // rows [row, row + m) of the line have the events of rows at ..: own entries there end the walk, the rest
-        // goes on
-        void look(u64 row, u64 at, u32 m, u32 k) {
+        // own entries at the rows of the job end its walk, the rest goes on
+        void look(Line& w) {
             const std::vector<u64>& X = b.X;
-            const u64 LEAST = b.opt.least, FAR = b.opt.far;
+            const auto [row, at, m, k] = w.job;
+            w.off.clear();
             for (u32 i = 0; i < m;) {
                 const bool on = bits(X, at + i, 1);
                 u32 len = 0;
                 while (i + len < m) {
                     const u32 q = std::min(64u, m - i - len);
-                    const u64 w = bits(X, at + i + len, q) ^ (on ? ~0ULL >> (64 - q) : 0);
-                    if (w) {
-                        len += __builtin_ctzll(w);
+                    const u64 z = bits(X, at + i + len, q) ^ (on ? ~0ULL >> (64 - q) : 0);
+                    if (z) {
+                        len += __builtin_ctzll(z);
                         break;
                     }
                     len += q;
                 }
-                if (on) {
-                    if (!k || len < LEAST)
-                        mine(row + i, len);
-                    else
-                        v.push_back({(u32)(row + i - a), len, at + i});
-                } else {
-                    b.W.runs(at + i, at + i + len, r);
-                    for (auto& y : r) {
-                        const u32 z = (u32)(y.e - y.a);
-                        const u64 w = row + (y.a - at);
-                        if (z < LEAST || k >= FAR) {
-                            mine(w, z);
-                            fr += k >= FAR ? z : 0;
-                        } else {
-                            todo.push_back({w, b.W.back(y.c, y.a), z, k + 1});
-                            st++;
-                        }
-                    }
-                }
+                if (!on)
+                    w.off.push_back({row + i, at + i, len, k});
+                else if (!k || len < b.opt.least)
+                    w.mine(row + i, len);
+                else
+                    w.v.push_back({(u32)(row + i - w.a), len, at + i});
                 i += len;
             }
         }
 
-        // line l: its own rows and the starts of its pieces; where the pieces point goes to out
-        void cut(u64 l, std::vector<u64>& out) {
-            a = l * RowTab::LR;
-            const u64 e = std::min(b.n, a + RowTab::LR);
-            x = &b.L[l];
-            *x = Ln();
-            v.clear();
-            look(a, a, (u32)(e - a), 0);
-            while (!todo.empty()) {
-                const Job j = todo.back();
-                todo.pop_back();
-                look(j.row, j.at, j.n, j.k);
+        // the runs of the rows that go on; short ones get own entries
+        void read_runs(Line& w) {
+            const auto& bwt = b.s.bwt;
+            w.back.clear();
+            for (const Job& j : w.off) {
+                b.W.runs(j.at, j.at + j.n, r);
+                for (auto& y : r) {
+                    const u32 z = (u32)(y.e - y.a);
+                    const u64 row = j.row + (y.a - j.at);
+                    if (z < b.opt.least || j.k >= b.opt.far) {
+                        w.mine(row, z);
+                        fr += j.k >= b.opt.far ? z : 0;
+                    } else {
+                        w.back.push_back({{row, 0, z, j.k + 1}, y.a, y.c});
+                        __builtin_prefetch(bwt.supers + (y.a / RSB) * 256 + y.c);
+                        st++;
+                    }
+                }
             }
-            std::sort(v.begin(), v.end(), [](const Piece& a, const Piece& b) { return a.row < b.row; });
+        }
+
+        // the next step of a line; false: it is done
+        bool step(Line& w) {
+            const auto& bwt = b.s.bwt;
+            if (w.next == 1) {
+                look(w);
+                w.next = w.off.empty() ? 0 : 2;
+                if (w.next) {
+                    for (const Job& j : w.off)
+                        for (u64 z = bwt.block_rows, B = j.at / z * z; B < j.at + j.n; B += z)
+                            bwt.fetch_block(B);
+                    return true;
+                }
+            } else if (w.next == 2) {
+                read_runs(w);
+                w.next = w.back.empty() ? 0 : 3;
+                if (w.next)
+                    return true;
+            } else if (w.next == 3) {
+                for (Back& y : w.back) {
+                    y.j.at = b.W.back(y.c, y.from);
+                    w.todo.push_back(y.j);
+                }
+                w.next = 0;
+            }
+            if (w.todo.empty())
+                return false;
+            w.job = w.todo.back();
+            w.todo.pop_back();
+            const u64 at = w.job.at;
+            __builtin_prefetch(&b.X[at >> 6]);
+            __builtin_prefetch(&b.X[(at + w.job.n) >> 6]);
+            __builtin_prefetch(bwt.pointer_of(at));
+            w.next = 1;
+            return true;
+        }
+
+        void start(Line& w, u64 l) {
+            w.l = l;
+            w.a = l * RowTab::LR;
+            w.x = &b.L[l];
+            *w.x = Ln();
+            w.v.clear();
+            w.todo.assign(1, {w.a, w.a, (u32)(std::min(b.n, w.a + RowTab::LR) - w.a), 0});
+            w.next = 0;
+        }
+
+        // the starts of the pieces of a line, and where they point
+        void finish(Line& w) {
+            std::vector<u64>& o = out[w.l % CH];
+            o.clear();
+            std::sort(w.v.begin(), w.v.end(), [](const Piece& a, const Piece& b) { return a.row < b.row; });
             u32 end = ~0u;
             u64 to = 0;
-            for (auto& p : v) {  // a piece that goes on where the one before ends, in both places, is the same piece
+            for (auto& p : w.v) {  // a piece that goes on where the one before ends, in both places, is the same piece
                 if (p.row != end || p.at != to) {
-                    x->st[p.row >> 6] |= 1ULL << (p.row & 63);
-                    out.push_back(p.at);
+                    w.x->st[p.row >> 6] |= 1ULL << (p.row & 63);
+                    o.push_back(p.at);
                 }
                 end = p.row + p.n;
                 to = p.at + p.n;
             }
+        }
+
+        // lines [l, e) of one chunk; where their pieces point goes to `all`
+        void cut(u64 l, u64 e, std::vector<u64>& all) {
+            const u64 from = l;
+            size_t n = 0;
+            for (; n < lines.size() && l < e; n++)
+                start(lines[n], l++);
+            while (n)
+                for (size_t i = 0; i < n; i++)
+                    if (!step(lines[i])) {
+                        finish(lines[i]);
+                        if (l < e)
+                            start(lines[i], l++);
+                        else if (--n > i)
+                            std::swap(lines[i], lines[n]);
+                    }
+            for (u64 x = from; x < e; x++)
+                all.insert(all.end(), out[x % CH].begin(), out[x % CH].end());
         }
     };
 
@@ -266,8 +342,7 @@ struct RowsBuilder {
             Cutter cutter{*this};
 #pragma omp for schedule(dynamic, 1)
             for (size_t c = 0; c < pc.size(); c++)
-                for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++)
-                    cutter.cut(l, pc[c]);
+                cutter.cut(c * CH, std::min(h.lines, (c + 1) * CH), pc[c]);
             far += cutter.fr;
             steps += cutter.st;
         }

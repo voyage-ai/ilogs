@@ -38,7 +38,7 @@ struct PrefixTables {
     void open(const std::string& dir, bool ram) {
         if (access((dir + "/q8.bin").c_str(), F_OK) == 0) {
             q8_file.open_file(dir + "/q8.bin", ram);
-            q8 = (const Q8Header*)q8_file.p;
+            q8 = (const Q8Header*)q8_file.held(0, sizeof(Q8Header));
             if (q8->magic != Q8_MAGIC && q8->magic != Q8_MAGIC2)
                 throw std::runtime_error("bad q8.bin " + dir);
             q8_slots = (const Q8Slot*)(q8_file.p + sizeof(Q8Header));
@@ -50,9 +50,15 @@ struct PrefixTables {
         }
     }
 
-    // The longest end of q[0, m) that a table lists: its rows [lo, hi) and its length; 0: none (m < 2 or no tables)
-    inline size_t find(const u8* q, size_t m, u64& lo, u64& hi) const {
-        if (q8 && g_params.q8 && m >= 4) {  // ends of 8 to 4 bytes, all slots fetched at once
+    // rows of the last 3 bytes of q[0, m), at most
+    u64 last3(const u8* q, size_t m) const {
+        const u64 g = ((u64)q[m - 3] << 16) | ((u64)q[m - 2] << 8) | q[m - 1];
+        return three ? three[2 * g + 1] - three[2 * g] : ~0ULL;
+    }
+    // The longest end of q[0, m) that a table lists: its rows [lo, hi) and its length; 0: none (m < 2 or no tables).
+    // rare: q8.bin is known to have no end of it
+    inline size_t find(const u8* q, size_t m, u64& lo, u64& hi, bool rare = false) const {
+        if (q8 && g_params.q8 && m >= 4 && !rare) {  // ends of 8 to 4 bytes, all slots fetched at once
             const uint32_t longest = (uint32_t)std::min<size_t>(m, 8);
             u64 kb[9], sl[9];
             const u64 ns = q8->nslots;

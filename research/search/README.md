@@ -9,6 +9,9 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
 
 - `search.py`: the Python API (`Search`): arguments, segments, results. `rxparse.py`: strings and expressions as typed
   (the forms of a typed string, an expression to the program of the engine, an expression that does not parse).
+- `serve.py`: one search over the segments of many machines: the program that each of them runs, and `Cluster`, which
+  answers as `Search` does and names the pieces that no machine answered for. The servers and the merging are in
+  `ilogs_search/serve.hpp`. `scripts/bench_serve.py` times up to 1000 servers with simulated searches.
 - `audit.py`: tools for an agent that audits logs (`Audit`), with `audit_values.py`, `audit_cli.py` and
   `audit_mcp.py`; `docs/AUDIT.md` is their guide. `events.py` gives
   scripts the same events for every log format; `ilogs_search/forks.py` finds copied history and `ilogs_patterns` groups events by
@@ -21,7 +24,7 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
     (rows of a string, their places and events, text of an event) on top of `header.hpp`, `bwt.hpp`, `marks.hpp`,
     `text.hpp`, `tables.hpp`, `starts.hpp`, `tree.hpp`, `anchors.hpp` and `rows.hpp`; `strings.hpp` searches many
     strings at a time. `grams.hpp`, `sets.hpp`, `shapes.hpp`, `near.hpp`, `words.hpp` and `typos.hpp` are the further
-    tables of a segment, `sieve.hpp` says which segments a search over many can skip; `fields.hpp`, `runs.hpp`, `swarm.hpp` and `sessions.hpp` read the fields of the events and
+    tables of a segment, `catalog.hpp` says which segments a search over many can skip; `fields.hpp`, `runs.hpp`, `swarm.hpp` and `sessions.hpp` read the fields of the events and
     the tables of sessions and calls.
   - `query.hpp` and `query/`: queries on one segment. `query.hpp` only includes the parts:
     - `ask.hpp` (`Query`, `Out`), `filter.hpp` (the filter on fields, deleted events), `needle.hpp`, `classes.hpp`
@@ -41,15 +44,19 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
   - `audit/`: the module `ilogs_search.audit`, the audit tools in C++ (sets of events, groups, outlines, links between
     agents); see `docs/AUDIT_REFERENCE.md`.
   - `python/` and `py.cpp`: the Python module. `index.hpp` (the segments of an index), `strings.hpp` (plain strings),
-    `filters.hpp`, `queries.hpp`, `args.hpp`, `results.hpp`, `hits.hpp` (a hit that reads its text when asked).
-  - Builders: one program per index file (`build2.cpp` the text index, then `qtab`, `anchor`, `heavy`, `compact`,
-    `embed`, `ztext`, `words`, `grams`, `rows`, `near`, `starts`, `sets`, `counts`, `sieve`, `typos`), with `builders.hpp` and
-    `events.hpp` shared. `add.py` is the recipe: it runs them on new log files, each as soon as the files it reads
+    `filters.hpp`, `queries.hpp`, `args.hpp`, `results.hpp`, `hits.hpp` (a hit that reads its text when asked),
+    `catalogs.hpp` (which segments to ask, without opening them: `Catalog` of `search.py`).
+  - Builders: one program per index file (`build2.cpp` the text index, then `qtab`, `anchor`, `heavy`, `ztext`,
+    `words`, `grams`, `rows`, `near`, `starts`, `sets`, `counts`, `peaks`, `route`, `typos`), with `builders.hpp` and
+    `events.hpp` shared. `suffixes.hpp` sorts the suffixes of a large text in pieces and merges their orders,
+    `prefixes.hpp` reads the frequent strings off that order for `heavy` and `starts`. `compact.cpp` and `embed.cpp`
+    are for indexes of before. `totals.cpp` writes the table of counts over many segments (`Search.tabulate`). `add.py`
+    is the recipe: it runs the builders on new log files, each as soon as the files it reads
     are there, with `prepare.py` (jsonl to
     text, offsets and metadata), `fields.py` and `scores.py`. A segment built by it holds its text (`text.bin`) and can
     be moved; the prepared parts are only read again by a merge. `base.cpp` and `evunique.cpp` are for the report.
 - `tests/`: every test compares with brute force over the stored text. `test_query.py`, `test_counts.py`,
-  `test_words.py`, `test_regex.py`, `test_backref.py`, `test_front.py`, `test_rxorder.py`, `test_break.py` and `test_add.py` test the
+  `test_words.py`, `test_regex.py`, `test_backref.py`, `test_front.py`, `test_rxorder.py`, `test_break.py`, `test_add.py` and `test_routes.py` test the
   API; `test_text_index.py`, `test_anchor.py`, `test_batch.py`, `test_events.py`, `test_htree.py` and `test_typed.py` the
   plain string functions.
 - `scripts/`: benchmarks (`bench_*.py`), evaluations (`eval_*.py`, `rx_*.py`), the corpus (`agent_*.py`) and the Slurm

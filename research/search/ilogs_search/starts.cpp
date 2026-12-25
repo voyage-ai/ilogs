@@ -1,6 +1,6 @@
 // ilogs_starts SHARD THREADS: writes starts.bin (starts.hpp) from the index alone.
 // Options: STARTS_T (strings with at least so many rows are listed, 32), STARTS_LENS (their lengths, with commas)
-#include "builders.hpp"
+#include "prefixes.hpp"
 using namespace ilogs_search;
 
 struct Options {
@@ -20,12 +20,6 @@ struct Prefix {
     u64 lo, hi;
     u32 k;
     u8 t[32];
-};
-// a string for the table: its hash, first row 36 | rows 28, and a place in the text
-struct Entry {
-    u64 hash, a, at;
-    u64 lo() const { return a & Starts::M36; }
-    u64 rows() const { return a >> 36; }
 };
 
 // x with every byte before it that leaves at least min_rows rows, to out
@@ -220,9 +214,10 @@ int main(int argc, char** argv) {
     const Options opt;
     unlink((dir + "/starts.bin").c_str());  // an older one, of any format, is not read
     Shard s;
-    s.open(dir, false);
+    s.open(dir, false, list_left(dir, "starts"));
     for (auto* r : {&s.wt, &s.samp})
-        madvise(r->p, r->n, MADV_NORMAL);
+        if (r->p)
+            madvise(r->p, r->n, MADV_NORMAL);
     if (s.h.n >> 36)
         throw std::runtime_error("starts: needs a text of fewer than 2^36 bytes");
     const double t0 = now();
@@ -232,7 +227,15 @@ int main(int argc, char** argv) {
     for (u32 L : opt.lengths)
         h.lens |= 1ULL << L;
 
-    const std::vector<std::vector<Entry>> all = frequent_strings(s, opt, h, threads);
+    std::vector<std::vector<Entry>> all(threads);
+    {  // left by ilogs_build2, else searched for in the index
+        const std::vector<Entry> v = take_list<Entry>(list_name(dir, "starts"), h.n, h.T, h.lens, threads);
+#pragma omp parallel for schedule(static, 1) num_threads(threads)
+        for (int t = 0; t < threads; t++)
+            all[t].assign(v.begin() + v.size() * t / threads, v.begin() + v.size() * (t + 1) / threads);
+        if (v.empty() && s.wt.p)
+            all = frequent_strings(s, opt, h, threads);
+    }
     u64 many = 0;
     for (auto& v : all) {
         h.ent += v.size();

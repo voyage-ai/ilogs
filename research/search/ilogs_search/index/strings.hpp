@@ -30,7 +30,7 @@ static inline bool task_step(Task& t, bool early = false) {
     const Header& h = t.sh->h;
     const u8 c = t.q[t.k - 1];
     if (!t.fetched) {
-        t.sh->fetch_step(t.lo, t.hi);
+        t.sh->fetch_step(c, t.lo, t.hi);
         t.fetched = true;
         return true;
     }
@@ -215,7 +215,15 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One
             return !whole(x, l) && tree && x.n < T;
         };
         if (s.starts.find(q, m, L, x, [&](const Starts::Hit& x, u32 l) {
-                return !(whole(x, l) || rare(x, l)) || s.text.eq(x.at, q + m - l, l);
+                const bool w = whole(x, l), r = rare(x, l);
+                if (g_on_disk && (w || r)) {  // what comes next, with the text
+                    s.text.fetch(x.at);
+                    if (r)
+                        s.fetch_step(q[m - l - 1], x.lo, x.lo + x.n);
+                    else if (rec && s.row_events)
+                        s.row_events.ask(x.lo, x.n);
+                }
+                return !(w || r) || s.text.eq(x.at, q + m - l, l);
             })) {
             if (whole(x, L)) {
                 o.H.lo = x.lo;
@@ -224,7 +232,8 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One
                 return;
             } else if (rare(x, L))
                 tree = false;
-        }
+        } else if (g_on_disk && tree && s.starts.all_from(T) && s.tables.last3(q, m) < Starts::MOST)
+            tree = false;  // its last 4 bytes already have fewer rows
     }
     if (tree && (rec || m > 8) && (o.z = s.ht_find(q, m, o.occ, pos)))
         return;
@@ -292,7 +301,7 @@ static inline void count_block(const Shard& s, const BQ* Q, size_t n, int G, u64
                 x.st[x.have + 1] = ht_mix(x.st[x.have], v);
             }
             x.h = ht_tail(x.st[x.f / 8], q.q, x.f);
-            __builtin_prefetch(&s.tree.slots[s.tree.slot_of(x.h)]);
+            hint(&s.tree.slots[s.tree.slot_of(x.h)]);
         };
         auto next = [&](W& x) {
             while (nx < n) {

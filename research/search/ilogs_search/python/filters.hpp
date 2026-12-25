@@ -63,6 +63,9 @@ inline Filt Index::filter(size_t i, const py::handle& h) const {
         f.zone = &C.zone.at(a);
     }
     f.col = c;
+    if (c && C.runs)
+        if (const auto x = C.runs->far.find(c); x != C.runs->far.end())
+            f.far = &x->second;
     if (c && !c->values.empty()) {
         if (op != "Eq" && op != "In")
             throw std::runtime_error(op + " needs a number, " + a + " is a name");
@@ -170,15 +173,86 @@ inline const std::vector<PyObject*>& Index::names(const Col& c) {
     return *(const V*)c.names.get();
 }
 
-// the filter on every segment, from the kept ones or compiled now (needs the GIL)
-inline std::unique_ptr<std::vector<Filt>> Index::filts(const py::handle& h, const std::string& key) const {
+// A filter for the bits of the segments (index/catalog.hpp). kind(field): 0 no segment has it, 1 a field, 2 a
+// classifier. What is not known there, or wrong (filter() says so), refuses nothing
+template <class F> static Where where_of(const py::handle& h, F kind) {
+    Where w;
+    const py::sequence q = py::reinterpret_borrow<py::sequence>(h);
+    const std::string a = py::cast<std::string>(q[0]);
+    if (a == "And" || a == "Or") {
+        w.k = a == "And" ? Where::AND : Where::OR;
+        for (auto x : py::reinterpret_borrow<py::sequence>(q[1]))
+            w.sub.push_back(where_of(x, kind));
+        return w;
+    }
+    if (a == "Not" || !kind(a))
+        return w;
+    const std::string op = py::cast<std::string>(q[1]);
+    const py::object v = q[2];
+    w.field = a;
+    if (op == "Eq" && py::isinstance<py::str>(v)) {
+        w.k = Where::VALUE;
+        w.values = {Key::value(a, py::cast<std::string>(v))};
+    } else if (op == "In") {
+        w.k = Where::VALUE;
+        for (auto& x : py::cast<Strs>(v))
+            w.values.push_back(Key::value(a, x));
+    } else if (py::isinstance<py::int_>(v)) {
+        const long long x = py::cast<long long>(v);
+        if (op == "Eq" && x >= 0)
+            w.lo = w.hi = x;
+        else if (op == "Lt" && x > 0)
+            w.hi = x - 1;
+        else if (op == "Lte" && x >= 0)
+            w.hi = x;
+        else if (op == "Gt")
+            w.lo = x < 0 ? 0 : x + 1;
+        else if (op == "Gte")
+            w.lo = std::max(0LL, x);
+        else
+            return w;
+        if (a == "time" || kind(a) == 2)
+            w.k = a == "time" ? Where::TIME : Where::SCORE;
+    }
+    return w;
+}
+inline Where Index::where(const py::handle& h) const {
+    return where_of(h, [&](const std::string& a) {
+        int k = 0;
+        for (auto& p : parts)
+            k = std::max(k, p.bits->kind(a));
+        return k;
+    });
+}
+
+// the filter on every segment, from the kept ones or compiled now (needs the GIL). The newest segment always gets it,
+// so that a wrong one is reported; the others only if an event of theirs can pass
+inline std::unique_ptr<Filts> Index::filts(const py::handle& h, const std::string& key) const {
     if (h.is_none())
         return nullptr;
     auto v = filters.take(key);
     if (v)
         return v;
-    v.reset(new std::vector<Filt>());
+    v.reset(new Filts());
+    std::vector<bool> no(shards.size());
+    if (shards.size() > 1 && !parts.empty()) {
+        v->where = where(h);
+        std::vector<u64> may;
+        for (auto& p : parts) {
+            may.assign(p.bits->words, ~0ULL);
+            v->where.keep(*p.bits, may.data());
+            for (size_t j = 0; j < p.bits->h->segments; j++)
+                no[p.first + j] = !(may[j >> 6] >> (j & 63) & 1);
+        }
+    }
     for (size_t i = 0; i < shards.size(); i++) {
+        if (no[i] && i + 1 < shards.size()) {
+            v->emplace_back();
+            v->back().k = Filt::OR;  // of nothing: no event passes
+            v->back().d1 = 0;
+            v->back().est = 0;
+            continue;
+        }
         v->push_back(filter(i, h));
         v->back().finish(shards[i]->h.ndocs);
     }

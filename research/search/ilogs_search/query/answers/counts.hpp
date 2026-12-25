@@ -98,10 +98,10 @@ template <class F> inline void Runner::zones(EvSet* a, bool filter, int T, F f, 
                         const u64 d = p * Cols::Z + 64 * __builtin_ctzll(y);
                         const int j = __builtin_ctzll(m[__builtin_ctzll(y)]);
                         for (const Col* c : use)
-                            __builtin_prefetch(c->p + (d + j) * c->w);
+                            hint(c->p + (d + j) * c->w);
                     }
                 else
-                    __builtin_prefetch(m);
+                    hint(m);
             }
             const u64 b = v[i];
             u64 own[64];
@@ -190,7 +190,24 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
         (*g)[0].assign(g->back().size(), 0);
     if (!old && !last)
         a = EvSet::get(n);
-    const bool plain = !old && last && !g && no.empty() && yes.size() == 1 && yes[0]->v.size() == 1 && !yes[0]->s;
+    // Only numbers are wanted, of one condition: a zone where one of its strings occurs, and none that must not, needs
+    // no events. -1: not such a zone
+    const bool plain = !old && last && !g && yes.size() == 1;
+    const auto alone = [&](u64 b) -> int {
+        if (yes[0]->s && yes[0]->s->z[b])
+            return -1;
+        u32 c = 0;
+        for (auto& y : yes[0]->v)
+            if (const u32 k = y.count(b)) {
+                if (c)
+                    return -1;
+                c = k;
+            }
+        for (auto* o : no)
+            if (o->may(b))
+                return -1;
+        return !filter || (f.zone_all(b) && b * Cols::Z >= f.d0 && b * Cols::Z + Cols::Z <= f.d1) ? (int)c : -1;
+    };
     std::vector<const Col*> use;
     if (in) {
         if (test)
@@ -205,30 +222,31 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
         if (ring.size() < views * 8)
             ring.resize(views * 8);
         u64 sum = 0;
+        int known[8];
         const size_t e = std::min(v.size(), job * JOB + JOB);
         const auto look = [&](size_t i) {
             if (i >= e)
                 return;
             const u64 b = v[i];
-            if (plain && (!filter || (f.zone_all(b) && b * Cols::Z >= f.d0 && b * Cols::Z + Cols::Z <= f.d1)))
+            if (plain && (known[i & 7] = alone(b)) >= 0)
                 return;
             Sets::View::At* at = &ring[(i & 7) * views];
             for (auto* o : ops) {
                 for (auto& y : o->v)
                     y.find(b, *at++);
                 if (o->s && o->s.get() != in)
-                    __builtin_prefetch(&o->s->w[b * 64]);
+                    hint(&o->s->w[b * 64]);
             }
             if (in) {
                 const u64* m = &in->w[b * 64];
                 if (use.empty())
-                    __builtin_prefetch(m);
+                    hint(m);
                 else
                     for (u64 y = nonzero(m); y; y &= y - 1) {
                         const u64 d = b * Cols::Z + 64 * __builtin_ctzll(y);
                         const int j = __builtin_ctzll(m[__builtin_ctzll(y)]);
                         for (const Col* c : use)
-                            __builtin_prefetch(c->p + (d + j) * c->w);
+                            hint(c->p + (d + j) * c->w);
                     }
             }
         };
@@ -237,11 +255,11 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
         for (size_t i = job * JOB; i < e; i++) {
             look(i + AHEAD);
             const u64 b = v[i], lo = b * Cols::Z;
-            if (plain && (!filter || (f.zone_all(b) && lo >= f.d0 && lo + Cols::Z <= f.d1))) {
-                sum += yes[0]->v[0].count(b);
+            if (plain && known[i & 7] >= 0) {
+                sum += known[i & 7];
                 continue;
             }
-            alignas(64) u64 own[64], t[64], u[64];
+            alignas(64) u64 own[64], t[64];
             u64* m = own;
             bool any = true, full = !old;
             if (old) {
@@ -260,11 +278,8 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
                     if (!have) {
                         y.get(p, b, w);
                         have = true;
-                    } else {
-                        y.get(p, b, u);
-                        for (int j = 0; j < 64; j++)
-                            w[j] |= u[j];
-                    }
+                    } else
+                        y.add(p, b, w);
                 }
                 if (o->s && o->s->z[b]) {
                     const u64* x = &o->s->w[b * 64];
@@ -516,8 +531,9 @@ inline Runner::Op Runner::op(bool no, const Strs& x) const {
         if (!rows(x[i], lo, hi))
             continue;
         o.x.push_back(x[i]);
-        o.cost += E->cost(lo, hi, (bool)s.row_events);
-        if (const StTop* t = E->stored(lo, hi))
+        const StTop* const t = E->stored(lo, hi);
+        o.cost += Sets::cost(t, hi - lo, (bool)s.row_events);
+        if (t)
             o.v.push_back(E->view(t->set));
         else
             o.R.push_back({lo, hi});
@@ -720,14 +736,14 @@ inline void Runner::read(EvSet& a, const std::vector<Op*>& ops, bool parts, std:
     par(U, (d.size() + 15) / 16, [&](size_t i, int who) {
         for (size_t j = i * 16; j < std::min(d.size(), i * 16 + 16); j++) {
             if (j + 16 < d.size())
-                __builtin_prefetch(&s.doc_start[d[j + 16]]);
+                hint(&s.doc_start[d[j + 16]]);
             if (j + 6 < d.size() && !s.text.z) {
                 const u64 p = s.doc_start[d[j + 6]] + 1;
                 const auto& B = s.text.base;
                 const size_t y = std::upper_bound(B.begin(), B.end(), p) - B.begin() - 1;
                 if (p + 640 <= B[y + 1])
                     for (int l = 0; l < 10; l++)
-                        __builtin_prefetch(s.text.addr(p) + 64 * l);
+                        hint(s.text.addr(p) + 64 * l);
             }
             u64 len;
             const u8* p = text(d[j], len, ths[who]);
@@ -861,12 +877,16 @@ inline Runner::Nums Runner::tally(std::vector<Op>& ops, const Col* gc, u64 gn, c
         return o;
     }
     if (v[0].x.size() > 1) {
-        Op big;
+        Op big;  // the string with the most rows of those that have a list
+        std::vector<std::pair<u64, size_t>> by;
         for (size_t i = 0; i < v[0].x.size(); i++) {
-            Op y = op(true, {v[0].x[i]});
-            if (y.list && y.cost > big.cost)
-                big = std::move(y);
+            u64 lo, hi;
+            if (rows(v[0].x[i], lo, hi) && hi - lo >= 4096)
+                by.push_back({hi - lo, i});
         }
+        std::sort(by.rbegin(), by.rend());
+        for (size_t i = 0; i < by.size() && !big.list; i++)
+            big = op(true, {v[0].x[by[i].second]});
         if (big.list) {
             Strs x;
             for (auto& y : v[0].x)

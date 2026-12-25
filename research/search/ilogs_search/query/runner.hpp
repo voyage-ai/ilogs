@@ -74,6 +74,28 @@ struct Runner {
     const u8* text(u64 d, u64& len, Th& t) const;
     static bool has(const u8* p, u64 n, const Needle& N);
     bool text_ok(u64 d, int skip, Th& t) const;
+    // on a disk: what ok() reads for the events v[i, e), in three rounds
+    template <class V> void ask(const V& v, size_t i, size_t e, int skip) const {
+        if (!g_on_disk)
+            return;
+        e = std::min(e, v.size());
+        const bool texts = !s.text.z && s.text.parts.size() == 1 && reads_text(skip);
+        for (size_t j = i; j < e; j++) {
+            q.f.ask(v[j]);
+            if (texts)
+                hint(s.doc_start + v[j]);
+        }
+        for (size_t j = i; texts && j < e; j++)
+            if (v[j] >= q.f.d0 && v[j] < q.f.d1 && q.f.test(v[j]))
+                hint_pages(
+                    s.text.addr(s.doc_start[v[j]]),
+                    std::min<u64>(LONG_READ, (v[j] + 1 < n ? s.doc_start[v[j] + 1] : s.h.n) - s.doc_start[v[j]]));
+    }
+    static constexpr u64 LONG_READ = 1 << 18;  // bytes of a long text that are asked for at once
+    bool reads_text(int skip) const {
+        return (q.re && skip != ROWS) || q.fz || !q.none.empty() ||
+               (q.re && q.rx && q.re_implies ? 0 : (int)q.all.size()) > (skip >= 0 && skip != ROWS ? 1 : 0);
+    }
     bool ok(u64 d, int skip, Th& t) const { return d >= q.f.d0 && d < q.f.d1 && q.f.test(d) && text_ok(d, skip, t); }
     const Strs& D() const { return q.all[drv]; }
     u64 dead_with(const std::string& x) const;
@@ -81,6 +103,7 @@ struct Runner {
 
     // ---- query/routes/rows.hpp
     bool rows(const std::string& x, u64& lo, u64& hi) const;
+    void look_up(const Strs& x) const;
     bool rows(int i, u64& lo, u64& hi) const;
     std::vector<u64> locate_docs() const;
     bool back(u64& from, std::vector<u64>& out, int most, double budget) const;
@@ -124,6 +147,7 @@ struct Runner {
     void exact(Out& o, u64 from) const;
 
     // ---- query/routes/lists.hpp
+    bool walk_sets(u64& from, std::vector<u64>& out, double budget) const;
     void turns(Out& o, u64 from, int T);
     bool gated(Gate& g, u64& from, std::vector<u64>& out, int T, double budget) const;
     // the lists for the conditions on the text; the pieces of a regular expression are left out where its own lists say
@@ -150,6 +174,7 @@ struct Runner {
         Th t;
     };  // where it stopped: a zone and how many of its candidates were read; over: there is nothing to go on with
     bool scored(Out& o, const Col& c, double most, BestAt* at = nullptr) const;
+    u64 useful(const Col& c, const u32* events, u64 count) const;
     bool filtered(std::vector<u32>& v, u64 most) const;
     // some events by their value of a number field, a part at a time from the highest: value << 32 | event
     struct Falling {
@@ -166,7 +191,7 @@ struct Runner {
                 w.resize(m);
                 for (size_t i = 0; i < m; i++) {
                     if (i + 32 < m)
-                        __builtin_prefetch(c.p + (u64)p[i + 32] * c.w);
+                        hint(c.p + (u64)p[i + 32] * c.w);
                     w[i] = (u64)c.at(p[i]) << 32 | p[i];
                 }
                 return;
@@ -177,7 +202,7 @@ struct Runner {
             const u32* const d = p.data();
             const u8* const q = c.p;
             for (size_t i = 0; i < m; i++) {
-                __builtin_prefetch(q + d[i + 48]);
+                hint(q + d[i + 48]);
                 x[i] = q[d[i]];
             }
             for (size_t i = 0; i < m; i++)
@@ -549,15 +574,14 @@ inline bool Runner::has(const u8* p, u64 n, const Needle& N) {
 
 // the conditions on the text; skip: clause known to hold
 inline bool Runner::text_ok(u64 d, int skip, Th& t) const {
-    const bool re = q.re && skip != ROWS,
-               more = re || q.fz || !q.none.empty() ||
-                      (q.re && q.rx && q.re_implies ? 0 : (int)q.all.size()) > (skip >= 0 && skip != ROWS ? 1 : 0);
-    if (!more)
+    const bool re = q.re && skip != ROWS;
+    if (!reads_text(skip))
         return true;
     if (re && q.rx && q.rx->one && !q.fz && q.none.empty() && q.all.empty())
         return (d + 1 < n ? s.doc_start[d + 1] : s.text.end() - (s.text.end() == s.h.n ? 1 : 0)) - s.doc_start[d] > 1;
     u64 len;
     const u8* p = text(d, len, t);
+    hint_pages(p, std::min(len, LONG_READ));
     for (int c = 0; c < (int)q.all.size(); c++) {
         if (c == skip || (q.re && q.re_implies && (skip >= 0 || q.rx)))
             continue;
@@ -595,16 +619,35 @@ inline u64 Runner::dead_with(const std::string& x) const {
 
 inline void Runner::pick() {
     std::vector<u64> o;
+    if (g_on_disk) {  // the strings at the same time, one per thread, as each waits for the disk several times
+        std::vector<const std::string*> v;
+        for (auto& c : q.all)
+            for (auto& x : c)
+                if (!x.empty())
+                    v.push_back(&x);
+        par((int)std::min<size_t>(v.size(), 16), v.size(), [&](size_t i, int) {
+            One y;
+            find_one(s, (const u8*)v[i]->data(), v[i]->size(), true, y);
+        });
+    }  // their pages are in memory for what follows
     for (int c = 0; c < (int)q.all.size(); c++) {
         u64 t = 0;
         o.clear();
         std::vector<One> g(q.all[c].size());
         size_t i = 0;
+        if (E->h && (q.count || !q.group.empty()))
+            look_up(q.all[c]);  // the sets go by rows: they are needed anyway
         for (auto& x : q.all[c]) {
             One& y = g[i++];
             if (x.empty())
                 y.occ = y.H.hi = s.h.n;
-            else
+            else if (const auto at = q.rows ? q.rows->find(x) : RowsOf::iterator(); q.rows && at != q.rows->end()) {
+                std::tie(y.H.lo, y.H.hi) = at->second;
+                y.occ = y.H.count();
+                u64 n, p;
+                if (s.tree && y.occ >= s.tree.header->T)
+                    y.z = s.ht_find((const u8*)x.data(), x.size(), n, p);
+            } else
                 find_one(s, (const u8*)x.data(), x.size(), true, y);
             o.push_back(y.occ);
             t += y.occ;

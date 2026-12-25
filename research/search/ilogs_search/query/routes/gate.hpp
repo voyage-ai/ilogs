@@ -434,7 +434,7 @@ struct Gate {
             return false;
         }
         if (z == u + 1)
-            return (s.m[u >> 6] >> (u & 63) & 1) && s.nd.in(p, len);
+            return (s.m[u >> 6] >> (u & 63) & 1) && (hint_pages(p, len), s.nd.in(p, len));
         u32 n;
         u64 step;
         gparts(len, G->h->part, n, step);
@@ -443,6 +443,7 @@ struct Gate {
             if (s.m[v >> 6] >> (v & 63) & 1) {
                 const u64 i = v - u, a = i * step > x ? i * step - x : 0,
                           e = i + 1 == n ? len : std::min(len, i * step + step + OVER + x);
+                hint_pages(p + a, e - a);
                 if (s.nd.in(p + a, e - a))
                     return true;
             }

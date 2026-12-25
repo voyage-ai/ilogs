@@ -20,7 +20,7 @@ static PyObject* to_str(const u8* p, size_t n) {
                 break;
             _mm512_mask_storeu_epi8(d + i, in, v);
             if (!(i & 4095))
-                __builtin_prefetch(p + i + 8192);
+                hint(p + i + 8192);
         }
         if (i >= n)
             return o;
@@ -488,25 +488,28 @@ struct Shown {
 // everything that needs no Python; width: of the pieces, 0: none. All the first cache misses of the events overlap
 static void show(std::vector<Shown>& v, Find* F, size_t width) {
     for (auto& x : v) {
-        __builtin_prefetch(x.s->doc_start + x.d);
-        __builtin_prefetch(x.s->meta_start + x.d);
+        hint(x.s->doc_start + x.d);
+        hint(x.s->meta_start + x.d);
     }
     for (auto& x : v)
         if (const ZBlocks* z = x.s->meta.z)
-            __builtin_prefetch(z->off + x.s->meta_start[x.d] / z->B);
+            hint(z->off + x.s->meta_start[x.d] / z->B);
     for (auto& x : v) {
         const Shard& s = *x.s;
         if (const ZBlocks* z = s.meta.z)
             for (u64 b = s.meta_start[x.d] / z->B, a = z->off[b]; a < z->off[b + 1] && a < z->off[b] + 512; a += 64)
-                __builtin_prefetch(z->data.p + a);
+                hint(z->data.p + a);
         if (!s.meta.z)
             for (u64 i = 0; i < 192; i += 64)
                 if (s.meta_start[x.d] + i < s.meta_start[x.d + 1])
-                    __builtin_prefetch(s.meta.addr(s.meta_start[x.d] + i));
+                    hint(s.meta.addr(s.meta_start[x.d] + i));
+        if (g_on_disk && !s.text.z && s.text.parts.size() == 1)  // the texts are read as a rule, one after another
+            hint_pages(s.text.addr(s.doc_start[x.d]),
+                       std::min<u64>(1 << 16, (x.d + 1 < s.h.ndocs ? s.doc_start[x.d + 1] : s.h.n) - s.doc_start[x.d]));
         if (width && !s.text.z)
             for (u64 i = 0; i < 512; i += 64)
                 if (s.doc_start[x.d] + i < s.text.end())
-                    __builtin_prefetch(s.text.addr(s.doc_start[x.d] + i));
+                    hint(s.text.addr(s.doc_start[x.d] + i));
     }
     for (size_t j = 0; j < v.size(); j++) {
         Shown& x = v[j];
@@ -554,6 +557,7 @@ static PyObject* later_text(PyObject* o) {
         std::string own;
         u64 n;
         const u8* p = event_text(*l->s, l->d, n, own);
+        hint_pages(p, std::min<u64>(n, 1 << 22));
         return to_str(p, n);
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
@@ -652,7 +656,8 @@ HIT(get)
 HIT(items)
 HIT(values)
 HIT(pop)
-HIT(popitem) HIT(setdefault) HIT(copy)
+HIT(popitem)
+HIT(setdefault) HIT(copy)
 #undef HIT
 #define HIT(n) {#n, (PyCFunction)(void*)hit_call<&N_##n>, METH_VARARGS | METH_KEYWORDS, nullptr}
     static PyMethodDef HIT_METHODS[] = {HIT(get),

@@ -246,11 +246,11 @@ struct Sets {
         if (access((f + "/sets.bin").c_str(), F_OK))
             return;
         r.open_file(f + "/sets.bin", ram);
-        h = (const StHeader*)r.p;
+        h = (const StHeader*)r.held(0, sizeof(StHeader));
         if (h->magic != ST_MAGIC || h->n != s.h.n || h->ndocs != s.h.ndocs)
             throw std::runtime_error("bad sets.bin " + f);
-        top = (const StTop*)(h + 1);
-        st = (const StSet*)(r.p + h->at_sets);
+        top = (const StTop*)r.held(sizeof(StHeader), h->ntop * sizeof(StTop));
+        st = (const StSet*)r.held(h->at_sets, h->nsets * sizeof(StSet));
         dir = (const StDir*)(r.p + h->at_dir);
         d = r.p + h->at_data;
         nz = (h->ndocs + 4095) / 4096;
@@ -352,12 +352,24 @@ struct Sets {
                     a.e[a.n++] = x;
                     const u32 y = x >> 13 == RAW ? raw_bytes(x & 8191, 4096) : 192;
                     for (u32 i = 0; i < y; i += 64)
-                        __builtin_prefetch(b + i);
+                        hint(b + i);
                 }
                 if (x >> 13 == RAW)
                     return;
                 e = f;
             }
+        }
+        // adds the events of zone z to m: a list of few goes in event by event
+        void add(const At& a, u64 z, u64* m) const {
+            const u32 c = a.n ? a.e[0] & 8191 : 0;
+            if (a.n == 1 && c <= SHORT && 2 * c <= (z + 1 == nz ? last : 4096)) {
+                each_place(a.p[0], c, [&](u32 x) { m[x >> 6] |= 1ULL << (x & 63); });
+                return;
+            }
+            alignas(64) u64 t[64];
+            get(a, z, t);
+            for (int j = 0; j < 64; j++)
+                m[j] |= t[j];
         }
         void get(const At& a, u64 z, u64* m) const {
             int k = a.n - 1;
@@ -456,10 +468,11 @@ struct Sets {
             fill(s, rest, o, T);
     }
     // seconds on one thread to find the events of rows [lo, hi)
-    double cost(u64 lo, u64 hi, bool rt) const {
-        if (const StTop* t = stored(lo, hi))
+    double cost(u64 lo, u64 hi, bool rt) const { return cost(stored(lo, hi), hi - lo, rt); }
+    static double cost(const StTop* t, u64 rows, bool rt) {
+        if (t)
             return std::min(cost::STORED_MOST_S, cost::LOOKUP_S + t->docs * cost::STORED_EVENT_S);
-        return cost::LOOKUP_S + (hi - lo) * (rt ? cost::ROW_READ_S : cost::ROW_WALK_S);
+        return cost::LOOKUP_S + rows * (rt ? cost::ROW_READ_S : cost::ROW_WALK_S);
     }
     // adds the events of the rows in R to o: those in [d0, d1), and in the set only if given. Many rows: each thread
     // sorts its events by their place first, as shared words wait for each other

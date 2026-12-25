@@ -54,26 +54,45 @@ struct ZoneLists {
     std::vector<u8> d;
 };
 
-// the n parts q of a zone that have a key, in the smallest of three forms: the parts as 16-bit numbers (up to 16), a
-// count per 256 parts and the low bytes, or one bit per part
+// the n parts q of a zone that have a key, in the smallest form (grams.hpp); of two forms of the same size the one that
+// is read faster
 static void put_list(const u16* q, u32 n, std::vector<u8>& d) {
+    const size_t at = d.size();
+    if (n <= 16) {
+        d.resize(at + (3 * n + 3) / 4 * 2, 0);
+        for (u32 i = 0; i < (d.size() - at) * 2 / 3; i++) {
+            const u32 v = (u32)q[std::min(i, n - 1)] << (i & 1) * 4;
+            d[at + (i * 12 >> 3)] |= (u8)v;
+            d[at + (i * 12 >> 3) + 1] |= (u8)(v >> 8);
+        }
+        return;
+    }
     u32 g[16] = {}, most = 0;
-    for (u32 i = 0; i < n; i++)
+    u64 m[GW] = {}, k[8] = {};
+    for (u32 i = 0; i < n; i++) {
         most = std::max(most, ++g[q[i] >> 8]);
-    if (n <= 16)
-        d.insert(d.end(), (const u8*)q, (const u8*)(q + n));
-    else if (n + 16 < 511 && most < 256) {
+        m[q[i] >> 6] |= 1ULL << (q[i] & 63);
+        k[q[i] >> 9] |= 1ULL << (q[i] >> 3 & 63);
+    }
+    u32 bytes = 64;
+    for (u64 x : k)
+        bytes += __builtin_popcountll(x);
+    bytes += (6 - bytes % 4) % 4;  // the sizes of the two forms differ in this
+    const u32 counts = most < 256 ? (16 + n + 3) / 4 * 4 : 512;
+    if (std::min(bytes, counts) >= 512) {
+        d.insert(d.end(), (const u8*)m, (const u8*)(m + GW));
+    } else if (bytes <= counts) {
+        d.insert(d.end(), (const u8*)k, (const u8*)(k + 8));
+        for (u32 i = 0; i < 512; i++)
+            if (const u8 x = ((const u8*)m)[i])
+                d.push_back(x);
+        d.resize(at + bytes, 0);
+    } else {
         for (u32 x : g)
             d.push_back((u8)x);
         for (u32 i = 0; i < n; i++)
             d.push_back((u8)q[i]);
-        if (n & 1)
-            d.push_back(0);
-    } else {
-        u64 m[GW] = {};
-        for (u32 i = 0; i < n; i++)
-            m[q[i] >> 6] |= 1ULL << (q[i] & 63);
-        d.insert(d.end(), (const u8*)m, (const u8*)(m + GW));
+        d.resize(at + counts, 0);
     }
 }
 
@@ -254,7 +273,7 @@ struct GramsBuilder {
         }
         at_of = at;
         at += best ? 16 + of.size() * sizeof(BestOf) : 0;
-        bytes = at;
+        bytes = at + 64;  // Grams::spread may read past the last list
     }
 
     // keys [a, b) as they are in the file: per key its directory, then its lists of all zones in order

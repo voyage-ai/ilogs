@@ -500,7 +500,7 @@ class Audit:
             arguments[13],
             typed,
         )
-        all_, none, regex, ignore_case, implied, where, _, _, _, _, threads, _, fuzzy, typos, program = prepared
+        all_, none, regex, ignore_case, implied, where, _, _, _, _, threads, _, fuzzy, typos, program, *_ = prepared
         return self._tools.events_prepared(
             self.ix, all_, none, regex, ignore_case, implied, where, threads, fuzzy, typos, program, find["any"], limit
         )

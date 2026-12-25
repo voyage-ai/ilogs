@@ -19,6 +19,13 @@ struct Runs {
     // number fields (seconds): val is the hour; events with 0 (no time) are no part of any stretch, some: a bit for
     // each of the others, low: the least of them per zone, lo, hi: their least and greatest number
     std::map<const Col*, List> of;
+    // What Cols::zone says, for 64 zones at a time: the least number (a), the least one but 0 (b) and the greatest (c)
+    // of a field, or the codes that occur (a, as bits)
+    struct Far {
+        u64 a, b, c;
+    };
+    static constexpr u64 FAR = 64;
+    std::map<const Col*, std::vector<Far>> far;
     std::vector<u8> len;
     std::vector<std::pair<u8, u8>> zlen;  // len: class of the length of an event, zlen: per zone the least and greatest
     // up to 256 classes with about as many events each: class c starts at length from[c]. The roundest number in reach
@@ -109,6 +116,20 @@ struct Runs {
                 }
                 of.emplace(&c, std::move(l));
             }
+        for (auto& [nm, c] : C.c) {
+            const auto& z = C.zone.at(nm);
+            const List* const l = list(c);
+            auto& v = far[&c];
+            for (u64 b = 0; b < nz; b++) {
+                const u64 low = l && !l->low.empty() ? l->low[b] : z[b].first;
+                if (b % FAR == 0)
+                    v.push_back({z[b].first, low, z[b].second});
+                Far& x = v.back();
+                x.a = c.values.empty() ? std::min(x.a, z[b].first) : x.a | z[b].first;
+                x.b = std::min(x.b, low);
+                x.c = std::max(x.c, z[b].second);
+            }
+        }
     }
     static u32 stretches(const List& l, u64 b) {
         return (b + 1 < l.first.size() ? l.first[b + 1] : (u32)l.val.size()) - l.first[b];

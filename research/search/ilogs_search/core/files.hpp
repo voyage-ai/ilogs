@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#include "core/disk.hpp"
 #include "core/switches.hpp"
 
 namespace ilogs_search {
@@ -81,7 +82,8 @@ static inline void big_free(void* p, u64 n) {
 struct Region {
     u8* p = nullptr;
     u64 n = 0;
-    bool mapped = false;
+    bool mapped = false, on_disk = false;
+    std::vector<std::unique_ptr<u8[]>> copies;
     static bool remote(int fd) {
         struct statfs s;
         return fstatfs(fd, &s) || s.f_type == 0x6969 || s.f_type == 0x65735546 || (u32)s.f_type == 0xFF534D42u ||
@@ -143,8 +145,11 @@ struct Region {
                     ::close(fd);
                     throw std::runtime_error("mmap " + path);
                 }
-                if (!ram)
+                if (!ram) {
                     madvise(q, n, MADV_RANDOM);
+                    g_disk.add((const u8*)q, n);
+                    on_disk = true;
+                }
                 if (!ram || fill(fd, (u8*)q, n, threads)) {
                     p = (u8*)q;
                     mapped = true;
@@ -158,7 +163,21 @@ struct Region {
             pread_all(path, p, n, threads);
         }
     }
+    // A part that is read by every search: the bytes [a, a + bytes) of the file, from memory also when the file is on a
+    // disk. (Its last 64 bytes may be followed by a read of a whole vector)
+    const u8* held(u64 a, u64 bytes) {
+        if (!on_disk)
+            return p + a;
+        copies.emplace_back(new u8[bytes + 64]);
+        hint_pages(p + a, bytes);
+        memcpy(copies.back().get(), p + a, bytes);
+        return copies.back().get();
+    }
+    Region() = default;
+    Region(const Region&) = delete;
     ~Region() {
+        if (on_disk)
+            g_disk.remove(p, n);
         if (mapped)
             munmap(p, n);
         else

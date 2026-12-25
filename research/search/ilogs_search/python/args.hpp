@@ -1,6 +1,6 @@
 // The arguments of Search.search and Search.raw (search.py), read from Python objects into an Ask.
 #pragma once
-#include "python/index.hpp"
+#include "python/totals.hpp"
 
 namespace ilogs_search {
 
@@ -10,6 +10,7 @@ namespace ilogs_search {
 struct Args {
     Ask a;
     Find find;
+    TablePlan plan;
     bool one = false;
 };  // one: a single string without conditions
 static bool str_arg(PyObject* o, std::string& s, bool& py) {
@@ -166,17 +167,30 @@ static bool read_args(const Index& ix, PyObject* const* v, Args& r, bool& py) {
     }
     r.one = v[4] == Py_None && !a.regex && a.all.size() == 1 && a.all[0].size() == 1 && a.none.empty() && !a.icase &&
             a.group.empty() && a.rank.empty() && a.fuzzy.empty() && PySequence_Fast_GET_SIZE(v[1]) == 0;
+    const bool tables = !ix.covered.empty() && (a.count || !a.group.empty());
     if (v[4] != Py_None) {
         if (!key_of(v[4], a.key))
             a.key.clear();
-        a.filt = ix.filters.take(a.key);
-        if (!a.filt) {
-            auto w = py::reinterpret_steal<py::object>(PyObject_CallOneArg(v[15], v[4]));
+        py::object w;
+        const auto prepared = [&] {
             if (!w)
+                w = py::reinterpret_steal<py::object>(PyObject_CallOneArg(v[15], v[4]));
+            return (bool)w;
+        };
+        if (tables) {
+            if (!prepared())
+                return false;
+            ix.plan_tables(a, w, r.plan);
+        }
+        if (!r.plan.on || a.k)
+            a.filt = ix.filters.take(a.key);
+        if (!a.filt && (!r.plan.on || a.k)) {
+            if (!prepared())
                 return false;
             a.filt = ix.filts(w, "");
         }
-    }
+    } else if (tables)
+        ix.plan_tables(a, py::none(), r.plan);
     Find& f = r.find;
     f.icase = a.icase;
     if (a.regex) {

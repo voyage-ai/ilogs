@@ -7,6 +7,7 @@
 // reaches all.
 #include "builders.hpp"
 #include "events.hpp"
+#include "prefixes.hpp"
 #include <atomic>
 #include <parallel/algorithm>
 using namespace ilogs_search;
@@ -23,11 +24,8 @@ struct Nd {
     uint32_t depth;
     std::vector<u64> b;
 };
-// a node as it is stored: its rows [lo, hi), its depth d and the depth pd of its parent
-struct N {
-    u64 lo, hi;
-    uint32_t d, pd;
-};
+static const u64 NONE = ~0ULL;
+typedef HeavyNode N;  // a node as it is stored
 // what one thread counted: nodes by the power of two of their rows and of their depth
 struct St {
     u64 nodes = 0, by_t[40] = {}, by_d[40] = {}, capped = 0;
@@ -126,7 +124,7 @@ static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, 
                     z.by_d[lg(w.depth)]++;
                 }
                 if (w.depth && keep)
-                    out[omp_get_thread_num()].push_back({w.b.front(), w.b.back(), w.depth, 0});
+                    out[omp_get_thread_num()].push_back({w.b.front(), w.b.back(), NONE, w.depth, 0});
                 if (w.depth >= MD) {
                     z.capped++;
                     continue;
@@ -213,8 +211,12 @@ static u64 fill_slots(const Shard& s, const std::vector<N>& v, HtSlot* HS, u64 n
         const u64 e = std::min<u64>(c + 64, v.size());
         std::vector<u64> rows, pos;
         for (u64 i = c; i < e; i++)
-            rows.push_back(v[i].lo);
-        s.locate_rows(rows, pos);
+            if (v[i].pos == NONE)
+                rows.push_back(v[i].lo);
+            else
+                pos.push_back(v[i].pos);
+        if (!rows.empty())  // all or none
+            s.locate_rows(rows, pos);
         std::string tmp;
         for (u64 i = c; i < e; i++) {
             const N& x = v[i];
@@ -312,10 +314,16 @@ int main(int argc, char** argv) {
         unlink((dir + "/ht.bin").c_str());
     std::vector<std::vector<N>> out(threads);
     Shard s;
-    s.open(dir, true);
+    s.open(dir, true, write && list_left(dir, "nodes"));
     const double t0 = now();
-    const St a = enumerate(s, T, MD, threads, write, out);
-    print_counts(a, T, now() - t0);
+    std::vector<N> v;
+    if (write)  // left by ilogs_build2, else searched for in the index
+        v = take_list<N>(list_name(dir, "nodes"), s.h.n, T, MD, threads);
+    if (v.empty() && s.wt.p) {
+        const St a = enumerate(s, T, MD, threads, write, out);
+        print_counts(a, T, now() - t0);
+        v = gather(out, a.nodes);
+    }
     if (!write)
         return 0;
     const double t1 = now();
@@ -324,7 +332,6 @@ int main(int argc, char** argv) {
         return 1;
     }
     omp_set_num_threads(threads);
-    std::vector<N> v = gather(out, a.nodes);
     std::vector<uint32_t> par;
     try {
         link_parents(v, par);
