@@ -100,8 +100,8 @@ NEXT = [
     ),
     (
         "Many segments",
-        "a filter now skips segments that cannot hold a string; with 20 segments a plain search still takes 2.4 times as long as with one",
-        "test 1 TB in 21 segments on 7 nodes (running)",
+        "at 1 TB plain searches stay fast, but ranking, scores with a filter and time ranges grow faster than the data (report 01, Sec. 4)",
+        "order segments by the best score or newest time they can hold, and stop early",
         "3",
     ),
     (
@@ -277,7 +277,7 @@ We expect the index to pay off for single questions, which take microseconds to 
 <h2 id=sec-5>5. Next</h2>
 {table("tab-5", "<b>Table 5.</b> Next steps, most useful first. Days are guesses.", ["step", "why", "how", "days"], NEXT)}
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
-<p>Beyond one machine: about 1 TB of logs fits in the memory of three nodes at today's size. Above that, older segments have to go to disk or object storage, and a small summary per segment has to tell which ones can be skipped. None of this is tested.</p>
+<p>Beyond one machine: 1 TB of agent logs takes 5.3 TB and needs the memory of seven nodes; report 01 tests it on eight. Above that, older segments have to go to disk or object storage, and a small summary per segment has to tell which ones can be skipped. Segments on object storage are untested.</p>
 
 <details id=sec-cost><summary>Computational cost</summary><p>Runs on one node with 128 threads, no GPU; the Slurm jobs are listed with those of report 01.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary><pre>{E(REPRO)}</pre></details>

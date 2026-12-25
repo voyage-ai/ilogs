@@ -253,7 +253,10 @@ def main():
         if b["occ"] and s == "test strings"
     ]
     ig = [(a, b) for a, b in zip(jl(f"{AG}/base/igm.json")["rows"], fr) if a["events"] is not None and a["events"] >= 0]
+    al = r01.large("agent_logs")
     nums = dict(
+        tb=al["text"] / 1e12,
+        tb_ev=T(al["ask"]["8 events"][0]),
         gb=c["bytes"] / 1e9,
         size=me["size"],
         fit_min=me["fit"] / 60,

@@ -317,7 +317,7 @@ What works better is to write three made-up examples of the event &amp; search w
 <p>Building the index takes 33 minutes for 50 GB. New logs are added as a small separate part in seconds, &amp; parts can be merged later.</p>
 <h2 id="sec-4">4. Conclusion</h2>
 <p>An index that spends space on the answers people need makes exact search over agent logs close to instant. This is early work, &amp; much is missing.
-First, everything has to fit in memory, &amp; we have only tested 50 GB. Second, a few regular expressions still take seconds, such as looking for any word that occurs twice in a row. Third, search is not in the <code>ilogs</code> package yet.
+First, everything has to fit in memory: 1 TB of logs took 8 machines. Plain searches stayed fast there (88 µs including the network), but ranking &amp; some filters slowed down more than the data grew. Second, a few regular expressions still take seconds, such as looking for any word that occurs twice in a row. Third, search is not in the <code>ilogs</code> package yet.
 We plan to work on these next.</p>
 <h2 id="cite">Citation</h2>
 <p>Please cite <code>ilogs</code> if you use it in an academic work :)</p>

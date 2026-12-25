@@ -81,7 +81,7 @@ Building the index takes {{fit_min:.0f}} minutes for {{gb:.0f}} GB. New logs are
 ## 4. Conclusion {#sec-4}
 
 An index that spends space on the answers people need makes exact search over agent logs close to instant. This is early work, & much is missing.
-First, everything has to fit in memory, & we have only tested {{gb:.0f}} GB. Second, a few regular expressions still take seconds, such as looking for any word that occurs twice in a row. Third, search is not in the `ilogs` package yet.
+First, everything has to fit in memory: {{tb:.0f}} TB of logs took 8 machines. Plain searches stayed fast there ({{tb_ev}} including the network), but ranking & some filters slowed down more than the data grew. Second, a few regular expressions still take seconds, such as looking for any word that occurs twice in a row. Third, search is not in the `ilogs` package yet.
 We plan to work on these next.
 
 ::: insert cite

@@ -1,0 +1,3 @@
+# serve.sh NODE JOB ram|cold CODE SEGMENT..: starts a server on a node, in the background, until it is told to stop (op 99)
+H=/data20/chandan.singh/fast-search/exp/tb; n=$1 j=$2 m=$3 c=$4; shift 4; rm -f $H/out/addr_${m}_$n; B=/scratch/$USER/fast-search/tb; d=""; for k in "$@"; do d="$d $B/seg_$k"; done
+nohup srun --overlap --cpu-bind=none --quiet --jobid $j -n1 -c 32 --export=ALL,ILOGS_SEG_THREADS=1,ILOGS_BUILD=build,CODE=$c,ILOGS_PCRE2=/data20/chandan.singh/fast-search/deps/pcre2/libpcre2-8.so.0 /data20/chandan.singh/fast-search/.venv/bin/python $H/srv.py $n $m $d < /dev/null > $H/out/srv_${m}_$n.txt 2>&1 &

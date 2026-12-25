@@ -1,0 +1,5 @@
+# conv.sh SEGMENT..: the segments of this node to the formats of version 9, one after the other (the order matters: starts first), then the filter for many segments
+H=/data20/chandan.singh/fast-search/exp/tb; B=/scratch/$USER/fast-search/tb; X=$H/code9/ilogs_search/build; export ILOGS_PCRE2=/data20/chandan.singh/fast-search/deps/pcre2/libpcre2-8.so.0
+for k in "$@"; do S=$B/seg_$k; [ -e $S.v9 ] && continue; a=$(du -sb $S | cut -f1); echo "segment $k $(TZ=America/New_York date +%T)"
+  [ -e $S/an.bin ] && [ ! -e $S.an.old ] && mv $S/an.bin $S.an.old; for c in "starts $S 112" "anchor $S 112 24 24" "sets $S 112" "near $S 112" "sieve $S 112"; do t=$(date +%s); set -- $c; p=$1; shift; $X/ilogs_$p "$@" > $S.$p.txt 2>&1 || { echo "ilogs_$p FAILED"; tail -3 $S.$p.txt; exit 1; }; echo "  $p $(( $(date +%s) - t )) s"; done
+  rm -f $S.an.old; touch $S.v9; f=$(stat -c %s $S/sieve.bin); b=$(du -sb $S | cut -f1); (cd $S; stat -c "%n %s" *) > $H/out/v9_files_$k.txt; echo "segment $k: $a -> $((b - f)) bytes, filter $f"; done; echo converted

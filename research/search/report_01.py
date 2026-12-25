@@ -239,6 +239,36 @@ def the_table(R):
         + "".join(row(k, " class=ref" if k in ("igm", "grep") else "") for k, *_ in BASELINES)
         + sec("ilogs (this work), one row per version")
         + "".join(row(v[0], " class=best" if v[0] == NEW else "") for v in VERSIONS)
+        + sec("ilogs v9 on larger data, times with the network")
+        + "".join(large_row(*x) for x in LARGE)
+    )
+
+
+LARGE = [
+    ("agent_logs", "agent logs, {tb:.2f} TB", "21 segments on 8 nodes", "8"),
+    ("fineweb", "web pages (FineWeb), {tb:.2f} TB", "18 segments on 6 nodes", "6"),
+]
+
+
+def large(f):
+    """one of the tests with about 1 TB: sums over its segments, and the times of searches"""
+    r = jl(f"{AG}/tb/{f}.json")
+    s = r["segments"]
+    r["text"], r["n"] = sum(x["text"] for x in s), len(s)
+    r["events"] = sum(x["events"] for x in s)
+    r["size"] = sum(x["v9"] for x in s) / r["text"]
+    r["filter"] = sum(x["filter"] for x in s) / r["text"]
+    r["fit"] = [f(x["fit_s"] for x in s) for f in (min, max)]
+    return r
+
+
+def large_row(f, name, note, nodes):
+    r = large(f)
+    c, e, cold = (r["ask"][k] for k in (f"{nodes} count", f"{nodes} events", "cold count"))
+    fit = f"{r['fit'][0] / 60:.0f} to {r['fit'][1] / 60:.0f} min<div class=op>per segment</div>"
+    return (
+        f"<tr><td class=l>{name.format(tb=r['text'] / 1e12)}<div class=op>{note}</div></td><td>{r['size']:.2f}x</td><td>{fit}</td>"
+        f"<td>{t(c[0])}</td><td>{t(c[1])}</td><td>{t(cold[0])}</td><td>{t(e[0])}</td><td>{t(e[1])}</td></tr>"
     )
 
 
@@ -270,6 +300,8 @@ def render():
     gbf = lambda f: f"{int(sizes[f]) / 1e9:.1f} GB"
     new = dict(l.split() for l in open(f"{AG}/v9/files.txt"))
     cut = lambda f: f"{int(sizes[f]) / 1e9:.1f} to {int(new[f]) / 1e9:.1f} GB"
+    al, fw = large("agent_logs"), large("fineweb")
+    ty3 = lambda k, i: t(al["types"][k]["new1"][i])
     v8, v9 = R["v8/report"], jl(f"{AG}/v9/fit.json")
     qs = jl(f"{AG}/f3_qps_interleave.json")
     qps = (
@@ -310,7 +342,7 @@ tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
 <h1>01. Fast exact search in agent logs</h1>
-<table id=tab-1><caption><b>Table 1.</b> {c["bytes"] / 1e9:.1f} GB of agent logs: index size (x the text, text included except for tantivy), fit time, and time per search. In parentheses: how many times better (blue) or worse (red) than infini-gram mini, and in the two columns on the right than grep, because infini-gram mini did not finish half of those searches in 20 s.
+<table id=tab-1><caption><b>Table 1.</b> {c["bytes"] / 1e9:.1f} GB of agent logs: index size (x the text, text included except for tantivy), fit time, and time per search. In parentheses: how many times better (blue) or worse (red) than infini-gram mini, and in the two columns on the right than grep, because infini-gram mini did not finish half of those searches in 20 s. The last two rows are other, larger data (<a href="#sec-4">Sec. 4</a>).
 Counts: 1,000 test strings; events: 1,000 searches that agents ran (100 of both kinds for engines that read the whole text or stop at 20 s, 40 for grep). Everything in memory except the column for a cold disk. * written for this comparison. Details in <a href="#sec-2">Sec. 2</a>.</caption>
 {the_table(R)}</table>
 {query_table()}
@@ -362,8 +394,18 @@ Expressions that repeat a part of their own match, such as <code>(\\w+)=\\1</cod
 <li>A smaller tree (strings with 1,024 or more matches): 4 GB less, 10% slower. Long strings searched in pieces: slower. More threads for one search: waking them costs more than most searches take, so they are only used when much work is left.</li>
 <li>Earlier versions were developed on web text (46 GB of FineWeb-Edu), where v1 counted 138 times faster than infini-gram mini; those runs are in the history of this file.</li></ul></details>
 
-<h2 id=sec-4>4. Next steps</h2>
-<ul><li>Expressions that compare a match with itself, such as the same word twice in a row, still read the logs and take seconds to count.</li><li>A smaller index at the same speed: the event of every row alone takes 1.2x the logs.</li><li>Part of the index on disk, for logs larger than memory. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
+<h2 id=sec-4>4. Larger data</h2>
+<p>Two tests of v9 at about 1 TB: more agent logs ({al["events"] / 1e9:.2f} billion events) and web pages from FineWeb ({fw["events"] / 1e6:.0f} million). Every node holds two or three segments of about 50 GB and searches them on one thread; a client asks all nodes at once and merges the answers. The last rows of <a href="#tab-1">Table 1</a> give the time that the client waits, in the third pass over the same 2,000 searches; the first pass, before the parts they need were in memory, took about 1 ms (median).</p>
+<ul>
+<li><b>Searches stay fast.</b> Finding events in the agent logs takes {t(al["ask"]["8 events"][0])} (median), of which the slowest node searches for {t(al["ask"]["8 events"][2])}; in one segment of 50 GB, a search takes {t(al["ask"]["first events"][2])}. The rest is the network and the merging. ripgrep on 112 threads per node takes {t(al["rg_s"])}. In each test, 50 of 50 searches found as many events as ripgrep on every node.</li>
+<li><b>Size depends on the data.</b> Logs with many short events take more space per byte, and so does web text, which repeats less ({fw["size"]:.2f}x). The filter that lets a search skip segments is not in the sizes; it adds {al["filter"]:.2f}x.</li>
+<li><b>Some kinds of search slow down.</b> From one segment to three on one node (3 times the text, 11 times the events), most medians grow up to 4 times. The best classifier scores with a filter on the tool go from {ty3("highest score, tool = Bash", 0)} to {ty3("highest score, tool = Bash", 2)}, ranking by three words from {ty3("ranking by 3 words", 0)} to {ty3("ranking by 3 words", 2)}, and a string in the last 30 days from {ty3("text, last 30 days of the data", 0)} to {ty3("text, last 30 days of the data", 2)}.</li>
+<li><b>Limits of these tests.</b> The agent logs were built with the code before v9 and then converted, so their fit times are not those of v9; the web pages were built with v9. The three segments of web pages per node slightly exceed its memory. Three further segments of web pages were lost when their node was taken for another job.</li>
+<li><b>A bug that only large data showed.</b> The build never ended on a damaged JSON event with a closing brace inside an array. This is fixed and tested.</li>
+</ul>
+
+<h2 id=sec-5>5. Next steps</h2>
+<ul><li>Ranking, classifier scores with a filter, and time ranges over many events (<a href="#sec-4">Sec. 4</a>).</li><li>Expressions that compare a match with itself, such as the same word twice in a row, still read the logs and take seconds to count.</li><li>A smaller index at the same speed: the event of every row alone takes 1.2x the logs.</li><li>Part of the index on disk, for logs larger than memory. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
 
 <details id=sec-cost><summary>Computational cost</summary>
 <p>{len(jobs)} Slurm jobs for the agent logs, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU.</p></details>
@@ -382,6 +424,7 @@ REPRO = """In ~/misc/ilogs/research/search (data_root -> /data20/chandan.singh/f
 v7: ilogs_search/fields.py, ilogs_search/words.cpp, ilogs_search/scores.py, ilogs_search/evunique.cpp on the index of v6, times in scripts/run_v7.sbatch; query types: scripts/dev_types.sbatch, search.py.
 v8: scripts/run_v8.sbatch builds the whole index with ilogs_search/add.py from the log files and measures everything in the tables, query types included.
 v9: scripts/run_v9.sbatch does the same, then times v8 on the same node.
+1 TB (Sec. 4): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.
 v6 and v7 in turns: scripts/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.
 Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_text_index.py, test_events.py, test_anchor.py, test_batch.py."""
 
