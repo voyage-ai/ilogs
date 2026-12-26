@@ -433,6 +433,80 @@ inline Runner::Work& Runner::work(int i) const {
     return P.work[i + 1];
 }
 
+// Adds to out those of the events a that match the alternatives in P.open. Their texts are read, or, as events can be
+// long, their rows among those that the covers left open are followed. What a text takes depends on the expression (0.1
+// to 1.5 ns per byte): some zones show it. The rows are given up when they turn out to take longer
+inline void Runner::rx_read_or_follow(EvSet& a, EvSet& out) const {
+    u64 rows = 0, bytes = 0, events = 0;
+    bool can = s.row_events && !P.need.empty();
+    for (auto& m : P.need)
+        if (m.seg < 0) {
+            can = can && m.whole >= 0 && P.cov[m.whole] && !P.cov[m.whole]->ends_left(s);
+            rows += can ? P.cov[m.whole]->nr : 0;
+        }
+    const auto size_of = [&](const EvSet& x) {
+        u64 b = 0;
+        for (u32 d : list(x)) {
+            b += (d + 1 < n ? s.doc_start[d + 1] : s.h.n) - s.doc_start[d];
+            events++;
+        }
+        return b;
+    };
+    if (can)
+        bytes = size_of(a);
+    // to look at all rows for those of these events takes a part of the time of reading at least
+    const bool test = rx_few() > 0;  // always the rows
+    if (!can || (!test && (events < 2000 || rows * cost::ROW_LOOK_S > .6 * (events * 2e-7 + bytes * 4e-10)))) {
+        holds(a, work(-1), out);
+        return;
+    }
+    std::vector<u32> v;  // zones with events
+    for (u64 z = 0; z < a.zones(); z++)
+        if (a.z[z])
+            v.push_back((u32)z);
+    const size_t step = std::clamp<size_t>(v.size() / 32, 4, 32);
+    double read =
+        1e9;  // seconds per byte; the first texts also pay for the states of the automaton, so the better half
+    u64 left = bytes;
+    for (size_t half = 0; half < 2; half++) {
+        EvSet::P some = EvSet::get(n);
+        for (size_t i = half * step; i < v.size(); i += 2 * step) {
+            const u64 z = v[i];
+            memcpy(&some->w[z * 64], &a.w[z * 64], 512);
+            memset(&a.w[z * 64], 0, 512);
+            some->z[z] = 1;
+            a.z[z] = 0;
+        }
+        const u64 part = size_of(*some);
+        if (!part)
+            continue;
+        const double t = now();
+        holds(*some, work(-1), out);
+        read = std::min(read, (now() - t) / part);
+        left -= std::min(part, left);
+    }
+    read *= left;
+    bool enough = true;
+    u64 before = 0;
+    const double t0 = now();
+    for (auto& m : P.need)
+        if (m.seg < 0 && enough) {
+            const u64 nr = P.cov[m.whole]->nr;
+            P.cov[m.whole]->among(s, a, out, q.T, [&](double share) {
+                const double done = (before + share * nr) / rows, t = now() - t0;
+                return enough = test || t < .05 * read || t * (1 - done) < 1.3 * read * done || done >= 1;
+            });
+            before += nr;
+        }
+    if (switches().trace)
+        fprintf(stderr, "%lu rows, reading %.1f ms, rows %.1f ms%s, ", rows, read * 1e3, (now() - t0) * 1e3,
+                enough ? "" : " given up");
+    if (!enough) {
+        less(a, out);
+        holds(a, work(-1), out);
+    }
+}
+
 inline void Runner::rx_check(EvSet& a) const {
     EvSet::P o = EvSet::get(n);
     const auto part = [&](EvSet& x) {
@@ -467,7 +541,7 @@ inline void Runner::rx_check(EvSet& a) const {
             join(*o, *yes);
     }
     if (P.M)
-        holds(*part(*P.M), work(-1), *o);
+        rx_read_or_follow(*part(*P.M), *o);
     zones(&a, false, q.T, [&](u64 z, u64* w, int) {
         u64 any = 0;
         for (int j = 0; j < 64; j++)

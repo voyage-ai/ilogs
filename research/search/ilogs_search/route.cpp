@@ -28,6 +28,87 @@ struct Bits {
     }
 };
 
+// The hashes of Pieces::of for whole events, 8 at a time, without most of those that came shortly before: logs repeat
+// themselves, so four of five need no look at the table, which is far larger than the caches
+struct PieceReader {
+    static constexpr u64 BLOCK = 1024;
+    static constexpr int BITS = 18;
+    std::string text;
+    std::vector<u32> seen = std::vector<u32>(1 << BITS, 0);  // the low half of the last hash with these bits above it
+    static __m512i mix(__m512i x) {
+        x = _mm512_xor_si512(x, _mm512_srli_epi64(x, 33));
+        x = _mm512_mullo_epi64(x, _mm512_set1_epi64((long long)0xFF51AFD7ED558CCDULL));
+        x = _mm512_xor_si512(x, _mm512_srli_epi64(x, 33));
+        x = _mm512_mullo_epi64(x, _mm512_set1_epi64((long long)0xC4CEB9FE1A85EC53ULL));
+        return _mm512_xor_si512(x, _mm512_srli_epi64(x, 33));
+    }
+    // the 8 strings of 8 bytes at p[0..7], the first byte highest
+    static __m512i eight(const u8* p) {
+        const __m512i at =
+            _mm512_set_epi64(0x0708090A0B0C0D0E, 0x060708090A0B0C0D, 0x05060708090A0B0C, 0x0405060708090A0B,
+                             0x030405060708090A, 0x0203040506070809, 0x0102030405060708, 0x0001020304050607);
+        return _mm512_permutexvar_epi8(at, _mm512_castsi128_si512(_mm_loadu_si128((const __m128i*)p)));
+    }
+    template <class F> void fresh(const u64* h, u64 n, F f) {
+        u64 out[BLOCK + 1], m = 0;
+        for (u64 i = 0; i < n; i++) {
+            const u64 x = h[i];
+            u32& was = seen[x >> 32 & ((1 << BITS) - 1)];
+            out[m] = x;
+            m += was != (u32)x || !(u32)x;
+            was = (u32)x;
+        }
+        for (u64 i = 0; i < m; i++)
+            f(out[i]);
+    }
+    // f(hash) for the pieces of text, which is without the separators of events; text grows by 64 bytes
+    template <class F> void of(F f) {
+        const u64 m = text.size();
+        text.append(64, '\0');
+        u8* p = (u8*)text.data();
+        for (u64 i = 0; i < m; i += 64) {  // A-Z as a-z
+            const __m512i x = _mm512_loadu_si512(p + i);
+            const __m512i from_a = _mm512_sub_epi8(x, _mm512_set1_epi8('A'));
+            const __mmask64 big = _mm512_cmplt_epu8_mask(from_a, _mm512_set1_epi8(26));
+            _mm512_storeu_si512(p + i, _mm512_mask_add_epi8(x, big, x, _mm512_set1_epi8(32)));
+        }
+        u64 h[BLOCK + 16], g[BLOCK + 16];
+        const u64 shorts = m < Pieces::SHORT ? 0 : m - Pieces::SHORT + 1;
+        for (u64 a = 0; a < shorts; a += BLOCK) {
+            const u64 n = std::min(BLOCK, shorts - a);
+            for (u64 i = 0; i < n; i += 8)
+                _mm512_storeu_si512(h + i, mix(eight(p + a + i)));
+            fresh(h, n, f);
+        }
+        static_assert(Pieces::LONG == 12 && Pieces::RUN == 4);
+        const u64 runs = m < Pieces::LONG + 3 ? 0 : m - Pieces::LONG - 2;
+        u64 last = ~0ULL;  // the lowest hash of the run before
+        for (u64 a = 0; a < runs; a += BLOCK) {
+            const u64 n = std::min(BLOCK, runs - a);
+            for (u64 i = 0; i < n + 3; i += 8) {
+                const __m512i add = _mm512_set1_epi64((long long)0x9E3779B97F4A7C15ULL);
+                const __m512i before = _mm512_add_epi64(eight(p + a + i), add);
+                _mm512_storeu_si512(h + i, mix(_mm512_xor_si512(eight(p + a + i + 4), mix(before))));
+            }
+            u64 k = 0;
+            __m512i prev = _mm512_set1_epi64((long long)last);
+            for (u64 i = 0; i < n; i += 8) {
+                __m512i x = _mm512_min_epu64(_mm512_loadu_si512(h + i), _mm512_loadu_si512(h + i + 1));
+                const __m512i y = _mm512_min_epu64(_mm512_loadu_si512(h + i + 2), _mm512_loadu_si512(h + i + 3));
+                x = _mm512_min_epu64(x, y);
+                const __mmask8 in = n - i >= 8 ? 0xFF : (1u << (n - i)) - 1;
+                const __mmask8 turn = _mm512_mask_cmpneq_epu64_mask(in, x, _mm512_alignr_epi64(x, prev, 7));
+                prev = x;
+                const __m512i no = _mm512_xor_si512(x, _mm512_set1_epi64(-1));
+                _mm512_storeu_si512(g + k, mix(_mm512_maskz_compress_epi64(turn, no)));
+                k += (u32)__builtin_popcount(turn);
+            }
+            last = *std::min_element(h + n - 1, h + n + 3);
+            fresh(g, k, f);
+        }
+    }
+};
+
 static u64 power(double x, u64 least) {
     u64 n = least;
     while ((double)n < x)
@@ -141,10 +222,9 @@ static void segment(const std::string& dir, int T) {
     // A bit per piece in a table with more rows than the text has bytes. Halves are laid over each other until a table
     // of half the size would have fewer rows than there are different pieces: then 40 to 63% of its bits are set
     Bits text(power((double)s.h.n, 1 << 12));
-    const bool direct = !s.text.z && s.text.parts.size() == 1;
 #pragma omp parallel num_threads(T)
     {
-        std::string own;
+        PieceReader r;
         constexpr int AHEAD = 32;  // hashes whose rows are on their way from memory
         u64 wait[AHEAD] = {};
         u64 n = 0;
@@ -157,15 +237,9 @@ static void segment(const std::string& dir, int T) {
 #pragma omp for schedule(dynamic, 64)
         for (u64 d = 0; d < nd; d++) {
             const u64 a = s.doc_start[d] + 1, len = (d + 1 < nd ? s.doc_start[d + 1] : s.h.n - 1) - a;
-            const u8* p;
-            if (direct)
-                p = s.text.addr(a);
-            else {
-                own.clear();
-                s.text.copy(a, len, own);
-                p = (const u8*)own.data();
-            }
-            Pieces::of(p, len, false, add, add);
+            r.text.clear();
+            s.text.copy(a, len, r.text);
+            r.of(add);
         }
         for (u64 i = 0; i < std::min<u64>(n, AHEAD); i++)
             text.set(wait[i]);

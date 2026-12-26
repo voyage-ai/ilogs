@@ -11,15 +11,34 @@ struct Options {
     u64 part = option("PART", 4096);
 };
 
-// the distinct keys of every part of event d: f(part, keys)
+// gkey of the 3 bytes at every place of p[0, n), 64 at a time; 64 bytes after p + n and k + n are touched
+static void all_keys(const u8* p, u64 n, u8* cls, u32* k) {
+    const __m512i low = _mm512_loadu_si512(GMAP.c), high = _mm512_loadu_si512(GMAP.c + 64), rare = _mm512_set1_epi8(63);
+    static_assert(GMAP.c[128] == 63 && GMAP.c[255] == 63);
+    for (u64 i = 0; i < n + 2; i += 64) {
+        const __m512i x = _mm512_loadu_si512(p + i);
+        _mm512_storeu_si512(cls + i,
+                            _mm512_mask_mov_epi8(_mm512_permutex2var_epi8(low, x, high), _mm512_movepi8_mask(x), rare));
+    }
+    const auto wide = [&](u64 i) {
+        return _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(cls + i)));
+    };
+    for (u64 i = 0; i < n; i += 16)
+        _mm512_storeu_si512(
+            k + i, _mm512_or_si512(_mm512_or_si512(_mm512_slli_epi32(wide(i), 12), _mm512_slli_epi32(wide(i + 1), 6)),
+                                   wide(i + 2)));
+}
+
+// the distinct keys of every part of event d: f(part, keys, how many)
 struct Reader {
     const Shard& s;
     const std::vector<u32>& ev;
     const u64 part;
-    std::string own;
-    std::vector<u64> seen;
-    std::vector<u32> keys;
-    Reader(const Shard& s, const std::vector<u32>& ev, u64 part) : s(s), ev(ev), part(part), seen(GKEYS / 64) {}
+    std::string own, cls;
+    std::vector<u8> seen;  // per key the last part that had it, as a number from 1 to 255
+    std::vector<u32> all, keys;
+    u8 turn = 0;
+    Reader(const Shard& s, const std::vector<u32>& ev, u64 part) : s(s), ev(ev), part(part), seen(GKEYS) {}
     u64 len(u64 d) const { return (d + 1 < s.h.ndocs ? s.doc_start[d + 1] : s.h.n - 1) - s.doc_start[d] - 1; }
     template <class F> void of(u64 d, F f) {
         if (!ev.empty())
@@ -30,20 +49,29 @@ struct Reader {
         gparts(L, part, n, step);
         own.clear();
         s.text.copy(s.doc_start[d] + 1, L, own);
-        const u8* p = (const u8*)own.data();
+        own.append(128, '\0');
+        const u64 places = L < 3 ? 0 : L - 2;
+        if (all.size() < places + 64)
+            all.resize(2 * places + 64);
+        if (cls.size() < L + 192)
+            cls.resize(2 * L + 192);
+        all_keys((const u8*)own.data(), places, (u8*)cls.data(), all.data());
         for (u32 i = 0; i < n; i++) {
-            const u64 e = i + 1 == n ? L : i * step + step + OVER;
-            keys.clear();
-            for (u64 j = i * step; j + 3 <= e; j++) {
-                const u32 k = gkey(p + j);
-                if (!(seen[k >> 6] >> (k & 63) & 1)) {
-                    seen[k >> 6] |= 1ULL << (k & 63);
-                    keys.push_back(k);
-                }
+            const u64 a = i * step, e = std::min(places, i + 1 == n ? L : a + step + OVER - 2);
+            if (keys.size() < e - std::min(a, e) + 1)
+                keys.resize(2 * (e - a) + 1);
+            if (!++turn) {
+                std::fill(seen.begin(), seen.end(), 0);
+                turn = 1;
             }
-            for (u32 k : keys)
-                seen[k >> 6] = 0;
-            f(i, keys);
+            u32 m = 0;
+            for (u64 j = a; j < e; j++) {
+                const u32 k = all[j];
+                keys[m] = k;
+                m += seen[k] != turn;
+                seen[k] = turn;
+            }
+            f(i, keys.data(), m);
         }
     }
 };
@@ -83,10 +111,16 @@ static void put_list(const u16* q, u32 n, std::vector<u8>& d) {
         d.insert(d.end(), (const u8*)m, (const u8*)(m + GW));
     } else if (bytes <= counts) {
         d.insert(d.end(), (const u8*)k, (const u8*)(k + 8));
-        for (u32 i = 0; i < 512; i++)
-            if (const u8 x = ((const u8*)m)[i])
-                d.push_back(x);
-        d.resize(at + bytes, 0);
+        d.resize(at + bytes + 64, 0);
+        u8* o = d.data() + at + 64;
+        for (u32 i = 0; i < 512; i += 64) {  // the bytes that are not 0
+            const __m512i x = _mm512_loadu_si512((const u8*)m + i);
+            const __mmask64 some = _mm512_test_epi8_mask(x, x);
+            const u32 n = (u32)__builtin_popcountll(some);
+            _mm512_mask_storeu_epi8(o, _bzhi_u64(~0ULL, n), _mm512_maskz_compress_epi8(some, x));
+            o += n;
+        }
+        d.resize(at + bytes);
     } else {
         for (u32 x : g)
             d.push_back((u8)x);
@@ -161,10 +195,10 @@ struct GramsBuilder {
             bad += g.h->part == PART && (first[z] != g.first[z] || memcmp(&starts[z * GW], g.starts + z * GW, GW * 8));
             u32 at = 0, last = 0;
             for (u64 d = first[z]; d < first[z + 1]; d++, at += last + 1)
-                r.of(d, [&](u32 i, const std::vector<u32>& keys) {
+                r.of(d, [&](u32 i, const u32* keys, u32 m) {
                     last = i;
-                    for (u32 k : keys)
-                        want[k].push_back(at + i);
+                    for (u32 j = 0; j < m; j++)
+                        want[keys[j]].push_back(at + i);
                 });
             for (u32 k = 0; k < GKEYS; k++) {
                 u64 m[GW] = {};
@@ -197,21 +231,23 @@ struct GramsBuilder {
             Reader r(s, ev, PART);
             auto& my = df[omp_get_thread_num()];
             my.assign(GKEYS, 0);
-            std::vector<u32> cnt(GKEYS + 1), at(GKEYS + 1);
-            std::vector<std::pair<u32, u16>> v;
+            std::vector<u32> at(GKEYS + 1), ends;
+            std::vector<u16> cnt(GKEYS);
+            std::vector<u32> v;  // the keys of all parts of the zone; ends: where those of a part end
             std::vector<u16> docs;
 #pragma omp for schedule(dynamic, 1)
             for (u64 z = 0; z < nz; z++) {
                 v.clear();
+                ends.assign(GZ, 0);
                 std::fill(cnt.begin(), cnt.end(), 0);
                 u32 base = 0, last = 0;
                 for (u64 d = first[z]; d < first[z + 1]; d++, base += last + 1)
-                    r.of(d, [&](u32 i, const std::vector<u32>& keys) {
+                    r.of(d, [&](u32 i, const u32* keys, u32 m) {
                         last = i;
-                        for (u32 k : keys) {
-                            v.push_back({k, (u16)(base + i)});
-                            cnt[k]++;
-                        }
+                        v.insert(v.end(), keys, keys + m);
+                        ends[base + i] = (u32)v.size();
+                        for (u32 j = 0; j < m; j++)
+                            cnt[keys[j]]++;
                     });
                 u32 t = 0, nk = 0;
                 for (u32 k = 0; k < GKEYS; k++) {
@@ -220,8 +256,9 @@ struct GramsBuilder {
                     nk += cnt[k] > 0;
                 }
                 docs.resize(t);
-                for (auto& x : v)
-                    docs[at[x.first]++] = x.second;  // at: now the end of each key
+                for (u32 p = 0, i = 0; p < base; p++)
+                    for (; i < ends[p]; i++)
+                        docs[at[v[i]]++] = (u16)p;  // at: now the end of each key
                 ZoneLists& o = zs[z];
                 o.key.reserve(nk);
                 o.off.reserve(nk + 1);

@@ -481,33 +481,10 @@ struct RxCover {
             }
         }
     }
-    // follows the rows that are left to the end, those of events with keep(event): their numbers, their events, and
-    // which are those of matches
-    struct Followed {
-        std::vector<u64> row;
-        std::vector<u32> event;
-        std::vector<u8> match;
-    };
-    template <class F> Followed decide(const Shard& s, F keep, int T) const {
-        Followed o;
-        std::vector<u64>& r = o.row;
-        std::vector<u32> st, ev;
-        {
-            std::vector<Range> v;
-            for (auto& x : rest)
-                v.push_back({x.lo, x.hi});
-            s.docs_of(v.data(), v.size(), ev);
-        }
-        size_t k = 0;
-        for (auto& x : rest)
-            for (u64 i = x.lo; i < x.hi; i++, k++)
-                if (keep(ev[k])) {
-                    r.push_back(i);
-                    st.push_back(x.s);
-                    o.event.push_back(ev[k]);
-                }
+    // good: which of the rows r, each in the state st, lead to a match
+    void settle(const Shard& s, const std::vector<u64>& r, const std::vector<u32>& st, std::vector<u8>& good,
+                int T) const {
         const size_t P = 128, n = (r.size() + P - 1) / P;
-        std::vector<u8>& good = o.match;
         good.assign(r.size(), 0);
         const int U = r.size() < 512 ? 1 : T;
         std::vector<std::unique_ptr<RxDfa>> own(U);
@@ -557,6 +534,33 @@ struct RxCover {
                 good[i] = x == RxDfa::MATCH;
             }
         });
+    }
+    // follows the rows that are left to the end, those of events with keep(event): their numbers, their events, and
+    // which are those of matches
+    struct Followed {
+        std::vector<u64> row;
+        std::vector<u32> event;
+        std::vector<u8> match;
+    };
+    template <class F> Followed decide(const Shard& s, F keep, int T) const {
+        Followed o;
+        std::vector<u64>& r = o.row;
+        std::vector<u32> st, ev;
+        {
+            std::vector<Range> v;
+            for (auto& x : rest)
+                v.push_back({x.lo, x.hi});
+            s.docs_of(v.data(), v.size(), ev);
+        }
+        size_t k = 0;
+        for (auto& x : rest)
+            for (u64 i = x.lo; i < x.hi; i++, k++)
+                if (keep(ev[k])) {
+                    r.push_back(i);
+                    st.push_back(x.s);
+                    o.event.push_back(ev[k]);
+                }
+        settle(s, r, st, o.match, T);
         return o;
     }
     // the rows of matches among those that are left become rows of `yes`; nothing is left then
@@ -591,6 +595,89 @@ struct RxCover {
         std::sort(o.begin(), o.end());
         o.erase(std::unique(o.begin(), o.end()), o.end());
         return o;
+    }
+    // Are rows left of which only the byte after the match is known, the end of an event (\b, $)? That byte is counted
+    // to the next event, so the event of such a row is not the one of its match
+    bool ends_left(const Shard& s) const {
+        return std::any_of(rest.begin(), rest.end(), [&](const Way& x) { return x.hi > s.h.C[0xFF]; });
+    }
+    // Adds to out those of the events `of` that hold a match among the rows that are left, some rows at a time: an
+    // event that matched is not looked at again. on(share): asked now and then, with the share of the rows done; false:
+    // enough
+    template <class F> void among(const Shard& s, const EvSet& of, EvSet& out, int T, F on) const {
+        struct Part {  // some rows, and after the look those of wanted events
+            std::vector<Way> v;
+            std::vector<u64> r;
+            std::vector<u32> st, in;
+            u64 n = 0;
+        };
+        constexpr u64 LOOK = 1 << 16;  // rows of a part
+        std::vector<Part> parts;
+        std::vector<u64> r;
+        std::vector<u32> st, in;
+        std::vector<u8> good;
+        u64 done = 0, most = 1 << 11;  // rows looked at; followed at once
+        const auto settled = [&](u64 now) {
+            settle(s, r, st, good, T);
+            for (size_t i = 0; i < r.size(); i++)
+                if (good[i])
+                    out.add(in[i]);
+            r.clear();
+            st.clear();
+            in.clear();
+            most = std::min<u64>(2 * most, 1 << 20);
+            return on((double)now / nr);
+        };
+        size_t i = 0;
+        u64 at = 0;  // so many rows of rest[i] are done
+        for (size_t many = 1; i < rest.size(); many = std::min<size_t>(2 * many, 8 * T)) {
+            if (!on((double)done / nr))
+                return;
+            parts.clear();
+            while (parts.size() < many && i < rest.size()) {
+                parts.emplace_back();
+                Part& p = parts.back();
+                while (i < rest.size() && p.n < LOOK) {
+                    const u64 lo = rest[i].lo + at, hi = std::min(rest[i].hi, lo + LOOK - p.n);
+                    p.v.push_back({lo, hi, rest[i].s});
+                    p.n += hi - lo;
+                    at += hi - lo;
+                    if (hi == rest[i].hi) {
+                        i++;
+                        at = 0;
+                    }
+                }
+            }
+            par(std::min<int>(T, (int)parts.size()), parts.size(), [&](size_t j, int) {
+                Part& p = parts[j];
+                std::vector<Range> rows;
+                std::vector<u32> ev;
+                for (auto& x : p.v)
+                    rows.push_back({x.lo, x.hi});
+                s.docs_of(rows.data(), rows.size(), ev);
+                const u32* d = ev.data();
+                for (auto& x : p.v)
+                    for (u64 y = x.lo; y < x.hi; y++, d++)
+                        if (of.has(*d) && !out.has(*d)) {
+                            p.r.push_back(y);
+                            p.st.push_back(x.s);
+                            p.in.push_back(*d);
+                        }
+            });
+            for (auto& p : parts) {
+                for (size_t j = 0; j < p.r.size(); j++) {
+                    if (out.has(p.in[j]))
+                        continue;
+                    r.push_back(p.r[j]);
+                    st.push_back(p.st[j]);
+                    in.push_back(p.in[j]);
+                    if (r.size() == most && !settled(done + p.n * j / p.r.size()))
+                        return;
+                }
+                done += p.n;
+            }
+        }
+        settled(done);
     }
     double cost(const Sets& E, bool rt) const {
         double t = 0;

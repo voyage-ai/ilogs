@@ -163,7 +163,10 @@ static inline u64 clock_ns() {
 class Server {
 public:
     static constexpr u64 MS = 1000000, LATE = 20 * MS, LOST = 1000 * MS;  // how long a machine owes a PONG
-    static constexpr size_t LARGEST = 1 << 28;                            // bytes of a frame
+    static constexpr size_t FEW =
+        8;  // workers of a piece that search at the same time, but for those with a slow search
+    static constexpr u64 SLOW = 5 * MS;
+    static constexpr size_t LARGEST = 1 << 28;  // bytes of a frame
 
     // me: the number of this machine; where: the address of every machine; owners: of every piece, the machines that
     // have it; workers: (piece, socket) of the processes that search the pieces of this machine; listening: a socket
@@ -256,8 +259,18 @@ protected:
     };
     struct Own {  // a piece of this machine
         std::vector<int> idle;
+        std::vector<std::pair<int, u64>> busy;  // since when
+        bool timer = false;                     // next() will be called
         u32 workers = 0, ready = 0;
         std::deque<std::pair<u64, std::string>> queue;  // key of `sent`, frame
+        void rest(int fd) {
+            for (auto& x : busy)
+                if (x.first == fd) {
+                    x = busy.back();
+                    busy.pop_back();
+                    break;
+                }
+        }
     };
     struct Part {  // pieces asked for with one request
         std::vector<u32> pieces;
@@ -386,6 +399,7 @@ protected:
         if (c->piece >= 0) {  // a worker died: its search goes to another one, here or on another machine
             Own& o = own[c->piece];
             o.idle.erase(std::remove(o.idle.begin(), o.idle.end(), fd), o.idle.end());
+            o.rest(fd);
             std::vector<u64> lost;
             o.ready -= c->ready;
             if (const auto i = sent.find(c->job); i != sent.end()) {
@@ -731,12 +745,34 @@ protected:
     void next(u32 piece) {
         Own& o = own[piece];
         while (!o.idle.empty() && !o.queue.empty()) {
+            // short searches are done sooner by a few workers in turn than by all at once; slow ones must not hold them
+            // up
+            if (o.busy.size() >= FEW) {
+                const u64 now = clock_ns();
+                u64 first = now;
+                size_t n = 0;
+                for (auto& x : o.busy)
+                    if (now < x.second + SLOW) {
+                        n++;
+                        first = std::min(first, x.second);
+                    }
+                if (n >= FEW) {
+                    if (!o.timer)
+                        at(first + SLOW, [this, piece] {
+                            own[piece].timer = false;
+                            next(piece);
+                        });
+                    o.timer = true;
+                    break;
+                }
+            }
             auto [key, s] = std::move(o.queue.front());
             o.queue.pop_front();
             if (!sent.count(key))
                 continue;  // cancelled
             const int fd = o.idle.back();
             o.idle.pop_back();
+            o.busy.push_back({fd, clock_ns()});
             conns[fd]->job = key;
             write(fd, s.data(), s.size());
             conns[fd]->doing = std::move(s);
@@ -747,6 +783,7 @@ protected:
         if (c.piece >= 0) {
             c.job = 0;
             own[c.piece].idle.push_back(fd);
+            own[c.piece].rest(fd);
         }
         take(key, p, n);
         if (conns[fd] && conns[fd]->piece >= 0)
@@ -870,11 +907,28 @@ protected:
             }
         if (!j.left)
             return j.pieces.empty() && j.best.empty() ? end(id, true) : wave(id, j);
-        if (!j.hurry && j.wave >= 3 && j.left <= std::max<size_t>(1, j.wave / 10)) {
+        if (!j.hurry && j.wave >= 3 && few_left(j)) {
             j.hurry = true;  // the others took `took`: twice that, or three times when they were only a few
             const u64 now = clock_ns(), took = std::max<u64>(now - j.waved, 50000);
             at(now + (j.wave < 10 ? 2 : 1) * took, [this, id] { check(id); });
         }
+    }
+    // the parts that are not done are few, or all with one machine while others have answered: that one is slow
+    bool few_left(const Job& j) const {
+        if (j.left <= std::max<size_t>(1, j.wave / 10))
+            return true;
+        if (j.left > 16 || j.left == j.wave)
+            return false;
+        int slow = -1;
+        for (auto& [newest, p] : j.parts)
+            if (!p.done && !p.rival)
+                for (u64 key : p.open) {
+                    const int m = sent.at(key).machine;
+                    if (slow >= 0 && slow != m)
+                        return false;
+                    slow = m;
+                }
+        return true;
     }
     // parts that are late: another machine is asked as well when they are few (many: the query itself is slow) or when
     // theirs does not answer a PING
@@ -883,7 +937,7 @@ protected:
         if (i == jobs.end())
             return;
         Job& j = *i->second;
-        const bool few = j.left <= std::max<size_t>(1, j.wave / 10);
+        const bool few = few_left(j);
         std::vector<u64> gone;
         for (auto& [newest, p] : j.parts) {
             if (p.done)

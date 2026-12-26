@@ -293,9 +293,9 @@ def children(pid):
 
 
 def workers(m):
-    """{piece: [processes]} of server m: they are the children of the process that loaded its pieces"""
-    v, own = children(children(pids[m])[0]), [p for p in range(PIECES) if m in pieces[p]["on"]]
-    return {p: v[2 * i : 2 * i + 2] for i, p in enumerate(own)}
+    """{piece: [processes]} of server m: they are the children of the processes that loaded its pieces"""
+    v, own = [children(x) for x in children(children(pids[m])[0])], [p for p in range(PIECES) if m in pieces[p]["on"]]
+    return dict(zip(own, v))
 
 
 # searches that hang on servers that are well

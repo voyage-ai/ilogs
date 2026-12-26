@@ -3,7 +3,7 @@
 #include "index/shapes.hpp"
 #include "builders.hpp"
 #include <map>
-#include <unordered_map>
+#include <tuple>
 #include <parallel/algorithm>
 using namespace ilogs_search;
 
@@ -33,11 +33,56 @@ struct Rec {
     u32 d;
 };
 #pragma pack(pop)
-// what one thread read, per part: the records and the shape of every hash
+// numbers 0, 1, .. for hashes, in the order in which they come
+struct Numbers {
+    std::vector<std::pair<u64, u32>> slot;
+    u32 n = 0;
+    Numbers() : slot(1 << 10, {0, ~0u}) {}
+    void clear() {
+        std::fill(slot.begin(), slot.end(), std::pair<u64, u32>(0, ~0u));
+        n = 0;
+    }
+    u32 of(u64 g) {
+        for (size_t i = g & (slot.size() - 1);; i = (i + 1) & (slot.size() - 1)) {
+            if (slot[i].second == ~0u) {
+                slot[i] = {g, n++};
+                if (2 * (u64)n > slot.size())
+                    grow();
+                return n - 1;
+            }
+            if (slot[i].first == g)
+                return slot[i].second;
+        }
+    }
+    void grow() {
+        std::vector<std::pair<u64, u32>> old(2 * slot.size(), {0, ~0u});
+        old.swap(slot);
+        for (auto& x : old)
+            if (x.second != ~0u) {
+                size_t i = x.first & (slot.size() - 1);
+                while (slot[i].second != ~0u)
+                    i = (i + 1) & (slot.size() - 1);
+                slot[i] = x;
+            }
+    }
+};
+// strings in one piece of memory
+struct Names {
+    std::string all;
+    std::vector<u64> at{0};
+    size_t size() const { return at.size() - 1; }
+    void add(std::string_view x) {
+        all += x;
+        at.push_back(all.size());
+    }
+    std::string_view operator[](size_t i) const { return {all.data() + at[i], at[i + 1] - at[i]}; }
+};
+// what one thread read, per part: the records, and the hash and name of every shape
 struct Own {
     std::vector<std::vector<Rec>> r;
-    std::vector<std::unordered_map<u64, std::string>> name;
-    Own() : r(PARTS), name(PARTS) {}
+    std::vector<std::vector<u64>> hash;
+    std::vector<Names> name;
+    Own() : r(PARTS), hash(PARTS), name(PARTS) {}
 };
 // a shape as it is stored: its bytes, the number of its events and their list
 struct Item {
@@ -45,8 +90,27 @@ struct Item {
     u32 n;
     std::string v;
 };
-typedef std::pair<std::string, std::vector<u32>> Listed;                      // a shape and its events
-typedef std::vector<std::unordered_map<std::string, std::vector<u32>>> Join;  // by the number of words: shape -> events
+typedef std::pair<std::string, std::vector<u32>> Listed;  // a shape and its events
+
+// shapes of too few events, by their number of words, with their events; several with the same name are one
+struct Join {
+    struct Some {
+        u64 docs;
+        u32 n, next;  // next: another one with the same name, ~0: none
+    };
+    struct Level {
+        Names name;
+        std::vector<Some> some;
+        std::vector<u32> docs;
+    };
+    Level level[Shape::WORDS + 1];
+    void add(std::string_view x, u32 words, const u32* v, size_t n) {
+        Level& l = level[words];
+        l.name.add(x);
+        l.some.push_back({l.docs.size(), (u32)n, ~0u});
+        l.docs.insert(l.docs.end(), v, v + n);
+    }
+};
 
 struct ShapeBuilder {
     const Shard& s;
@@ -54,6 +118,11 @@ struct ShapeBuilder {
     const u32 least;
     const u64 n;  // events
     std::vector<Own> own;
+    // the events are read in blocks: which thread read each, and where its records end per part. Taken in this order,
+    // the records of a shape are in the order of the events without sorting
+    u64 block = 2048;
+    std::vector<int> reader;
+    std::vector<u32> ends;
     std::atomic<bool> bad{false};           // two shapes with the same hash
     std::vector<std::vector<Item>> out;     // per part, then per group of `rest`
     std::vector<std::vector<Listed>> rest;  // per part: shapes of one word whose word itself has to become another
@@ -62,49 +131,59 @@ struct ShapeBuilder {
     ShapeBuilder(const Shard& s, int threads, u32 least)
         : s(s), P(threads), least(least), n(s.h.ndocs), own(threads), out(PARTS), rest(PARTS) {}
 
-    // every event once: one record per different shape in it
+    // every event once: a record per different shape in it (a few twice)
     void read_events() {
-        std::atomic<u64> next{0};
+        block = std::max<u64>(64, std::min<u64>(block, n / (16 * (u64)P)));
+        const u64 blocks = (n + block - 1) / block;
+        reader.resize(blocks);
+        ends.resize(blocks * PARTS);
 #pragma omp parallel num_threads(P)
         {
             Own& o = own[omp_get_thread_num()];
-            std::vector<Shape::W> w;
-            std::string all, sh, t;
-            std::vector<std::pair<u64, u32>> seen;
-            std::vector<u64> last(1 << 20, 0);  // hashes whose shape was just looked up
-            for (u64 a; (a = next.fetch_add(2048)) < n;)
-                for (u64 d = a; d < std::min(n, a + 2048); d++) {
-                    const u64 b = s.doc_start[d] + 1, e = (d + 1 < n ? s.doc_start[d + 1] : s.h.n - 1);
+            Shape::Cutter cut;
+            std::string sh, t;
+            Numbers known;                                               // the shapes that this thread has seen
+            std::vector<std::pair<u32, u32>> where;                      // their parts, and their numbers there
+            std::vector<std::pair<u64, u64>> last(1 << 17, {0, ~0ULL});  // hashes that just came, and their events
+#pragma omp for schedule(dynamic, 1)
+            for (u64 b = 0; b < blocks; b++) {
+                for (u64 d = b * block; d < std::min(n, (b + 1) * block); d++) {
+                    const u64 a = s.doc_start[d] + 1, e = (d + 1 < n ? s.doc_start[d + 1] : s.h.n - 1);
                     t.clear();
-                    if (e > b)
-                        s.text.copy(b, e - b, t);
-                    seen.clear();
-                    Shape::each((const u8*)t.data(), t.size(), w, all, sh, [&](const std::string& x) {
-                        const u32 part = hash_of(x.data(), Shape::first(x)) % PARTS;
-                        const u64 g = hash_of(x.data(), x.size());
-                        seen.push_back({g, part});
-                        u64& was = last[g >> 44];
-                        if (was != g) {
-                            was = g;
-                            auto it = o.name[part].find(g);
-                            if (it == o.name[part].end())
-                                o.name[part].emplace(g, x);
-                            else if (it->second != x)
+                    if (e > a)
+                        s.text.copy(a, e - a, t);
+                    const u64 len = t.size();
+                    t.append(64, '\0');
+                    Shape::each((const u8*)t.data(), len, cut, [&](u64 g, u64 first, auto shape) {
+                        auto& was = last[g >> 47];
+                        if (was.first == g && was.second == d)
+                            return;
+                        const u32 part = first % PARTS;
+                        if (was.first != g || was.second == ~0ULL) {
+                            shape(sh);
+                            const u32 i = known.of(g);
+                            if (i == where.size()) {
+                                where.push_back({part, (u32)o.name[part].size()});
+                                o.hash[part].push_back(g);
+                                o.name[part].add(sh);
+                            } else if (where[i].first != part || o.name[part][where[i].second] != sh)
                                 bad = true;
                         }
+                        was = {g, d};
+                        o.r[part].push_back({g, (u32)d});
                     });
-                    std::sort(seen.begin(), seen.end());
-                    seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
-                    for (auto& x : seen)
-                        o.r[x.second].push_back({x.first, (u32)d});
                 }
+                reader[b] = omp_get_thread_num();
+                for (u32 k = 0; k < PARTS; k++)
+                    ends[b * PARTS + k] = (u32)o.r[k].size();
+            }
         }
     }
 
     // a shape that stays, with the list of its events, to `to`
-    void keep(const std::string& x, std::vector<u32>& v, std::vector<Item>& to) {
-        Item i{x, (u32)v.size(), {}};
-        Shapes::write(v.data(), i.n, n, i.v);
+    void keep(std::string_view x, const u32* v, u32 m, std::vector<Item>& to) {
+        Item i{std::string(x), m, {}};
+        Shapes::write(v, m, n, i.v);
         kept += i.n;
         to.push_back(std::move(i));
     }
@@ -112,59 +191,111 @@ struct ShapeBuilder {
     // By the number of words, the longest first: the shapes of too few events become shorter ones, the others go to
     // `to`. others: gets those whose first word would change, as they may belong to another part
     void settle(Join& join, std::vector<Item>& to, std::vector<Listed>* others) {
+        std::vector<u32> v, head;  // head: the first shape of every name
+        std::string x;
+        Numbers number;
         for (u32 w = Shape::WORDS; w; w--)
-            while (!join[w].empty()) {
-                std::unordered_map<std::string, std::vector<u32>> now;
-                now.swap(join[w]);
-                for (auto& [x, v] : now) {
-                    std::sort(v.begin(), v.end());
-                    v.erase(std::unique(v.begin(), v.end()), v.end());
+            while (join.level[w].some.size()) {
+                Join::Level now;
+                std::swap(now, join.level[w]);
+                number.clear();
+                head.clear();
+                for (u32 i = 0; i < now.some.size(); i++) {
+                    const std::string_view x = now.name[i];
+                    for (u64 g = hash_of(x.data(), x.size());; g++) {  // the next hash if another name has it
+                        const u32 k = number.of(g);
+                        if (k == head.size())
+                            head.push_back(i);
+                        else if (now.name[head[k]] != x)
+                            continue;
+                        else {
+                            now.some[i].next = now.some[head[k]].next;
+                            now.some[head[k]].next = i;
+                        }
+                        break;
+                    }
+                }
+                for (const u32 h : head) {
+                    v.clear();
+                    for (u32 i = h; i != ~0u; i = now.some[i].next)
+                        v.insert(v.end(), &now.docs[now.some[i].docs], &now.docs[now.some[i].docs] + now.some[i].n);
+                    if (now.some[h].next != ~0u) {
+                        std::sort(v.begin(), v.end());
+                        v.erase(std::unique(v.begin(), v.end()), v.end());
+                    }
+                    x = now.name[h];
                     const std::string y = v.size() >= least ? "" : Shape::shorter(x);
-                    if (y.empty()) {
-                        keep(x, v, to);
-                        continue;
-                    }
-                    if (others && y.compare(0, Shape::first(y), x, 0, Shape::first(x))) {
-                        others->push_back({x, std::move(v)});
-                        continue;
-                    }
-                    auto& longer = join[Shape::words(y)][y];
-                    longer.insert(longer.end(), v.begin(), v.end());
+                    if (y.empty())
+                        keep(x, v.data(), (u32)v.size(), to);
+                    else if (others && y.compare(0, Shape::first(y), x, 0, Shape::first(x)))
+                        others->push_back({x, v});
+                    else
+                        join.add(y, Shape::words(y), v.data(), v.size());
                 }
             }
     }
 
     // part k: the records of all threads by shape; shapes of enough events stay, the others are joined
     void settle_part(u32 k) {
-        std::unordered_map<u64, std::string> name;
-        std::vector<Rec> r;
-        for (auto& o : own) {
-            for (auto& x : o.name[k]) {
-                auto it = name.emplace(x.first, x.second);
-                if (!it.second && it.first->second != x.second)
+        Numbers number;
+        std::vector<std::string_view> name;
+        for (auto& o : own)
+            for (size_t i = 0; i < o.hash[k].size(); i++) {
+                const u32 x = number.of(o.hash[k][i]);
+                if (x == name.size())
+                    name.push_back(o.name[k][i]);
+                else if (name[x] != o.name[k][i])
                     bad = true;
             }
-            std::unordered_map<u64, std::string>().swap(o.name[k]);
-            r.insert(r.end(), o.r[k].begin(), o.r[k].end());
-            std::vector<Rec>().swap(o.r[k]);
-        }
-        std::sort(r.begin(), r.end(), [](const Rec& a, const Rec& b) { return a.g != b.g ? a.g < b.g : a.d < b.d; });
-        kinds += name.size();
-        posts += r.size();
-        Join join(Shape::WORDS + 1);
-        for (size_t a = 0; a < r.size();) {
-            size_t e = a;
-            std::vector<u32> v;
-            for (; e < r.size() && r[e].g == r[a].g; e++)
-                v.push_back(r[e].d);
-            const std::string& x = name[r[a].g];
-            if (v.size() >= least)
-                keep(x, v, out[k]);
-            else {
-                auto& y = join[Shape::words(x)][x];
-                y.insert(y.end(), v.begin(), v.end());
+        // the records by the number of their shape, in the order of the events
+        std::vector<u32> at(name.size() + 1, 0), last(name.size(), ~0u), num, d;
+        u64 all = 0;
+        for (auto& o : own)
+            all += o.r[k].size();
+        num.reserve(all);
+        const auto each = [&](auto f) {
+            std::vector<u32> from(own.size(), 0);
+            for (size_t b = 0; b < reader.size(); b++) {
+                u32& i = from[reader[b]];
+                const Rec* r = own[reader[b]].r[k].data();
+                for (const u32 e = ends[b * PARTS + k]; i < e; i++)
+                    f(r[i]);
             }
-            a = e;
+        };
+        each([&](const Rec& r) {
+            const u32 x = number.of(r.g);
+            const bool again = last[x] == r.d;
+            last[x] = r.d;
+            num.push_back(again ? ~0u : x);
+            at[x + 1] += !again;
+        });
+        for (size_t x = 0; x < name.size(); x++)
+            at[x + 1] += at[x];
+        d.resize(at.back());
+        size_t i = 0;
+        std::vector<u32> to(at.begin(), at.end() - 1);
+        each([&](const Rec& r) {
+            if (num[i] != ~0u)
+                d[to[num[i]]++] = r.d;
+            i++;
+        });
+        for (auto& o : own)
+            std::vector<Rec>().swap(o.r[k]);
+        kinds += name.size();
+        posts += d.size();
+        Join join;
+        for (size_t x = 0; x < name.size(); x++) {
+            const u32* v = &d[at[x]];
+            const u32 m = at[x + 1] - at[x];
+            if (m >= least)
+                keep(name[x], v, m, out[k]);
+            else
+                join.add(name[x], Shape::words(std::string(name[x])), v, m);
+        }
+        for (auto& o : own) {
+            Names().all.swap(o.name[k].all);
+            std::vector<u64>().swap(o.name[k].at);
+            std::vector<u64>().swap(o.hash[k]);
         }
         settle(join, out[k], &rest[k]);
     }
@@ -185,11 +316,9 @@ struct ShapeBuilder {
         out.resize(PARTS + todo.size());
 #pragma omp parallel for schedule(dynamic, 1) num_threads(P)
         for (size_t i = 0; i < todo.size(); i++) {
-            Join join(Shape::WORDS + 1);
-            for (auto* x : *todo[i]) {
-                auto& y = join[1][x->first];
-                y.insert(y.end(), x->second.begin(), x->second.end());
-            }
+            Join join;
+            for (auto* x : *todo[i])
+                join.add(x->first, 1, x->second.data(), x->second.size());
             settle(join, out[PARTS + i], nullptr);
         }
     }
@@ -201,8 +330,10 @@ struct ShapeBuilder {
         for (auto& o : out)
             for (auto& x : o)
                 v.push_back(&x);
+        // a few names come from two parts: by their events then, so that the file does not depend on the threads
         __gnu_parallel::sort(
-            v.begin(), v.end(), [](const Item* a, const Item* b) { return a->x < b->x; },
+            v.begin(), v.end(),
+            [](const Item* a, const Item* b) { return std::tie(a->x, a->v) < std::tie(b->x, b->v); },
             __gnu_parallel::default_parallel_tag(P));
         ShHeader h{};
         h.magic = SH_MAGIC;

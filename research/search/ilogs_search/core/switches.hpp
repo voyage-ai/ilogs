@@ -31,9 +31,6 @@ struct Switches {
     // ILOGS_TEXT_ONLY: a segment is opened with its events only (text, metadata and where they start), for the
     // builders that read nothing else: add.py runs them while the suffixes are still being sorted
     bool text_only = is_set("ILOGS_TEXT_ONLY");
-    // ILOGS_DENSE: the folder with the text index (hdr.bin, wt.bin, samp.bin) for the builders, with more stored
-    // places than the one of the segment that stays
-    const char* dense = getenv("ILOGS_DENSE");
     // ILOGS_RX=N: how regular expressions run (1 to 3: one engine only; 4: parsed by search.py, not in C++)
     int rx = (int)number("ILOGS_RX", 0);
     // ILOGS_SHAPES=1 or 2: the shapes of words (shapes.bin) never, or for every expression they fit (0: the planner)

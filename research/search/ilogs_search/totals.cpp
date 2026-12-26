@@ -616,6 +616,7 @@ int main(int argc, char** argv) {
     }
     const std::string out = argv[1];
     const int threads = atoi(argv[2]);
+    g_disk.wanted = true;
     omp_set_num_threads(threads);
     const double t0 = now();
     try {

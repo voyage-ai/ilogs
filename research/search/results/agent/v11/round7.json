@@ -1,0 +1,60 @@
+{
+ "from": "round 7 (26 Dec 2026), one run each unless noted; node: with the code before the last changes to the servers",
+ "distinct": 0.407,
+ "node": {
+  "segments": 4,
+  "gb": 49.74,
+  "seconds": 1376,
+  "peak_gb": 665,
+  "cpu_seconds": [
+   35544,
+   35888,
+   35561,
+   35401
+  ]
+ },
+ "v10_node": {
+  "gb": 49.74,
+  "seconds": 909,
+  "peak_gb": 817
+ },
+ "regex": {
+  "n": 1041,
+  "old_s": 64.9,
+  "new_s": 50.0,
+  "median_ms": 1.5,
+  "asked": 0.885
+ },
+ "day": [
+  52.0,
+  8.2
+ ],
+ "merge_cpu": 60584,
+ "servers": {
+  "text": [
+   "0.6 to 0.7",
+   "about 4"
+  ],
+  "regex": [
+   "3.4",
+   "102 to 127"
+  ],
+  "load": [
+   15,
+   19
+  ],
+  "silent": [
+   "about 620",
+   "about 25"
+  ],
+  "rank50": [
+   23,
+   8.4
+  ],
+  "two50": [
+   110,
+   56
+  ],
+  "copy_s": 168
+ }
+}

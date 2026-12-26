@@ -39,6 +39,11 @@ struct Typos {
         e = (const TyNext*)(at + (firsts(h->syms) + 1) / 2 * 2);
     }
     explicit operator bool() const { return h; }
+    // words of the filter for a text of n bytes. Option of the builders: TYPOS_BITS (bits per byte of text, 0.34)
+    static u64 filter_words(u64 n) {
+        const char* v = getenv("TYPOS_BITS");
+        return ((u64)(n * (v ? atof(v) : 0.34) / 256) + 4) * 4;
+    }
     // 8 bytes set one bit, so a string that occurs always has its bit, and about a fourth of the others. The place of
     // its 256 bits depends on all bytes but the fifth: one look there tells which bytes can stand between four and
     // three given ones

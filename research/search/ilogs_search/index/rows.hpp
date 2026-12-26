@@ -163,10 +163,18 @@ struct RowTab {
         }
         return k;
     }
-    // events of the rows of n ranges, in this order; out has room for 7 more. Reads of several lines overlap
+    // events of the rows of n ranges, in this order; out has room for 7 more. Reads of several lines overlap: of 16 in
+    // memory, of 256 on a disk, as each round of lines waits three or four times
     template <class R> void docs(const R* v, size_t n, u32* out) const {
-        constexpr u32 G = 16;
-        Seg s[G * (LR + 1)];
+        if (g_on_disk) {
+            static thread_local std::vector<Seg> s(256 * (LR + 1));
+            docs<256>(v, n, out, s.data());
+        } else {
+            Seg s[16 * (LR + 1)];
+            docs<16>(v, n, out, s);
+        }
+    }
+    template <u32 G, class R> void docs(const R* v, size_t n, u32* out, Seg* s) const {
         size_t i = 0;
         u64 a = n ? v[0].first : 0, a2 = a;
         size_t i2 = 0;

@@ -523,6 +523,7 @@ inline void Index::merge_groups(size_t i, const Ask& a, Out& o, Answer& ans,
 
 // the events for a query, newest first; without the GIL
 inline void Index::run(Ask& a, Answer& ans) const {
+    g_disk.tick();
     const size_t k = a.k;
     const bool newest_only = !a.count && a.group.empty();
     Compiled c;
@@ -570,6 +571,7 @@ inline void Index::run(Ask& a, Answer& ans) const {
 // All events of a query in ascending order, or the oldest `limit` of them (0: all). Every segment gives its whole set
 // by the plan of a count (Query::every), the oldest segment first, so a limit can end the search early.
 inline void Index::every(Ask& a, size_t limit, std::vector<u64>& out, u64& gave_up) const {
+    g_disk.tick();
     Compiled c;
     compile(a, c);
     a.count = true;
@@ -806,6 +808,7 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
 // newest k, plan); false: use query()
 inline bool Index::text(const std::string& q, size_t k, bool count, long long& docs, std::vector<u64>& top,
                         std::string& plan) const {
+    g_disk.tick();
     docs = 0;
     top.clear();
     plan.clear();
@@ -868,6 +871,7 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
 inline py::dict Index::words(const Strs& ws, const std::vector<double>& weight, const std::vector<bool>& exact,
                              const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, int T,
                              const std::vector<double>& given, double floor) const {
+    g_disk.tick();
     std::vector<double> idf(ws.size()), df(ws.size(), 0);
     Leaders lead(k, floor);
     u64 N = 0;

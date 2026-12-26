@@ -479,6 +479,7 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
 }
 
 PYBIND11_MODULE(ilogs_search, m) {
+    g_disk.wanted = true;
     // a forked process has none of the threads of OpenMP and would wait for them forever: they end before a fork and
     // start again with the next query. No lock is held by another thread meanwhile
     pthread_atfork(

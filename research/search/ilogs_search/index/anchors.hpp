@@ -42,39 +42,104 @@ static inline u64 an_hash(const u8* p, u32 K) {  // order of the strings
     const unsigned __int128 m = (unsigned __int128)(a ^ 0x9E3779B97F4A7C15ULL) * (b ^ 0xD6E8FEB86659FD93ULL ^ a >> 32);
     return (u64)m ^ (u64)(m >> 64);
 }
-static inline u64 an_key(const u8* p, u32 K) {
-    u64 h = an_hash(p, K) * 0x9E3779B97F4A7C15ULL;
+static inline u64 an_key(u64 hash) {  // place in the table
+    u64 h = hash * 0x9E3779B97F4A7C15ULL;
     h ^= h >> 32;
     h *= 0xD6E8FEB86659FD93ULL;
     return h ^ h >> 29;
-}  // place in the table
-// offsets of the anchors of p[0, n), increasing: the leftmost smallest hash of every window of W strings of K bytes
-static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>& out) {
-    out.clear();
+}
+static inline u64 an_key(const u8* p, u32 K) {
+    return an_key(an_hash(p, K));
+}
+// an_hash of the 8 strings that start at p[0..7]; left: bytes that can be read at p
+static inline __m512i an_hash8(const u8* p, u64 left, u32 K) {
+    const __m512i x = _mm512_maskz_loadu_epi8(left >= 64 ? ~0ULL : (1ULL << left) - 1, p);
+    const __m512i step =
+        _mm512_set_epi64(0x0E0D0C0B0A090807, 0x0D0C0B0A09080706, 0x0C0B0A0908070605, 0x0B0A090807060504,
+                         0x0A09080706050403, 0x0908070605040302, 0x0807060504030201, 0x0706050403020100);
+    const auto word = [&](u32 at) {  // the 8 bytes at p[i + at] for each i
+        return _mm512_permutexvar_epi8(_mm512_add_epi8(step, _mm512_set1_epi8((char)at)), x);
+    };
+    const auto num = [](u64 v) {
+        return _mm512_set1_epi64((long long)v);
+    };
+    __m512i a = word(0);
+    if (K > 16)
+        a = _mm512_xor_si512(a, _mm512_mullo_epi64(word(8), num(0xC2B2AE3D27D4EB4FULL)));
+    if (K > 24)
+        a = _mm512_xor_si512(a, _mm512_srli_epi64(_mm512_mullo_epi64(word(16), num(0x165667B19E3779F9ULL)), 7));
+    const __m512i u = _mm512_xor_si512(a, num(0x9E3779B97F4A7C15ULL));
+    const __m512i v =
+        _mm512_xor_si512(_mm512_xor_si512(word(K - 8), num(0xD6E8FEB86659FD93ULL)), _mm512_srli_epi64(a, 32));
+    // the 128 bits of u * v from four products of 32 bits
+    const __m512i u1 = _mm512_srli_epi64(u, 32), v1 = _mm512_srli_epi64(v, 32), low = num(0xFFFFFFFFULL);
+    const __m512i ll = _mm512_mul_epu32(u, v), hh = _mm512_mul_epu32(u1, v1);
+    const __m512i m = _mm512_add_epi64(_mm512_mul_epu32(u1, v), _mm512_srli_epi64(ll, 32));
+    const __m512i n = _mm512_add_epi64(_mm512_mul_epu32(u, v1), _mm512_and_si512(m, low));
+    const __m512i lo = _mm512_or_si512(_mm512_slli_epi64(n, 32), _mm512_and_si512(ll, low));
+    const __m512i hi = _mm512_add_epi64(hh, _mm512_add_epi64(_mm512_srli_epi64(m, 32), _mm512_srli_epi64(n, 32)));
+    return _mm512_xor_si512(lo, hi);
+}
+// f(offset, hash) for the anchors of p[0, n), increasing: the leftmost smallest hash of every window of W strings of K
+// bytes. Windows are taken in blocks: all hashes, the smallest of every window, then the windows where it changes
+template <class F> static inline void an_each(const u8* p, u64 n, u32 K, u32 W, F f) {
     if (n < K + W - 1)
         return;
-    const u64 ns = n - K + 1;
-    u64 h[512], best = ~0ULL, bi = 0;
-    bool have = false;  // h: ring of the last W hashes
-    for (u64 i = 0; i < ns; i++) {
-        const u64 x = an_hash(p + i, K);
-        h[i % 512] = x;
-        if (!have || x < best) {
-            best = x;
-            bi = i;
-            have = true;
-        } else if (bi + W <= i) {
-            best = ~0ULL;
-            bi = i - W + 1;
-            for (u64 j = i - W + 1; j <= i; j++)
-                if (h[j % 512] < best) {
-                    best = h[j % 512];
-                    bi = j;
-                }
+    constexpr u64 BLOCK = 1024;
+    const u64 windows = n - K - W + 2;
+    u64 h[BLOCK + 512 + 8], least[BLOCK + 512 + 16];
+    u64 best = 0, at = 0;  // of the window before
+    bool have = false;
+    for (u64 a = 0; a < windows; a += BLOCK) {
+        const u64 m = std::min(BLOCK, windows - a), nh = m + W - 1;  // windows and strings of this block
+        for (u64 i = 0; i < nh; i += 8) {
+            const __m512i x = an_hash8(p + a + i, n - a - i, K);
+            _mm512_storeu_si512(h + i, x);
+            _mm512_storeu_si512(least + i, x);
         }
-        if (i + 1 >= W && (out.empty() || out.back() != bi))
-            out.push_back((u32)bi);
+        u32 s = 1;  // least[i]: of s strings
+        for (; 2 * s <= W; s *= 2)
+            for (u64 i = 0; i + s < nh; i += 8)
+                _mm512_storeu_si512(least + i,
+                                    _mm512_min_epu64(_mm512_loadu_si512(least + i), _mm512_loadu_si512(least + i + s)));
+        if (s < W)
+            for (u64 i = 0; i < m; i += 8)
+                _mm512_storeu_si512(
+                    least + i, _mm512_min_epu64(_mm512_loadu_si512(least + i), _mm512_loadu_si512(least + i + W - s)));
+        for (u64 i = 0; i < m;) {
+            const u64 until = have ? std::min(m, at + 1 - std::min(at + 1, a)) : 0;  // the anchor is in these windows
+            const __m512i b = _mm512_set1_epi64((long long)best);
+            while (i < until) {
+                const u32 other = _mm512_cmpneq_epu64_mask(_mm512_loadu_si512(least + i), b);
+                if (other) {
+                    i += (u32)__builtin_ctz(other);
+                    break;
+                }
+                i += 8;
+            }
+            if (i < until)  // a smaller one came in, at the end of the window
+                at = a + i + W - 1;
+            else {
+                i = until;
+                if (i == m)
+                    break;
+                const __m512i want = _mm512_set1_epi64((long long)least[i]);
+                u64 j = i;
+                u32 eq;
+                while (!(eq = _mm512_cmpeq_epu64_mask(_mm512_loadu_si512(h + j), want)))
+                    j += 8;
+                at = a + j + (u32)__builtin_ctz(eq);
+            }
+            best = least[i];
+            have = true;
+            f(at, best);
+            i++;
+        }
     }
+}
+static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>& out) {
+    out.clear();
+    an_each(p, n, K, W, [&](u64 at, u64) { out.push_back((u32)at); });
 }
 
 struct Anchors {

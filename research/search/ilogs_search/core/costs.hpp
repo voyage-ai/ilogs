@@ -46,6 +46,7 @@ constexpr double LOOKUP_S = 1e-6;         // any lookup
 constexpr double STORED_EVENT_S = 2e-8;   // per event of a stored set
 constexpr double STORED_MOST_S = 1.2e-3;  // a stored set never takes longer
 constexpr double ROW_READ_S = 5e-9;       // per row with rows.bin
+constexpr double ROW_LOOK_S = 4e-9;       // per row that is only tested for being of a wanted event
 constexpr double ROW_WALK_S = 8e-7;       // per row without it: a walk to a stored position
 
 // ---- ranking by words (rank.hpp)

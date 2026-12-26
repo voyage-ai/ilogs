@@ -143,6 +143,7 @@ struct Cols {
             u64 off, cnt, nv;
             if (f)
                 r2.open_file(dir + "/scores.bin", ram);  // classifier scores (scores.py)
+            hint_pages(r2.p, r2.n);
             while (f >> nm >> ty >> off >> cnt >> nv) {
                 if (cnt != ndocs)
                     throw std::runtime_error("scores.bin does not belong to the index " + dir);
@@ -160,6 +161,7 @@ struct Cols {
             return;  // name type offset n nvalues
         if (f)
             r.open_file(dir + "/cols.bin", ram);
+        hint_pages(r.p, r.n);  // read whole when an index is opened
         n = ndocs;
         std::ifstream v(dir + "/cols.vals", std::ios::binary);
         std::string name, type;

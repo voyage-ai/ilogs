@@ -964,6 +964,20 @@ struct Ranker {
                 }
         }
 
+        // On a disk: the records of the zones up to ord[to], as far as their bounds reach the bar by now
+        size_t known = 0;  // those before were asked for
+        void read_further(size_t to) {
+            const std::vector<std::pair<float, u32>>& ord = sh.ord;
+            const float lim = (float)sh.lead.bar.load();
+            to = std::min(ord.size(), to);
+            for (size_t o = known; o < to; o++)
+                read_ahead(ord[o].second);
+            for (; known < to && ord[known].first * 1.00001f >= lim; known++)
+                for (auto& l : sh.ws)
+                    if (const u64 z = ord[known].second; l.top && l.top[z])
+                        hint_pages(l.rec + l.at[z], 128);
+        }
+
         // The words with events in zone o of the 16 (j), the last word first, as in the lists of `few`. Returns how
         // many; 0 if the zone cannot reach the bar
         ILOGS_STEP u32 list_parts(int j, const std::pair<float, u32>& o) {
@@ -1323,6 +1337,10 @@ struct Ranker {
                 const int m = (int)std::min<size_t>(A, ord.size() - o0);
                 for (int j = 0; j < m; j++)
                     read_ahead(ord[o0 + j].second);
+                if (g_on_disk && o0) {  // further with every turn, so that a short ranking reads nothing in vain
+                    known = std::max(known, o0 + A);
+                    read_further(o0 + A + std::min<size_t>(o0, 8 * A));
+                }
                 for (int j = 0; j < m; j++)
                     np[j] = list_parts(j, ord[o0 + j]);
                 for (int j = 0; j < m; j++)

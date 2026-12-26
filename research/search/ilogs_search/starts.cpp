@@ -138,10 +138,46 @@ static std::vector<std::vector<Entry>> frequent_strings(const Shard& s, const Op
     return all;
 }
 
+// The entries in the order of the stretches of the table that they go to: stretch b has [from[b], from[b + 1]). A
+// stretch is small, so that filling it hardly waits for memory
+struct Stretches {
+    static constexpr u64 LINES = 1 << 14;  // of 64 bytes
+    BigArray<Entry> e;
+    std::vector<u64> from;
+    Stretches(const Items<Entry>& v, const SbHeader& h, int threads) : e(v.size()), from((h.lines - 1) / LINES + 2, 0) {
+        const u64 B = from.size() - 1, n = v.size();
+        std::vector<std::vector<u64>> at(threads, std::vector<u64>(B, 0));
+        const auto each = [&](int t, auto f) {
+            for (u64 i = n * t / threads; i < n * (t + 1) / threads; i++)
+                f(v[i], at[t][reduce(v[i].hash, h.lines) / LINES]);
+        };
+#pragma omp parallel for schedule(static, 1) num_threads(threads)
+        for (int t = 0; t < threads; t++)
+            each(t, [](const Entry&, u64& k) { k++; });
+        u64 k = 0;
+        for (u64 b = 0; b < B; b++) {
+            from[b] = k;
+            for (auto& x : at) {
+                const u64 m = x[b];
+                x[b] = k;
+                k += m;
+            }
+        }
+        from[B] = k;
+#pragma omp parallel for schedule(static, 1) num_threads(threads)
+        for (int t = 0; t < threads; t++)
+            each(t, [&](const Entry& x, u64& k) {
+                __builtin_prefetch(&e[k + 4], 1);
+                e[k++] = x;
+            });
+    }
+};
+
 // Every entry into the first free slot from its line on (the slots end up 0.82 full); one with MANY rows or more
-// needs the slot after it too, and where that is taken the free slot is filled with a second slot of nothing. Each
-// thread fills its own stretch of lines; the entries that would leave it are put in at the end
-static void fill_table(const std::vector<std::vector<Entry>>& all, const SbHeader& h, u8* S, int threads) {
+// needs the slot after it too, and where that is taken the free slot is filled with a second slot of nothing. A
+// stretch is filled by one thread; the entries that would leave it are put in at the end. Every entry is looked up
+// again as a search does; returns how many are missing
+static u64 fill_table(const Stretches& st, const SbHeader& h, u8* S, int threads) {
     const u64 lines = h.lines, slots = Starts::PER * lines;
     const auto taken = [&](u64 x) {
         return Starts::taken(S + 64 * (x / Starts::PER), (u32)(x % Starts::PER));
@@ -175,34 +211,37 @@ static void fill_table(const std::vector<std::vector<Entry>>& all, const SbHeade
             return true;
         }
     };
-    std::vector<std::vector<Entry>> late(threads);
-#pragma omp parallel for schedule(static, 1) num_threads(threads)
-    for (int t = 0; t < threads; t++) {
-        const u64 from = lines * t / threads, to = lines * (t + 1) / threads;
-        for (auto& v : all)
-            for (auto& e : v) {
-                const u64 y = reduce(e.hash, lines);
-                if (y >= from && y < to && !insert(e, Starts::PER * to))
-                    late[t].push_back(e);
-            }
+    const auto missing = [&](const Entry& e) {
+        Starts::Hit o;
+        return !Starts::probe(S, lines, e.hash, reduce(e.hash, lines), o,
+                              [&](const Starts::Hit& x) { return x.lo == e.lo() && x.n == e.rows() && x.at == e.at; });
+    };
+    const u64 B = st.from.size() - 1;
+    std::vector<std::vector<Entry>> late(B);
+    u64 bad = 0;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
+    for (u64 b = 0; b < B; b++) {
+        const u64 end = Starts::PER * std::min(lines, (b + 1) * Stretches::LINES);
+        for (u64 i = st.from[b]; i < st.from[b + 1]; i++) {
+            if (i + 16 < st.from[b + 1])
+                __builtin_prefetch(S + 64 * reduce(st.e[i + 16].hash, lines), 1);
+            if (!insert(st.e[i], end))
+                late[b].push_back(st.e[i]);
+        }
+        const auto& l = late[b];  // in the order of st.e
+        size_t k = 0;
+        for (u64 i = st.from[b]; i < st.from[b + 1]; i++)
+            if (k < l.size() && !memcmp(&l[k], &st.e[i], sizeof(Entry)))
+                k++;
+            else
+                bad += missing(st.e[i]);
     }
     for (auto& v : late)
         for (auto& e : v)
             insert(e, ~0ULL);
-}
-
-// every entry is looked up again as a search does; returns how many are missing
-static u64 missing_entries(const std::vector<std::vector<Entry>>& all, const SbHeader& h, const u8* S, int threads) {
-    u64 bad = 0;
-#pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
-    for (int t = 0; t < threads; t++)
-        for (size_t i = 0; i < all[t].size(); i++) {
-            const Entry& e = all[t][i];
-            Starts::Hit o;
-            bad += !Starts::probe(S, h.lines, e.hash, reduce(e.hash, h.lines), o, [&](const Starts::Hit& x) {
-                return x.lo == e.lo() && x.n == e.rows() && x.at == e.at;
-            });
-        }
+    for (auto& v : late)
+        for (auto& e : v)
+            bad += missing(e);
     return bad;
 }
 
@@ -227,35 +266,32 @@ int main(int argc, char** argv) {
     for (u32 L : opt.lengths)
         h.lens |= 1ULL << L;
 
-    std::vector<std::vector<Entry>> all(threads);
-    {  // left by ilogs_build2, else searched for in the index
-        const std::vector<Entry> v = take_list<Entry>(list_name(dir, "starts"), h.n, h.T, h.lens, threads);
-#pragma omp parallel for schedule(static, 1) num_threads(threads)
-        for (int t = 0; t < threads; t++)
-            all[t].assign(v.begin() + v.size() * t / threads, v.begin() + v.size() * (t + 1) / threads);
-        if (v.empty() && s.wt.p)
-            all = frequent_strings(s, opt, h, threads);
-    }
+    // left by ilogs_build2, else searched for in the index
+    Items<Entry> v = take_list<Entry>(list_name(dir, "starts"), h.n, h.T, h.lens, threads);
+    if (v.empty() && s.wt.p)
+        for (auto& x : frequent_strings(s, opt, h, threads)) {
+            v.insert(v.end(), x.begin(), x.end());
+            std::vector<Entry>().swap(x);
+        }
     u64 many = 0;
-    for (auto& v : all) {
-        h.ent += v.size();
-        for (auto& e : v)
-            many += e.rows() >= Starts::MANY;
-    }
+    h.ent = v.size();
+#pragma omp parallel for schedule(static) reduction(+ : many) num_threads(threads)
+    for (size_t i = 0; i < v.size(); i++)
+        many += v[i].rows() >= Starts::MANY;
     h.lines = (h.ent + many) * 8 / 33 + 2;
     const double t1 = now();
 
     const u64 bytes = 64 + h.lines * 64;
-    u8* file = big_alloc(bytes);
-    memcpy(file, &h, 64);
-    u8* slots = file + 64;
-    fill_table(all, h, slots, threads);
-    const double t2 = now();
-    if (missing_entries(all, h, slots, threads))
+    BigArray<u8> file(bytes);
+    memcpy(&file[0], &h, 64);
+    const Stretches st(v, h, threads);
+    Items<Entry>().swap(v);
+    if (fill_table(st, h, &file[64], threads))
         throw std::runtime_error("starts: entries missing");
+    const double t2 = now();
 
     const std::string f = dir + "/starts.bin";
-    pwrite_all(f + ".tmp", file, bytes, std::min(threads, 32));
+    pwrite_all(f + ".tmp", &file[0], bytes, std::min(threads, 32));
     rename((f + ".tmp").c_str(), f.c_str());
     printf(
         "starts.bin %.2f GB: %.1fM strings with %llu matches or more; found in %.1f s, table %.1f s, written %.1f s\n",

@@ -8,8 +8,13 @@
 // count, and such a range holds two neighbours of the rows that are multiples of GAP = NODE_ROWS / 2. So the prefix
 // that two such rows have in common bounds the depth of the nodes there: the bytes that all rows of a gap share need no
 // comparison, nor do those beyond what the gap and the two around it share.
+//
+// Also the filter of ilogs_typos, which has a bit for every 8 bytes that occur: equal ones follow each other here, so
+// each is put in once and not for every place in the text.
 #pragma once
 #include "builders.hpp"
+#include "index/typos.hpp"
+#include <array>
 
 namespace ilogs_search {
 
@@ -37,8 +42,9 @@ static inline std::string list_name(const std::string& index, const char* what) 
     const char* dd = getenv("ILOGS_DA_DIR");
     return dd ? da_name(dd, index) + "." + what : "";
 }
-template <class X>
-static void leave_list(const std::string& f, const ListHeader& h, std::vector<std::vector<X>>& part, int threads) {
+template <class V>  // V: a vector of items
+static void leave_list(const std::string& f, const ListHeader& h, std::vector<V>& part, int threads) {
+    typedef typename V::value_type X;
     const int fd = open(f.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
     if (fd < 0)
         throw std::runtime_error("write " + f);
@@ -56,7 +62,7 @@ static void leave_list(const std::string& f, const ListHeader& h, std::vector<st
             }
             k += w;
         }
-        std::vector<X>().swap(part[i]);
+        V().swap(part[i]);
     }
     if (close(fd) || !ok)
         throw std::runtime_error("write " + f);
@@ -66,8 +72,8 @@ static inline bool list_left(const std::string& index, const char* name) {
     return access(list_name(index, name).c_str(), F_OK) == 0;
 }
 // the list and removes its file; empty if there is none
-template <class X> static std::vector<X> take_list(const std::string& f, u64 n, u64 least, u64 what, int threads) {
-    std::vector<X> v;
+template <class X> static Items<X> take_list(const std::string& f, u64 n, u64 least, u64 what, int threads) {
+    Items<X> v;
     const int fd = f.empty() ? -1 : open(f.c_str(), O_RDONLY);
     if (fd < 0)
         return v;
@@ -105,12 +111,9 @@ static inline u64 start_lens() {
 struct Prefixes {
     static constexpr u64 GAP = NODE_ROWS / 2, CAP = NODE_DEPTH + 1, LEFT = 2 * GAP, RIGHT = GAP + 1;
     static constexpr u64 FEW = START_ROWS / 2;
-    static constexpr u32 K = sizeof START_LENS / sizeof *START_LENS;
-    // the rows of a string of length START_LENS[k] from its first one on
-    struct Run {
-        u64 lo, at;
-        u8 t[32];
-    };
+    static constexpr u32 K = sizeof START_LENS / sizeof *START_LENS, ROOM = (K + 7) / 8 * 8;
+    // a list per thread; far apart in memory, as threads that write to one line of it wait for each other
+    template <class X> struct alignas(128) List : std::vector<X> {};
     // rows that share more than the rows before `lo`: v bytes; at: the place of row lo
     struct Open {
         u64 lo, at;
@@ -120,20 +123,52 @@ struct Prefixes {
         u64 row, at;
         u32 v;
     };
-    struct Block {
-        u64 first[K];  // the first row where a string starts; ~0: none
-        Run run[K];    // the last string that starts
+    struct alignas(128) Block {
+        void clear() {
+            std::fill(first, first + K, ~0ULL);
+            std::fill(lo, lo + ROOM, ~0ULL);
+        }
+        u64 first[K];            // per length: the first row where a string starts; ~0: none
+        u64 lo[ROOM], at[ROOM];  // the last string that starts: its first row (~0: none) and the place of that
         std::vector<Low> low;
         std::vector<Open> open;
     };
     const u8* T;  // readable for 64 + 32 bytes past its end
     const u64 n;
     std::vector<Block> blocks;
-    std::vector<std::vector<Entry>> entries;    // per thread
-    std::vector<std::vector<HeavyNode>> nodes;  // per thread
+    std::vector<List<Entry>> entries;    // per thread
+    std::vector<List<HeavyNode>> nodes;  // per thread
+    std::vector<u64> filter;             // of typos.bin
+    struct Bit {
+        u64 word, bit;
+    };
+    // the bits that a thread sets next: the memory of each was asked for when it was put here
+    struct Bits {
+        Bit b[32] = {};
+        u32 i = 0;
+    };
 
     Prefixes(const u8* T, u64 n, u64 blocks, int threads)
-        : T(T), n(n), blocks(blocks), entries(threads), nodes(threads) {}
+        : T(T), n(n), blocks(blocks), entries(threads), nodes(threads), filter(Typos::filter_words(n), 0) {}
+
+    void set(Bit x) {
+        if (x.bit & ~__atomic_load_n(&filter[x.word], __ATOMIC_RELAXED))
+            __atomic_fetch_or(&filter[x.word], x.bit, __ATOMIC_RELAXED);
+    }
+    void put_bytes(u64 w, Bits& late) {  // the 8 bytes w occur
+        u32 x;
+        const u64 at = Typos::place(w, filter.size(), x);
+        x ^= w >> 32 & 255;
+        Bit& b = late.b[late.i++ % 32];
+        set(b);
+        b = {at + (x >> 6), 1ULL << (x & 63)};
+        __builtin_prefetch(&filter[b.word], 1);
+    }
+
+    void finish(const Bits& late) {
+        for (const Bit& x : late.b)
+            set(x);
+    }
 
     // bytes that the suffixes at a and b share, if the first `from` are known to be equal; at most cap
     u32 common(u64 a, u64 b, u32 from, u32 cap) const {
@@ -146,10 +181,10 @@ struct Prefixes {
         }
         return cap;
     }
-    static void emit(u32 k, const Run& r, u64 hi, std::vector<Entry>& o) {
-        const u64 m = hi - r.lo;
+    void emit(u32 k, u64 lo, u64 at, u64 hi, std::vector<Entry>& o) const {
+        const u64 m = hi - lo;
         if (m >= START_ROWS && m < Starts::MOST)
-            o.push_back({Starts::hash(r.t, START_LENS[k]), m << 36 | r.lo, r.at});
+            o.push_back({Starts::hash(T + at, START_LENS[k]), m << 36 | lo, at});
     }
     static void emit(const Open& x, u64 hi, std::vector<HeavyNode>& o) {
         if (hi - x.lo >= NODE_ROWS && x.v && x.v < CAP)
@@ -168,17 +203,34 @@ struct Prefixes {
             st.push_back(x);
     }
 
-    // Row `row` (place at, its first 32 bytes) shares l < 32 bytes with the row before it: the strings longer than that
+    // Row `row` (place at) shares l < 32 bytes with the row before it: the strings longer than that
     // end, and others start
-    static void start(Block& B, u64 row, u64 at, u32 l, __m256i text, std::vector<Entry>& o) {
-        for (u32 k = K; k-- > 0 && START_LENS[k] > l;) {
-            if (B.first[k] == ~0ULL)
-                B.first[k] = row;
-            else
-                emit(k, B.run[k], row, o);
-            B.run[k].lo = row;
-            B.run[k].at = at;
-            _mm256_storeu_si256((__m256i*)B.run[k].t, text);
+    void start(Block& B, u64 row, u64 at, u32 l, std::vector<Entry>& o) const {
+        const auto longer = [&] {  // the lengths above every l, one bit each
+            std::array<u32, 32> m{};
+            for (u32 x = 0; x < 32; x++)
+                for (u32 k = 0; k < K; k++)
+                    m[x] |= (u32)(START_LENS[k] > x) << k;
+            return m;
+        };
+        static const std::array<u32, 32> LONGER = longer();
+        const u32 which = LONGER[l];
+        const __m512i r = _mm512_set1_epi64((long long)row), p = _mm512_set1_epi64((long long)at);
+        for (u32 j = 0; j < ROOM; j += 8) {
+            const __mmask8 w = (__mmask8)(which >> j);
+            const __m512i lo = _mm512_loadu_si512(B.lo + j);
+            // few strings have enough rows; ~0 is the greatest number
+            u32 look = _mm512_mask_cmpge_epu64_mask(w, _mm512_sub_epi64(r, lo), _mm512_set1_epi64(START_ROWS)) |
+                       _mm512_mask_cmpgt_epu64_mask(w, lo, r);
+            for (; look; look &= look - 1) {
+                const u32 k = j + __builtin_ctz(look);
+                if (B.lo[k] == ~0ULL)
+                    B.first[k] = row;
+                else
+                    emit(k, B.lo[k], B.at[k], row, o);
+            }
+            _mm512_mask_storeu_epi64(B.lo + j, w, r);
+            _mm512_mask_storeu_epi64(B.at + j, w, p);
         }
     }
     // the same for the ranges of the nodes: row `row` shares v bytes with the one before, whose place is `before`
@@ -199,7 +251,8 @@ struct Prefixes {
         Block& B = blocks[b];
         std::vector<Entry>& es = entries[thread];
         std::vector<HeavyNode>& ns = nodes[thread];
-        std::fill(B.first, B.first + K, ~0ULL);
+        B.clear();
+        Bits late;
         const auto there = [&](i64 i) {
             return (i >= 0 || a >= (u64)-i) && (i < 0 || a + i < n) && i < (i64)(m + RIGHT);
         };
@@ -238,9 +291,10 @@ struct Prefixes {
                 continue;
             const i64 g = (x + 2 * (i64)GAP) / (i64)GAP;
             const u32 cap = most(g);
-            const bool one = some[h] >= cap && h && same_strings(h);
+            const bool one = some[h] >= std::max(cap, 8u) && h && same_strings(h);
             if (const i64 q = h + 3;
-                q < fews && !(some[q] >= most((x + 3 * (i64)FEW + 2 * (i64)GAP) / (i64)GAP) && same_strings(q)))
+                q < fews &&
+                !(some[q] >= std::max(8u, most((x + 3 * (i64)FEW + 2 * (i64)GAP) / (i64)GAP)) && same_strings(q)))
                 for (i64 i = x + 3 * (i64)FEW + 1; i <= x + 4 * (i64)FEW && i < (i64)m; i++) {
                     __builtin_prefetch(T + o[i]);
                     __builtin_prefetch(T + o[i] + 31);
@@ -249,7 +303,7 @@ struct Prefixes {
                 }
             if (one) {  // the rows need no look at the text
                 if (some[h] < 32)
-                    start(B, a + from, o[from], some[h], _mm256_setzero_si256(), es);
+                    start(B, a + from, o[from], some[h], es);
                 range(B, a + from, o[from - 1], cap, ns);
                 continue;
             }
@@ -263,37 +317,44 @@ struct Prefixes {
                 if (!(a + i))
                     l = 0;
                 if (l < 32)
-                    start(B, a + i, o[i], l, text, es);
+                    start(B, a + i, o[i], l, es);
+                if (l < 8 && o[i] + 8 < n)  // not those with the end of the text
+                    put_bytes((u64)_mm256_extract_epi64(text, 0), late);
                 if (a + i)
                     range(B, a + i, o[i - 1],
                           l < 32 || cap <= 32 ? std::min(l, cap) : common(o[i - 1], o[i], std::max(32u, some[h]), cap),
                           ns);
             }
         }
+        finish(late);
     }
 
     // what crosses borders; then the lists are complete
     void join() {
-        Run run[K];
+        u64 lo[K], at[K];
         std::vector<Open> st;
         for (Block& B : blocks) {
             for (u32 k = 0; k < K; k++)
                 if (B.first[k] != ~0ULL) {
                     if (B.first[k])
-                        emit(k, run[k], B.first[k], entries[0]);
-                    run[k] = B.run[k];
+                        emit(k, lo[k], at[k], B.first[k], entries[0]);
+                    lo[k] = B.lo[k];
+                    at[k] = B.at[k];
                 }
             for (const Low& x : B.low)
                 lower(st, x.row, x.at, x.v, nodes[0]);
             st.insert(st.end(), B.open.begin(), B.open.end());
         }
         for (u32 k = 0; k < K; k++)
-            emit(k, run[k], n, entries[0]);
+            emit(k, lo[k], at[k], n, entries[0]);
         for (const Open& x : st)
             emit(x, n, nodes[0]);
     }
 
     void leave(const std::string& index, int threads) {
+        std::vector<std::vector<u64>> f(1);
+        f[0].swap(filter);
+        leave_list(list_name(index, "filter"), {n, f[0].size(), 8, f[0].size()}, f, threads);
         const auto count = [](const auto& v) {
             u64 z = 0;
             for (auto& x : v)

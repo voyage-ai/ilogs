@@ -12,10 +12,10 @@ CXXFLAGS = -DLIBSAIS_OPENMP $(EXTRA) -O3 -march=native -std=c++17 -fopenmp -Wall
 SUFFIX := $(shell $(PY) -c "import sysconfig;print(sysconfig.get_config_var('EXT_SUFFIX'))")
 HEADERS := $(wildcard *.hpp audit/*.hpp core/*.hpp index/*.hpp query/*.hpp query/*/*.hpp python/*.hpp)
 # ilogs_build2 writes the text index; the others add one index file each (ilogs_search/add.py runs them in order)
-PROGRAMS := build2 qtab anchor heavy compact embed ztext words grams rows near starts sets shapes counts totals typos patterns route evunique base peaks
+PROGRAMS := build2 qtab anchor heavy compact embed ztext words grams rows starts sets shapes totals typos patterns route evunique base peaks
 SAIS := $(B)/libsais.o $(B)/libsais64.o
 
-all: module $(PROGRAMS:%=$(B)/ilogs_%)
+all: module $(PROGRAMS:%=$(B)/ilogs_%) $(B)/ilogs_scores.so
 module: $(B)/ilogs_search$(SUFFIX)
 
 $(B)/libsais.o: $(LIBSAIS)/src/libsais.c
@@ -27,6 +27,9 @@ $(B)/ilogs_search$(SUFFIX): py.cpp $(HEADERS)
 # the two programs that sort suffixes link libsais
 $(B)/ilogs_build2 $(B)/ilogs_base: $(B)/ilogs_%: %.cpp $(HEADERS) $(SAIS)
 	g++ $(CXXFLAGS) $< $(SAIS) $(ZSTD)/libzstd.a -o $@ -lpthread
+# scores.py loads it: Python there is that of the ilogs package, so it is no Python module
+$(B)/ilogs_scores.so: scores.cpp $(HEADERS)
+	mkdir -p $(B) && g++ $(CXXFLAGS) -shared -fPIC $< $(ZSTD)/libzstd.a -o $@
 $(B)/ilogs_%: %.cpp $(HEADERS)
 	mkdir -p $(B) && g++ $(CXXFLAGS) $< $(ZSTD)/libzstd.a -ldl -o $@
 .PHONY: all module

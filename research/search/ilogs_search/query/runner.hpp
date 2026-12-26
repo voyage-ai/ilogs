@@ -410,6 +410,7 @@ struct Runner {
     void shape_rest() const;
     bool shape_newest(const EvSet& Y, const EvSet* M, u64& from, std::vector<u64>& top, int T, double budget) const;
     Work& work(int i) const;
+    void rx_read_or_follow(EvSet& a, EvSet& out) const;
     void rx_check(EvSet& a) const;
     EvSet::P rx_all() const;
     // An expression next to a filter that leaves few events: those are read, unless a plan shows that its rows take

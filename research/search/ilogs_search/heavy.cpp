@@ -1,21 +1,29 @@
 // ilogs_heavy INDEX THREADS T [MAXDEPTH]          counts the nodes only
-// ilogs_heavy INDEX THREADS T [MAXDEPTH] write    writes ht.bin (Shard::ht_count)
+// ilogs_heavy INDEX THREADS T [MAXDEPTH] write    writes ht.bin (Shard::ht_count) and, by one pass over the events of
+//                                                 the rows (row_pass.hpp), ev.bin, counts.bin, sets.bin and near.bin
 // Counts the suffix-tree internal nodes (right-maximal strings) with at least T rows, by row count and depth: the size
 // of the "heavy-string tree" (every pattern with >= T matches has one such node as its locus). A node W is held as the
 // row boundaries of its children (W followed by each byte); aW has the boundaries' ranks, and is a node when at least
 // two children survive. Every suffix of a heavy right-maximal string is one too, so left extension from the root
 // reaches all.
 #include "builders.hpp"
+#include "query.hpp"
 #include "events.hpp"
+#include "counts_file.hpp"
+#include "near_file.hpp"
+#include "sets_file.hpp"
 #include "prefixes.hpp"
 #include <atomic>
+#include <future>
 #include <parallel/algorithm>
 using namespace ilogs_search;
 
-// Options: ILOGS_NO_EVENTS (no ev.bin), ILOGS_GROUP (the field whose values the events of a node are counted by,
-// session)
+// Options: ILOGS_NO_EVENTS (ht.bin only), ILOGS_GROUP (the field whose values the events of a node are counted by,
+// session), COUNT_ROWS (strings with at least so many rows get their numbers per class stored, 4096), SET_TOP (strings
+// with at least 1 / SET_TOP of the rows get a set, 200000)
 struct Options {
-    bool events = !getenv("ILOGS_NO_EVENTS");  // ev.bin: the newest events of every node
+    bool events = !getenv("ILOGS_NO_EVENTS");
+    u64 min_rows = option("COUNT_ROWS", 4096), top = option("SET_TOP", 200000);
     const char* group_field = getenv("ILOGS_GROUP") ? getenv("ILOGS_GROUP") : "session";
 };
 
@@ -24,8 +32,9 @@ struct Nd {
     uint32_t depth;
     std::vector<u64> b;
 };
-static const u64 NONE = ~0ULL;
-typedef HeavyNode N;  // a node as it is stored
+static const u64 NONE64 = ~0ULL;  // no place in the text yet
+typedef HeavyNode N;              // a node as it is stored
+typedef Items<N> Nodes;
 // what one thread counted: nodes by the power of two of their rows and of their depth
 struct St {
     u64 nodes = 0, by_t[40] = {}, by_d[40] = {}, capped = 0;
@@ -67,7 +76,7 @@ static bool extend(const Shard& s, u8 a, const Nd& w, u64 T, Nd& r) {
 // depth-first on a private stack that it fills from the pool; a thread whose stack is large while others idle hands
 // the older half back. The end: every thread of the team is idle (the team may be smaller than `threads`: a limit on
 // threads, OMP_DYNAMIC). `idle` and `done` are read outside the lock.
-static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, std::vector<std::vector<N>>& out) {
+static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, std::vector<Nodes>& out) {
     std::vector<u8> sym;
     for (int c = 0; c < 256; c++)
         if (s.h.C[c + 1] - s.h.C[c] >= T && s.h.code_len[c])
@@ -124,7 +133,7 @@ static St enumerate(const Shard& s, u64 T, uint32_t MD, int threads, bool keep, 
                     z.by_d[lg(w.depth)]++;
                 }
                 if (w.depth && keep)
-                    out[omp_get_thread_num()].push_back({w.b.front(), w.b.back(), NONE, w.depth, 0});
+                    out[omp_get_thread_num()].push_back({w.b.front(), w.b.back(), NONE64, w.depth, 0});
                 if (w.depth >= MD) {
                     z.capped++;
                     continue;
@@ -181,7 +190,7 @@ static void print_counts(const St& a, u64 T, double seconds) {
 // The nodes sorted by rows, each with its parent = the innermost interval around it. Every ancestor of a node is in v
 // (same or more rows, smaller depth), so the spans (pd, d] are those of the full suffix tree; nothing may be dropped
 // before this step.
-static void link_parents(std::vector<N>& v, std::vector<uint32_t>& par) {
+static void link_parents(Nodes& v, std::vector<uint32_t>& par) {
     __gnu_parallel::sort(v.begin(), v.end(),
                          [](const N& x, const N& y) { return x.lo != y.lo ? x.lo < y.lo : x.hi > y.hi; });
     std::vector<u64> stk;
@@ -202,8 +211,7 @@ static void link_parents(std::vector<N>& v, std::vector<uint32_t>& par) {
 
 // Every node into the table under one or two prefixes of its string (the depths a query looks up first), with a place
 // of the string in the text. node_of: the node of every slot, if wanted. Returns the nodes left out.
-static u64 fill_slots(const Shard& s, const std::vector<N>& v, HtSlot* HS, u64 ns, std::vector<uint32_t>& node_of,
-                      int threads) {
+static u64 fill_slots(const Shard& s, const Nodes& v, HtSlot* HS, u64 ns, std::vector<uint32_t>& node_of, int threads) {
     const bool events = !node_of.empty();
     u64 bad = 0;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
@@ -211,41 +219,58 @@ static u64 fill_slots(const Shard& s, const std::vector<N>& v, HtSlot* HS, u64 n
         const u64 e = std::min<u64>(c + 64, v.size());
         std::vector<u64> rows, pos;
         for (u64 i = c; i < e; i++)
-            if (v[i].pos == NONE)
+            if (v[i].pos == NONE64)
                 rows.push_back(v[i].lo);
             else
                 pos.push_back(v[i].pos);
         if (!rows.empty())  // all or none
             s.locate_rows(rows, pos);
+        // the text, the slots and their nodes are far apart in memory: each is asked for ahead, for all 64 nodes
+        struct Key {
+            u64 h, slot;
+            uint32_t node;
+        } keys[128];
+        int nk = 0;
+        if (!s.text.z)
+            for (u64 p : pos)
+                if (p < s.text.end())
+                    s.text.fetch(p);
         std::string tmp;
         for (u64 i = c; i < e; i++) {
             const N& x = v[i];
-            const u64 p = pos[i - c], cnt = x.hi - x.lo;
             const uint32_t f1 = x.pd + 1, f2 = fattest(x.pd, x.d);
-            if (p + x.d > s.text.end()) {
+            if (pos[i - c] + x.d > s.text.end()) {
                 bad++;
                 continue;
             }  // string runs into the terminator: left out, queries fall back
             tmp.clear();
-            s.text.copy(p, std::max(f1, f2), tmp);
+            s.text.copy(pos[i - c], std::max(f1, f2), tmp);
             for (int k = 0; k < (f1 == f2 ? 1 : 2); k++) {
-                const u64 h = ht_hash((const u8*)tmp.data(), k ? f2 : f1);
-                const HtSlot z{((h & ((1ULL << 30) - 1)) << 34) | ((u64)x.d << 21) | ((u64)x.pd << 8) | (cnt >> 28),
-                               ((cnt & ((1ULL << 28) - 1)) << 36) | p};
-                u64 tried = 0;
-                for (u64 y = reduce(h, ns);; y = y + 1 == ns ? 0 : y + 1) {
-                    u64 zero = 0;
-                    if (tried++ == ns) {  // never with a table of zeros that has a slot per key
-                        fprintf(stderr, "ilogs_heavy: no free slot among %llu\n", (unsigned long long)ns);
-                        abort();
-                    }
-                    if (!HS[y].a &&
-                        __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                        HS[y].b = z.b;
-                        if (events)
-                            node_of[y] = (uint32_t)i;
-                        break;
-                    }
+                const u64 h = ht_hash((const u8*)tmp.data(), k ? f2 : f1), y = reduce(h, ns);
+                keys[nk++] = {h, y, (uint32_t)i};
+                __builtin_prefetch(HS + y, 1);
+                if (events)
+                    __builtin_prefetch(&node_of[y], 1);
+            }
+        }
+        for (int k = 0; k < nk; k++) {
+            const N& x = v[keys[k].node];
+            const u64 h = keys[k].h, cnt = x.hi - x.lo;
+            const HtSlot z{((h & ((1ULL << 30) - 1)) << 34) | ((u64)x.d << 21) | ((u64)x.pd << 8) | (cnt >> 28),
+                           ((cnt & ((1ULL << 28) - 1)) << 36) | pos[keys[k].node - c]};
+            u64 tried = 0;
+            for (u64 y = keys[k].slot;; y = y + 1 == ns ? 0 : y + 1) {
+                u64 zero = 0;
+                if (tried++ == ns) {  // never with a table of zeros that has a slot per key
+                    fprintf(stderr, "ilogs_heavy: no free slot among %llu\n", (unsigned long long)ns);
+                    abort();
+                }
+                if (!HS[y].a &&
+                    __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                    HS[y].b = z.b;
+                    if (events)
+                        node_of[y] = keys[k].node;
+                    break;
                 }
             }
         }
@@ -262,36 +287,128 @@ static bool write_tree(const std::string& fn, const HtHeader& hd, const HtSlot* 
     return ok;
 }
 
-// ev.bin: the newest events of every node, equal records once (events.hpp)
-static bool write_node_events(const std::string& fn, const Shard& s, const std::vector<N>& v,
-                              const std::vector<uint32_t>& par, std::vector<uint32_t>& node_of, int threads,
-                              const char* group_field) {
+// The strings of the nodes f with the rows of each without its first byte
+static std::vector<SetString> set_strings(const Shard& s, const Nodes& v, const Frequent& f) {
+    std::vector<SetString> out(f.size());
+#pragma omp parallel for schedule(dynamic, 64)
+    for (size_t i = 0; i < f.size(); i++) {
+        const N& x = v[f.node[i]];
+        std::vector<u64> at{x.pos};
+        if (x.pos == NONE64)
+            s.locate_rows({x.lo}, at);
+        std::string t;
+        s.text.copy(at[0] + 1, x.d - 1, t);
+        SetString& o = out[i] = {x.lo, x.hi, 0, 0};
+        if (t.find_first_of("\xff\xfa") != std::string::npos)
+            continue;  // the rest lies in the next event
+        o.hi1 = s.h.n;
+        for (size_t k = t.size(); k-- > 0 && o.lo1 < o.hi1;)
+            s.bstep((u8)t[k], o.lo1, o.hi1);
+    }
+    return out;
+}
+
+// group number of every document: equal values of "session": "..." in the metadata line get one number
+static std::vector<uint32_t> doc_groups(const Shard& s, int T, const std::string& key, u64& ng) {
+    const u64 nd = s.h.ndocs;
+    std::vector<u64> h(nd);
+    const std::string k = "\"" + key + "\"";
+#pragma omp parallel for schedule(static) num_threads(T)
+    for (u64 d = 0; d < nd; d++) {
+        std::string m;
+        s.meta.copy(s.meta_start[d], s.meta_start[d + 1] - s.meta_start[d], m);
+        size_t a = m.find(k);
+        u64 v = d | 1ULL << 63;  // without the field: a group of its own
+        if (a != std::string::npos && (a = m.find('"', m.find(':', a + k.size()))) != std::string::npos) {
+            const size_t e = m.find('"', a + 1);
+            v = ht_hash((const u8*)m.data() + a + 1, (uint32_t)(e - a - 1)) >> 1;
+        }
+        h[d] = v;
+    }
+    std::vector<u64> u(h);
+    __gnu_parallel::sort(u.begin(), u.end());
+    u.erase(std::unique(u.begin(), u.end()), u.end());
+    ng = u.size();
+    std::vector<uint32_t> g(nd);
+#pragma omp parallel for schedule(static) num_threads(T)
+    for (u64 d = 0; d < nd; d++)
+        g[d] = (uint32_t)(std::lower_bound(u.begin(), u.end(), h[d]) - u.begin());
+    return g;
+}
+
+// What the pass over the rows needs from the fields (cols.bin)
+struct Fields {
+    Classes classes;
+    std::vector<NearValue> values;
+    EventFacts facts;
+    Fields(const std::string& dir, const Shard& s, int threads, const Options& opt) {
+        Cols cols;
+        cols.read(dir, false, s.h.ndocs);
+        if (!s.row_events || !cols.c.count("tool"))
+            throw std::runtime_error("needs rows.bin and cols.bin");
+        classes = event_classes(cols, s.h.ndocs);
+        std::vector<u64> has;
+        values = near_values(cols, s.h.ndocs, has);
+        facts.set_kinds(classes.of_event, has, threads);
+        facts.group = doc_groups(s, threads, opt.group_field, facts.groups);
+        facts.classes = (u32)classes.list.size();
+        facts.values = (int)values.size();
+    }
+};
+
+// What the pass over the rows gives: ev.bin (the events of every node, equal records once), counts.bin, sets.bin and
+// near.bin. node_of: the node of every slot of the table
+static void write_events_of_rows(const std::string& dir, const Shard& s, const Nodes& v,
+                                 const std::vector<uint32_t>& par, const HtSlot* slots, std::vector<uint32_t>& node_of,
+                                 const Fields& fields, int threads, const Options& opt) {
+    const EventFacts& facts = fields.facts;
+    Frequent counted, with_set;
+    counted.find(v, opt.min_rows, threads);
+    with_set.find(v, std::max<u64>(s.h.n / opt.top, 1024), threads);
     const double t0 = now();
-    const u64 ns = node_of.size();
-    std::vector<EvRec> rec = node_events(s, v, par, threads, group_field);
-    const u64 before = rec.size();
-    unique_records(rec, node_of, threads);
-    if (!write_events(fn, v.size(), rec, node_of))
-        return false;
-    printf("{\"records\": %llu, \"different\": %llu}\n", (unsigned long long)before, (unsigned long long)rec.size());
-    printf("{\"events_bytes\": %llu, \"events_s\": %.1f}\n",
-           (unsigned long long)(sizeof(EvHeader) + (ns + 1) / 2 * 8 + rec.size() * sizeof(EvRec)), now() - t0);
-    return true;
+    RowPass<Nodes> pass(s, v, par, facts, counted, with_set, threads);
+    pass.run(threads);
+    const double t1 = now();
+    printf("{\"kinds\": %zu, \"classes\": %u, \"groups\": %lu, \"rows_s\": %.1f}\n", facts.kinds.size(), facts.classes,
+           facts.groups, t1 - t0);
+    fflush(stdout);
+    // the sets take as long to write as the other files together
+    std::future<void> sets = std::async(std::launch::async, [&] {
+        omp_set_num_threads(threads);
+        write_sets(dir + "/sets.bin", s, set_strings(s, v, with_set), std::move(pass.sets), threads);
+    });
+    write_near(dir + "/near.bin", s.h.n, s.h.ndocs, fields.values, pass.groups, pass.numbers);
+    {
+        const Packed packed = pack_lists(pass.lists, counted.size());
+        const SlotMarks marks = mark_slots(slots, node_of, pass.rec, counted, packed);
+        const u64 bytes =
+            write_counts(dir + "/counts.bin", s, node_of.size(), opt.min_rows, fields.classes, marks, packed);
+        printf("{\"count_bytes\": %lu, \"strings\": %zu, \"lists\": %lu, \"list_bytes\": %lu}\n", bytes, counted.size(),
+               packed.lists, packed.bytes);
+    }
+    const u64 before = pass.rec.size();
+    unique_records(pass.rec, node_of, threads);
+    if (!write_events(dir + "/ev.bin", v.size(), pass.rec, node_of))
+        throw std::runtime_error("write ev.bin failed");
+    const double t2 = now();
+    sets.get();
+    printf("{\"records\": %lu, \"different\": %lu, \"near_counts_events_s\": %.1f, \"then_sets_s\": %.1f}\n", before,
+           pass.rec.size(), t2 - t1, now() - t2);
 }
 
 // the nodes of all threads in one list
-static std::vector<N> gather(std::vector<std::vector<N>>& out, u64 nodes) {
-    std::vector<N> v;
+static Nodes gather(std::vector<Nodes>& out, u64 nodes) {
+    Nodes v;
     v.reserve(nodes);
     for (auto& o : out) {
         v.insert(v.end(), o.begin(), o.end());
-        std::vector<N>().swap(o);
+        Nodes().swap(o);
     }
     return v;
 }
 
 // slots of the table: a node has one or two keys, and three of four slots are used
-static u64 slots_for(const std::vector<N>& v, int threads) {
+static u64 slots_for(const Nodes& v, int threads) {
     u64 keys = 0;
 #pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : keys)
     for (u64 i = 0; i < v.size(); i++)
@@ -312,11 +429,18 @@ int main(int argc, char** argv) {
     const Options opt;
     if (write)
         unlink((dir + "/ht.bin").c_str());
-    std::vector<std::vector<N>> out(threads);
+    std::vector<Nodes> out(threads);
     Shard s;
-    s.open(dir, true, write && list_left(dir, "nodes"));
+    s.open(dir, false);
+    if (!s.row_events)  // written by ilogs_build2, with the list
+        s.row_events.open(dir + "/rows.bin", false, s.h.n, s.h.ndocs);
+    {
+        std::vector<const Region*> files{&s.wt, &s.row_events.r};
+        files.insert(files.end(), s.text.parts.begin(), s.text.parts.end());
+        in_memory(files, threads);
+    }
     const double t0 = now();
-    std::vector<N> v;
+    Nodes v;
     if (write)  // left by ilogs_build2, else searched for in the index
         v = take_list<N>(list_name(dir, "nodes"), s.h.n, T, MD, threads);
     if (v.empty() && s.wt.p) {
@@ -332,6 +456,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     omp_set_num_threads(threads);
+    std::future<std::unique_ptr<Fields>> fields;  // meanwhile
+    if (opt.events)
+        fields = std::async(std::launch::async, [&] {
+            omp_set_num_threads(threads);  // it holds for the thread that sets it
+            return std::make_unique<Fields>(dir, s, threads, opt);
+        });
     std::vector<uint32_t> par;
     try {
         link_parents(v, par);
@@ -347,7 +477,8 @@ int main(int argc, char** argv) {
     hd.T = T;
     hd.maxd = MD;
     hd.pad[0] = 1;
-    HtSlot* HS = (HtSlot*)big_alloc(ns * sizeof(HtSlot));
+    BigArray<HtSlot> table(ns);
+    HtSlot* const HS = &table[0];
     std::vector<uint32_t> node_of(opt.events ? ns : 0, 0);
     unlink((dir + "/ev.bin").c_str());
     const u64 bad = fill_slots(s, v, HS, ns, node_of, threads);
@@ -356,9 +487,13 @@ int main(int argc, char** argv) {
         fprintf(stderr, "write failed\n");
         return 1;
     }
-    if (opt.events && !write_node_events(dir + "/ev.bin", s, v, par, node_of, threads, opt.group_field)) {
-        fprintf(stderr, "write ev.bin failed\n");
-        return 1;
+    if (opt.events) {
+        try {
+            write_events_of_rows(dir, s, v, par, HS, node_of, *fields.get(), threads, opt);
+        } catch (const std::exception& e) {
+            fprintf(stderr, "%s\n", e.what());
+            return 1;
+        }
     }
     printf(
         "{\"ht_nodes\": %llu, \"slots\": %llu, \"bytes\": %llu, \"left_out\": %llu, \"enumerate_s\": %.1f, \"sort_parents_s\": %.1f, \"locate_hash_s\": %.1f, \"write_s\": %.1f, \"seconds\": %.1f}\n",

@@ -396,11 +396,12 @@ struct Direct {
             put(few.data(), few.size(), older);
         std::atomic<size_t> nx{0};
         std::mutex mx;
+        const size_t G = g_on_disk ? 256 : 64;  // at a time: all are needed, so on a disk many reads overlap
         parallel(U, [&](int) {
-            std::vector<u32> o(64 * 64 + 8), rest;
-            std::pair<u64, u64> v[64];
-            for (size_t a; (a = nx.fetch_add(64)) < todo.size();) {
-                const int c = (int)std::min<size_t>(64, todo.size() - a);
+            std::vector<u32> o(64 * G + 8), rest;
+            std::pair<u64, u64> v[256];
+            for (size_t a; (a = nx.fetch_add(G)) < todo.size();) {
+                const int c = (int)std::min(G, todo.size() - a);
                 for (int i = 0; i < c; i++)
                     v[i] = {todo[a + i].second * 64, todo[a + i].second * 64 + 64};
                 E.docs(v, c, o.data());

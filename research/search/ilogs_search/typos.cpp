@@ -1,6 +1,6 @@
-// ilogs_typos SHARD THREADS [OUT]: writes typos.bin (typos.hpp) from the index and its text.
-// Option: TYPOS_BITS (bits of the filter per byte of text, 0.34)
-#include "index/typos.hpp"
+// ilogs_typos SHARD THREADS [OUT]: writes typos.bin (typos.hpp) from the index and its text; the filter is there
+// already if ilogs_build2 left it (prefixes.hpp)
+#include "prefixes.hpp"
 #include <omp.h>
 #include <random>
 using namespace ilogs_search;
@@ -19,9 +19,9 @@ struct Bytes {
 
 // The filter: one bit for every 8 bytes that follow each other in the text. The bit of a place is set 32 places
 // later, when the line that was fetched for it has arrived
-static std::vector<u64> text_filter(const Shard& s, const TyHeader& h, int threads) {
+static Items<u64> text_filter(const Shard& s, const TyHeader& h, int threads) {
     const u64 n = s.h.n, CHUNK = 1 << 22;
-    std::vector<u64> filter(h.words, 0);
+    Items<u64> filter(h.words, 0);
 #pragma omp parallel num_threads(threads)
     {
         std::string text;
@@ -143,7 +143,6 @@ int main(int argc, char** argv) {
         return 1;
     const std::string dir = argv[1], out = argc > 3 ? argv[3] : dir;
     const int threads = atoi(argv[2]);
-    const double filter_bits = getenv("TYPOS_BITS") ? atof(getenv("TYPOS_BITS")) : 0.34;
     Shard s;
     s.open(dir, false);
     if (s.h.n >> 44)
@@ -151,11 +150,13 @@ int main(int argc, char** argv) {
     const double t0 = now();
     TyHeader h;
     h.n = s.h.n;
-    h.words = ((u64)(s.h.n * filter_bits / 256) + 4) * 4;
+    h.words = Typos::filter_words(s.h.n);
     const Bytes bytes(s);
     h.syms = bytes.byte.size();
 
-    const std::vector<u64> filter = text_filter(s, h, threads);
+    Items<u64> filter = take_list<u64>(list_name(dir, "filter"), h.n, 8, h.words, threads);
+    if (filter.empty())
+        filter = text_filter(s, h, threads);
     const double t1 = now();
     u64 bits_set = 0;
     for (u64 x : filter)

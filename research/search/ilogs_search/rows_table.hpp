@@ -1,0 +1,671 @@
+// Makes rows.bin (rows.hpp) and mx.bin (tree.hpp) from the text index and the event of every row. ilogs_build2 has the
+// events of the rows while it goes through the suffixes in order, and hands them over block by block (events), so that
+// nothing keeps them all; ilogs_rows computes them from an index that is there. Options: ROWS_SHORT (runs of the BWT
+// shorter than this have own entries, 8), ROWS_EVERY (one 4-byte string in so many has own entries, 32)
+#pragma once
+#include "builders.hpp"
+#include <array>
+#include <atomic>
+#include <mutex>
+
+namespace ilogs_search {
+
+struct RowOptions {
+    u64 short_run = option("ROWS_SHORT", 8);
+    u64 every = option("ROWS_EVERY", 32);
+    u64 least = 3;   // a piece has at least so many rows
+    u64 far = 4000;  // most steps back before a row gets an own entry after all
+};
+
+// the BWT as runs of equal bytes
+struct Bwt {
+    const Shard& s;
+    // f(c, a, e) for every run of rows [a, e) with byte c that starts in rows [lo, hi), in order and whole: the last
+    // one may end after hi. skipped(c, k): the first k rows belong to a run that starts before lo
+    template <class F, class G> void runs(u64 lo, u64 hi, G skipped, F f) const {
+        const u64 n = s.h.n, Z = s.bwt.block_rows;
+        int c = lo ? s.bwt.sym(lo - 1) : -1;
+        bool before = lo > 0;  // the open run started before lo
+        u64 from = lo;
+        const auto end = [&](u64 at) {
+            if (!before)
+                f((u8)c, from, at);
+            else if (at > lo)
+                skipped((u8)c, std::min(at, hi) - lo);
+        };
+        for (u64 B = lo / Z * Z; B < n; B += Z) {  // lo is the first row of a block
+            const u8* b = s.bwt.block_runs(B);
+            const u32 nr = ((const uint16_t*)b)[0], m = (u32)std::min(Z, n - B);
+            const u8* H = b + 4 + 2 * ((const uint16_t*)b)[1];
+            const u8* L = H + nr;
+            u32 at = 0;
+            for (u32 k = 0; at < m; k++) {
+                const u8 x = H[nr == 0xFFFF ? at : k];
+                if (x != c) {
+                    if (from < B + at || before)
+                        end(B + at);
+                    if (B + at >= hi)
+                        return;
+                    c = x;
+                    from = B + at;
+                    before = false;
+                }
+                at += nr == 0xFFFF ? 1 : L[k] + 1;
+            }
+        }
+        end(n);
+    }
+};
+// f(a, e, on) for the stretches of equal bits of m in [a, e)
+template <class F> static inline void stretches(const std::vector<u64>& m, u64 a, u64 e, F f) {
+    while (a < e) {
+        const bool on = m[a >> 6] >> (a & 63) & 1;
+        u64 z = a;
+        for (;;) {  // the first bit after z that differs
+            const u64 x = (m[z >> 6] ^ (on ? ~0ULL : 0)) >> (z & 63);
+            if (x) {
+                z += __builtin_ctzll(x);
+                break;
+            }
+            z = (z | 63) + 1;
+            if (z >= e)
+                break;
+        }
+        z = std::min(z, e);
+        f(a, z, on);
+        a = z;
+    }
+}
+// sets bits [a, e) of m; other threads may set bits of the same word
+static inline void fill(std::vector<u64>& m, u64 a, u64 e) {
+    while (a < e) {
+        const u64 z = std::min(e, (a | 63) + 1);
+        __atomic_fetch_or(&m[a >> 6], (z - a == 64 ? ~0ULL : ((1ULL << (z - a)) - 1) << (a & 63)), __ATOMIC_RELAXED);
+        a = z;
+    }
+}
+// Numbers of w bits one after the other, from bit `at` of `to` on. Other threads may write the bits before and after:
+// only the first and the last byte are shared with them
+struct BitWriter {
+    u8* p;
+    u64 have = 0;  // bits that are not written yet, from the lowest
+    u32 k;         // how many
+    bool shared;   // the first byte holds bits of another thread
+    BitWriter(u8* to, u64 at) : p(to + (at >> 3)), k(at & 7), shared(k) {}
+    void put(u64 v, u32 w) {  // w <= 40
+        have |= v << k;
+        k += w;
+        if (k <= 24)
+            return;
+        flush();
+    }
+    void flush() {  // the whole bytes
+        if (shared && k >= 8) {
+            __atomic_fetch_or(p++, (u8)have, __ATOMIC_RELAXED);
+            have >>= 8;
+            k -= 8;
+            shared = false;
+        }
+        for (; k >= 8; k -= 8, have >>= 8)
+            *p++ = (u8)have;
+    }
+    void end() {
+        flush();
+        if (k)
+            __atomic_fetch_or(p, (u8)have, __ATOMIC_RELAXED);
+    }
+};
+
+// a line (RowTab::LR rows) while it is built: rows with own entries, rows where a piece starts, and the numbers of
+// entries and pieces before the line
+struct RowLine {
+    u64 own[RT_LW], st[RT_LW], e, p;
+};
+
+constexpr u64 CH = 2048;  // lines per chunk; a chunk is built and written by one thread
+
+// Rows with the same byte before them in a row keep their order one step back, so a run of rows has the events of the
+// rows it leads to. A row either has an own entry (its event is stored) or is part of a piece: a stretch of rows that,
+// some steps back, lands on rows with own entries; then only the place it lands on is stored.
+//
+// The pieces are found from their ends. A step back maps the rows without own entries, in the stretches that the runs
+// of the BWT make of them (Off), one to one to other rows. So the rows that lead to a given stretch of rows are found
+// by a look at the stretches sorted by where they lead: first those that lead to rows with own entries, then those that
+// lead to these, and so on. Every stretch is met once, where walking from every row would take all its steps again for
+// every row that comes by.
+struct RowsBuilder {
+    // rows [row, row + n) of one run without own entries: one step back they are rows [to, to + n)
+    struct Off {
+        u32 row_low, to_low, n : 24, row_high : 4, to_high : 4;
+        static constexpr u32 LONG = (1 << 24) - 1;  // n: see `longer`
+        Off() = default;
+        Off(u64 row, u64 to, u64 n)
+            : row_low((u32)row), to_low((u32)to), n((u32)std::min<u64>(n, LONG)), row_high((u32)(row >> 32)),
+              to_high((u32)(to >> 32)) {}
+        u64 row() const { return (u64)row_high << 32 | row_low; }
+        u64 to() const { return (u64)to_high << 32 | to_low; }
+    };
+    static_assert(sizeof(Off) == 12);
+    // rows [row, row + n) lead to rows [at, at + n), which have own entries, in k steps
+    struct Piece {
+        u64 row : 36, n : 28, at : 36, k : 28;
+    };
+    static_assert(sizeof(Piece) == 16);
+    static constexpr u64 ROWS = CH * RowTab::LR;  // rows per chunk
+    static_assert(ROWS % RSB == 0);
+
+    const Shard& s;
+    const RowOptions opt;
+    const Bwt W;
+    const u64 n, chunks;
+    std::vector<u64> X;  // rows with own entries that pieces may point at
+    Off* off = nullptr;  // sorted by `to`
+    u64 noff = 0;
+    Line* first = nullptr;                               // which rows are the first `to` of a stretch, with counts
+    std::vector<std::pair<u64, u64>> longer;             // (row, n) of the stretches with LONG rows or more, by row
+    u64 per = 1;                                         // chunks per group: the pieces are sorted group by group
+    std::vector<std::vector<std::vector<Piece>>> found;  // per group: lists of pieces, in no order
+    RtHeader h;
+    std::vector<RowLine> L;
+    std::vector<std::vector<u64>> pc;     // per chunk: the row every piece points at
+    std::vector<u64> pb;                  // pieces before every chunk
+    std::vector<RtLine> Z;                // the lines as stored
+    std::vector<std::vector<RtBits>> ov;  // per chunk: the bitmaps of lines with too many borders
+    std::vector<u64> ob;                  // such lines before every chunk
+    std::atomic<u64> steps{0};
+    u8* file = nullptr;       // rows.bin
+    std::vector<u64> check;   // per BLOCK rows: a checksum of their events
+    std::vector<u32> newest;  // mx.bin (tree.hpp) without its header: the newest event per 64 rows, then per 4096
+
+    explicit RowsBuilder(const Shard& s)
+        : s(s), W{s}, n(s.h.n), chunks((s.h.n + ROWS - 1) / ROWS), X(s.h.n / 64 + 5, 0) {
+        if (n >> 36)
+            throw std::runtime_error("rows: needs a text of fewer than 2^36 bytes");
+    }
+
+    // Own entries for short runs of the BWT, as a step back would scatter their rows, and for the first two bytes of
+    // the events, where it leads to the event before; then the stretches of all other rows. After mark_chosen_strings
+    void find_stretches() {
+        fill(X, s.h.C[0xFA], n);
+        struct Found {
+            Off x;
+            u8 c;
+        };
+        std::vector<std::vector<Found>> part(chunks);
+        std::vector<std::array<u64, 256>> at(chunks + 1);
+#pragma omp parallel for schedule(dynamic, 1)
+        for (u64 b = 0; b < chunks; b++) {
+            const u64 a = b * ROWS;
+            u64 to[256], own = a, own_end = a;  // to: where the next row with byte c leads
+            for (int c = 0; c < 256; c++)
+                to[c] = s.h.C[c] + (s.bwt.supers[a / RSB * 256 + c] >> 8);
+            at[b].fill(0);
+            W.runs(
+                a, std::min(n, a + ROWS), [&](u8 c, u64 k) { to[c] += k; },
+                [&](u8 c, u64 x, u64 e) {
+                    const u64 t = to[c];
+                    to[c] += e - x;
+                    if (e - x < opt.short_run || c >= 0xFA) {
+                        if (x != own_end) {
+                            fill(X, own, own_end);
+                            own = x;
+                        }
+                        own_end = e;
+                    } else
+                        stretches(X, x, e, [&](u64 y, u64 z, bool on) {
+                            if (on)
+                                return;
+                            part[b].push_back({{y, t + (y - x), z - y}, c});
+                            at[b][c]++;
+                            if (z - y >= Off::LONG) {
+#pragma omp critical
+                                longer.push_back({y, z - y});
+                            }
+                        });
+                });
+            fill(X, own, own_end);
+        }
+        std::sort(longer.begin(), longer.end());
+        for (int c = 0; c < 256; c++)  // runs with the same byte lead to rows in the same order
+            for (u64 b = 0; b < chunks; b++) {
+                const u64 k = at[b][c];
+                at[b][c] = noff;
+                noff += k;
+            }
+        off = (Off*)big_alloc(noff * sizeof(Off));
+        const u64 lines = n / LB + 1;
+        first = (Line*)big_alloc(lines * sizeof(Line));
+#pragma omp parallel for schedule(dynamic, 1)
+        for (u64 b = 0; b < chunks; b++) {
+            for (const Found& x : part[b]) {
+                off[at[b][x.c]++] = x.x;
+                const u64 t = x.x.to();
+                __atomic_fetch_or(&first[t / LB].w[t % LB >> 6], 1ULL << (t % LB & 63), __ATOMIC_RELAXED);
+            }
+            std::vector<Found>().swap(part[b]);
+        }
+        line_counts(first, lines, omp_get_max_threads());
+    }
+    u64 rows_of(const Off& x) const {
+        if (x.n < Off::LONG)
+            return x.n;
+        return std::lower_bound(longer.begin(), longer.end(), std::make_pair(x.row(), (u64)0))->second;
+    }
+
+    // strings of 4 bytes with short_run to n / 4096 rows, one in `every`: their rows get own entries, so that every
+    // walk back ends after a few steps
+    void mark_chosen_strings() {
+        struct St {
+            u64 lo, hi;
+            u32 g, k;
+        };
+        std::vector<St> top;
+        const auto down = [&](St x, std::vector<St>& o) {
+            for (int c = 0; c < 0xFA; c++) {
+                u64 lo = x.lo, hi = x.hi;
+                s.bstep((u8)c, lo, hi);
+                if (hi - lo >= opt.short_run)
+                    o.push_back({lo, hi, x.g << 8 | (u32)c, x.k + 1});
+            }
+        };
+        {
+            std::vector<St> one;
+            down({0, n, 0, 0}, one);
+            for (auto& x : one)
+                down(x, top);
+        }
+#pragma omp parallel for schedule(dynamic, 1)
+        for (size_t i = 0; i < top.size(); i++) {
+            std::vector<St> a, b;
+            down(top[i], a);
+            for (auto& x : a) {
+                b.clear();
+                down(x, b);
+                for (auto& y : b)
+                    if (y.hi - y.lo <= n / 4096 && (y.g * 0x9E3779B97F4A7C15ULL >> 32) % opt.every == 0)
+                        fill(X, y.lo, y.hi);
+            }
+        }
+    }
+
+    // All pieces, whole: a line may cut them further. Those of fewer than `least` rows are left out with all that leads
+    // to them: what leads to a stretch is never longer than it
+    void find_pieces() {
+        per = (chunks + 255) / 256;
+        found.resize((chunks + per - 1) / per);
+        std::mutex mu;
+#pragma omp parallel
+        {
+            constexpr size_t LIST = 1024, G = 48;
+            std::vector<std::vector<Piece>> out(found.size());
+            std::vector<Piece> todo;
+            u64 st = 0;
+            const auto put = [&](u64 row, u64 n, u64 at, u64 k) {
+                st++;
+                for (u64 a = 0; a < n; a += 1 << 27)  // as many as the number of rows in a Piece can say
+                    todo.push_back({row + a, std::min<u64>(n - a, 1 << 27), at + a, k});
+                while (n) {  // one per chunk that it has rows in
+                    const u64 c = row / ROWS, m = std::min(n, (c + 1) * ROWS - row);
+                    auto& o = out[c / per];
+                    if (o.capacity() == 0)
+                        o.reserve(LIST);
+                    o.push_back({row, m, at, k});
+                    if (o.size() == LIST) {
+                        std::lock_guard<std::mutex> l(mu);
+                        found[c / per].push_back(std::move(o));
+                        o = {};
+                    }
+                    row += m;
+                    at += m;
+                    n -= m;
+                }
+            };
+            Piece now[G];
+            u64 i[G];
+#pragma omp for schedule(dynamic, 1)
+            for (u64 b = 0; b < (noff + 65535) / 65536; b++) {
+                for (u64 j = b * 65536; j < std::min(noff, (b + 1) * 65536); j++) {
+                    const Off& x = off[j];
+                    const u64 to = x.to();
+                    stretches(X, to, to + rows_of(x), [&](u64 a, u64 e, bool on) {
+                        if (on && e - a >= opt.least)
+                            put(x.row() + (a - to), e - a, a, 1);
+                    });
+                    // the pieces that lead to those found: many in turns, as each look waits for memory twice
+                    while (todo.size() >= G || (!todo.empty() && j + 1 == std::min(noff, (b + 1) * 65536))) {
+                        const size_t m = std::min(G, todo.size());
+                        for (size_t q = 0; q < m; q++) {
+                            now[q] = todo[todo.size() - m + q];
+                            __builtin_prefetch(&first[now[q].row / LB]);
+                        }
+                        todo.resize(todo.size() - m);
+                        for (size_t q = 0; q < m; q++) {
+                            i[q] = rank1(first, now[q].row + 1);
+                            i[q] -= i[q] > 0;
+                            __builtin_prefetch(&off[i[q]]);
+                        }
+                        for (size_t q = 0; q < m; q++) {
+                            const Piece p = now[q];
+                            if (p.k >= opt.far)
+                                continue;
+                            const u64 a = p.row, e = a + p.n;
+                            for (u64 y = i[q]; y < noff; y++) {
+                                const Off& x = off[y];
+                                const u64 to = x.to(), lo = std::max(a, to), hi = std::min(e, to + rows_of(x));
+                                if (to >= e)
+                                    break;
+                                if (lo + opt.least <= hi)
+                                    put(x.row() + (lo - to), hi - lo, p.at + (lo - a), (u64)p.k + 1);
+                            }
+                        }
+                    }
+                }
+            }
+            std::lock_guard<std::mutex> l(mu);
+            for (size_t g = 0; g < out.size(); g++)
+                if (!out[g].empty())
+                    found[g].push_back(std::move(out[g]));
+            steps += st;
+        }
+        big_drop(off, noff * sizeof(Off));
+        big_drop(first, (n / LB + 1) * sizeof(Line));
+    }
+
+    // Lines of chunk c from its pieces v, which are in order: every row that is in none has an own entry
+    void cut_chunk(u64 c, const Piece* v, size_t m) {
+        const u64 LR = RowTab::LR;
+        for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++) {
+            RowLine& x = L[l] = RowLine();
+            for (u64 r = 0, k = std::min(n - l * LR, LR); r < k; r += 64)
+                x.own[r / 64] = k - r >= 64 ? ~0ULL : (1ULL << (k - r)) - 1;
+        }
+        u64 end = ~0ULL, to = 0;
+        for (size_t i = 0; i < m; i++)
+            for (u64 row = v[i].row, at = v[i].at, e = row + v[i].n; row < e;) {
+                const u64 l = row / LR, z = std::min(e, (l + 1) * LR), k = z - row;
+                if (k >= opt.least) {
+                    RowLine& x = L[l];
+                    // a piece that goes on where the one before ends, in both places, is the same piece
+                    if (row != end || at != to || row == l * LR) {
+                        x.st[row % LR >> 6] |= 1ULL << (row % LR & 63);
+                        pc[c].push_back(at);
+                    }
+                    for (u64 a = row % LR, b = a + k; a < b;) {
+                        const u64 y = std::min(b, (a | 63) + 1);
+                        x.own[a >> 6] &= ~((y - a == 64 ? ~0ULL : (1ULL << (y - a)) - 1) << (a & 63));
+                        a = y;
+                    }
+                    end = z;
+                    to = at + k;
+                }
+                row = z;
+                at += k;
+            }
+    }
+
+    void cut_lines() {
+        h.n = n;
+        h.ndocs = s.h.ndocs;
+        h.lines = (n + RowTab::LR - 1) / RowTab::LR;
+        h.w = 64 - __builtin_clzll(std::max<u64>(s.h.ndocs, 2) - 1);
+        L.resize(h.lines);
+        pc.resize(chunks);
+#pragma omp parallel
+        {
+            std::vector<std::vector<Piece>> in(per);
+            std::vector<Piece> v;
+            std::vector<u64> bit(ROWS / 64);
+            std::vector<u32> before(ROWS / 64);
+#pragma omp for schedule(dynamic, 1)
+            for (size_t g = 0; g < found.size(); g++) {
+                for (auto& x : found[g]) {
+                    for (const Piece& p : x)
+                        in[p.row / ROWS - g * per].push_back(p);
+                    std::vector<Piece>().swap(x);
+                }
+                for (u64 c = g * per; c < std::min(chunks, (g + 1) * per); c++) {
+                    auto& u = in[c - g * per];  // in order of their first rows, which are all different
+                    std::fill(bit.begin(), bit.end(), 0);
+                    for (const Piece& p : u)
+                        bit[p.row % ROWS >> 6] |= 1ULL << (p.row & 63);
+                    u32 k = 0;
+                    for (size_t i = 0; i < bit.size(); i++) {
+                        before[i] = k;
+                        k += __builtin_popcountll(bit[i]);
+                    }
+                    v.resize(u.size());
+                    for (const Piece& p : u) {
+                        const u64 r = p.row % ROWS;
+                        v[before[r >> 6] + __builtin_popcountll(bit[r >> 6] & ((1ULL << (r & 63)) - 1))] = p;
+                    }
+                    cut_chunk(c, v.data(), v.size());
+                    u.clear();
+                }
+            }
+        }
+    }
+
+    // the entries and pieces before every line and chunk
+    void number() {
+        pb.assign(pc.size() + 1, 0);
+        for (size_t c = 0; c < pc.size(); c++)
+            pb[c + 1] = pb[c] + pc[c].size();
+        u64 ne = 0, np = 0;
+        for (auto& x : L) {
+            x.e = ne;
+            x.p = np;
+            for (u32 j = 0; j < RT_LW; j++) {
+                ne += __builtin_popcountll(x.own[j]);
+                np += __builtin_popcountll(x.st[j]);
+            }
+        }
+        h.ne = ne;
+        h.np = np;
+        if (np != pb.back())
+            throw std::runtime_error("rows: pieces");
+    }
+
+    // a line as stored: the rows where own rows or pieces begin or end, if they are RT_K or fewer; else its two
+    // bitmaps go to `over` and the line says where
+    static void pack_line(const RowLine& x, RtLine& z, std::vector<RtBits>& over) {
+        memset(&z, 0, sizeof z);
+        memcpy(z.e, &x.e, 5);
+        memcpy(z.p, &x.p, 5);
+        u32 k = 0;
+        u64 own = 0, prev = 0;
+        bool low = false;
+        for (u32 j = 0; j < RT_LW && k <= RT_K; j++) {
+            const u64 o = x.own[j];
+            for (u64 m = x.st[j] | ((o ^ (o << 1 | prev)) & o); m && k <= RT_K; m &= m - 1) {
+                const u32 r = 64 * j + __builtin_ctzll(m);
+                if (k == RT_K) {
+                    k++;
+                    break;
+                }
+                if (k)
+                    z.at[k - 1] = (u8)r;
+                if (r >= 256 && !low) {
+                    z.low = (u8)k;
+                    low = true;
+                }
+                own |= (u64)(o >> (r & 63) & 1) << k;
+                k++;
+            }
+            prev = o >> 63;
+        }
+        if (!low)
+            z.low = (u8)k;
+        z.k = (u8)k;
+        if (k > RT_K) {
+            memset(z.at, 0, sizeof z.at);
+            z.k = 255;
+            const u64 at = over.size();
+            memcpy(z.at, &at, 5);
+            RtBits b;
+            memcpy(b.own, x.own, sizeof b.own);
+            memcpy(b.st, x.st, sizeof b.st);
+            over.push_back(b);
+        } else
+            memcpy(z.own, &own, 6);
+    }
+
+    void pack_lines() {
+        Z.resize(h.lines);
+        ov.resize(pc.size());
+#pragma omp parallel for schedule(dynamic, 1)
+        for (size_t c = 0; c < pc.size(); c++)
+            for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++)
+                pack_line(L[l], Z[l], ov[c]);
+        ob.assign(pc.size() + 1, 0);
+        for (size_t c = 0; c < pc.size(); c++)
+            ob[c + 1] = ob[c] + ov[c].size();
+        h.over = ob.back();
+    }
+
+    // the number of the own entry of a row
+    u64 entry(u64 row) const {
+        const RowLine& x = L[row / RowTab::LR];
+        const u32 i = row % RowTab::LR;
+        u64 e = x.e;
+        for (u32 j = 0; j < i / 64; j++)
+            e += __builtin_popcountll(x.own[j]);
+        return e + __builtin_popcountll(x.own[i / 64] & ((1ULL << (i & 63)) - 1));
+    }
+
+    // rows.bin in memory, but for the events: header, lines, bitmaps, then per piece the entry it points at
+    void lay_out() {
+        const u32 pw = RowTab::bits(h.ne);
+        file = big_alloc(RowTab::bytes(h));
+        memcpy(file, &h, sizeof h);
+        u8* const P = file + RowTab::at_p(h);
+#pragma omp parallel for schedule(dynamic, 1)
+        for (size_t c = 0; c < pc.size(); c++) {
+            const u64 a = c * CH, e = std::min(h.lines, a + CH);
+            for (u64 l = a; l < e; l++)
+                if (Z[l].k == 255) {
+                    const u64 y = RowTab::get5(Z[l].at) + ob[c];
+                    memcpy(Z[l].at, &y, 5);
+                }
+            memcpy(file + sizeof h + a * sizeof(RtLine), &Z[a], (e - a) * sizeof(RtLine));
+            if (!ov[c].empty())
+                memcpy(file + sizeof h + h.lines * sizeof(RtLine) + ob[c] * sizeof(RtBits), ov[c].data(),
+                       ov[c].size() * sizeof(RtBits));
+            BitWriter pieces(P, pb[c] * pw);
+            for (size_t i = 0; i < pc[c].size(); i++) {
+                if (i + 16 < pc[c].size()) {
+                    const RowLine* x = &L[pc[c][i + 16] / RowTab::LR];  // may lie on two lines of memory
+                    __builtin_prefetch(x);
+                    __builtin_prefetch(&x->e);
+                }
+                pieces.put(entry(pc[c][i]), pw);
+            }
+            pieces.end();
+            std::vector<u64>().swap(pc[c]);
+        }
+        std::vector<RtLine>().swap(Z);
+        check.assign((n + BLOCK - 1) / BLOCK, 0);
+        newest.assign((n + 63) / 64 + (n + 4095) / 4096, 0);
+    }
+
+    // everything that needs no events
+    void prepare() {
+        mark_chosen_strings();
+        find_stretches();
+        find_pieces();
+        cut_lines();
+        number();
+        pack_lines();
+        lay_out();
+    }
+
+    static constexpr u64 BLOCK = LB * 512;  // rows per call of events(), as those of Suffixes
+    static u64 checksum(const u32* d, u64 m) {
+        u64 a = m, b = ~m, i = 0, x;
+        for (; i + 4 <= m; i += 4) {
+            memcpy(&x, d + i, 8);
+            a = _mm_crc32_u64(a, x);
+            memcpy(&x, d + i + 2, 8);
+            b = _mm_crc32_u64(b, x);
+        }
+        for (; i < m; i++)
+            a = _mm_crc32_u32((u32)a, d[i]);
+        return a << 32 | (u32)b;
+    }
+
+    // the events d of the rows [a, a + m), the block a / BLOCK: those of the rows with own entries are stored
+    void events(u64 a, u64 m, const u32* d) {
+        check[a / BLOCK] = checksum(d, m);
+        static_assert(BLOCK % 64 == 0);
+        for (u64 i = 0; i < m; i += 64) {
+            u32 x = 0;
+            for (u64 k = i; k < std::min(m, i + 64); k++)
+                x = std::max(x, d[k]);
+            newest[(a + i) / 64] = x;
+        }
+        BitWriter to(file + RowTab::at_e(h), entry(a) * h.w);
+        for (u64 row = a; row < a + m;) {
+            const u64 i = row % RowTab::LR, k = std::min(64 - (i & 63), a + m - row);
+            u64 x = L[row / RowTab::LR].own[i >> 6] >> (i & 63);
+            if (k < 64)
+                x &= (1ULL << k) - 1;
+            for (; x; x &= x - 1)
+                to.put(d[row - a + __builtin_ctzll(x)], (u32)h.w);
+            row += k;
+        }
+        to.end();
+    }
+
+    // every row is read back from the table; returns the blocks that differ
+    u64 wrong_blocks() const {
+        RowTab R;
+        R.set(file);
+        u64 bad = 0;
+#pragma omp parallel reduction(+ : bad)
+        {
+            std::vector<u32> o(BLOCK + 8);
+#pragma omp for schedule(dynamic, 16)
+            for (u64 b = 0; b < check.size(); b++) {
+                const u64 a = b * BLOCK, m = std::min(n - a, BLOCK);
+                R.docs(a, a + m, o.data());
+                bad += checksum(o.data(), m) != check[b];
+            }
+        }
+        return bad;
+    }
+
+    void write_newest(const std::string& dir) {
+        MxHeader m;
+        m.n = n;
+        m.n1 = (n + 63) / 64;
+        m.n2 = (n + 4095) / 4096;
+        for (u64 b = 0; b < m.n1; b++)
+            newest[m.n1 + b / 64] = std::max(newest[m.n1 + b / 64], newest[b]);
+        const std::string f = dir + "/mx.bin";
+        FILE* g = fopen((f + ".tmp").c_str(), "wb");
+        const bool ok =
+            g && fwrite(&m, sizeof m, 1, g) == 1 && fwrite(newest.data(), 4, newest.size(), g) == newest.size();
+        if (!g || fclose(g) || !ok || rename((f + ".tmp").c_str(), f.c_str()))
+            throw std::runtime_error("write " + f);
+    }
+
+    // rows.bin and mx.bin of the index in dir, once events() has had all rows
+    void write(const std::string& dir, int threads) {
+        std::vector<RowLine>().swap(L);
+        if (const u64 bad = wrong_blocks())
+            throw std::runtime_error("rows: " + std::to_string(bad) + " wrong blocks");
+        const u64 B = RowTab::bytes(h);
+        const std::string f = dir + "/rows.bin";
+        pwrite_all(f + ".tmp", file, B, std::min(threads, 32));
+        rename((f + ".tmp").c_str(), f.c_str());
+        write_newest(dir);
+        big_drop(file, B);
+        file = nullptr;
+        printf(
+            "rows.bin %.2f GB (lines %.2f, bitmaps %.2f, pieces %.2f, entries %.2f): %.4f of the rows with own entries "
+            "(%llu bits), %.2f pieces per 64 rows, %.1f found per 64 rows\n",
+            B / 1e9, h.lines * 64 / 1e9, h.over * sizeof(RtBits) / 1e9, h.np * RowTab::bits(h.ne) / 8e9,
+            h.ne * h.w / 8e9, (double)h.ne / n, (long long unsigned)h.w, h.np * 64.0 / n, (double)steps * 64 / n);
+    }
+};
+
+}  // namespace ilogs_search

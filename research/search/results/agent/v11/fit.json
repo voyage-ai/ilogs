@@ -1,0 +1,20 @@
+{
+ "prepare": 12.76,
+ "metadata": 13.88,
+ "words": 50.76,
+ "anchors": 92.89,
+ "pieces": 42.44,
+ "fields": 90.11,
+ "patterns": 12.25,
+ "scores": 26.25,
+ "shapes": 46.44,
+ "text": 78.55,
+ "tables": 1.91,
+ "index": 389.84,
+ "starts": 23.52,
+ "typos": 16.9,
+ "tree": 96.64,
+ "all": 490.12,
+ "cpu_seconds": 33200,
+ "peak_gb": 336
+}

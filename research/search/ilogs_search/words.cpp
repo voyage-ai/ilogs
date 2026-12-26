@@ -2,6 +2,7 @@
 // (64). ZONES, for tests: events from which on a word has a record per zone.
 // Options: WD_MEAN (mean length of an event; that of the first segment, so that the scores of all segments can be
 // compared)
+#include "index/shapes.hpp"
 #include "index/words.hpp"
 #include <parallel/algorithm>
 using namespace ilogs_search;
@@ -13,6 +14,196 @@ struct __attribute__((packed)) Entry {
     u8 fac;
     u8 pair;
     bool operator<(const Entry& o) const { return h != o.h ? h < o.h : doc < o.doc; }
+};
+// The words and pairs of an event as each_word_pair (words.hpp) finds them, 64 bytes at a time: word(hash) for every
+// word, pair(hash) for every pair
+struct Cutter {
+    std::string text, low;      // the event, and with A-Z as a-z; both with 64 bytes more
+    std::vector<u64> in, high;  // a bit per byte: part of a word, not ASCII
+    template <class W, class P> void each(u64 len, W word, P pair) {
+        text.append(64, '\0');
+        low.resize(text.size());
+        const u64 blocks = len / 64 + 1;
+        if (in.size() < blocks + 1) {
+            in.resize(2 * blocks + 1);
+            high.resize(2 * blocks + 1);
+        }
+        const u8* p = (const u8*)text.data();
+        const auto below = [](__m512i x, char from, char n) {
+            return _mm512_cmplt_epu8_mask(_mm512_sub_epi8(x, _mm512_set1_epi8(from)), _mm512_set1_epi8(n));
+        };
+        // the letters of an escape are no part of a word: \\n, \\r, \\t, \\uXXXX. last: bits of the block before
+        u64 slash_before = 0, u_before = 0;
+        const auto hex_after = [&](u64 b) {  // bits of block b, a hex digit there; none after the text
+            if (b * 64 >= len)
+                return (u64)0;
+            const __m512i x = _mm512_loadu_si512(p + b * 64);
+            return (u64)(below(x, '0', 10) | below(_mm512_or_si512(x, _mm512_set1_epi8(32)), 'a', 6));
+        };
+        u64 hex = hex_after(0);
+        for (u64 b = 0; b < blocks; b++) {
+            const __m512i x = _mm512_loadu_si512(p + b * 64), small = _mm512_or_si512(x, _mm512_set1_epi8(32));
+            const u64 all = _bzhi_u64(~0ULL, (u32)std::min<u64>(64, len - b * 64));
+            const auto is = [&](char c) {
+                return (u64)_mm512_cmpeq_epi8_mask(x, _mm512_set1_epi8(c));
+            };
+            high[b] = _mm512_movepi8_mask(x) & all;
+            const u64 letter = below(small, 'a', 26) & ~_mm512_movepi8_mask(x);
+            _mm512_storeu_si512(&low[b * 64], _mm512_mask_mov_epi8(x, letter, small));
+            const u64 slash = is('\\'), next = hex_after(b + 1), after = slash << 1 | slash_before;
+            const u64 u = after & is('u') & (hex >> 1 | next << 63) & (hex >> 2 | next << 62) &
+                          (hex >> 3 | next << 61) & (hex >> 4 | next << 60);
+            const u64 escape = (after & (is('n') | is('r') | is('t'))) | u | u << 1 | u << 2 | u << 3 | u << 4 |
+                               u_before >> 63 | u_before >> 62 | u_before >> 61 | u_before >> 60;
+            in[b] = (letter | below(x, '0', 10) | is('_') | high[b]) & ~escape & all;
+            slash_before = slash >> 63;
+            u_before = u;
+            hex = next;
+        }
+        in[blocks] = high[blocks] = 0;
+        const auto plain = [&](u64 o, u32 n) {  // pair_word
+            if (n < 3 || n > 40 || (u8)(p[o] - '0') < 10)
+                return false;
+            const u64 s = o & 63, *h = &high[o >> 6];
+            return !_bzhi_u64(h[0] >> s | (s ? h[1] << (64 - s) : 0), n);
+        };
+        const auto part = [&](u8 c) {
+            return SHAPE_TAB.c[c] || c >= 128;
+        };
+        u64 before = 0, o = 0, a = 0;  // o: where the word began, a: the one before it, of an bytes
+        u32 an = 0;
+        bool have = false;
+        for (u64 b = 0; b <= blocks; b++) {
+            for (u64 turn = in[b] ^ (in[b] << 1 | before); turn; turn &= turn - 1) {
+                const u64 at = b * 64 + _tzcnt_u64(turn);
+                if (in[b] >> (at & 63) & 1) {
+                    o = at;
+                    continue;
+                }
+                if (at - o < 2 || at - o > 64)
+                    continue;
+                const u32 n = (u32)(at - o);
+                word(whash((const u8*)low.data() + o, n));
+                const u64 gap = o - (a + an);
+                const bool good = plain(o, n);
+                if (have && gap <= 2 && (good || (gap == 1 && (u8)(p[o] - '0') < 10 && plain(o + 1, n - 1))) &&
+                    p[a + an] != '\\' && p[o - 1] != '\\' && !part(p[a + an]) && !part(p[o - 1]))
+                    pair(whash(p + a, (u32)(o + n - a)));
+                have = good;
+                a = o;
+                an = n;
+            }
+            before = in[b] >> 63;
+        }
+    }
+};
+// how often each hash came, for one event after the other
+struct Counter {
+    struct Slot {
+        u64 h;
+        u32 n;
+    };
+    std::vector<Slot> slot = std::vector<Slot>(1024, {0, 0});
+    std::vector<u32> used;
+    void add(u64 h) {
+        for (u32 i = (u32)(h >> 8) & (u32)(slot.size() - 1);; i = (i + 1) & (u32)(slot.size() - 1)) {
+            if (!slot[i].n) {
+                slot[i] = {h, 1};
+                used.push_back(i);
+                if (2 * used.size() > slot.size())
+                    grow();
+                return;
+            }
+            if (slot[i].h == h) {
+                slot[i].n++;
+                return;
+            }
+        }
+    }
+    void grow() {
+        std::vector<Slot> old(4 * slot.size(), {0, 0});
+        old.swap(slot);
+        for (u32& u : used) {
+            const Slot x = old[u];
+            u = (u32)(x.h >> 8) & (u32)(slot.size() - 1);
+            while (slot[u].n)
+                u = (u + 1) & (u32)(slot.size() - 1);
+            slot[u] = x;
+        }
+    }
+    // f(hash, how often), then empty again
+    template <class F> void take(F f) {
+        for (u32 u : used) {
+            f(slot[u].h, slot[u].n);
+            slot[u].n = 0;
+        }
+        used.clear();
+    }
+};
+// The entries of all threads, per thread and bucket, in pieces of memory of one size, so that nothing is copied when
+// a bucket grows. Pieces come in blocks; those of a block are for one group of buckets, so that the memory of a group
+// goes back to the system as soon as its buckets are done
+struct Piles {
+    static constexpr u32 PIECE = 128, BLOCK = 1024, GROUPS = 32;
+    const int threads, buckets, per;  // per: buckets of a group
+    u8* memory;                       // reserved for the most that there can be; only what is used is real
+    const u64 most;
+    std::atomic<u64> used{0};  // blocks
+    struct Pile {
+        std::vector<std::vector<Entry*>> pieces;
+        std::vector<u32> n;                              // entries per bucket
+        std::array<std::pair<Entry*, u32>, GROUPS> now;  // the block of every group, and the pieces left in it
+    };
+    std::vector<Pile> pile;
+    std::vector<std::vector<Entry*>> blocks;  // per thread and group
+    std::vector<std::atomic<int>> todo;       // per group, buckets that are not done
+    static constexpr u64 BYTES = (u64)BLOCK * PIECE * sizeof(Entry);
+
+    // a word or pair has 2 bytes of text of its own at least
+    Piles(int threads, int buckets, u64 text)
+        : threads(threads), buckets(buckets), per((buckets + (int)GROUPS - 1) / (int)GROUPS),
+          most(text / PIECE / BLOCK + (u64)threads * (buckets / BLOCK + GROUPS + 1) * 2), pile(threads),
+          blocks(threads * GROUPS), todo(GROUPS) {
+        void* p =
+            mmap(nullptr, most * BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p == MAP_FAILED)
+            throw std::runtime_error("words: no room for the entries");
+        memory = (u8*)p;
+        for (auto& x : pile) {
+            x.pieces.resize(buckets);
+            x.n.assign(buckets, 0);
+            x.now.fill({nullptr, 0});
+        }
+        for (int k = 0; k < buckets; k++)
+            todo[k / per]++;
+    }
+    ~Piles() { munmap(memory, most * BYTES); }
+    void add(int thread, size_t k, const Entry& e) {
+        Pile& x = pile[thread];
+        const u32 i = x.n[k]++ % PIECE;
+        if (!i) {
+            auto& [block, left] = x.now[k / per];
+            if (!left) {
+                const u64 b = used++;
+                if (b >= most)
+                    throw std::runtime_error("words: more entries than there can be");
+                block = (Entry*)(memory + b * BYTES);
+                left = BLOCK;
+                blocks[thread * GROUPS + k / per].push_back(block);
+            }
+            x.pieces[k].push_back(block + --left * (u64)PIECE);
+        }
+        x.pieces[k].back()[i] = e;
+    }
+    const Entry& at(int thread, size_t k, u32 i) const { return pile[thread].pieces[k][i / PIECE][i % PIECE]; }
+    void done(int k) {
+        const int g = k / per;
+        if (--todo[g])
+            return;
+        for (int t = 0; t < threads; t++)
+            for (Entry* p : blocks[t * GROUPS + g])
+                madvise(p, BYTES, MADV_DONTNEED);
+    }
 };
 // a rare word: its hash and where its list starts in the bucket
 struct Rare {
@@ -56,7 +247,11 @@ struct WordsBuilder {
     const double mean;
     int lb = 4;  // buckets by the high lb bits of the hash
     int B;
-    std::vector<std::vector<std::vector<Entry>>> part;  // per thread, per bucket: what the thread read
+    // what each thread read. The events are read in blocks: which thread read each, and how many entries it had then
+    // in every bucket. Taken in this order, the entries of a word are in the order of the events without sorting
+    std::unique_ptr<Piles> piles;
+    std::vector<int> reader;
+    std::vector<u32> ends;
     std::vector<Bucket> out;
     WdHeader h;
     std::vector<At> at;
@@ -75,43 +270,39 @@ struct WordsBuilder {
 
     // every event is cut into words and pairs; one entry per different word of an event
     void read_events() {
-        part.assign(T, std::vector<std::vector<Entry>>(B));
-        std::atomic<u64> nx{0};
+        const u64 block = std::max<u64>(64, std::min<u64>(4096, N / (16 * (u64)T)));
+        const u64 blocks = (N + block - 1) / block;
+        reader.resize(blocks);
+        ends.resize(blocks * B);
+        piles.reset(new Piles(T, B, s.h.n));
 #pragma omp parallel num_threads(T)
         {
-            auto& me = part[omp_get_thread_num()];
-            std::string own;
-            std::vector<u64> v, v2;
-            u8 low[64];
-            for (u64 g; (g = nx.fetch_add(4096)) < N;)
-                for (u64 d = g; d < std::min(N, g + 4096); d++) {
+            const int me = omp_get_thread_num();
+            const std::vector<u32>& have = piles->pile[me].n;
+            Cutter cut;
+            Counter words, pairs;
+#pragma omp for schedule(dynamic, 1)
+            for (u64 b = 0; b < blocks; b++) {
+                for (u64 d = b * block; d < std::min(N, (b + 1) * block); d++) {
                     const u64 a = s.doc_start[d] + 1, e = d + 1 < N ? s.doc_start[d + 1] : s.h.n - 1;
-                    own.clear();
-                    s.text.copy(a, e - a, own);
-                    const u8* p = (const u8*)own.data();
-                    v.clear();
-                    v2.clear();
-                    const std::function<void(u64, u32)> word = [&](u64 o, u32 n) {
-                        for (u32 i = 0; i < n; i++)
-                            low[i] = p[o + i] >= 'A' && p[o + i] <= 'Z' ? p[o + i] | 32 : p[o + i];
-                        v.push_back(whash(low, n));
-                    };
-                    const std::function<void(u64, u32)> pair = [&](u64 o, u32 n) {
-                        v2.push_back(whash(p + o, n));
-                    };
-                    each_word_pair(p, e - a, word, pair);
-                    for (auto* z : {&v, &v2}) {
-                        std::sort(z->begin(), z->end());
-                        for (size_t i = 0; i < z->size();) {
-                            size_t j = i;
-                            while (j < z->size() && (*z)[j] == (*z)[i])
-                                j++;
-                            me[(*z)[i] >> (64 - lb)].push_back(
-                                {(*z)[i], (u32)d, wfactor(j - i, e - a, mean), z == &v2});
-                            i = j;
-                        }
-                    }
+                    cut.text.clear();
+                    s.text.copy(a, e - a, cut.text);
+                    cut.each(e - a, [&](u64 h) { words.add(h); }, [&](u64 h) { pairs.add(h); });
+                    u8 fac[16] = {};  // of the most frequent counts
+                    for (const bool pair : {false, true})
+                        (pair ? pairs : words).take([&](u64 h, u32 n) {
+                            u8 f = n < 16 ? fac[n] : 0;
+                            if (!f) {
+                                f = wfactor(n, e - a, mean);
+                                if (n < 16)
+                                    fac[n] = f;
+                            }
+                            piles->add(me, h >> (64 - lb), {h, (u32)d, f, pair});
+                        });
                 }
+                reader[b] = me;
+                std::copy(have.begin(), have.end(), ends.begin() + b * B);
+            }
         }
     }
 
@@ -191,18 +382,40 @@ struct WordsBuilder {
     // bucket k: its entries of all threads sorted by word, then every word by its number of events: in one event,
     // rare, in blocks, or in zones. Pairs in very many events are dropped.
     void fill_bucket(int k) {
-        std::vector<Entry> v;
-        {
-            size_t n = 0;
-            for (auto& p : part)
-                n += p[k].size();
-            v.reserve(n);
-            for (auto& p : part) {
-                v.insert(v.end(), p[k].begin(), p[k].end());
-                std::vector<Entry>().swap(p[k]);
+        size_t n = 0;
+        for (auto& p : piles->pile)
+            n += p.n[k];
+        // by the next bits of the hash into groups of few words, then each group by the hash
+        int g = 1;
+        while (g < 17 && n >> g > 8)
+            g++;
+        const auto each = [&](auto f) {
+            std::vector<u32> from(T, 0);
+            for (size_t b = 0; b < reader.size(); b++) {
+                const int t = reader[b];
+                for (u32& i = from[t]; i < ends[b * B + k]; i++)
+                    f(piles->at(t, k, i));
             }
+        };
+        const auto group = [&](const Entry& e) {
+            return e.h << lb >> (64 - g);
+        };
+        std::vector<u32> at((1ULL << g) + 1, 0);
+        for (int t = 0; t < T; t++)
+            for (u32 i = 0; i < piles->pile[t].n[k]; i++)
+                at[group(piles->at(t, k, i)) + 1]++;
+        for (size_t i = 1; i < at.size(); i++)
+            at[i] += at[i - 1];
+        std::vector<Entry> v(n);
+        each([&](const Entry& e) { v[at[group(e)]++] = e; });  // at: now the end of each group
+        piles->done(k);
+        for (size_t i = 0, a = 0; i + 1 < at.size(); a = at[i++]) {
+            const auto less = [](const Entry& x, const Entry& y) {
+                return x.h < y.h;
+            };
+            if (!std::is_sorted(v.begin() + a, v.begin() + at[i], less))
+                std::stable_sort(v.begin() + a, v.begin() + at[i], less);
         }
-        std::sort(v.begin(), v.end());
         Bucket& o = out[k];
         o.all = v.size();
         for (size_t i = 0, j; i < v.size(); i = j) {
@@ -361,7 +574,7 @@ struct WordsBuilder {
         put(wf.data(), wf.size() * 4, af);
         put(rf.data(), rf.size() * 8, ar);
         put(of.data(), of.size() * 4, aof);
-#pragma omp parallel for schedule(dynamic, 1) num_threads(T)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min(T, WRITERS))
         for (int k = 0; k < B; k++) {
             Bucket& o = out[k];
             const At& a = at[k];
@@ -415,6 +628,7 @@ int main(int argc, char** argv) {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(b.T)
     for (int k = 0; k < b.B; k++)
         b.fill_bucket(k);
+    b.piles.reset();
     const double t2 = now();
 #pragma omp parallel for schedule(dynamic, 1) num_threads(b.T)
     for (int k = 0; k < b.B; k++)

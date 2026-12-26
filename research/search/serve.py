@@ -8,10 +8,11 @@
     c.many([dict(text="a"), dict(text="b", count=True)])     # raw() for many queries at once
 
 PLAN.json: {"token": a file with a secret that only the user can read, "machines": [[IPv4 address, port], ..],
-"pieces": [{"index": folder, "new_dir": folder of added segments or null, "events": their number, "on": [machines]}, ..]}
-with the oldest piece first. with_routes(plan, folder) adds the bits that say which pieces a query has to ask. The number of an event is the one that a Search over all segments gives it."""
+"pieces": [{"index": folder, "new_dir": folder of added segments or null, "events": their number, "on": [machines]}, ..],
+"ram": false if the files stay on the disks} with the oldest piece first. with_routes(plan, folder) adds the bits that
+say which pieces a query has to ask. The number of an event is the one that a Search over all segments gives it."""
 
-import itertools, json, math, os, random, select, socket, struct, sys, time
+import itertools, json, math, os, random, select, socket, struct, sys, time, traceback
 
 import numpy as np
 
@@ -28,6 +29,7 @@ WHY = [
     "not done in time",
     "loading",
 ]
+LOADING = 8  # pieces that a server loads at the same time
 enc = lambda x: x.decode("utf-8", "surrogateescape") if isinstance(x, bytes) else x  # JSON has no bytes
 dec = lambda x: x.encode("utf-8", "surrogateescape") if isinstance(x, str) else x
 bits = lambda x: struct.unpack("<Q", struct.pack("<d", x))[0]  # floats from 0 on keep their order as whole numbers
@@ -95,33 +97,60 @@ def _token(plan):
     return open(plan["token"], "rb").read()
 
 
-def run(plan, me, workers=8, ram=True, listening=None):
-    """serves the pieces of machine `me`, each with `workers` processes, and does not return. Until a piece is loaded the
-    server says so when it is asked for it"""
+def _load(p, i, ends, ram, loaded):
+    """opens piece i and makes a worker for each of its sockets"""
+    for j, _, b in ends:
+        if j != i:
+            b.close()
+    ends = [b for j, _, b in ends if j == i]
+    try:
+        # one thread, from a disk too: several cost CPU, and turn some regular expressions to a much slower way
+        S = Search(p["index"], ram=ram, threads=1, new_dir=p.get("new_dir"))
+        while ends:
+            b = ends.pop()
+            if not os.fork():
+                try:
+                    for x in ends:
+                        x.close()
+                    _work(b, S)
+                finally:
+                    os._exit(0)
+            b.close()
+        os.write(loaded, b".")
+    except Exception:
+        traceback.print_exc()
+        os.write(loaded, b".")
+        os._exit(1)  # the server sees that the workers have ended
+
+
+def run(plan, me, workers=None, ram=None, listening=None):
+    """serves the pieces of machine `me`, each with `workers` processes, and does not return. Until a piece is loaded
+    the server says so when it is asked for it. ram: the files are held in memory; False: they are read from the disk.
+    By default as the plan says ("ram"), and more workers for a disk, as they wait for it most of the time"""
     plan = json.load(open(plan)) if isinstance(plan, str) else plan
+    ram = plan.get("ram", True) if ram is None else ram
+    workers = workers or (8 if ram else 32)
     if listening is None:
         listening = socket.socket()
         listening.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listening.bind(tuple(plan["machines"][me]))
         listening.listen(4096)
     ends = [(i, *socket.socketpair()) for i, p in enumerate(plan["pieces"]) if me in p["on"] for _ in range(workers)]
-    if not os.fork():  # loads the pieces and makes the workers
+    if not os.fork():  # makes a process for each piece, which loads it and makes its workers
         try:
             listening.close()
             for _, a, _ in ends:
                 a.close()  # a worker ends when the server has ended
-            while ends:
-                i = ends[0][0]
-                p = plan["pieces"][i]
-                S = Search(p["index"], ram=ram, threads=1, new_dir=p.get("new_dir"))
-                for _ in range(workers):
-                    b = ends.pop(0)[2]
-                    if not os.fork():
-                        for _, _, x in ends:
-                            x.close()
-                        _work(b, S)
-                        os._exit(0)
-                    b.close()
+            ready, loaded = os.pipe()
+            for n, i in enumerate(sorted({i for i, _, _ in ends})):
+                if n >= LOADING:
+                    os.read(ready, 1)
+                if not os.fork():
+                    _load(plan["pieces"][i], i, ends, ram, loaded)
+                    break
+                for j, _, b in ends:
+                    if j == i:
+                        b.close()
             while True:
                 os.wait()  # until none is left
         finally:
@@ -153,6 +182,7 @@ class Cluster:
         self.catalog = Catalog(plan["routes"]) if plan.get("routes") else None
         self.piece = np.repeat(np.arange(self.pieces), [p.get("segments", 1) for p in plan["pieces"]])  # of a segment
         self.open, self.bad, self.id = {}, {}, 0  # machine: (socket, buffer); machine: not before this time
+        self.owes = {}  # machine: since when it has not answered a PING, nor anything else
 
     def _connect(self, m):
         if m not in self.open:
@@ -166,11 +196,30 @@ class Cluster:
     def _drop(self, m):
         if m in self.open:
             self.open.pop(m)[0].close()
+        self.owes.pop(m, None)
         self.bad[m] = time.monotonic() + 1
 
-    def _ask(self, asks, patience=0.25):
-        """asks: [(op, arguments, k, all, wave, pieces, highest score of each or None)]. Any machine can answer; one that says nothing for
-        `patience` seconds gets company. The answers as (head, missing, hits, {value: number})"""
+    def _ping(self, m):
+        self.owes.setdefault(m, time.monotonic())
+        self.open[m][0].sendall(b"\1\0\0\0\4")
+
+    def _heard(self, m):
+        """the frames that machine m has sent, or None when it has gone"""
+        try:
+            all = _frames(*self.open[m])
+        except OSError:
+            all = None
+        if all is None:
+            self._drop(m)
+        else:
+            self.owes.pop(m, None)
+        return all
+
+    def _ask(self, asks, late=0.02, again=0.25):
+        """asks: [(op, arguments, k, all, wave, pieces, highest score of each or None)]. Any machine can answer. A PING
+        goes along, and another one every `again` seconds: a server answers it at once, however long the search takes.
+        So when nothing comes for `late` seconds another machine is asked too, and later searches ask the silent one
+        last. The answers as (head, missing, hits, {value: number})"""
         wait, frames = {}, {}
         for i, (op, q, k, all, wave, pieces, high) in enumerate(asks):
             self.id += 1
@@ -184,34 +233,47 @@ class Cluster:
             h += b"" if run else np.array(p, "<u4").tobytes()
             f = h + (b"" if high is None else np.array(high, "<u8").tobytes()) + json.dumps([op, q]).encode()
             wait[self.id], frames[self.id] = i, len(f).to_bytes(4, "little") + f
+        for m in [m for m in self.owes if select.select([self.open[m][0]], [], [], 0)[0]]:
+            self._heard(m)  # it is back
         out, now = [None] * len(asks), time.monotonic()
-        order = sorted(range(len(self.machines)), key=lambda m: (self.bad.get(m, 0) > now, random.random()))
-        end, more, busy = now + self.seconds + 1, now, set()
+        for m in [m for m, t in self.owes.items() if now - t > 5]:
+            self._drop(m)  # if the machine is back, this connection may not be
+        rank = lambda m: (self.bad.get(m, 0) > now, m in self.owes, random.random())
+        order = sorted(range(len(self.machines)), key=rank)
+        end, busy = now + self.seconds + 1, {}  # machines that were asked: when they get the next PING
         while wait:
             now = time.monotonic()
             if now > end or (not order and not busy):
                 raise ConnectionError("no machine answers")
-            if order and (now >= more or not busy):
-                m, more = order.pop(0), now + patience
+            if order and min((now - self.owes.get(m, now) for m in busy), default=late) >= late:
+                m = order.pop(0)
                 try:
                     self._connect(m).sendall(b"".join(frames[x] for x in wait))
-                    busy.add(m)
+                    self.owes[m] = now
+                    self._ping(m)
+                    busy[m] = now + again
                 except OSError:
                     self._drop(m)
-                    more = now
                 continue
-            socks = {self.open[m][0]: m for m in busy}
-            for s in select.select(list(socks), [], [], max(0, min(end, more if order else end) - now))[0]:
-                m = socks[s]
+            for m in [m for m, t in busy.items() if t <= now]:
+                busy[m] = now + again
                 try:
-                    all = _frames(s, self.open[m][1])
+                    self._ping(m)
                 except OSError:
-                    all = None
-                if all is None:
                     self._drop(m)
-                    busy.discard(m)
-                    more = 0
-                for f in all or ():
+                    del busy[m]
+            times = [end, *busy.values()]
+            if order and busy.keys() <= self.owes.keys():
+                times.append(max(self.owes[m] for m in busy) + late)
+            socks = {self.open[m][0]: m for m in busy}
+            for s in select.select(list(socks), [], [], max(0, min(times) - now))[0]:
+                m = socks[s]
+                got = self._heard(m)
+                if got is None:
+                    del busy[m]
+                for f in got or ():
+                    if f[0] != 2:  # a PONG
+                        continue
                     h = ANSWER.unpack_from(f)
                     if h[1] in wait:  # else the late answer of an old query
                         out[wait.pop(h[1])] = self._read(h, f)

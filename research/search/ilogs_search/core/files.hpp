@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#include <memory>
 #include "core/disk.hpp"
 #include "core/switches.hpp"
 
@@ -16,6 +17,9 @@ static inline u64 file_size(const std::string& p) {
         throw std::runtime_error("stat " + p);
     return st.st_size;
 }
+
+// The system lets one thread at a time write to a file; more than a few that wait for it only use up CPU time
+constexpr int WRITERS = 8;
 
 // read a whole file with `threads` parallel preads into dst
 static inline void pread_all(const std::string& p, u8* dst, u64 n, int threads) {
@@ -48,7 +52,7 @@ static inline void pwrite_all(const std::string& p, const void* src_, u64 n, int
         throw std::runtime_error("ftruncate " + p);
     const u64 CH = 64ULL << 20;
     const u64 nch = (n + CH - 1) / CH;
-#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(std::min(threads, WRITERS))
     for (u64 k = 0; k < nch; k++) {
         u64 a = k * CH, b = std::min(n, a + CH);
         while (a < b) {

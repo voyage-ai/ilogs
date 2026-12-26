@@ -141,51 +141,171 @@ struct Shape {
     static bool one_kind(u8 t) {
         return t == 'D' || t == 'x' || t == 'H' || t == 'l' || t == 'X' || t == 'I' || t == 'U';
     }
-    // a word of an event: its bytes [at, at + n) and its shape all[b, e)
+    // a word of an event: its bytes [at, at + n), its shape (at most 2 * RUNS bytes) and a hash of this
     struct W {
         u64 at, n;
-        u32 b, e;
+        u8 x[16];
+        u32 bytes;
+        u64 hash;
     };
-    // f(shape) for every word of an event p[0, len): the word, the words that follow it in its chain, and what stands
-    // before and after. w, all, s: kept between calls
-    template <class F>
-    static void each(const u8* p, u64 len, std::vector<W>& w, std::string& all, std::string& s, F f) {
-        w.clear();
-        all.clear();
-        for (u64 i = 0; i < len;) {
-            while (i < len && !cl(p[i]))
-                i++;
-            if (i >= len)
-                break;
-            u64 j = i;
-            while (j < len && cl(p[j]))
-                j++;
-            const u32 b = (u32)all.size();
-            word(p + i, j - i, all);
-            w.push_back({i, j - i, b, (u32)all.size()});
-            i = j;
+    static u64 mix(u64 a, u64 b) {
+        const __uint128_t m = (__uint128_t)(a ^ 0x9E3779B97F4A7C15ULL) * (b ^ 0xD6E8FEB86659FD93ULL);
+        return (u64)m ^ (u64)(m >> 64);
+    }
+    // The words of an event, by one bit per byte for each class of bytes: a word of one kind, the most frequent, is
+    // seen from a few masks
+    struct Cutter {
+        enum { DIGIT, AF, SMALL, XF, LARGE, LINE, WORD, MASKS };  // SMALL, LARGE: with a-f and A-F
+        std::vector<u64> m;                                       // MASKS words per 64 bytes
+        std::vector<W> w;
+        std::string slow;
+        // bits [i, i + n) of a mask, n <= 64
+        u64 bits(int k, u64 i, u64 n) const {
+            const u64 *a = &m[(i >> 6) * MASKS + k], s = i & 63;
+            return _bzhi_u64(a[0] >> s | (s ? a[MASKS] << (64 - s) : 0), (u32)n);
         }
+        // the shape of p[at, at + n), as Shape::word makes it
+        void word(const u8* p, W& o) {
+            const u64 n = o.n, i = o.at;
+            const auto put = [&](u8 t, u64 l) {
+                o.x[o.bytes++] = t;
+                o.x[o.bytes++] = (u8)std::min<u64>(l, LONG);
+            };
+            memset(o.x, 0, 16);
+            o.bytes = 0;
+            if (n > 64) {
+                slow.clear();
+                Shape::word(p + i, n, slow);
+                o.bytes = (u32)slow.size();
+                memcpy(o.x, slow.data(), o.bytes);
+                return;
+            }
+            const u64 full = _bzhi_u64(~0ULL, (u32)n), small = bits(SMALL, i, n);
+            if (small == full)
+                return put(bits(AF, i, n) == full ? 'x' : 'l', n);
+            const u64 digit = bits(DIGIT, i, n);
+            if (digit == full)
+                return put('D', n);
+            const u64 large = bits(LARGE, i, n);
+            if (large == full)
+                return put(bits(XF, i, n) == full ? 'X' : 'U', n);
+            if (digit && (digit | bits(AF, i, n)) == full)
+                return put('H', n);
+            if (digit && (digit | bits(XF, i, n)) == full)
+                return put('I', n);
+            const u64 line = bits(LINE, i, n);
+            const auto starts = [](u64 x) {
+                return x & ~(x << 1);
+            };
+            u64 runs = starts(small) | starts(digit) | starts(large) | starts(line);
+            if (__builtin_popcountll(runs) > (int)RUNS) {
+                slow.clear();
+                wide(slow, n, limits(p + i, n));
+                o.bytes = (u32)slow.size();
+                memcpy(o.x, slow.data(), o.bytes);
+                return;
+            }
+            while (runs) {
+                const u64 a = _tzcnt_u64(runs);
+                runs &= runs - 1;
+                const u64 e = runs ? _tzcnt_u64(runs) : n;
+                if (line >> a & 1)
+                    put('_', e - a);
+                else if (digit >> a & 1)
+                    put('D', e - a);
+                else if (e - a == 1 && ((a && digit >> (a - 1) & 1) || (e < n && digit >> e & 1)))
+                    put(p[i + a] | 128, 1);
+                else
+                    put(small >> a & 1 ? 'm' : 'V', e - a);
+            }
+        }
+        // the words of p[0, len), in order, into w; 64 bytes after p + len are read
+        void cut(const u8* p, u64 len) {
+            w.clear();
+            const u64 blocks = len / 64 + 2;
+            if (m.size() < blocks * MASKS)
+                m.resize(2 * blocks * MASKS);
+            const __m512i low = _mm512_loadu_si512(SHAPE_TAB.c), high = _mm512_loadu_si512(SHAPE_TAB.c + 64);
+            for (u64 b = 0; b < blocks; b++) {
+                u64* o = &m[b * MASKS];
+                if (b * 64 >= len) {
+                    memset(o, 0, 8 * MASKS);
+                    continue;
+                }
+                const __m512i x = _mm512_loadu_si512(p + b * 64);
+                const u64 in = _bzhi_u64(~0ULL, (u32)std::min<u64>(64, len - b * 64)) & ~_mm512_movepi8_mask(x);
+                const __m512i c = _mm512_permutex2var_epi8(low, x, high);
+                const auto is = [&](int v) {
+                    return _mm512_mask_cmpeq_epi8_mask(in, c, _mm512_set1_epi8((char)v));
+                };
+                o[DIGIT] = is(1);
+                o[AF] = is(2);
+                o[SMALL] = o[AF] | is(3);
+                o[XF] = is(4);
+                o[LARGE] = o[XF] | is(5);
+                o[LINE] = is(6);
+                o[WORD] = o[DIGIT] | o[SMALL] | o[LARGE] | o[LINE];
+            }
+            u64 before = 0, start = 0;  // whether the last byte was in a word, where that began
+            for (u64 b = 0; b < blocks; b++) {
+                const u64 x = m[b * MASKS + WORD];
+                for (u64 turn = x ^ (x << 1 | before); turn; turn &= turn - 1) {
+                    const u64 at = b * 64 + _tzcnt_u64(turn);
+                    if (x >> (at & 63) & 1) {
+                        start = at;
+                        continue;
+                    }
+                    w.emplace_back();
+                    W& o = w.back();
+                    o.at = start;
+                    o.n = at - start;
+                    word(p, o);
+                    u64 y[2];
+                    memcpy(y, o.x, 16);
+                    o.hash = mix(y[0] ^ (u64)o.bytes << 56, mix(y[1], o.bytes));
+                }
+                before = x >> 63;
+            }
+        }
+    };
+    // f(hash of a shape, hash of its first word, shape) for every word of an event p[0, len): the word, the words that
+    // follow it in its chain, and what stands before and after. shape(s) writes the shape to s: few are needed. 64
+    // bytes after p + len are read
+    template <class F> static void each(const u8* p, u64 len, Cutter& cut, F f) {
+        cut.cut(p, len);
+        const std::vector<W>& w = cut.w;
         const auto linked = [&](size_t k) {
             const u64 z = w[k - 1].at + w[k - 1].n;
             return w[k].at == z + 1 && joins(p[z]);
         };
+        bool joined = false;  // word i to the one before
         for (size_t i = 0; i < w.size(); i++) {
-            s.clear();
             const u8 b = w[i].at ? p[w[i].at - 1] : 0;
-            s.push_back((char)(i && linked(i) ? MID : before(b) ? b : OTHER));
-            s.append(all, w[i].b, w[i].e - w[i].b);
+            const u8 head = joined ? (u8)MID : before(b) ? b : (u8)OTHER;
+            const u64 first = mix(w[i].hash, head);
+            u64 h = first;
             size_t k = i + 1;
-            for (; k < w.size() && k < i + WORDS && linked(k); k++) {
-                s.push_back((char)p[w[k].at - 1]);
-                s.append(all, w[k].b, w[k].e - w[k].b);
-            }
+            joined = k < w.size() && linked(k);
+            if (joined)
+                do {
+                    h = mix(h ^ p[w[k].at - 1], w[k].hash);
+                    k++;
+                } while (k < w.size() && k < i + WORDS && linked(k));
             const u64 z = w[k - 1].at + w[k - 1].n;
-            if (k < w.size() && linked(k)) {
-                s.push_back((char)p[z]);
-                s.push_back((char)MORE);
-            } else
-                s.push_back((char)(z < len && p[z] == '%' ? PERCENT : END));
-            f(s);
+            const bool more = k == i + WORDS && k < w.size() && linked(k);
+            const u8 end = more ? (u8)MORE : z < len && p[z] == '%' ? (u8)PERCENT : (u8)END;
+            h = mix(h + (k - i), (u64)end << 8 | (more ? p[z] : 0));
+            f(h, first, [&](std::string& s) {
+                s.assign(1, (char)head);
+                for (size_t j = i; j < k; j++) {
+                    if (j > i)
+                        s.push_back((char)p[w[j].at - 1]);
+                    s.append((const char*)w[j].x, w[j].bytes);
+                }
+                if (more)
+                    s.push_back((char)p[z]);
+                s.push_back((char)end);
+            });
         }
     }
     // where the first word of a shape ends

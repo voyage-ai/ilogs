@@ -1,0 +1,270 @@
+// Sorts many strings that lie in one text, none of which is the start of another, by their bytes: 8 bytes at a time, so
+// that a string costs one read of the text per 8 bytes that it shares with others. Used by phrases.hpp.
+#pragma once
+#include "builders.hpp"
+#include <algorithm>
+#include <array>
+
+namespace ilogs_search {
+
+// Pairs (key, value) by key: quicksort, 8 pairs at a time
+struct PairSort {
+    static void few(u64* k, u64* v, u64 n) {
+        for (u64 i = 1; i < n; i++) {
+            const u64 x = k[i], y = v[i];
+            u64 j = i;
+            for (; j && k[j - 1] > x; j--) {
+                k[j] = k[j - 1];
+                v[j] = v[j - 1];
+            }
+            k[j] = x;
+            v[j] = y;
+        }
+    }
+    // tk, tv: room for n + 16
+    static void sort(u64* k, u64* v, u64 n, u64* tk, u64* tv) {
+        while (n > 24) {
+            u64 p[9];
+            const int m = n > 512 ? 9 : 5;
+            for (int i = 0; i < m; i++)
+                p[i] = k[(n - 1) * (2 * i + 1) / (2 * m)];
+            std::sort(p, p + m);
+            // smaller keys stay in front, where the pairs are read already; greater ones go to tk, tv, and the values
+            // of equal ones to the end of tv
+            const __m512i P = _mm512_set1_epi64((long long)p[m / 2]);
+            u64 a = 0, b = 0, e = n + 8;
+            for (u64 i = 0; i < n; i += 8) {
+                const __mmask8 in = n - i >= 8 ? 0xFF : (__mmask8)((1u << (n - i)) - 1);
+                const __m512i x = _mm512_maskz_loadu_epi64(in, k + i), y = _mm512_maskz_loadu_epi64(in, v + i);
+                const __mmask8 l = _mm512_mask_cmplt_epu64_mask(in, x, P), g = _mm512_mask_cmpgt_epu64_mask(in, x, P),
+                               q = in & ~(l | g);
+                const int nl = __builtin_popcount(l), nq = __builtin_popcount(q);
+                _mm512_mask_storeu_epi64(k + a, (__mmask8)((1u << nl) - 1), _mm512_maskz_compress_epi64(l, x));
+                _mm512_mask_storeu_epi64(v + a, (__mmask8)((1u << nl) - 1), _mm512_maskz_compress_epi64(l, y));
+                a += nl;
+                _mm512_storeu_si512(tk + b, _mm512_maskz_compress_epi64(g, x));
+                _mm512_mask_storeu_epi64(tv + b, (__mmask8)((1u << __builtin_popcount(g)) - 1),
+                                         _mm512_maskz_compress_epi64(g, y));
+                b += __builtin_popcount(g);
+                e -= nq;
+                _mm512_mask_storeu_epi64(tv + e, (__mmask8)((1u << nq) - 1), _mm512_maskz_compress_epi64(q, y));
+            }
+            const u64 z = n + 8 - e;
+            std::fill(k + a, k + a + z, p[m / 2]);
+            memcpy(v + a, tv + e, z * 8);
+            memcpy(k + a + z, tk, b * 8);
+            memcpy(v + a + z, tv, b * 8);
+            if (a < b) {
+                sort(k, v, a, tk, tv);
+                k += a + z;
+                v += a + z;
+                n = b;
+            } else {
+                sort(k + a + z, v + a + z, b, tk, tv);
+                n = a;
+            }
+        }
+        few(k, v, n);
+    }
+};
+
+// What S says of a string, by its reference (64 bits): fetch(ref): it will be asked for; at(ref): its place in the text
+// `T`; BACK: whether it is read backwards from there. Strings that share MOST bytes are compared by order(ref) instead.
+// SHARED: share[i] gets how many bytes strings i - 1 and i of the order share (255: that or more), for i > 0
+template <class S> struct StringSort {
+    static constexpr u32 BITS = 14;
+    static constexpr u64 PART = 1 << BITS, TASK = 1 << 12;
+    struct Group {  // strings that share `depth` bytes
+        u32 at, n;
+        u64 depth;
+    };
+    struct Room {
+        std::vector<u64> k, w, r, tk, tw;
+        std::vector<Group> g, h;
+    };
+    const S& s;
+    const u8* const T;
+    u64* const all;
+    u8* const share;
+
+    StringSort(const S& s, u64* all, u8* share = nullptr) : s(s), T(s.T), all(all), share(share) {}
+
+    static Room& room() {
+        static thread_local Room b;
+        if (b.k.empty())
+            for (auto* v : {&b.k, &b.w, &b.r, &b.tk, &b.tw})
+                v->resize(PART + 24);
+        return b;
+    }
+    // the 8 bytes from depth on, the first one highest
+    u64 load(u64 at, u64 depth) const {
+        u64 x = 0;
+        if (!S::BACK) {
+            memcpy(&x, T + at + depth, 8);
+            return __builtin_bswap64(x);
+        }
+        if (at >= depth + 8)
+            memcpy(&x, T + at - depth - 8, 8);
+        else if (at > depth)  // the text starts
+            memcpy((u8*)&x + 8 - (at - depth), T, at - depth);
+        return x;
+    }
+    void fetch(u64 at, u64 depth) const { __builtin_prefetch(S::BACK ? T + at - depth - 8 : T + at + depth); }
+    void shares(const u64* a, u64 bytes) const {
+        if (S::SHARED)
+            share[a - all] = (u8)std::min<u64>(bytes, 255);
+    }
+
+    // n <= PART strings that share `depth` bytes; known: their next 8 bytes, or none
+    void part(u64* a, u64 n, u64 depth, const u64* known) const {
+        if (n < 2)
+            return;
+        Room& b = room();
+        u64 *const k = b.k.data(), *const w = b.w.data();  // w: place << BITS | number
+        for (u64 i = 0; i < n; i++) {
+            if (i + 24 < n)
+                s.fetch(a[i + 24]);
+            const u64 at = s.at(a[i]);
+            if (!known)
+                fetch(at, depth);
+            w[i] = at << BITS | i;
+        }
+        const auto keys = [&](const Group& x) {
+            u64 *const kk = k + x.at, *const ww = w + x.at;
+            for (u32 j = 0; j < x.n; j++) {
+                if (j + 12 < x.n)
+                    fetch(ww[j + 12] >> BITS, x.depth);
+                kk[j] = x.depth < S::MOST ? load(ww[j] >> BITS, x.depth) : s.order(a[ww[j] & (PART - 1)]);
+            }
+        };
+        b.g.assign(1, {0, (u32)n, depth});
+        if (known)
+            memcpy(k, known, n * 8);
+        else
+            keys(b.g[0]);
+        while (!b.g.empty()) {
+            b.h.clear();
+            for (const Group& x : b.g) {
+                u64 *const kk = k + x.at, *const ww = w + x.at;
+                if (x.n == 2) {
+                    if (kk[0] > kk[1]) {
+                        std::swap(kk[0], kk[1]);
+                        std::swap(ww[0], ww[1]);
+                    }
+                } else
+                    PairSort::sort(kk, ww, x.n, b.tk.data(), b.tw.data());
+                for (u32 i = 0; i < x.n;) {
+                    u32 j = i + 1;
+                    while (j < x.n && kk[j] == kk[i])
+                        j++;
+                    if (i)
+                        shares(a + x.at + i, x.depth + __builtin_clzll(kk[i] ^ kk[i - 1]) / 8);
+                    if (j - i > 1)
+                        b.h.push_back({x.at + i, j - i, x.depth + 8});
+                    i = j;
+                }
+            }
+            const size_t G = b.h.size();
+            for (size_t i = 0; i < G; i++) {
+                if (i + 8 < G)
+                    for (u32 j = 0; j < std::min(b.h[i + 8].n, 16u); j++)
+                        fetch(w[b.h[i + 8].at + j] >> BITS, b.h[i + 8].depth);
+                Group& x = b.h[i];
+                if (x.n <= 8) {  // what they all share is passed at once
+                    const u64 *const ww = w + x.at, first = ww[0] >> BITS;
+                    u64 l = std::min<u64>(x.depth + 4096, S::MOST);
+                    for (u32 j = 1; j < x.n; j++)
+                        for (u64 d = x.depth; d < l; d += 8)
+                            if (const u64 y = load(first, d) ^ load(ww[j] >> BITS, d))
+                                l = std::min<u64>(l, d + __builtin_clzll(y) / 8);
+                    x.depth = std::max(l, x.depth);
+                }
+                keys(x);
+            }
+            b.g.swap(b.h);
+        }
+        for (u64 i = 0; i < n; i++)
+            b.r[i] = a[w[i] & (PART - 1)];
+        memcpy(a, b.r.data(), n * 8);
+    }
+
+    // f(from, to) for parts of n, as tasks if there is much
+    template <class F> static void parts(u64 n, u64 T, F f) {
+#pragma omp taskloop grainsize(1) if (T > 1)
+        for (u64 x = 0; x < T; x++)
+            f(x, n * x / T, n * (x + 1) / T);
+    }
+
+    // n strings that share `depth` + d bytes; k: their 8 bytes from `depth` on
+    void keyed(u64* a, u64* k, u64 n, u64 depth, u32 d) const {
+        for (;; d++) {
+            if (d == 8)
+                return sort(a, n, depth + 8);
+            if (n <= PART)
+                return part(a, n, depth, k);
+            const u32 shift = 56 - 8 * d;
+            const u64 P = std::min<u64>(256, n >> 16) + 1;
+            std::vector<std::array<u64, 256>> f(P);
+            parts(n, P, [&](u64 x, u64 i, u64 e) {
+                f[x].fill(0);
+                for (; i < e; i++)
+                    f[x][k[i] >> shift & 255]++;
+            });
+            u64 z = 0;
+            std::vector<u64> at(257, n);
+            bool one = false;
+            for (int b = 0; b < 256; b++) {
+                at[b] = z;
+                for (u64 x = 0; x < P; x++)
+                    z += std::exchange(f[x][b], z);
+                one |= z - at[b] == n;
+                if (at[b] && z > at[b])
+                    shares(a + at[b], depth + d);
+            }
+            if (one)
+                continue;
+            u64 *ta = (u64*)malloc(n * 8), *tk = (u64*)malloc(n * 8);
+            parts(n, P, [&](u64 x, u64 i, u64 e) {
+                for (; i < e; i++) {
+                    const u64 o = f[x][k[i] >> shift & 255]++;
+                    ta[o] = a[i];
+                    tk[o] = k[i];
+                }
+            });
+            parts(n, P, [&](u64, u64 i, u64 e) {
+                memcpy(a + i, ta + i, (e - i) * 8);
+                memcpy(k + i, tk + i, (e - i) * 8);
+            });
+            free(ta);
+            free(tk);
+            for (int b = 0; b < 256; b++) {
+                const u64 i = at[b], m = at[b + 1] - i;
+#pragma omp task firstprivate(i, m) if (m > TASK)
+                if (m > 1)
+                    keyed(a + i, k + i, m, depth, d + 1);
+            }
+#pragma omp taskwait
+            return;
+        }
+    }
+
+    // called in a parallel region by one thread; n strings that share `depth` bytes
+    void sort(u64* a, u64 n, u64 depth) const {
+        if (n <= PART)
+            return part(a, n, depth, nullptr);
+        u64* k = (u64*)malloc(n * 8);
+        parts(n, std::min<u64>(256, n >> 16) + 1, [&](u64, u64 i, u64 e) {
+            for (; i < e; i++) {
+                if (i + 24 < e)
+                    s.fetch(a[i + 24]);
+                if (i + 12 < e)
+                    fetch(s.at(a[i + 12]), depth);
+                k[i] = depth < S::MOST ? load(s.at(a[i]), depth) : s.order(a[i]);
+            }
+        });
+        keyed(a, k, n, depth, 0);
+        free(k);
+    }
+};
+
+}  // namespace ilogs_search

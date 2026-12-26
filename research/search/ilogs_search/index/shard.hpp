@@ -57,11 +57,12 @@ struct Shard {
 
     void open(const std::string& d, bool ram, bool text_only = switches().text_only) {
         dir = d;
-        read_header(!text_only && switches().dense ? switches().dense : d);
+        read_header(d);
         if (text_only) {
             open_text(ram);
             doff.open_file(d + "/doff.bin", ram);
             moff.open_file(d + "/moff.bin", ram);
+            hint_pages(doff.p, doff.n);
             doc_start = (const u64*)doff.p;
             meta_start = (const u64*)moff.p;
             doc_hint.resize((h.n >> 20) + 2);
@@ -69,9 +70,8 @@ struct Shard {
                 doc_hint[b] = (uint32_t)(std::upper_bound(doc_start, doc_start + h.ndocs, b << 20) - doc_start);
             return;
         }
-        const std::string rows = switches().dense ? switches().dense : d;
-        wt.open_file(rows + "/wt.bin", ram);
-        samp.open_file(rows + "/samp.bin", ram);
+        wt.open_file(d + "/wt.bin", ram);
+        samp.open_file(d + "/samp.bin", ram);
         open_text(ram);
         doff.open_file(d + "/doff.bin", ram);
         moff.open_file(d + "/moff.bin", ram);
@@ -93,6 +93,7 @@ struct Shard {
         bwt.marks = h.rl_marks == 1;
         if (bwt.marks && bwt.block_rows != 1024)
             throw std::runtime_error("marks need blocks of 1024 rows " + d);
+        hint_pages(doff.p, doff.n);  // read whole when an index is opened
         doc_start = (const u64*)doff.p;
         doc_hint.resize((h.n >> 20) + 2);
         for (u64 b = 0; b < doc_hint.size(); b++)

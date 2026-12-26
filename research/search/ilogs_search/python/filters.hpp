@@ -181,8 +181,19 @@ template <class F> static Where where_of(const py::handle& h, F kind) {
     const std::string a = py::cast<std::string>(q[0]);
     if (a == "And" || a == "Or") {
         w.k = a == "And" ? Where::AND : Where::OR;
-        for (auto x : py::reinterpret_borrow<py::sequence>(q[1]))
-            w.sub.push_back(where_of(x, kind));
+        for (auto x : py::reinterpret_borrow<py::sequence>(q[1])) {
+            Where y = where_of(x, kind);
+            // from .. and to ..: only together do they name the hours or days that the segment must have
+            const auto same = std::find_if(w.sub.begin(), w.sub.end(), [&](const Where& z) {
+                return w.k == Where::AND && y.k == Where::TIME && z.k == y.k;
+            });
+            if (same == w.sub.end())
+                w.sub.push_back(std::move(y));
+            else {
+                same->lo = std::max(same->lo, y.lo);
+                same->hi = std::min(same->hi, y.hi);
+            }
+        }
         return w;
     }
     if (a == "Not" || !kind(a))

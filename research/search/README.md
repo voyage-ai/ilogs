@@ -46,15 +46,19 @@ Results: `index.html` (`report_00.py`), `reports/01_exact_search.html` (`report_
   - `python/` and `py.cpp`: the Python module. `index.hpp` (the segments of an index), `strings.hpp` (plain strings),
     `filters.hpp`, `queries.hpp`, `args.hpp`, `results.hpp`, `hits.hpp` (a hit that reads its text when asked),
     `catalogs.hpp` (which segments to ask, without opening them: `Catalog` of `search.py`).
-  - Builders: one program per index file (`build2.cpp` the text index, then `qtab`, `anchor`, `heavy`, `ztext`,
-    `words`, `grams`, `rows`, `near`, `starts`, `sets`, `counts`, `peaks`, `route`, `typos`), with `builders.hpp` and
-    `events.hpp` shared. `suffixes.hpp` sorts the suffixes of a large text in pieces and merges their orders,
-    `prefixes.hpp` reads the frequent strings off that order for `heavy` and `starts`. `compact.cpp` and `embed.cpp`
-    are for indexes of before. `totals.cpp` writes the table of counts over many segments (`Search.tabulate`). `add.py`
-    is the recipe: it runs the builders on new log files, each as soon as the files it reads
-    are there, with `prepare.py` (jsonl to
-    text, offsets and metadata), `fields.py` and `scores.py`. A segment built by it holds its text (`text.bin`) and can
-    be moved; the prepared parts are only read again by a merge. `base.cpp` and `evunique.cpp` are for the report.
+  - Builders (`builders.hpp` and `events.hpp` are shared): `build2.cpp` writes the text index and the event of every row
+    (`rows_table.hpp`; `rows.cpp` does only that). `phrases.hpp` puts the suffixes of the text in order by sorting its
+    distinct phrases only (`strsort.hpp` sorts strings), `suffixes.hpp` in pieces that are merged, for texts that do not
+    suit it; `prefixes.hpp` reads the frequent strings off that order for `heavy` and `starts`. `heavy.cpp` goes through
+    the events of all rows once (`row_pass.hpp`) and writes what is counted or listed per frequent string or value of a
+    field (`counts_file.hpp`, `sets_file.hpp`, `near_file.hpp`). One program per file for the rest: `qtab`, `anchor`,
+    `ztext`, `words`, `grams`, `starts`, `shapes`, `patterns`, `peaks`, `route`, `typos`; `scores.cpp` looks up the
+    classifiers' n-grams for `scores.py`. `sets.cpp` only checks its file. `compact.cpp` and `embed.cpp` are for
+    indexes of before. `totals.cpp` writes the table of counts over many segments (`Search.tabulate`). `add.py` is the
+    recipe: it runs the builders on new log files, each as soon as the files it reads are there, with `prepare.py`
+    (jsonl to text, offsets and metadata), `fields.py` and `scores.py`. `segments.py` builds a list of segments on one
+    machine, one per socket at a time, and goes on after a stop. A segment holds its text (`text.bin`) and can be moved;
+    the prepared parts are only read again by a merge. `base.cpp` and `evunique.cpp` are for the report.
 - `tests/`: every test compares with brute force over the stored text. `test_query.py`, `test_counts.py`,
   `test_words.py`, `test_regex.py`, `test_backref.py`, `test_front.py`, `test_rxorder.py`, `test_break.py`, `test_add.py` and `test_routes.py` test the
   API; `test_text_index.py`, `test_anchor.py`, `test_batch.py`, `test_events.py`, `test_htree.py` and `test_typed.py` the

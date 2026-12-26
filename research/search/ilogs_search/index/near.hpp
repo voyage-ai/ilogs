@@ -1,5 +1,5 @@
-// near.bin (optional, ilogs_near): for every common value of a field the newest event with it in every 1024 rows of the
-// text index. The newest events of a string with that value are then in the few blocks whose number is highest; the
+// near.bin (optional, ilogs_heavy): for every common value of a field the newest event with it in every 1024 rows of
+// the text index. The newest events of a string with that value are then in the few blocks whose number is highest; the
 // events of their rows (rows.hpp) are all that is read. Many blocks have no event with the value, and they lie together
 // (strings of logs that never have it), so only the numbers of the other blocks are stored: per 64 blocks a bitmap of
 // the blocks that have a number and where its numbers start. Included by query.hpp
