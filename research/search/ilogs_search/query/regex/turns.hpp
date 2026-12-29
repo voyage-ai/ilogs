@@ -256,7 +256,7 @@ private:
             sorted.assign(open.end() - some, open.end());
             open.resize(open.size() - some);
             std::sort(sorted.rbegin(), sorted.rend());
-            part *= 4;
+            part = std::min<size_t>(4 * part, 1 << 30);  // a search of many zones comes here often: no overflow to 0
             return some;
         }
         // the sorted ones i .. e, per alternative
@@ -453,6 +453,8 @@ private:
         std::sort(v.rbegin(), v.rend());
         for (u64 x : v)
             falling->zones.push_back((u32)x / ZoneWalk::Z);
+        if (few)
+            falling->zones_next = 1;  // as many steps on a small index as on a large one
         P.held.assign(P.held.size(), ~0u);
     }
     void next_zones(const Col& c) {
@@ -466,7 +468,8 @@ private:
             if (m.id >= 0)
                 P.held[m.id] &= m.held;
         f.zone = e;
-        f.zones_next = std::min<size_t>(2 * f.zones_next, 512);
+        if (!few)
+            f.zones_next = std::min<size_t>(2 * f.zones_next, 512);
     }
 };
 

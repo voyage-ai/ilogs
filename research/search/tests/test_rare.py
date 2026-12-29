@@ -56,6 +56,29 @@ for name, pad in (("small", 5), ("large", 6000)):
     assert (S.ix.ndocs(), S.count("first"), S.count("other")) == (1500, 0, 1500), name
 assert len(parts) > 1, "not large"
 
+# The events with the highest values among the matches of an expression, on a segment with so many zones of 4096 events
+# that the candidates are sorted more than 29 times: matches with low values were missing (ILOGS_RX_STEPS: small steps)
+times = [1782864000 + 3600 * (i * 7919 % 1009) for i in range(45 * 4096)]
+texts = [
+    json.dumps({"role": "tool" if i % 7 == 1 else "user", "timestamp": t, "content": x})
+    for i, t in enumerate(times)
+    for x in ["x" * 21 if i % 97 == 5 else f"{i % 9},"]
+]
+segment("zones", texts)
+tests = [
+    (x, w, k) for x in ('"x{21}"', '"[0-4],"}$') for w in (None, ["role", "Eq", "tool"]) for k in (10, 300, 10**6)
+]
+code = """import json, sys; from search import Search; S = Search(sys.argv[1])
+for x, w, k in json.loads(sys.argv[2]):
+    print(*S.raw(regex=x, where=w, rank="time", limit=k)["top"])"""
+for steps in ("0", "5", "300"):
+    env = {**os.environ, "PYTHONPATH": f"{H}:{H}/ilogs_search", "ILOGS_RX_STEPS": steps}
+    got = subprocess.run([sys.executable, "-c", code, W + "/zones", json.dumps(tests)], env=env, stdout=-1, check=True)
+    for (x, w, k), line in zip(tests, got.stdout.decode().split("\n")):
+        want = [i for i, t in enumerate(texts) if (not w or i % 7 == 1) and re.search(x, t)]
+        want.sort(key=lambda i: (-times[i], -i))
+        assert list(map(int, line.split())) == want[:k], (steps, x, w, k)
+
 # A file in more than 100 parts keeps the order of its events
 os.makedirs(W + "/many")
 shutil.move(logs("a", [f"{i:04d} " + "x" * 1000 for i in range(250)]), W + "/many")
