@@ -105,9 +105,49 @@ NOW = [
         "every one below 1 second, and a mean three times lower",
     ),
     (
+        'Cold reads on real remote storage (<a href="#sec-1-1">Sec. 1.1</a>, first)',
+        "the times for slow storage come from a simulation, and strings with 1 to 255 matches take 70% of the time of cold counts",
+        "p50, p95 and p99 on local disks and on network storage; reading a likely next page must save 25% of the dependent rounds at p95 for at most 10% more bytes",
+    ),
+    (
+        'Short searches behind long ones (<a href="#sec-1-1">Sec. 1.1</a>, second)',
+        "one expression of 20 seconds can hold up all others on its server",
+        "p99 of short searches halved, with at most 5% fewer searches per second",
+    ),
+    (
+        'Many small data sets on one index (<a href="#sec-1-1">Sec. 1.1</a>, third)',
+        "one index per data set costs open files and memory for each",
+        "half the memory or half the time of the first search with 1,000 data sets, and exact answers for each",
+    ),
+    (
+        "Test searches with known origin",
+        "the 3,000 test searches have no source or session, so nobody can tell whether a gain carries over",
+        "separate development and confirmation parts, by project, source, time and kind of search",
+    ),
+    (
+        "Blind comparison of agents",
+        "in earlier tests agents found everything with and without our tools",
+        "own scripts, our tools, and tools with example events, on harder tasks",
+    ),
+    (
+        "Smaller index",
+        "253 GB for 50 GB of logs",
+        "four trials: one table instead of four for finding strings (42 GB now), denser lists of events (60 GB), half the space for the event of every row (58 GB), and an index over only the text that differs",
+    ),
+    (
+        "Faster build",
+        "354 s and 27,650 CPU seconds for 50 GB",
+        "three trials: 200 s by keeping all threads busy, half the CPU time for sorting, and one reading of the text for all other steps",
+    ),
+    (
+        "Faster searches in memory",
+        "two strings take 72 µs at the median, one of several strings 155 µs for a count, rankings and typos about 80 µs",
+        "three trials: 3 times faster for several strings, 3 times for rankings and typos, 5 to 10 times more searches per server",
+    ),
+    (
         "Code in one folder, src",
         "17 files lie loose in the main folder, the programs that build an index are mixed with the engine, and scripts of old versions with current ones",
-        "all code in <code>search/src</code> in clear parts; the full tests pass from there. Starts when the two tests above are merged",
+        "all code in <code>search/src</code> in clear parts; the full tests pass from there. Starts when the first two tests are merged",
     ),
 ]
 # most useful first: step, expected gain, how sure, first step
@@ -265,6 +305,109 @@ def blind():
     )
 
 
+def handoff_v13():
+    """Separate decisions based on v13 records from proposed implementation trials."""
+    screen = jl("plan/v13_screen.json")
+    if screen is None:
+        raise FileNotFoundError("Run scripts/plan_screen.py --out results/agent/plan/v13_screen.json")
+    cold = screen["cold"]
+    rare, frequent = cold["rare"], cold["frequent"]
+    n = sum(x["n"] for x in cold.values())
+    alt = screen["literal_or"]
+    return f"""
+<h3 id=sec-1-1>1.1 What to test after v13</h3>
+<p><b>First measure what a remote query waits for.</b> On one warm 50 GB index, v13 returns the newest ten literal matches in
+1.7 µs at the median. The real four-node serving test used twelve 4 GB segments and disks. The 387 ms filtered lookup assumes
+30 ms reads. These answer different questions. Before buying another 4–15 GB of tables per 50 GB, test the number of dependent
+reads under load. At 20,000 segments that proposal would add 80–300 TB per copy. A table can still be worthwhile if it buys
+enough tail latency. <a href="01_exact_search.html#sec-5">Report 01, Sec. 5</a></p>
+<p><b>Cold counts give a different priority from the headline median.</b> In {n} stored same-host v12/v13 trials, the median for
+{frequent["n"]} strings with at least 256 occurrences fell from {frequent["median_ms"][0]:.2f} to {frequent["median_ms"][1]:.2f} ms.
+For the {rare["n"]} with 1–255 occurrences it went from {rare["median_ms"][0]:.2f} to {rare["median_ms"][1]:.2f} ms.
+The latter took {rare["v13_time_share"]:.0%} of all v13 elapsed time in this sample. This is one local-NVMe run whose mix includes
+400 sampled spans. Treat the small median difference as unresolved. Use an independent agent-query mix to establish how much
+of the remote workload these cases represent. <a href="../results/agent/plan/v13_screen.json">Aggregate screen</a></p>
+
+<h4>First handoff · cold reads and real fan-out</h4>
+<p>Extend <code>scripts/bench_cold_kinds.py</code> and the demand-read paths in <code>ilogs_search/query/runner.hpp</code> and
+<code>ilogs_search/index/sets.hpp</code> to record the pages actually needed at each dependency step. Keep logical page identity,
+file generation, bytes per request, cache hits, segments contacted, and coordinator queue time. Separate plain counts, newest ten with
+a filter, two strings that rarely coincide, absent terms and regex counts. For newest ten, score both the ordered IDs and the
+completion status; the client can receive a plausible ten even when a shard is missing.</p>
+<p>Run the current reader first on identical segments from local NVMe and a real remote store. Use the service and truth checks in
+<code>scripts/tb/</code> and <code>scripts/bench_serve_real.py</code>. Pin the index generation and CPU allocation.
+Keep route metadata warm in one arm and cold in another, with data pages cold in both; also measure warm steady state.
+Run fixed-rate arrivals as well as individual requests. Measure end-to-end p50/p95/p99, completed queries/s, timeouts, read bytes,
+request count and peak memory. Alternate the order of the arms. Put a slow replica in the test and track the extra traffic from
+hedging. Include late and partial answers in the denominator. With 64 independent contacted servers each slow 1% of the time,
+47% of queries encounter at least one slow server; shared storage can correlate those waits. Neither figure alone determines client latency.</p>
+<p><b>Candidate change.</b> v13 already requests known pages in parallel. Test prefetching one likely <em>next</em> page with the
+current demand round. Fit transitions between page IDs on early query families for one immutable segment generation; a failed
+prediction only reads an extra page. Invalidate on rebuild. Compare v13 alone, a next-physical-page control at the same extra-byte
+budget, and the learned successor. First replay disjoint families on the same generation; then measure warm-up and coverage from
+scratch on a new segment. Proposed gate: ≥25% lower p95 dependent rounds at ≤10% extra page bytes on held-out traces, then ≥20%
+lower real remote p95 for the target class with no material loss of completed throughput. Replay cannot establish either remote latency or cost.</p>
+<details><summary>Runnable replay and trace contract</summary>
+<p><code>scripts/plan_page_replay.py</code> accepts JSONL records with an opaque query-family ID and a list of demand rounds.
+Each round lists equal-size page keys of the form generation/file/page. Include the first demand even if instrumentation ran with a
+warm cache. Record actual dependencies independently of guessed reads. The script deduplicates reads within each query,
+starts cold on every query, learns one successor after at least three observations at 60% confidence, and permits one extra page
+per nonempty demand wave. It ignores queueing, request-size pricing and cross-query caching. The synthetic check includes a wrong
+guess that costs a page. Its timings are not storage measurements.</p>
+<pre>.venv/bin/python scripts/plan_page_replay.py --self-check
+.venv/bin/python scripts/plan_page_replay.py --train train-rounds.jsonl --test test-rounds.jsonl</pre></details>
+
+<h4>Second handoff · keep short requests moving during long scans</h4>
+<p>One to five of 800 expressions can dominate the mean. The running regex work reduces the cost of an individual search.
+A different experiment asks what that search does to everyone behind it. Use the existing observed slow-query cohort, with
+a disjoint set of ordinary requests and an open-loop arrival clock. Compare the current worker pool, a fixed CPU reservation
+for interactive requests, and yielding a long scan at an event-block boundary after a CPU budget. Carry the cursor, exact count
+and newest-ten heap forward. Implement the first variant only for scans with independent complete events. Preserve the
+existing search semantics within an event. Age queued scans so they finish under continuous load.</p>
+<p>Test 0%, 1% and 5% slow arrivals at the same offered rate and CPU count, then repeat near saturation. Report p99 for the
+short class, completion time for long counts, time spent waiting for a worker, completed throughput and all abandoned queries.
+Interleave with ingest and merge once the read-only control works. Keep the change if short-query p99 halves while aggregate
+throughput falls by at most 5%, long queries keep making progress, and results match the exhaustive path. A split pool that
+wins as much as resumable scans is the smaller implementation. Related harnesses: <code>scripts/bench_serve_real.py</code>,
+<code>serve.py</code> and <code>tests/test_serve.py</code>.</p>
+
+<h4>Third handoff · thousands of small namespaces on one index</h4>
+<p>The support table counts functionality on a single corpus. Namespace isolation, update visibility and exact counts during
+a merge need a separate test. Compare one index per namespace with one shared immutable segment containing contiguous
+namespace event ranges and a small namespace-to-ranges directory. Use the same search engine in both arms. Intersect the
+allowed ranges <em>before</em> counting, ranking or stopping at ten. If global word statistics change BM25, retain namespace
+statistics or declare that variant ineligible. Snapshot the directory, tombstones and searchable segments at the same generation.</p>
+<p>Start with 1, 100 and 1,000 namespaces at fixed total bytes, including empty namespaces, one large tenant and many small ones.
+Replay the same literals across tenants, equal sort keys, deletes, late arrivals and a merge concurrent with reads.
+An isolated per-namespace scan supplies the ordered IDs and counts. Require zero foreign events, exact counts and no disappeared
+acknowledged writes under the declared snapshot semantics. Measure descriptors, resident memory, first-query p95, ingest lag and
+hot-tenant impact on small tenants. Advance if memory or first-query time improves by at least 2× with ≤5% steady p95 regression.
+A tombstone that hides text from queries and a rebuild that physically removes it need separate acceptance tests.</p>
+
+<details><summary>Screened out for now · tables for combinations of literal alternatives</summary>
+<p>For a fixed group of eight literals, a 256-bin histogram of event membership masks could answer any union’s event count without
+double-counting. Its prospects depend on costly new queries reusing the same small sets of atoms. We screened the existing
+{alt["sample"]:,}-query manifest, retaining case-sensitive ORs of 2–8 simple ASCII literals. Five folds kept all reorderings of
+the same set together. Of {alt["total"]} eligible query occurrences ({alt["unique_eligible_sets"]} distinct sets), only
+{alt["all_literals_seen"]} had every atom observed among training-fold eligible ORs. A fixed greedy bank of at most 64 groups of
+eight covered {alt["one_group_covers"]}. Do not build this variant on the strength of the overall alternation rate.
+This screens one query-trained dictionary and counts requests, not CPU time. Reopen only with evidence that covered requests
+consume a material fraction of elapsed count time on a new workload.</p></details>
+
+<h4>What would change the ranking?</h4>
+<p>Freeze a development and confirmation manifest by project, tool source, time and normalized query family. The stored 3,000-query
+file was sampled with replacement and lacks session/source IDs, so the five-fold screen above cannot measure transfer between sources.
+Record enough provenance at extraction to support that split. Keep occurrence counts, distinct-event counts, ordered top-ten,
+and semantic relevance separate. Compare only engines answering the same question, disclose timeouts, and show the share of
+traffic <em>and</em> elapsed work per query class.</p>
+<p>For agent-facing search, do a small blinded crossover on unseen real sessions before adding vector storage: exact lookup,
+cross-session investigation and exhaustive audit as distinct tasks. Compare raw-file scripts, v13 tools and tools with example-event
+retrieval. Rotate tasks between agents to avoid recall. Score verified answers, evidence IDs, wall time, CPU and tokens, including
+setup in a cold arm. Existing tools cut output tokens, but both sides solved all ten real questions; that result leaves little room
+to measure a quality gain. Promote on the workload where an advantage repeats.</p>
+"""
+
+
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
     c, ty, g = jl("corpus.json"), jl("v13/types.json"), jl("greps.json")
@@ -378,8 +521,8 @@ def render():
     summary = (
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength, up to 1 PB of logs. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now. '
         f'Of {len(tested)} ideas that we tested, {n_kept} are in use (<a href="#sec-2">Sec. 2</a>) and {n_drop} were dropped (<a href="#sec-3">Sec. 3</a>). '
-        "Two tests are running: newest events with a filter from disk, and regular expressions that take over 20 seconds. Next come tests on real machines with real network storage, as most numbers for 1 PB are calculated or simulated "
-        f'(<a href="#sec-1">Sec. 1</a>). Generated {now} ET.'
+        "17 tests are running, among them real network storage, short searches behind long ones and many small data sets, as most numbers for 1 PB are calculated or simulated "
+        f'(<a href="#sec-1">Sec. 1</a>). The v13 review prioritizes real cold reads and mixed-load tails (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
     )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
@@ -397,8 +540,9 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 </ul>
 
 <h2 id=sec-1>1. Plan</h2>
-<p>The aim is 1 PB of logs, about 20,000 segments of 50 GB. We test on a few segments, so an idea counts when its cost does not grow with their number, and when it gains a factor or costs almost nothing.</p>
+<p>The aim is 1 PB of logs, about 20,000 segments of 50 GB. We test on a few segments, so we report how CPU work, requests and bytes grow with segment count as well as how long the client waits. The current runs and the proposed trials below are separate.</p>
 {table("tab-20", "<b>Table 20.</b> Running now.", ["step", "why", "goal"], NOW)}
+{handoff_v13()}
 {table("tab-5", "<b>Table 5.</b> Next steps, most useful first.", ["step", "expected gain", "how sure", "first step"], NEXT)}
 <details><summary>Smaller ideas ({len(jl("plan/smaller.json"))})</summary>{table("tab-21", "<b>Table 21.</b> Smaller ideas, in no order.", ["idea", "expected gain", "first step"], [(x["idea"], x["why"], x["first"]) for x in jl("plan/smaller.json")])}</details>
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
@@ -467,7 +611,7 @@ We expect the index to pay off for single questions, which take microseconds to 
 <li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. Storing repeated blocks once would save 8 to 18 GB, but looking up where each block is made plain searches 7 to 9% slower. Both are options for old segments.</li>
 </ul>
 
-<details id=sec-cost><summary>Computational cost</summary><p>Runs on one node with 128 threads, no GPU; the Slurm jobs are listed with those of report 01.</p></details>
+<details id=sec-cost><summary>Computational cost</summary><p>The v13 plan review rereads saved results on one CPU process and checks synthetic traces. It launched no Slurm jobs and used no GPU time. Earlier index benchmarks ran on one node with 128 threads; their jobs are listed with report 01.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary><pre>{E(REPRO)}</pre></details>
 </body></html>"""
 
@@ -477,7 +621,8 @@ REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer t
 2. ilogs_search/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), ilogs_search/add.py adds and merges new logs.
 3. scripts/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).
    scripts/dev_diet.sbatch: table for long strings with wider windows.
-4. Tests against a plain scan: tests/test_query.py, test_words.py, test_regex.py, test_typed.py, test_add.py. Then .venv/bin/python report_00.py."""
+4. Reproduce the v13 planning diagnostics with .venv/bin/python scripts/plan_screen.py --out results/agent/plan/v13_screen.json and .venv/bin/python scripts/plan_page_replay.py --self-check. The first reads results/agent/v13/{v12_again_report_cold,report_cold}.json and data_root/data/alog/queries_grep.json. The second also accepts disjoint family-labeled demand traces as described in Sec. 1.1. No new index is required.
+5. Tests against a plain scan: tests/test_query.py, test_words.py, test_regex.py, test_typed.py, test_add.py. Then .venv/bin/python report_00.py."""
 
 
 def main():
