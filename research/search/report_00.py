@@ -106,7 +106,7 @@ NOW = [
     ),
     (
         'Cold reads on real remote storage (<a href="#sec-1-1">Sec. 1.1</a>, first)',
-        "the times for slow storage come from a simulation, and strings with 1 to 255 matches take 70% of the time of cold counts",
+        "the times for slow storage come from a simulation",
         "p50, p95 and p99 on local disks and on network storage; reading a likely next page must save 25% of the dependent rounds at p95 for at most 10% more bytes",
     ),
     (
@@ -120,9 +120,14 @@ NOW = [
         "half the memory or half the time of the first search with 1,000 data sets, and exact answers for each",
     ),
     (
-        "Test searches with known origin",
-        "the 3,000 test searches have no source or session, so nobody can tell whether a gain carries over",
-        "separate development and confirmation parts, by project, source, time and kind of search",
+        "Regular expressions with many matches",
+        "in 6,128 real searches of agents they take 90% of the time of counts, in memory and from disk; all expressions together 94% and 96%",
+        "two trials: 5 times faster in memory, and 5 times faster from disk",
+    ),
+    (
+        "No fit to the test data",
+        "most settings were chosen on one sample of 50 GB from 17 sources",
+        "every gain also holds on other logs, and on logs and searches that were kept apart for the last check",
     ),
     (
         "Blind comparison of agents",
@@ -132,7 +137,7 @@ NOW = [
     (
         "Smaller index",
         "253 GB for 50 GB of logs",
-        "four trials: one table instead of four for finding strings (42 GB now), denser lists of events (60 GB), half the space for the event of every row (58 GB), and an index over only the text that differs",
+        "two trials: one table instead of four for finding strings (42 GB now), and denser lists of events (60 GB)",
     ),
     (
         "Faster build",
@@ -325,8 +330,8 @@ enough tail latency. <a href="01_exact_search.html#sec-5">Report 01, Sec. 5</a><
 {frequent["n"]} strings with at least 256 occurrences fell from {frequent["median_ms"][0]:.2f} to {frequent["median_ms"][1]:.2f} ms.
 For the {rare["n"]} with 1–255 occurrences it went from {rare["median_ms"][0]:.2f} to {rare["median_ms"][1]:.2f} ms.
 The latter took {rare["v13_time_share"]:.0%} of all v13 elapsed time in this sample. This is one local-NVMe run whose mix includes
-400 sampled spans. Treat the small median difference as unresolved. Use an independent agent-query mix to establish how much
-of the remote workload these cases represent. <a href="../results/agent/plan/v13_screen.json">Aggregate screen</a></p>
+400 sampled spans. Treat the small median difference as unresolved. On 6,128 real searches of agents
+it does not hold: there rare searches take 3 to 4% of the time of cold counts, and regular expressions 96%. <a href="../results/agent/plan/v13_screen.json">Aggregate screen</a></p>
 
 <h4>First handoff · cold reads and real fan-out</h4>
 <p>Extend <code>scripts/bench_cold_kinds.py</code> and the demand-read paths in <code>ilogs_search/query/runner.hpp</code> and
@@ -521,7 +526,7 @@ def render():
     summary = (
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength, up to 1 PB of logs. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now. '
         f'Of {len(tested)} ideas that we tested, {n_kept} are in use (<a href="#sec-2">Sec. 2</a>) and {n_drop} were dropped (<a href="#sec-3">Sec. 3</a>). '
-        "17 tests are running, among them real network storage, short searches behind long ones and many small data sets, as most numbers for 1 PB are calculated or simulated "
+        "Many tests are running, among them regular expressions with many matches, real network storage and short searches behind long ones, as most numbers for 1 PB are calculated or simulated "
         f'(<a href="#sec-1">Sec. 1</a>). The v13 review prioritizes real cold reads and mixed-load tails (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
     )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
