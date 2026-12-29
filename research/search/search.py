@@ -37,7 +37,7 @@ typed and as the JSON of the events stores it (a quote as \\", a line break as \
 given.
 """
 
-import collections, functools, json, math, os, re, subprocess, sys, time, warnings
+import bisect, collections, functools, json, math, os, re, subprocess, sys, threading, time, warnings
 
 from rxparse import MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
 from rxparse import ONE_BYTE, ONE_BYTE_NEWEST
@@ -138,6 +138,10 @@ class Search:
         self.new_dir = new_dir or index.rstrip("/") + ".new"
         self.groups = {k: [] for k in GROUPS}  # [file, segments]: those of the first of them, many in one file
         self.dead = set()
+        self.writing = threading.RLock()  # held for the short time in which a new segment or a deletion takes effect
+        self.merging = (
+            threading.Lock()
+        )  # merge and tabulate, which take long: one at a time, while add and delete go on
         self.table = None  # file of the table of counts (tabulate)
         p = os.path.join(self.new_dir, "state.json")
         if os.path.exists(p):
@@ -172,16 +176,17 @@ class Search:
         os.makedirs(self.new_dir, exist_ok=True)
         out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
         parts, took = build(files, out, threads, self.ix.mean, self.ix.scored, several=True)
-        before = self.new, dict(self.groups)
-        self.new = self.new + [(out, parts)]
-        try:
-            ix, old = self._together(self.ix.with_segments(self.ix.num_shards, [out], self.ram))
-            self._state(ix)
-        except BaseException:  # the segment is not in the index
-            self.new, self.groups = before
-            raise
-        for f in old:  # only now, as the state on disk named them until here
-            os.remove(f)
+        with self.writing:
+            before = self.new, dict(self.groups)
+            self.new = self.new + [(out, parts)]
+            try:
+                ix, old = self._together(self.ix.with_segments(self.ix.num_shards, [out], self.ram))
+                self._state(ix)
+            except BaseException:  # the segment is not in the index
+                self.new, self.groups = before
+                raise
+            for f in old:  # only now, as the state on disk named them until here
+                os.remove(f)
         return took
 
     def _together(self, ix, many=None):
@@ -217,31 +222,41 @@ class Search:
         the deleted events among them goes too, and the events after such an event get lower numbers (numbers noted
         before, as in an audit, then mean other events). A table of counts (tabulate) that has one of these segments is
         not used any more"""
-        old = self.new[-last:]
-        if len(old) < 2:
-            return
+        with self.merging:
+            return self._merge(threads, last, drop)
+
+    def _merge(self, threads, last, drop):
         import shutil
         from add import build
 
+        with self.writing:
+            old, ix = self.new[-last:], self.ix
+            at = len(self.new) - len(old)  # their place in self.new; add() only appends to it meanwhile
+            before = [p for _, x in old for p in x]
+            first = ix.ndocs() - sum(os.path.getsize(p + ".doff") // 8 for p in before)  # their first event
+            gone = sorted(d for d in self.dead if d >= first) if drop else []
+        if len(old) < 2 and not gone:
+            return
         out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
-        before = [p for _, x in old for p in x]
-        first = self.ix.ndocs() - sum(os.path.getsize(p + ".doff") // 8 for p in before)  # their first event
-        gone = sorted(d - first for d in self.dead if d >= first) if drop else []
         parts, took, new = [], {"all": 0}, []
-        if len(gone) < self.ix.ndocs() - first:
-            parts, took = build(before, out, threads, self.ix.mean, self.ix.scored, several=True, gone=gone)
+        if len(gone) < ix.ndocs() - first:
+            parts, took = build(before, out, threads, ix.mean, ix.scored, several=True, gone=[d - first for d in gone])
             new = [out]
-        self.new = self.new[: -len(old)] + [(d, parts) for d in new]
-        if drop:
-            self.dead = {d for d in self.dead if d < first}
-        useless = []  # files with segments that do not stay
-        for k, v in self.groups.items():
-            kept = 0
-            while kept < len(v) and sum(n for _, n in v[: kept + 1]) <= len(self.new) - len(new):
-                kept += 1
-            self.groups[k] = v[:kept]
-            useless += [f for f, _ in v[kept:]]
-        self._state(self.ix.with_segments(self.ix.num_shards - len(old), new, self.ram).without(sorted(self.dead)))
+        with self.writing:
+            later = self.new[at + len(old) :]  # added since the merge began
+            keep = self.ix.num_shards - len(later) - len(old)
+            self.new = self.new[:at] + [(d, parts) for d in new] + later
+            # deleted since the merge began: still there, with lower numbers behind the events that are gone
+            self.dead = {d - bisect.bisect(gone, d) for d in self.dead.difference(gone)}
+            useless = []  # files with segments that do not stay
+            for k, v in self.groups.items():
+                kept = 0
+                while kept < len(v) and sum(n for _, n in v[: kept + 1]) <= at:
+                    kept += 1
+                self.groups[k] = v[:kept]
+                useless += [f for f, _ in v[kept:]]
+            dirs = new + [d for d, _ in later]
+            self._state(self.ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
         # running searches keep their open files; every segment holds its own text (text.bin)
         for d, _ in old:
             shutil.rmtree(d)
@@ -260,6 +275,10 @@ class Search:
         the strings stay those of the first call, or are chosen again with new=True"""
         from add import BIN, H, run
 
+        with self.merging:
+            return self._tabulate(threads, new, run, os.path.join(H, BIN, "ilogs_totals"))
+
+    def _tabulate(self, threads, new, run, program):
         os.makedirs(self.new_dir, exist_ok=True)
         dirs, have = self.ix.dirs, self.ix.tables
         done = have[0][2] if have and have[0][1] == 0 and not new else 0
@@ -267,22 +286,24 @@ class Search:
             return
         out = os.path.join(self.new_dir, f"totals_{time.time_ns()}.bin")
         old = self.table
-        run(os.path.join(H, BIN, "ilogs_totals"), out, threads, *(["--add", old] if done else []), *dirs[done:])
-        self.table = out
-        self._state(self.ix.with_tables([out], self.ram))
+        run(program, out, threads, *(["--add", old] if done else []), *dirs[done:])
+        with self.writing:
+            self.table = out
+            self._state(self.ix.with_tables([out], self.ram))
         if old:
             os.remove(old)  # searches that still read it keep the open file
 
     def delete(self, events=(), **query):
         """Leaves events out of all searches and counts from now on: event ids, or everything that a search finds. Their
         text stays in the files. Returns how many are new"""
-        ids = set(events) | (
-            set(self.raw(limit=self.ix.ndocs(), **{"typed": True, **query})["top"]) if query else set()
-        )
-        n = len(self.dead)
-        self.dead |= ids
-        self._state(self.ix.without(sorted(self.dead)))
-        return len(self.dead) - n
+        with self.writing:
+            ids = set(events)
+            if query:
+                ids |= set(self.raw(limit=self.ix.ndocs(), **{"typed": True, **query})["top"])
+            n = len(self.dead)
+            self.dead = self.dead | ids
+            self._state(self.ix.without(sorted(self.dead)))
+            return len(self.dead) - n
 
     def fuse(self, *parts, limit=10):
         """Several searches as one list: events that are high in many of them first (reciprocal rank fusion). A part:
