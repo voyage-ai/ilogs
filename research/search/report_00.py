@@ -94,21 +94,21 @@ NEXT = [
     ),
     (
         "Smaller at the same speed",
-        "the index takes 4.8x the logs; in the last tests every cut saved 2 to 4% and slowed some searches",
+        "the index takes 4.9x the logs; in the last tests every cut saved 2 to 6% and slowed some searches",
         "a cheaper form of the event of every row, the largest part",
         "3",
     ),
     (
         "Many segments",
-        "four real servers with 12 small segments keep up with the load (report 01, Sec. 5), but every segment has processes of its own, which does not work for hundreds per server",
-        "share the processes of a server between its segments; test with many different segments of 50 GB",
+        "one server now shares its processes between 200 small segments (report 01, Sec. 5); real machines, a real network and many segments of 50 GB are untested",
+        "test with many different segments of 50 GB on several machines, under load",
         "3",
     ),
     (
-        "Expressions that refer to their own match",
-        "the same word twice in a row takes seconds to count",
-        "find candidates from the word lists instead of reading events",
-        "2",
+        "Slow expressions",
+        "expressions and searches for one of several strings take almost all CPU time of counts, and a few slow ones most of it",
+        "run an expression once for text that occurs many times",
+        "3",
     ),
     (
         "Logs on disk",
@@ -162,7 +162,7 @@ def blind():
 
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("v11/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v12/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
@@ -188,7 +188,7 @@ def render():
         ["query", "example", "state", "time", "how", "limit"],
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
-    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v11", "files.txt")))}
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v12", "files.txt")))}
     parts = [
         ("Event of every row", "for each place in the sorted text, the event it is in", fs["rows.bin"], "every query with a string: no search for places"),
         ("Pieces of 3 bytes", "for each piece, the 4 KB blocks of events that hold it", fs["grams.bin"], "regular expressions, common strings that must occur together"),

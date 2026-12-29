@@ -115,8 +115,8 @@ public:
 
     // The view of an index; null if a segment has no patterns.bin (or one made for other events)
     static std::shared_ptr<PatternView> of(const Index& ix) {
-        static std::mutex lock;
-        std::lock_guard<std::mutex> guard(lock);
+        static Lock lock;
+        std::lock_guard<Lock> guard(lock);
         auto view = std::static_pointer_cast<PatternView>(ix.pattern_view);
         if (view && view->made_for == ix.own)
             return view->patterns ? view : nullptr;
@@ -132,7 +132,7 @@ public:
     // for every pattern the one of the tree above it that is at `wanted` or coarser (the finest level: itself)
     const std::vector<u32>& level_map(int wanted) const {
         wanted = std::max(0, std::min(wanted, PATTERN_LEVELS - 1));
-        std::lock_guard<std::mutex> guard(lazy_);
+        std::lock_guard<Lock> guard(lazy_);
         std::vector<u32>& map = level_maps_[wanted];
         if (map.empty()) {
             map.resize(patterns);
@@ -193,7 +193,7 @@ public:
     // Which events failed, one bit each: a tool call whose result is an error (calls.bin), or an event that says it
     // is an error (the field `error`). Made at the first call that asks.
     const std::vector<u64>& failed(const Segments& segments) const {
-        std::lock_guard<std::mutex> guard(lazy_);
+        std::lock_guard<Lock> guard(lazy_);
         if (!failed_.empty())
             return failed_;
         failed_.assign(segments.size / 64 + 2, 0);
@@ -640,7 +640,7 @@ private:
         }
     }
 
-    mutable std::mutex lazy_;
+    mutable Lock lazy_;
     mutable std::vector<u32> level_maps_[PATTERN_LEVELS];
     mutable std::vector<u64> failed_;
 };

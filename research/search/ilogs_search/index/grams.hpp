@@ -130,6 +130,12 @@ struct Grams {
         if (c.z)
             hint(c.z + i);
     }
+    // then the container that `at` gives (c: a copy, as `at` moves it)
+    static void ask_data(Cur c, u64 z) {
+        u32 b;
+        const u8* const p = at(c, z, b);
+        hint_pages(p, b);
+    }
     static void ahead(const Cur& c, u64 z) {
         if (!c.z) {
             const u8* p = c.d + 2 * (u64)c.o[z];

@@ -1,0 +1,72 @@
+{
+ "from": "round 8 (28 and 29 Dec 2026): tests of single changes, one to three runs each in turns with v11 unless noted",
+ "regex": {
+  "n": 1041,
+  "asked": 0.817,
+  "old_ms": 51.8,
+  "new_ms": 31.0,
+  "median_ms": 1.5,
+  "p99_old_s": 3.5,
+  "p99_new_s": 1.5
+ },
+ "server": {
+  "segments": 200,
+  "cpus": 64,
+  "text_old": 0.8,
+  "text_new": [
+   233,
+   244
+  ],
+  "count_old": 0.5,
+  "count_new": [
+   140,
+   143
+  ],
+  "disk_count_old": 0.5,
+  "disk_count_new": [
+   66,
+   79
+  ],
+  "mb_old": 789,
+  "mb_new": 103,
+  "open_old": 9.4,
+  "open_new": 1.2
+ },
+ "arrive": {
+  "mb1_old": 2.1,
+  "mb1_new": 0.14,
+  "mb10_old": 2.4,
+  "mb10_new": 0.51,
+  "cpu": 1.77
+ },
+ "rank": {
+  "seg200": [
+   1.25,
+   0.285
+  ],
+  "seg1000": [
+   8.7,
+   0.62
+  ],
+  "like200": [
+   23,
+   1.7
+  ]
+ },
+ "back": {
+  "events": 36243416,
+  "old_s": 14,
+  "new_s": 0.48
+ },
+ "forks": {
+  "runs": 4,
+  "hung_after": [
+   128,
+   744
+  ],
+  "new_forks": 87360
+ },
+ "size100": {
+  "cpu": 1.14
+ }
+}

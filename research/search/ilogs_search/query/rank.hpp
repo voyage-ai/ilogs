@@ -56,27 +56,33 @@ struct Ranker {
     }  // tests: words that are not stored always from ranges of rows, sorted by parts
     // Asks for the memory that find and find_rare read for these words (in lower case) and pairs in every segment, so
     // that the segments do not wait for it one after the other
-    static void read_ahead(const std::vector<std::shared_ptr<Words>>& all, const std::vector<std::string>& words) {
+    // use: only these segments; none: all
+    static void read_ahead(const std::vector<std::shared_ptr<Words>>& all, const std::vector<std::string>& words,
+                           const std::vector<size_t>& use = {}) {
         std::vector<u64> hash;
         for (auto& x : words)
             hash.push_back(whash((const u8*)x.data(), (u32)x.size()));
         for (int step = 0; step < 3; step++)
-            for (auto& W : all)
+            for (size_t i = 0; i < (use.empty() ? all.size() : use.size()); i++)
                 for (u64 h : hash)
-                    W->ahead(h, step);
+                    all[use.empty() ? i : use[i]]->ahead(h, step);
     }
     static void lower(std::string& t) {
         for (char& c : t)
             if (c >= 'A' && c <= 'Z')
                 c |= 32;
     }
+    // whether words.bin has a string, if any event has it; a word in lower case
+    static bool stored(const std::string& t, bool phrase) {
+        return phrase ? is_pair(t) : t.size() >= 2 && t.size() <= 64 && std::all_of(t.begin(), t.end(), [](char c) {
+                                         return wchar((u8)c);
+                                     });
+    }
     void list(Word& x) const {
         if (!x.phrase)
             lower(x.text);
         const std::string& t = x.text;
-        const bool kept = W.h && (x.phrase ? is_pair(t)
-                                           : t.size() >= 2 && t.size() <= 64 &&
-                                                 std::all_of(t.begin(), t.end(), [](char c) { return wchar((u8)c); }));
+        const bool kept = W.h && stored(t, x.phrase);
         if (kept) {
             if ((x.w = W.find(t))) {
                 x.df = x.w->df;
@@ -1360,7 +1366,9 @@ struct Ranker {
     std::vector<Lst> ws;
     std::vector<Must> must;
     bool lists = false, some = false, rest = false;
-    float mx = 0;  // no zone has a higher bound; 0: no event can have a score
+    float mx = 0;       // no zone has a higher bound; 0: no event can have a score
+    bool fresh = true;  // no zone was looked at so far
+    u32 segment = 0;    // its number, for best_of_all
     Gate gate0;
     std::unique_ptr<Scoring> scoring;
     void prepare(Leaders& lead, u64 base) {
@@ -1401,29 +1409,60 @@ struct Ranker {
         scoring.reset(new Scoring(*this, *lead, scoring_base, unit));
     }
 
-    // The best k events of all segments (prepared): scores are sums of weight * idf * factor / 255. The zones of all
-    // segments by their highest score, a part at a time: most queries need few of them
-    static void best_of_all(std::vector<Ranker*> all, Leaders& lead, int T) {
-        std::sort(all.begin(), all.end(), [](const Ranker* a, const Ranker* b) {
-            return a->mx != b->mx ? a->mx > b->mx : a->scoring_base > b->scoring_base;
-        });
-        while (!all.empty() && all.back()->mx <= 0)
-            all.pop_back();
-        if (all.empty() || !lead.k)
+    // A segment that is not opened yet, and the highest score that an event of it can have (ranks.bin)
+    struct Later {
+        float high;
+        u32 segment;
+    };
+    typedef std::function<void(const Later*, size_t, std::vector<Ranker*>&)> Open;
+    // How many of the segments that are not opened can reach a score, about: they are counted by 1024 steps of it
+    struct Reach {
+        std::vector<u32> n;
+        float step = 0;
+        Reach(const std::vector<Later>& all, float top) : n(all.empty() ? 0 : 1025), step(1023 / top) {
+            for (auto& x : all)
+                n[(size_t)(x.high * step)]++;
+            for (size_t i = n.size(); i-- > 1;)
+                n[i - 1] += n[i];
+        }
+        u32 from(float y) const { return n.empty() ? 0 : n[std::min<size_t>(1024, (size_t)(y * step))]; }
+    };
+    // The best k events of all segments: scores are sums of weight * idf * factor / 255. The zones of all segments by
+    // their highest score, a part at a time: most queries need few of them. all: prepared; later: those that `open`
+    // prepares (these, how many, where to put them) when the search comes down to their highest score. stop: asked when
+    // the time `until` is over, with the segments that can still have events for the answer; true: it ends without them
+    static void best_of_all(std::vector<Ranker*> all, std::vector<Later> later, Leaders& lead, int T, const Open& open,
+                            double until, const std::function<bool(const std::vector<u32>&)>& stop) {
+        constexpr u32 OPEN = 4;  // to open a segment takes as long as so many groups of zones
+        const auto none = [](const Ranker* r) {
+            return r->mx <= 0;
+        };
+        all.erase(std::remove_if(all.begin(), all.end(), none), all.end());
+        float top = 0;
+        for (auto& x : later)
+            top = std::max(top, x.high);
+        const Reach reach(later, top);
+        size_t opened = 0;  // so many of `later`
+        for (auto* r : all)
+            top = std::max(top, r->mx);
+        if (top <= 0 || !lead.k)
             return;
         const double t0 = now();
         std::vector<std::pair<float, u32>> tmp;
-        float hi = 2 * all[0]->mx;
-        for (u32 want = 16; hi > 0; want *= 4) {
-            float lo = (float)std::max(0., lead.bar.load()) / 1.0001f, up = std::min(hi, all[0]->mx * 1.0001f);
+        std::vector<Ranker*> more;
+        float hi = 2 * top;
+        for (u32 want = later.empty() ? 16 : 4; hi > 0; want *= 4) {
+            float lo = (float)std::max(0., lead.bar.load()) / 1.0001f, up = std::min(hi, top * 1.0001f);
             if (lo >= hi)
                 break;
             // lo: about `want` groups of zones reach it, or a few times more
             for (int i = 0; i < 12; i++) {
                 const float y = (lo + up) / 2;
-                u32 c = 0;
-                for (size_t j = 0; j < all.size() && all[j]->mx >= y; j++)
-                    c += all[j]->groups_from(y);
+                const u32 before = (u32)opened, n = reach.from(y);
+                u32 c = n > before ? OPEN * (n - before) : 0;
+                for (size_t j = 0; j < all.size(); j++)
+                    if (all[j]->mx >= y)
+                        c += all[j]->groups_from(y);
                 if (c < want)
                     up = y;
                 else {
@@ -1432,11 +1471,23 @@ struct Ranker {
                         break;
                 }
             }
+            const size_t from = opened;
+            opened = std::partition(later.begin() + from, later.end(), [&](const Later& x) { return x.high >= lo; }) -
+                     later.begin();
+            if (opened > from) {
+                more.clear();
+                open(&later[from], opened - from, more);
+                all.insert(all.end(), more.begin(), std::remove_if(more.begin(), more.end(), none));
+            }
+            std::sort(all.begin(), all.end(), [](const Ranker* a, const Ranker* b) {
+                return a->mx != b->mx ? a->mx > b->mx : a->scoring_base > b->scoring_base;
+            });
             size_t segments = 0;
             for (; segments < all.size() && all[segments]->mx >= lo; segments++) {
                 Ranker& r = *all[segments];
                 r.open();
-                r.next_zones(lo, hi, r.scoring->ord, tmp);
+                r.next_zones(lo, r.fresh ? 2 * r.mx : hi, r.scoring->ord, tmp);
+                r.fresh = false;
                 r.scoring->next = 0;
             }
             const auto score = [&](double end) {  // false: not all zones by then
@@ -1452,11 +1503,27 @@ struct Ranker {
             if (!score(T < 2 ? 1e300 : switches().rank_par ? 0 : t0 + cost::RANK_PARALLEL_S))
                 parallel(std::min(T, 8), [&](int) { score(1e300); });
             hi = lo;
+            if (now() < until)
+                continue;
+            const float least = (float)std::max(0., lead.bar.load()) / 1.0001f;
+            std::vector<u32> left;
+            for (size_t i = opened; i < later.size(); i++)
+                if (later[i].high >= least)
+                    left.push_back(later[i].segment);
+            for (size_t j = 0; j < all.size() && all[j]->mx >= least && least < hi; j++) {
+                Ranker& r = *all[j];
+                r.open();
+                r.next_zones(least, r.fresh ? 2 * r.mx : hi, r.scoring->ord, tmp);
+                if (!r.scoring->ord.empty())
+                    left.push_back(r.segment);
+            }
+            if (!left.empty() && stop(left))
+                break;
         }
         std::sort(lead.best.begin(), lead.best.end(), std::greater<Scored>());
         if (switches().trace)
-            fprintf(stderr, "[rank: %lu zones of %zu segments in %.3f ms] ", (unsigned long)lead.did.load(), all.size(),
-                    (now() - t0) * 1e3);
+            fprintf(stderr, "[rank: %lu zones, %zu of %zu segments in %.3f ms] ", (unsigned long)lead.did.load(),
+                    all.size(), all.size() + later.size() - opened, (now() - t0) * 1e3);
     }
 };
 }  // namespace ilogs_search

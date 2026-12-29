@@ -111,7 +111,11 @@ struct KindReader {
         if (pairs < 0)
             pairs = pcre.match(match->compiled->code, (const u8*)text.data(), text.size(), from, 0, regex_scratch->md,
                                regex_scratch->mc);
-        const size_t* ends = Find::ends(regex_scratch->md);
+        const size_t* ends = pcre.ends(regex_scratch->md);
+        if (pairs < Regex::NOTHING) {
+            key = "(too much work to match again)";
+            return;
+        }
         if (pairs <= group || ends[2 * group] == ~(size_t)0) {
             key = "(the group matched nothing)";
             return;

@@ -10,8 +10,10 @@
 // word per 32 pages of the address space, so that a hint for a page that is there costs one look.
 
 #pragma once
+#include "core/lock.hpp"
 #include <mutex>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <time.h>
 #include "core/types.hpp"
 
@@ -29,7 +31,7 @@ struct Disk {
     bool wanted = false;
     std::atomic<u64> now{2};                 // this period
     std::vector<std::pair<u64, u64>> files;  // their first page and the page after the last one
-    std::mutex lock;
+    Lock lock;
 
     void set(u64 a, u64 e, u64 x) {
         for (; a < e; a++)
@@ -38,7 +40,7 @@ struct Disk {
     void add(const u8* p, u64 n) {
         if (!wanted)
             return;
-        std::lock_guard<std::mutex> g(lock);
+        std::lock_guard<Lock> g(lock);
         if (!asked) {
             void* const m = mmap(nullptr, (1ULL << 47) / PAGE / 32 * 8, PROT_READ | PROT_WRITE,
                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -51,7 +53,7 @@ struct Disk {
         g_on_disk = true;
     }
     void remove(const u8* p, u64 n) {
-        std::lock_guard<std::mutex> g(lock);
+        std::lock_guard<Lock> g(lock);
         const std::pair<u64, u64> x{(u64)p / PAGE, ((u64)p + n + PAGE - 1) / PAGE};
         const auto i = std::find(files.begin(), files.end(), x);
         if (i == files.end())
@@ -61,7 +63,7 @@ struct Disk {
         set((x.first + 31) / 32, x.second / 32, 0);  // the words at the ends may also be of other files
     }
     void forget() {
-        std::lock_guard<std::mutex> g(lock);
+        std::lock_guard<Lock> g(lock);
         for (auto& x : files)
             set(x.first / 32, (x.second + 31) / 32, 1ULL << 32);
     }
@@ -123,6 +125,12 @@ static inline void hint(const void* p) {
 static inline void hint_pages(const void* p, u64 n) {
     if (__builtin_expect(g_on_disk, 0) && n)
         g_disk.ask((u64)p >> 12, (((u64)p + n - 1) >> 12) + 1);
+}
+// what this thread had read from disks so far, also ahead: unchanged by a hint for pages that are in memory
+static inline long disk_reads() {
+    rusage u;
+    getrusage(RUSAGE_THREAD, &u);
+    return u.ru_inblock;
 }
 
 }  // namespace ilogs_search

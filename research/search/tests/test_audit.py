@@ -268,7 +268,7 @@ def moment(m, ids):
 
 
 def check_since(a, m, r):
-    """"e<number>..": every event from this one on, which is what was added since an answer named it"""
+    """ "e<number>..": every event from this one on, which is what was added since an answer named it"""
     start = r.randrange(m.n)
     want = m.where(lambda i: i >= start)
     got = a.group(f"e{start}..", by="session", limit=10**6, budget=10**7)
@@ -914,7 +914,9 @@ def check_command_line(a, events):
         served = run("find", "slot is locked", "limit=1", "+", "sessions", "limit=1", "+", "read", "e999999999")
         assert served.returncode == 1 and served.stdout == two.stdout, served.stdout + served.stderr
         named = run("group", "slot is locked", "by=agent")
-        assert named.returncode == 0 and named.stdout.replace(" name=@1", "") == alone.stdout and "name=@1" in named.stdout
+        assert (
+            named.returncode == 0 and named.stdout.replace(" name=@1", "") == alone.stdout and "name=@1" in named.stdout
+        )
         assert "total=" in run("find", "@1", "limit=1").stdout and run("serve").returncode == 1
         assert run("storms", "least=3").stdout == audit.format(a.storms(least=3)) + "\n"
     finally:

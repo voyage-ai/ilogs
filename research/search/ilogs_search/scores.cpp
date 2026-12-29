@@ -348,17 +348,29 @@ struct Scorer {
 };
 }  // namespace
 
-// texts, starts, counts: per part its text, where each event starts (at its separator), the number of events; sizes:
-// bytes of text. Per classifier: table and slots as ngram.c built it, keys, values and their number, two scales and a
-// constant. cls: the class of every code point. out: a byte per classifier and event
-extern "C" void ilogs_scores(int threads, int parts, const u8** texts, const u64** starts, const u64* counts,
-                             const u64* sizes, int M, const u8** tables, const u64* slots, const u8** keys,
-                             const int16_t** values, const u64* nkeys, const float* scale, const float* konst,
-                             u64 window, const u8* cls, u8* out) {
+// All classifiers as one table, for any number of calls of ilogs_scores. Per classifier: table and slots as ngram.c
+// built it, keys, values and their number, which have to stay in memory
+struct Table {
     std::vector<Model> models;
+    std::unique_ptr<Joint> joint;
+};
+extern "C" Table* ilogs_scores_table(int threads, int M, const u8** tables, const u64* slots, const u8** keys,
+                                     const int16_t** values, const u64* nkeys) {
+    auto* t = new Table;
     for (int m = 0; m < M; m++)
-        models.push_back({tables[m], slots[m] - 1, keys[m], values[m], nkeys[m]});
-    const Joint joint(models, threads);
+        t->models.push_back({tables[m], slots[m] - 1, keys[m], values[m], nkeys[m]});
+    t->joint.reset(new Joint(t->models, threads));
+    return t;
+}
+
+// texts, starts, counts: per part its text, where each event starts (at its separator), the number of events; sizes:
+// bytes of text. Per classifier: two scales and a constant. cls: the class of every code point. out: a byte per
+// classifier and event
+extern "C" void ilogs_scores(const Table* table, int threads, int parts, const u8** texts, const u64** starts,
+                             const u64* counts, const u64* sizes, const float* scale, const float* konst, u64 window,
+                             const u8* cls, u8* out) {
+    const Joint& joint = *table->joint;
+    const int M = (int)joint.M;
     struct Stretch {
         int part;
         u64 from, to, before;  // events of the part; events in the parts before it

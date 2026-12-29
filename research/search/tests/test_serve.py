@@ -3,9 +3,10 @@ tree and the waves; also when servers die, stop answering, lose a worker and com
 more, the answer must be that of the other pieces and must name the missing one, with the right reason, whenever it
 could have changed it. Half of the queries go only to the pieces that the bits of the segments leave (search.Catalog);
 some pieces count with a table (Search.tabulate).
-  SEED=1 python tests/test_serve.py FILE.jsonl WORKDIR [N]     FILE.jsonl: logs, built as 16 segments in 8 pieces"""
+  SEED=1 python tests/test_serve.py FILE.jsonl WORKDIR [N]     FILE.jsonl: logs, built as 16 segments in 8 pieces;
+  DISK=1: read from the disk"""
 
-import atexit, json, os, random, re, shutil, signal, socket, struct, sys, time
+import atexit, json, os, random, re, shutil, signal, socket, struct, sys, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
 from search import Search
@@ -62,7 +63,14 @@ for p in range(PIECES):
             "on": [p % MACHINES, (p + 1 + p // MACHINES) % MACHINES],
         }
     )
-plan = {"token": token, "machines": [s.getsockname() for s in listen], "pieces": pieces}
+plan = {
+    "ram": not os.environ.get("DISK"),
+    "token": token,
+    "machines": [s.getsockname() for s in listen],
+    "pieces": pieces,
+}
+if int(os.environ.get("SEED", 1)) % 2:  # the words of all segments of a machine in one file
+    plan = serve.with_ranks(plan, work)
 routed = serve.with_routes(plan, work)
 D = S.ix.ndocs()
 assert D == len(lines) == sum(p["events"] for p in pieces)
@@ -77,12 +85,24 @@ def load(*a, **k):
     return Search(*a, **k)
 
 
+DEADLY = b"ends its process QZJ"
+search = serve._Pieces.search
+
+
+def deadly(self, op, q, k, least, every, seconds, places):
+    """a search that ends each worker that does it on piece 5"""
+    if DEADLY.decode() in str(q) and any(5 in u.pieces[a:e] for u, v in places for a, e in v):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return search(self, op, q, k, least, every, seconds, places)
+
+
 def start(m, wait=False):
     """wait: it loads its pieces when there is a file `go`"""
     pid = os.fork()
     if not pid:
         try:
             serve.Search = load if wait else Search
+            serve._Pieces.search = deadly
             for i, s in enumerate(listen):
                 if i != m and s.fileno() >= 0:
                     s.close()
@@ -293,13 +313,12 @@ def children(pid):
 
 
 def workers(m):
-    """{piece: [processes]} of server m: they are the children of the processes that loaded its pieces"""
-    v, own = [children(x) for x in children(children(pids[m])[0])], [p for p in range(PIECES) if m in pieces[p]["on"]]
-    return dict(zip(own, v))
+    """the processes that search on server m: they are the children of the one that loaded its pieces"""
+    return children(children(pids[m])[0])
 
 
 # searches that hang on servers that are well
-for x in (hang := [w for m in pieces[3]["on"] for w in workers(m)[3]]):
+for x in (hang := [w for m in pieces[3]["on"] for w in workers(m)]):
     os.kill(x, signal.SIGSTOP)
 a = serve.Cluster(plan, seconds=1.5).raw(b"e", count=True)
 assert a["missing"] == {3: "not done in time"}, a["missing"]
@@ -355,8 +374,41 @@ for m in range(MACHINES):  # every server has to find the others again
 time.sleep(1)
 all_shapes(lambda c: check(c, N // 5))
 print("all back:", seen, flush=True)
-for m in range(MACHINES):  # one worker of every server dies
-    os.kill(next(iter(workers(m).values()))[0], signal.SIGKILL)
+for m in range(MACHINES):  # all workers of every server die
+    for x in workers(m):
+        os.kill(x, signal.SIGKILL)
 all_shapes(lambda c: check(c, N // 5))
+# a search that ends its workers loses only the piece that does it, and no other search
+for _ in range(5):
+    a = serve.Cluster(plan).raw(DEADLY, count=True, typed=True)  # typed: python/work.hpp leaves it to serve.py
+    assert a["missing"] == {5: "its process has ended"}, a["missing"]
+    check(c, 20)
+# a query that is larger than what a socket holds
+q = {"any": [string(8), b"nowhere " * 500000], "count": True}
+a, b = serve.Cluster(plan).raw(**q), S.raw(**q)
+assert not a["missing"] and a["top"] == list(b["top"]) and a["events"] == b["events"], a["missing"]
+stop = threading.Event()
+
+
+def killer():
+    q = random.Random(7)
+    while not stop.wait(0.02):
+        for x in q.sample(v, 1) if (v := workers(q.randrange(MACHINES))) else ():
+            try:
+                os.kill(x, signal.SIGKILL)
+                seen["killed"] = seen.get("killed", 0) + 1
+            except ProcessLookupError:
+                pass
+
+
+t = threading.Thread(target=killer)  # and one after the other while they search: no answer may show it (many
+# more deaths would: a search that ended two workers on each machine is given up)
+t.start()
+try:
+    all_shapes(lambda c: check(c, N // 5))
+finally:
+    stop.set()
+    t.join()
+print("workers killed all the time:", seen, flush=True)
 shutil.rmtree(work)
 print("ok", seen)

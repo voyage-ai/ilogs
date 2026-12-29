@@ -158,6 +158,8 @@ struct RxWalk {
     typedef RxGate::Spans Spans;
     struct Piece {
         std::shared_ptr<RxLit> lit;
+        std::shared_ptr<RxScan> scan;
+        RxScan::Seen seen;
         std::unique_ptr<RxDfa> dfa;
         u64 gap = 0, most = 0;
     };
@@ -178,11 +180,13 @@ struct RxWalk {
         Spans at;
     } next[AHEAD];  // most: bytes of its longest match; sure: pieces that every event asked about holds; turn: can go
                     // backward
-    void add(const RxTree& T, const RxNfa& N, u64 gap, const std::shared_ptr<RxLit>& lit) {
+    void add(const RxTree& T, const RxNfa& N, u64 gap, const std::shared_ptr<RxLit>& lit,
+             const std::shared_ptr<RxScan>& scan) {
         Piece x;
         x.gap = gap;
         x.most = T.longest(T.root);
         x.lit = lit;
+        x.scan = scan;
         turn &= (bool)lit;
         x.dfa.reset(new RxDfa(N));
         if (v.empty() && gap)
@@ -245,7 +249,7 @@ struct RxWalk {
     bool back() const { return way >= 2; }
     u64 end(Piece& x, const u8* p, u64 a, u64 e, u64 len) {
         if (!x.lit)
-            return x.dfa->find(p, a, e, len);
+            return x.scan ? x.scan->find(*x.dfa, p, a, e, len, x.seen) : x.dfa->find(p, a, e, len);
         const u64 r = x.lit->first(p, a, e, len);
         return r == ~0ULL ? r : r + x.lit->n;
     }

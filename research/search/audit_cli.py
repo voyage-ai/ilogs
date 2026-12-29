@@ -189,7 +189,9 @@ def serve(index):
                     if request.get("stop"):
                         connection.sendall(json.dumps({"text": "stopped", "failures": 0}).encode())
                         break
-                    text, failures = ("", 0) if request.get("ping") else run_calls(audit, request["calls"], request["json"])
+                    text, failures = (
+                        ("", 0) if request.get("ping") else run_calls(audit, request["calls"], request["json"])
+                    )
                     reply = {"text": text, "failures": failures}
                 except Exception as e:  # the server stays up whatever a request does
                     reply = {"text": f"the server could not answer: {type(e).__name__}: {e}", "failures": 1}

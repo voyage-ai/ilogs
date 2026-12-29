@@ -222,8 +222,11 @@ struct GramsBuilder {
         return bad;
     }
 
-    // every zone is read once: (key, part) pairs, sorted by key by counting, then one list per key
+    // every zone is read once: (key, part) pairs, sorted by counting, first by the high half of the key and then every
+    // such group by the low half, so that both stay in the cache; then one list per key
     void read_zones() {
+        constexpr u32 HALF = 512;
+        static_assert(HALF * HALF == GKEYS);
         zs.resize(nz);
         df.resize(T);
 #pragma omp parallel num_threads(T)
@@ -231,49 +234,53 @@ struct GramsBuilder {
             Reader r(s, ev, PART);
             auto& my = df[omp_get_thread_num()];
             my.assign(GKEYS, 0);
-            std::vector<u32> at(GKEYS + 1), ends;
-            std::vector<u16> cnt(GKEYS);
-            std::vector<u32> v;  // the keys of all parts of the zone; ends: where those of a part end
-            std::vector<u16> docs;
+            // per high half, a pair for each of its keys in each part of the zone. That is room for the most that there
+            // can be: addresses, of which only what is used takes memory
+            constexpr u64 MOST = (u64)GZ * HALF, ROOM = HALF * MOST * sizeof(u32);
+            u32* const pairs =
+                (u32*)mmap(nullptr, ROOM, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+            if (pairs == MAP_FAILED)
+                throw std::runtime_error("grams: no memory");
+            Items<u16> docs;
+            std::vector<u8> d;
 #pragma omp for schedule(dynamic, 1)
             for (u64 z = 0; z < nz; z++) {
-                v.clear();
-                ends.assign(GZ, 0);
-                std::fill(cnt.begin(), cnt.end(), 0);
-                u32 base = 0, last = 0;
+                u32 base = 0, last = 0, n_of[HALF] = {};
                 for (u64 d = first[z]; d < first[z + 1]; d++, base += last + 1)
                     r.of(d, [&](u32 i, const u32* keys, u32 m) {
                         last = i;
-                        v.insert(v.end(), keys, keys + m);
-                        ends[base + i] = (u32)v.size();
-                        for (u32 j = 0; j < m; j++)
-                            cnt[keys[j]]++;
+                        for (u32 j = 0; j < m; j++) {
+                            const u32 h = keys[j] / HALF;
+                            pairs[h * MOST + n_of[h]++] = (keys[j] % HALF) << 16 | (base + i);
+                        }
                     });
-                u32 t = 0, nk = 0;
-                for (u32 k = 0; k < GKEYS; k++) {
-                    at[k] = t;
-                    t += cnt[k];
-                    nk += cnt[k] > 0;
-                }
-                docs.resize(t);
-                for (u32 p = 0, i = 0; p < base; p++)
-                    for (; i < ends[p]; i++)
-                        docs[at[v[i]]++] = (u16)p;  // at: now the end of each key
                 ZoneLists& o = zs[z];
-                o.key.reserve(nk);
-                o.off.reserve(nk + 1);
-                std::vector<u8> d;
-                d.reserve(t + t / 2);
-                for (u32 k = 0; k < GKEYS; k++)
-                    if (const u32 n = cnt[k]) {
-                        my[k] += n;
-                        o.key.push_back(k);
-                        o.off.push_back((u32)(d.size() / 2));
-                        put_list(&docs[at[k] - n], n, d);
-                    }
+                d.clear();
+                for (u32 h = 0; h < HALF; h++) {
+                    const u32* const p = pairs + h * MOST;
+                    const u32 many = n_of[h];
+                    u32 at[HALF + 1] = {};
+                    for (u32 i = 0; i < many; i++)
+                        at[(p[i] >> 16) + 1]++;
+                    for (u32 k = 0; k < HALF; k++)
+                        at[k + 1] += at[k];
+                    docs.resize(many);
+                    for (u32 i = 0; i < many; i++)
+                        docs[at[p[i] >> 16]++] = (u16)p[i];  // at: now the end of each key
+                    for (u32 k = 0, i = 0; k < HALF; i = at[k++])
+                        if (const u32 n = at[k] - i) {
+                            my[h * HALF + k] += n;
+                            o.key.push_back(h * HALF + k);
+                            o.off.push_back((u32)(d.size() / 2));
+                            put_list(&docs[i], n, d);
+                        }
+                }
                 o.off.push_back((u32)(d.size() / 2));
+                o.key.shrink_to_fit();
+                o.off.shrink_to_fit();
                 o.d.assign(d.begin(), d.end());
             }
+            munmap(pairs, ROOM);
         }
     }
 
@@ -352,20 +359,9 @@ struct GramsBuilder {
     }
 
     void write(const std::string& out) const {
-        const int fd = open((out + ".tmp").c_str(), O_RDWR | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0 || ftruncate(fd, bytes))
-            throw std::runtime_error("cannot write " + out);
+        const FilePieces file(out, bytes);
         const auto put = [&](const void* p, u64 n, u64 o) {
-            while (n) {
-                const ssize_t w = pwrite(fd, p, std::min<u64>(n, 1 << 30), o);
-                if (w <= 0) {
-                    perror("write");
-                    exit(1);
-                }
-                p = (const u8*)p + w;
-                n -= w;
-                o += w;
-            }
+            file.put(p, n, o);
         };
         const GrHeader h{GR_MAGIC, N, nz, bytes, PART, at_first, at_start, best ? at_of : 0};
         if (best) {
@@ -389,10 +385,7 @@ struct GramsBuilder {
             if (!o.empty())
                 put(o.data(), o.size(), K[cut[c]].at);
         }
-        if (close(fd) || rename((out + ".tmp").c_str(), out.c_str())) {
-            perror("rename");
-            exit(1);
-        }
+        file.close();
     }
 };
 

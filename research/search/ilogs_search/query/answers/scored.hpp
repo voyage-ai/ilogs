@@ -396,7 +396,7 @@ inline void Runner::give_best(Out& o, std::vector<std::pair<u64, u64>>& best) co
 
 // the highest scores of all events, in their order, while matches are frequent enough among them. false: not enough
 inline bool Runner::ranked_best(Out& o, const Col& c) {
-    const std::vector<u32>& B = C.best.at(q.rank);
+    const Array<u32>& B = C.best.at(q.rank);
     const bool words = !q.all.empty() || !q.none.empty() || q.re || q.fz;
     const double t1 = now() + (words ? cost::SCORE_BEST_WORDS_S : cost::SCORE_BEST_S);
     if (drv < 0 || total > 20 * q.k * (n / C.most() + 1) / 10) {

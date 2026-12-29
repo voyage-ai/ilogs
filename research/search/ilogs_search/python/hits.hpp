@@ -236,14 +236,14 @@ struct Find {
         }
         if (!regex.empty() && !one) {
             if (!re)
-                re = std::make_shared<Regex>(regex, icase);
+                re = std::make_shared<Regex>(regex, icase, prog);
             if (!th)
                 th.reset(new Regex::Th(*re));
-            if (!re->test(p, n, *th))
+            size_t o[2];
+            if (!re->test(p, n, *th, o))
                 return false;
-            const size_t* o = ends(th->md);
             a = o[0];
-            b = std::max(o[0], o[1]);
+            b = o[1];
             return true;
         }
         if (fz) {
@@ -313,20 +313,6 @@ struct Find {
         }  // a stretch at a time: some of many strings may not be in the event
         return false;
     }
-    static size_t* ends(void* md) {
-        static size_t* (*const f)(void*) = [] {
-            void* h = nullptr;
-            if (const char* e = switches().pcre2)
-                h = dlopen(e, RTLD_NOW);
-            if (!h)
-                h = dlopen("libpcre2-8.so.0", RTLD_NOW);
-            void* x = h ? dlsym(h, "pcre2_get_ovector_pointer_8") : nullptr;
-            if (!x)
-                throw std::runtime_error("libpcre2-8 lacks pcre2_get_ovector_pointer_8");
-            return (size_t* (*)(void*))x;
-        }();
-        return f(md);
-    }
     // The automata take the text next to a match (lookarounds, which ^ $ \b as typed have too) as part of it: a, b
     // without that. Not compiled to machine code, which takes longer than these few bytes
     bool sides() const {
@@ -334,7 +320,7 @@ struct Find {
     }
     void inner(const u8* p, size_t n, size_t& a, size_t& b) {
         if (!re)
-            re = std::make_shared<Regex>(regex, icase);
+            re = std::make_shared<Regex>(regex, icase, prog);
         const Pcre& P = Pcre::get();
         if (!md) {
             md.reset(P.mdata(re->code, nullptr));
@@ -345,7 +331,7 @@ struct Find {
         re->prepare(re->sliced, re->jit_sliced, Regex::OFFSET_LIMIT);  // only this form knows the limit set above
         if (P.match(re->sliced, p, n, a, 0, md.get(), mc.get()) < 0)
             return;
-        const size_t* o = ends(md.get());
+        const size_t* o = P.ends(md.get());
         if (o[0] > b)
             return;
         a = o[0];
@@ -657,7 +643,8 @@ HIT(items)
 HIT(values)
 HIT(pop)
 HIT(popitem)
-HIT(setdefault) HIT(copy)
+HIT(setdefault)
+HIT(copy)
 #undef HIT
 #define HIT(n) {#n, (PyCFunction)(void*)hit_call<&N_##n>, METH_VARARGS | METH_KEYWORDS, nullptr}
     static PyMethodDef HIT_METHODS[] = {HIT(get),

@@ -21,8 +21,8 @@ struct Scratch {
     static void warm(u64 docs, int T = 16) {
         if (!switches().warm)
             return;
-        static std::mutex m;
-        std::lock_guard<std::mutex> g(m);
+        static Lock m;
+        std::lock_guard<Lock> g(m);
         static int have = 0;
         static u64 most = 0;
         if (docs <= most)
@@ -55,14 +55,14 @@ struct Scratch {
 // not from nothing: the first one that comes back stays as it is and the others start as copies of it, which takes less
 // time than to find its states again; a much larger one takes its place. One thread alone gets the same one back
 template <class D> struct Shared {
-    std::mutex m;
+    Lock m;
     std::vector<std::unique_ptr<D>> v;
     std::shared_ptr<const D> first;
     struct Back {
         std::shared_ptr<Shared> p;
         void operator()(D* d) const {
             std::unique_ptr<D> x(d);
-            std::lock_guard<std::mutex> g(p->m);
+            std::lock_guard<Lock> g(p->m);
             if (p->first && x->tr.size() > p->first->tr.size() * 3 / 2)
                 p->first = std::move(x);
             else
@@ -73,7 +73,7 @@ template <class D> struct Shared {
     template <class N> static P take(const std::shared_ptr<Shared>& s, int T, const N& n) {
         std::shared_ptr<const D> f;
         {
-            std::lock_guard<std::mutex> g(s->m);
+            std::lock_guard<Lock> g(s->m);
             auto& v = s->v;
             if (T > 1 && !s->first && !v.empty()) {
                 s->first = std::move(v.back());

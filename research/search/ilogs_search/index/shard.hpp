@@ -18,6 +18,7 @@
 #include "index/header.hpp"
 #include "index/marks.hpp"
 #include "index/rows.hpp"
+#include "index/shelf.hpp"
 #include "index/starts.hpp"
 #include "index/tables.hpp"
 #include "index/text.hpp"
@@ -28,14 +29,16 @@ namespace ilogs_search {
 struct Grams;
 
 struct Shard {
+    typedef std::pair<u64, u64> Span;
     Header h;
     std::string dir;
     Region wt, samp, doff, moff, marks;
+    Shelf shelf;
     RunLengthBwt bwt;  // over wt.bin
     TextStore text, meta;
     const u64* doc_start = nullptr;   // doff.bin: where each event starts in the text (its 0xFF byte)
     const u64* meta_start = nullptr;  // moff.bin: ndocs + 1 offsets into the metadata
-    std::vector<uint32_t> doc_hint;  // [b] = first event that starts after byte b << 20 (made when the index is opened)
+    Array<uint32_t> doc_hint;  // [b] = first event that starts after byte b << 20 (made when the index is opened)
     // Which rows have their text position in samp.bin. A finished index keeps this inside the blocks of the BWT
     // (bwt.marks). While an index is built it is in mk8.bin (ilogs_compact) or, before that, in marks.bin
     // (ilogs_build2)
@@ -65,9 +68,7 @@ struct Shard {
             hint_pages(doff.p, doff.n);
             doc_start = (const u64*)doff.p;
             meta_start = (const u64*)moff.p;
-            doc_hint.resize((h.n >> 20) + 2);
-            for (u64 b = 0; b < doc_hint.size(); b++)
-                doc_hint[b] = (uint32_t)(std::upper_bound(doc_start, doc_start + h.ndocs, b << 20) - doc_start);
+            make_doc_hint();
             return;
         }
         wt.open_file(d + "/wt.bin", ram);
@@ -89,20 +90,56 @@ struct Shard {
         tree.open(d, ram);
         tables.open(d, ram);
         bwt.init(wt.p, h.n, h.nlines);
-        bwt.pointers = (const uint32_t*)wt.held((const u8*)bwt.pointers - wt.p, rl_blocks(h.n, bwt.block_rows) * 4);
+        Array<RunLengthBwt::PointerLine> lines;
+        if (shelf.open(d, ram, Shelf::ROWS, files())) {
+            shelf.take_held(doc_hint);
+            shelf.take_held(lines);
+        }
+        if (!lines.empty() && wt.on_disk)
+            bwt.lines = lines.p;
+        else
+            bwt.pointers = (const uint32_t*)wt.held((const u8*)bwt.pointers - wt.p, rl_blocks(h.n, bwt.block_rows) * 4);
         bwt.marks = h.rl_marks == 1;
         if (bwt.marks && bwt.block_rows != 1024)
             throw std::runtime_error("marks need blocks of 1024 rows " + d);
-        hint_pages(doff.p, doff.n);  // read whole when an index is opened
         doc_start = (const u64*)doff.p;
-        doc_hint.resize((h.n >> 20) + 2);
-        for (u64 b = 0; b < doc_hint.size(); b++)
-            doc_hint[b] = (uint32_t)(std::upper_bound(doc_start, doc_start + h.ndocs, b << 20) - doc_start);
+        if (!shelf) {
+            hint_pages(doff.p, doff.n);  // read whole when an index is opened without open.bin
+            make_doc_hint();
+        }
         meta_start = (const u64*)moff.p;
         if (!switches().no_rows)
             row_events.open(d + "/rows.bin", ram, h.n, h.ndocs);
         if (!switches().no_starts)
             starts.open(d + "/starts.bin", ram, h.n);
+    }
+
+    // the files that open.bin has the arrays of
+    static std::vector<const char*> files() { return {"/hdr.bin", "/doff.bin", "/wt.bin"}; }
+    void make_doc_hint() {
+        std::vector<uint32_t> v((h.n >> 20) + 2);
+        for (u64 b = 0; b < v.size(); b++)
+            v[b] = (uint32_t)(std::upper_bound(doc_start, doc_start + h.ndocs, b << 20) - doc_start);
+        doc_hint = std::move(v);
+    }
+    // The events with line breaks, and if `small` those of one or two bytes too, ascending; many: too many to list
+    std::vector<u32> odd_events(bool small, bool& many) const {
+        std::vector<u32> v;
+        const u64 a = h.C['\n'], n = h.C['\n' + 1] - a, N = h.ndocs;
+        many = n > 1000;
+        if (n && !many) {
+            const Span x{a, a + n};
+            docs_of(&x, 1, v);
+        }
+        if (small)
+            for (u64 d = 0; d < N && !many; d++)
+                if ((d + 1 < N ? doc_start[d + 1] : h.n - 1) - doc_start[d] <= 3) {
+                    v.push_back((u32)d);
+                    many = v.size() > 10000;
+                }
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        return v;
     }
 
     void read_header(const std::string& from) {
@@ -905,7 +942,6 @@ struct Shard {
         return (u64)(std::upper_bound(doc_start + doc_hint[b], doc_start + doc_hint[b + 1], pos) - doc_start) - 1;
     }
 
-    typedef std::pair<u64, u64> Span;
     // events of the rows of n ranges, in the order of the rows
     void docs_of(const Span* v, size_t n, std::vector<uint32_t>& o) const {
         u64 t = 0;

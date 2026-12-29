@@ -390,7 +390,7 @@ def swarm(d, meta):
     """meta: the metadata of the line, which may hold keys of the schema too and then decides"""
     read = _reader(d)
     f = read(d) if read else None
-    given = {NATIVE[k]: meta[k] for k in NATIVE.keys() & meta.keys()}
+    given = {NATIVE[k]: meta[k] for k in NATIVE if k in meta}
     if given:
         f = f or Facts()
         f.message(**given)

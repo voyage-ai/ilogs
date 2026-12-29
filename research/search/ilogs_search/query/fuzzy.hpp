@@ -550,8 +550,8 @@ struct Variants {
                 hint(q.e0);
             } else if (rl) {
                 q.one = a.hi >> V.block_shift == a.lo >> V.block_shift;
-                hint(V.pointers + (a.lo >> V.block_shift));
-                hint(V.pointers + (a.hi >> V.block_shift));
+                hint(V.pointer_of(a.lo));
+                hint(V.pointer_of(a.hi));
             }
         }
     }

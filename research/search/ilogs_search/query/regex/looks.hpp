@@ -81,7 +81,7 @@ struct Looks {
         Strs none, v;
         int left = -1;
         bool good = S.exact;
-        const Strs never{"\xff\xff\xff"};
+        const Strs never{"\xff\xfe\xff"};
         Query base = q;
         base.rx = x;
         const Looks z{s, C, base, G, E, deep};

@@ -33,7 +33,7 @@ struct EventSet {
     std::vector<u64> ids;  // ascending, no event twice, none deleted
     u64 total = 0;         // events of the query; more than ids.size() when only the newest were asked for
     std::string plan;      // how the planner found them
-    u64 gave_up = 0;       // events on which a regular expression reached its step limit
+    u64 gave_up = 0;       // events that a regular expression could not decide
     std::shared_ptr<const MatchSpec> match;
 };
 

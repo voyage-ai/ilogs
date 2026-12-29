@@ -584,8 +584,7 @@ struct RxTree {
         }
     }
     // counts of the bytes of a segment: C[c + 1] - C[c]
-    // whole: nothing is cut off at the ends, so that a match of the tree is a match of the expression, byte for byte
-    void open(const std::string& prog, const u64* C, bool lines, bool whole = false) {
+    void open(const std::string& prog, const u64* C, bool lines) {
         for (int c = 0; c < 0xFA; c++)
             if (C[c + 1] > C[c])
                 P.add((u8)c);
@@ -599,8 +598,7 @@ struct RxTree {
         root = parse(p, p + prog.size());
         for (int i = 0; i < 3; i++) {
             root = simple(decide(simple(root), {}, BSet(), false));
-            if (!whole)
-                root = simple(trim(trim(root, true), false));
+            root = simple(trim(trim(root, true), false));
         }
         if (always(root))
             root = empty();
@@ -902,6 +900,7 @@ struct RxDfa {
     std::vector<All> sets;
     std::map<All, u32> setid;
     bool hard = false;
+    bool told = false, held = false;  // slow has read the event: whether it matches
     std::vector<All> open;
     std::function<bool(const u8*, u64)> slow;  // hard: too many of them: PCRE2 decides
     struct Here {
@@ -1467,19 +1466,25 @@ struct RxDfa {
     // does [a, e) of the event p with n bytes hold a match, or one that begins there and ends before z? (one that only
     // ends or starts outside may be missed)
     bool run(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) {
-        if (hard)
+        if (hard || told)
             return sure(p, n);
         const bool r = find(p, a, e, n, z) != ~0ULL;
         return hard || (r && N.doubt) ? sure(p, n) : r;
     }
+    // the event as a whole: asked once, however many parts of it have a match (next_event() comes before every one)
     bool sure(const u8* p, u64 n) {
+        if (told)
+            return held;
         if (!slow) {
             if (!N.slow)
                 throw std::runtime_error("regular expression: too many states");
             slow = N.slow();
         }
-        return slow(p, n);
+        held = slow(p, n);
+        told = true;
+        return held;
     }
+    void next_event() { told = false; }
     // where the first match to end does, or ~0
     u64 find(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) {
         if (st.size() > 20000) {
@@ -1644,22 +1649,29 @@ struct RxChains {
     const RxTree& T;
     size_t most;
     bool pieces = false; /* also what lookaheads find: only that a match needs it, not where */
+    bool edges = false;  // also the bytes next to ^, $ and before (?<=): of a line, 0xFF or a line break
+    enum : u8 { IN, BEFORE, AFTER };
     struct Item {
         bool gap;
         BSet s;
         u64 len;
+        u8 look = IN;  // BEFORE, AFTER: a byte next to a match, only known as long as nothing else stands there
     };
     typedef std::vector<Item> Items;
     // a = a b. The byte that ^ or $ stands at is one byte, also when both ask for it
     static void join(Items& a, const Items& b) {
+        while (!a.empty() && !b.empty() && a.back().look == AFTER)
+            a.pop_back();
         size_t i = a.size(), j = 0;
         while (i && a[i - 1].gap && !a[i - 1].len)
             i--;
-        while (j < b.size() && b[j].gap && !b[j].len)
+        const bool next = i && !a[i - 1].gap;  // to what a ends with
+        while (j < b.size() && ((b[j].gap && !b[j].len) || (next && b[j].look == BEFORE)))
             j++;
         const bool one =
             i && j < b.size() && !a[i - 1].gap && !a[i - 1].len && !b[j].gap && !b[j].len && a[i - 1].s == b[j].s;
-        a.insert(a.end(), b.begin() + (one ? j + 1 : 0), b.end());
+        const bool skip = next && !b.empty() && b[0].look == BEFORE;
+        a.insert(a.end(), b.begin() + (one ? j + 1 : skip ? j : 0), b.end());
     }
     std::vector<Items> of(int n, size_t lim) const {
         const auto& x = T.t[n];
@@ -1732,8 +1744,29 @@ struct RxChains {
                     b.add(0xFA);
                 return {{{false, b, 0}}};
             }
+            if (edges && (x.at == '^' || x.at == '$')) {
+                std::vector<Items> r;
+                for (u8 c : {(u8)0xFF, (u8)'\n'}) {
+                    BSet b;
+                    b.add(c);
+                    r.push_back({{false, b, 0, (u8)(x.at == '^' ? BEFORE : AFTER)}});
+                }
+                return r;
+            }
             return {{}};  // the bytes between events
         default:
+            if (edges && x.k == RxTree::BEHIND && !x.lo) {
+                auto y = of(x.v[0], lim);
+                for (auto& i : y) {
+                    Items z;  // the bytes right before
+                    while (!i.empty() && !i.back().gap && i.back().look != AFTER) {
+                        z.insert(z.begin(), {false, i.back().s, 0, BEFORE});
+                        i.pop_back();
+                    }
+                    i = std::move(z);
+                }
+                return y;
+            }
             if (pieces && x.k == RxTree::AHEAD && !x.lo) {
                 auto y = of(x.v[0], lim);
                 for (auto& i : y) {
@@ -1882,7 +1915,7 @@ static inline bool rx_pieces(const Shard& s, const RxTree& T, std::vector<std::s
     }
     out.assign(u.begin(), u.end());
     if (out.empty())
-        out.push_back("\xff\xff\xff");
+        out.push_back("\xff\xfe\xff");
     return true;
 }
 // Per alternative, the parts of a zone that hold what it needs: groups of runs that lie in one part, each a few sets of
@@ -2069,6 +2102,14 @@ struct RxGate {
                 }
         rest.erase(std::unique(rest.begin(), rest.end()), rest.end());
         on = true;
+    }
+    // on a disk: asks for the lists of zone z: where they are (data: false), then what they hold
+    void ask(const Grams& G, u64 z, bool data) const {
+        for (auto& x : w)
+            for (auto& g : x.g)
+                for (auto& f : g.c)
+                    for (auto& c : f)
+                        data ? G.ask_data(c, z) : G.ask(c, z);
     }
     static bool parts(Group& g, u64 z, const Map& lim) {
         g.m = lim;
@@ -2388,7 +2429,7 @@ struct Rx {
                 if (x.find_first_of("\xff\xfa") == x.npos) {
                     if (std::find(no.begin(), no.end(), x) == no.end())
                         no.push_back(x);
-                } else if (x != "\xff\xff\xff")
+                } else if (x != "\xff\xfe\xff")
                     return -1;
         }
         for (int n : at)

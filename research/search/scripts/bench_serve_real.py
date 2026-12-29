@@ -26,7 +26,7 @@ for m in range(M):
             if i != m:
                 s.close()
         try:
-            serve.run(plan, m, workers=max(1, 32 // P), listening=listen[m])
+            serve.run(plan, m, workers=max(2, 64 // M), listening=listen[m])
         finally:
             os._exit(1)
 for s in listen:

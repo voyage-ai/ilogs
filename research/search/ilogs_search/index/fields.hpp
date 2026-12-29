@@ -9,6 +9,7 @@
 #include <parallel/algorithm>
 #include "core/crew.hpp"
 #include "index/near.hpp"
+#include "index/shelf.hpp"
 #include "index/strings.hpp"
 #include "index/swarm.hpp"
 #include "index/typos.hpp"
@@ -20,11 +21,11 @@ struct Col {
     const u8* p = nullptr;
     std::vector<std::string> values;
     std::unordered_map<std::string, u32> code;
-    std::vector<u64> count;
+    Array<u64> count;
     int w = 0;
-    std::vector<std::vector<u64>> bm;
-    std::vector<std::vector<u32>> ls;  // the events of every value (fields with names, without sessions): a bitmap, or
-                                       // a list for values of less than 1/256 of the events in fields with many
+    Nested<u64> bm;
+    Nested<u32> ls;  // the events of every value (fields with names, without sessions): a bitmap, or
+                     // a list for values of less than 1/256 of the events in fields with many
     mutable std::shared_ptr<void>
         names;      // of the values, as objects of Python (py.cpp), made for the first query that counts per value
     u32 peaks = 0;  // where peaks.bin has this field (index/peaks.hpp), 0: nowhere
@@ -39,15 +40,17 @@ struct Peaks;
 struct Cols {
     std::vector<std::string> scored; /* fields of scores.bin */
     Region r, r2, r3;
+    Shelf shelf;  // not open: make() and Runs::open make what it would hold
     std::vector<std::shared_ptr<SwarmColumn>> swarm;
     const NearHeader* nh = nullptr;
     std::map<std::string, Col> c;
     u64 n = 0;
-    std::vector<std::pair<u32, u32>> ses;   // first and last + 1 document of every session number
+    Array<u32> tiny;                        // of open.bin, for python/index.hpp
+    Array<std::pair<u32, u32>> ses;         // first and last + 1 document of every session number
     std::map<u32, std::vector<u32>> extra;  // tool code -> events that call it after another one
     static constexpr u64 Z = 4096;
-    std::map<std::string, std::vector<std::pair<u64, u64>>> zone;
-    std::map<std::string, std::vector<u32>> some,
+    std::map<std::string, Array<std::pair<u64, u64>>> zone;
+    std::map<std::string, Array<u32>> some,
         by;  // some: values of a number field at 65536 places, sorted; by: the events in the order of their values
              // (then of their numbers)
     double share(const std::string& f, u64 lo, u64 hi) const {
@@ -67,12 +70,12 @@ struct Cols {
     std::shared_ptr<Runs> runs;
     std::shared_ptr<Typos> typos;
     std::shared_ptr<SessionFiles> session_files;
-    std::map<std::string, std::vector<u32>>
+    std::map<std::string, Array<u32>>
         best;  // the most() events with the highest score of each classifier, newest first among equals
     u64 most() const { return std::max<u64>(65536, n / 512); }
     void find_best() {
         const u64 BEST = most();
-        std::vector<std::pair<const Col*, std::vector<u32>*>> v;
+        std::vector<std::pair<const Col*, Array<u32>*>> v;
         for (auto& [nm, k] : c)
             if (k.w == 1 && k.values.empty())
                 v.push_back({&k, &best[nm]});
@@ -89,15 +92,18 @@ struct Cols {
                 at[lo] = t;
                 t += h[lo];
             }
-            std::vector<u32>& o = *v[i].second;
+            std::vector<u32> o;
             o.resize(std::min(t, BEST));
             for (u64 d = n; d-- > 0;)
                 if (p[d] >= lo && at[p[d]] < o.size())
                     o[at[p[d]]++] = (u32)d;
+            *v[i].second = std::move(o);
         }
     }
     void open(const std::string& dir, bool ram, u64 ndocs) {
         read(dir, ram, ndocs);
+        if (shelf)
+            return;
         const double t = now();
         find_best();
         if (getenv("ILOGS_OPEN_TIMES"))
@@ -109,16 +115,22 @@ struct Cols {
         if (!f)
             return;
         Region file;  // needed only while the columns are made
-        file.open_file(dir + "/swarm.bin", false);
+        if (!shelf)
+            file.open_file(dir + "/swarm.bin", false);
         std::string name, type;
         u64 off, cnt, nv;
         while (f >> name >> type >> off >> cnt >> nv) {
             Col k;
             k.type = "uint" + type.substr(std::min<size_t>(6, type.size()));  // as if it came from cols.bin
             k.w = type == "blocks8" ? 1 : type == "blocks16" ? 2 : type == "blocks32" ? 4 : 0;
-            if (cnt != ndocs || !k.w || off > file.n)
+            if (cnt != ndocs || !k.w || (!shelf && off > file.n))
                 throw std::runtime_error("swarm.bin does not belong to the index " + dir);
-            swarm.push_back(std::make_shared<SwarmColumn>(file.p + off, file.p + file.n, ndocs, k.w));
+            if (shelf) {
+                Array<u8> all;
+                shelf.take(all);
+                swarm.push_back(std::make_shared<SwarmColumn>(all.p));
+            } else
+                swarm.push_back(std::make_shared<SwarmColumn>(file.p + off, file.p + file.n, ndocs, k.w));
             k.p = swarm.back()->p;
             for (u64 i = 0; i < nv; i++) {
                 u32 l = 0;
@@ -137,13 +149,15 @@ struct Cols {
     if (getenv("ILOGS_OPEN_TIMES"))                                                                                    \
         fprintf(stderr, "  fields %s: %.3f s\n", what, now() - took_t);                                                \
     took_t = now();
+        shelf.open(dir, ram, Shelf::FIELDS, files());
         {
             std::ifstream f(dir + "/scores.txt");
             std::string nm, ty;
             u64 off, cnt, nv;
             if (f)
                 r2.open_file(dir + "/scores.bin", ram);  // classifier scores (scores.py)
-            hint_pages(r2.p, r2.n);
+            if (!shelf)
+                hint_pages(r2.p, r2.n);  // read whole when an index is opened without open.bin
             while (f >> nm >> ty >> off >> cnt >> nv) {
                 if (cnt != ndocs)
                     throw std::runtime_error("scores.bin does not belong to the index " + dir);
@@ -161,7 +175,8 @@ struct Cols {
             return;  // name type offset n nvalues
         if (f)
             r.open_file(dir + "/cols.bin", ram);
-        hint_pages(r.p, r.n);  // read whole when an index is opened
+        if (!shelf)
+            hint_pages(r.p, r.n);
         n = ndocs;
         std::ifstream v(dir + "/cols.vals", std::ios::binary);
         std::string name, type;
@@ -203,14 +218,48 @@ struct Cols {
         for (u64 i = 0; i < nx; i++)
             extra[xt[i]] = std::vector<u32>(xd + xo[i], xd + xo[i + 1]);
         ILOGS_TOOK("swarm");
+        if (shelf)
+            made(shelf);
+        else
+            make();
+        read_near(dir, ram);
+    }
+    // the files that open.bin has the arrays of
+    static std::vector<const char*> files() {
+        return {"/hdr.bin",   "/doff.bin",  "/cols.txt",   "/cols.vals", "/cols.bin",
+                "/swarm.txt", "/swarm.bin", "/scores.txt", "/scores.bin"};
+    }
+    // reads from open.bin (index/shelf.hpp) or writes to it what make() and find_best() make
+    template <class S> void made(S& s) {
+        for (auto& [nm, k] : c) {
+            s.take(k.count);
+            s.take(zone[nm]);
+            if (k.values.empty()) {
+                if (k.w == 4) {
+                    s.take(some[nm]);
+                    s.take(by[nm]);
+                } else if (k.w == 1)
+                    s.take(best[nm]);
+            } else if (k.values.size() <= 65536) {
+                s.take(k.bm);
+                s.take(k.ls);
+            }
+        }
+        s.take(ses);
+    }
+    void make() {
+        double took_t = now();
+        std::map<std::string, std::vector<std::pair<u64, u64>>> zone;
+        std::map<Col*, std::vector<std::vector<u64>>> bitmaps;
+        std::map<Col*, std::vector<std::vector<u32>>> lists;
         for (auto& [nm, k] : c) {
             auto& z = zone[nm];
             z.assign((n + Z - 1) / Z, {0, 0});
             const bool num = k.values.empty();
-            k.count.assign(k.values.size(), 0);
+            std::vector<u64> count(k.values.size(), 0);
 #pragma omp parallel num_threads(16)
             {
-                std::vector<u64> cnt(k.count.size());
+                std::vector<u64> cnt(count.size());
 #pragma omp for schedule(static)
                 for (u64 b = 0; b < z.size(); b++) {
                     u64 m = 0, lo = ~0ULL, hi = 0;
@@ -228,17 +277,17 @@ struct Cols {
                 }
 #pragma omp critical
                 for (size_t i = 0; i < cnt.size(); i++)
-                    k.count[i] += cnt[i];
+                    count[i] += cnt[i];
             }
+            k.count = std::move(count);
             if (num && k.w == 4) {
-                auto& v = some[nm];
+                std::vector<u32> v;
                 for (u64 d = 0; d < n; d += n / 65536 + 1)
                     v.push_back(k.at(d));
                 std::sort(v.begin(), v.end());
+                some[nm] = std::move(v);
                 std::vector<u64> o(n);
-                u32* w = nullptr;
-                by[nm].resize(n);
-                w = by[nm].data();
+                std::vector<u32> w(n);
 #pragma omp parallel for schedule(static) num_threads(16)
                 for (u64 d = 0; d < n; d++)
                     o[d] = (u64)k.at(d) << 32 | d;
@@ -247,19 +296,22 @@ struct Cols {
 #pragma omp parallel for schedule(static) num_threads(16)
                 for (u64 d = 0; d < n; d++)
                     w[d] = (u32)o[d];
+                by[nm] = std::move(w);
             }
         }
         ILOGS_TOOK("zones");
         std::vector<std::pair<Col*, u32>> todo;
         for (auto& [nm, k] : c)
             if (!k.values.empty() && k.values.size() <= 65536) {
-                k.bm.resize(k.values.size());
-                k.ls.resize(k.values.size());
+                auto& bm = bitmaps[&k];
+                auto& ls = lists[&k];
+                bm.resize(k.values.size());
+                ls.resize(k.values.size());
                 for (u32 i = 0; i < k.values.size(); i++)
                     if (k.count[i] >= n / 256 + 1 || k.values.size() <= 32)
-                        k.bm[i].assign(n / 64 + 2, 0);
+                        bm[i].assign(n / 64 + 2, 0);
                     else
-                        k.ls[i].reserve(k.count[i]);
+                        ls[i].reserve(k.count[i]);
                 todo.push_back({&k, 0});
             }
         ILOGS_TOOK("alloc");
@@ -269,14 +321,16 @@ struct Cols {
         constexpr int PIECES = 16;
         const u64 per_piece = ((n + PIECES - 1) / PIECES + 65535) / 65536 * 65536;  // whole words of the bitmaps
         for (auto& [k, _] : todo) {
-            Col& x = *k;
+            const Col& x = *k;
+            auto& bm = bitmaps[k];
+            auto& ls = lists[k];
             const size_t values = x.values.size();
             std::vector<std::vector<u64>> start(PIECES, std::vector<u64>(values, 0));
 #pragma omp parallel for schedule(static, 1) num_threads(PIECES)
             for (int piece = 0; piece < PIECES; piece++) {
                 for (u64 d = piece * per_piece; d < std::min(n, (piece + 1) * per_piece); d++) {
                     const u32 y = x.at(d);
-                    if (x.bm[y].empty())
+                    if (bm[y].empty())
                         start[piece][y]++;
                 }
             }
@@ -287,17 +341,17 @@ struct Cols {
                     start[piece][y] = at;
                     at += here;
                 }
-                if (x.bm[y].empty())
-                    x.ls[y].resize(at);
+                if (bm[y].empty())
+                    ls[y].resize(at);
             }
 #pragma omp parallel for schedule(static, 1) num_threads(PIECES)
             for (int piece = 0; piece < PIECES; piece++) {
                 for (u64 d = piece * per_piece; d < std::min(n, (piece + 1) * per_piece); d++) {
                     const u32 y = x.at(d);
-                    if (!x.bm[y].empty())
-                        x.bm[y][d >> 6] |= 1ULL << (d & 63);
+                    if (!bm[y].empty())
+                        bm[y][d >> 6] |= 1ULL << (d & 63);
                     else
-                        x.ls[y][start[piece][y]++] = (u32)d;
+                        ls[y][start[piece][y]++] = (u32)d;
                 }
             }
         }
@@ -315,24 +369,25 @@ struct Cols {
                     x.second = (u32)d + 1;
                 }
             }
-            ses.assign(values, {~0u, 0});
+            std::vector<std::pair<u32, u32>> ses(values, {~0u, 0});
             for (int piece = 0; piece < PIECES; piece++) {
                 for (size_t y = 0; y < values; y++) {
                     ses[y].first = std::min(ses[y].first, part[piece][y].first);
                     ses[y].second = std::max(ses[y].second, part[piece][y].second);
                 }
             }
+            this->ses = std::move(ses);
         }
         ILOGS_TOOK("ses");
         for (auto& [t, l] : extra) {
             Col& x = c.at("tool");
-            if (x.bm.empty())
+            if (!bitmaps.count(&x))
                 break;
-            if (!x.bm[t].empty())
+            if (auto& bm = bitmaps[&x][t]; !bm.empty())
                 for (u32 d : l)
-                    x.bm[t][d >> 6] |= 1ULL << (d & 63);
+                    bm[d >> 6] |= 1ULL << (d & 63);
             else {
-                auto& y = x.ls[t];
+                auto& y = lists[&x][t];
                 y.insert(y.end(), l.begin(), l.end());
                 std::sort(y.begin(), y.end());
                 y.erase(std::unique(y.begin(), y.end()), y.end());
@@ -341,6 +396,16 @@ struct Cols {
         for (auto& [t, l] : extra)
             for (u32 d : l)
                 zone["tool"][d / Z].first |= 1ULL << (t & 63);
+        for (auto& [nm, z] : zone)
+            this->zone[nm] = std::move(z);
+        for (auto& [k, v] : bitmaps) {
+            k->bm = v;
+            v = {};
+        }
+        for (auto& [k, v] : lists)
+            k->ls = v;
+    }
+    void read_near(const std::string& dir, bool ram) {
         if (std::ifstream(dir + "/near.bin").good() && !switches().no_near) {
             r3.open_file(dir + "/near.bin", ram);
             nh = (const NearHeader*)r3.p;
@@ -355,7 +420,8 @@ struct Cols {
                 if (x == c.end())
                     continue;
                 Col& k = x->second;
-                if (v[i].code >= k.bm.size() || k.bm[v[i].code].empty() || Near::hash(k.bm[v[i].code], n) != v[i].hash)
+                if (v[i].code >= k.bm.size() || k.bm[v[i].code].empty() ||
+                    (!shelf && Near::hash(k.bm[v[i].code], n) != v[i].hash))
                     continue;
                 k.near.resize(k.bm.size());
                 k.near[v[i].code] = Near::col(*nh, i);

@@ -136,15 +136,24 @@ inline int Runner::rx_whole(const RxAlts::Alt& a, u64 steps, double limit, doubl
 // so on one thread as on many. steps: those it was given so far; few: rows that hold all matches, known otherwise
 inline void Runner::rx_grow(int i, double steps, u64 few) const {
     RxCover* c = P.cov[i].get();
-    const double most = 50000, threads = q.T > 1 ? .6 * std::min(q.T, 16) : 1;
+    const double some = 50000, most = 2e6, threads = q.T > 1 ? .6 * std::min(q.T, 16) : 1;
     if (!c || c->steps < steps / 2)
-        return;                              // there was no time for more, or nothing is left
+        return;  // there was no time for more, or nothing is left
+    if (drv >= 0 && drv != q.own)
+        few = std::min(few, total);
+    c->patient = few >= cost::MANY_ROWS;
+    // seconds to look at so many open rows, or at all events they can be of
+    const auto open = [&](u64 rows) {
+        return std::min(rows * cost::ROW_FOLLOW_S, std::min(few, n) * cost::EVENT_READ_S);
+    };
     double spent = c->steps * 5e-7, by = 1;  // seconds so far; by: how many times as many steps the last turn took
     for (u64 was = ~0ULL; !c->rest.empty() && !c->stuck && steps < most;) {
-        const double left = most / steps;
-        if (by > 1 && c->nr > few && c->nr * std::pow((double)c->nr / was, std::log(left) / std::log(by)) > few)
-            return;  // at this pace more will be open than has to be read anyway
-        const double worth = .15 * 4e-6 * std::min(few, c->nr) / threads / spent;
+        const double left = (steps < some ? some : most) / steps;
+        // at this pace more will be open than has to be read anyway. Of millions of rows most are of the same events
+        if (by > 1 && c->nr > few && few < cost::MANY_ROWS &&
+            c->nr * std::pow((double)c->nr / was, std::log(left) / std::log(by)) > few)
+            return;
+        const double worth = .15 * (steps < some ? 4e-6 * std::min(few, c->nr) : open(c->nr)) / threads / spent;
         if (worth < 3)
             return;
         was = c->nr;
@@ -154,9 +163,13 @@ inline void Runner::rx_grow(int i, double steps, u64 few) const {
         if (c->steps >= steps)
             return;  // one step can make many more ranges than it was given
         c->more(s, (u64)steps - c->steps, 1, q.T, 1e9);
-        spent += now() - t0;
+        const double t = now() - t0;
+        spent += t;
         if (TRACE())
-            fprintf(stderr, "[grow %lu: %zu ranges, %lu rows open, few %lu] ", c->steps, c->rest.size(), c->nr, few);
+            fprintf(stderr, "[grow %lu: %zu ranges, %lu rows open, few %lu, %.1f ms] ", c->steps, c->rest.size(), c->nr,
+                    few, spent * 1e3);
+        if (steps >= some && (open(was) - open(c->nr)) / threads < 3 * t)
+            return;
     }
 }
 
@@ -468,7 +481,11 @@ inline void Runner::rx_read_or_follow(EvSet& a, EvSet& out) const {
     double read =
         1e9;  // seconds per byte; the first texts also pay for the states of the automaton, so the better half
     u64 left = bytes;
-    for (size_t half = 0; half < 2; half++) {
+    // far fewer rows than text: they are followed at once, as the sample alone would take longer
+    const bool sample = rows * cost::ROW_FOLLOW_S > .5 * (events * cost::EVENT_READ_S + bytes * 5e-11);
+    if (!sample)
+        read = 4e-10;
+    for (size_t half = 0; half < 2 && sample; half++) {
         EvSet::P some = EvSet::get(n);
         for (size_t i = half * step; i < v.size(); i += 2 * step) {
             const u64 z = v[i];
@@ -756,6 +773,15 @@ inline void Runner::rx_keep(std::vector<u32>& d, const Rs& rows) const {
     if (stored.empty()) {
         set = EvSet::get(n);
         E->events(s, rows, *set, q.T);
+    }
+    if (g_on_disk && !stored.empty() && !d.empty()) {
+        std::vector<u8> in(E->nz, 0);
+        for (u32 x : d)
+            in[x / EvSet::Z] = 1;
+        for (auto& y : stored)
+            y.v.ask_counts(0, E->nz);
+        for (auto& y : stored)
+            y.v.ask(0, E->nz, [&](u64 z) { return in[z]; });
     }
     const auto has = [&](u32 x) {
         if (set)

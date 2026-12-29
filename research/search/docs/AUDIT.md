@@ -84,6 +84,7 @@ its first and last line with numbers, paths and ids masked.
 - `storms` also counts tries that differ in a wait (`sleep 30 &&`) or a number; `failed_repeat` does not.
 - `read links=true`: the results of its calls, the call of a result, `sent=`/`received=` of a message.
 - `budget=`: tokens of an answer; `cut=`: what did not fit.
+- `incomplete=`: a regex took too much work on some events, which count as no match. Use a simpler one.
 
 ## Scripts
 

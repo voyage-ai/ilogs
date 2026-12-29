@@ -676,8 +676,7 @@ struct RxRanked {
     }
 
 private:
-    const std::vector<u32>* order =
-        nullptr;  // the events with the highest scores of all; `at`: the first that is not read
+    const Array<u32>* order = nullptr;  // the events with the highest scores of all; `at`: the first that is not read
     size_t at = 0;
     bool lists;  // they have lists of their own
     Runner::BestAt best_at;

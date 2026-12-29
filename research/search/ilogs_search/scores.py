@@ -1,15 +1,17 @@
 """Scores of every event for text classifiers (ilogs.classify: n-gram dictionaries, no language model), as fields one can rank and filter by.
-  ILOGS_HOME=... python ilogs_search/scores.py INDEX_SHARD [--classifiers phishing,cyber,... or files] [--procs N]      (a Python with the ilogs package)
-Writes scores.bin / scores.txt: one byte per event and classifier, the logit of its probability from -8 to 8 (0 to 255). A text's score is that of its highest window. Then best.bin (ilogs_grams best): which 3 bytes the events with the highest scores hold, and peaks.bin (ilogs_peaks): the best events per value of a field.
+  ILOGS_HOME=... python ilogs_search/scores.py SEGMENT [--classifiers phishing,cyber,... or files] [--procs N]      (a Python with the ilogs package)
+Writes scores.bin / scores.txt: one byte per event and classifier, the logit of its probability from -8 to 8 (0 to 255). A text's score is that of its highest window.
+The scores of a prepared part do not change when its events come into a larger segment: they are kept next to its text (PART.scores) and taken from there.
 """
 
-import argparse, ctypes, json, multiprocessing as mp, os, subprocess, sys, time
+import argparse, contextlib, ctypes, functools, json, multiprocessing as mp, os, sys, time, zlib
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 from ilogs import classifier as C, _ngram
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+MAGIC = 0x31524353474F4C49  # "ILOGSCR1", of PART.scores
 
 
 def code(raw):
@@ -45,6 +47,7 @@ def stretch(a):
     return k, names_, out
 
 
+@functools.cache
 def classes():
     """the class of every code point (1: of a word, 2: space, 3: other), from the tokens of ilogs"""
     c = np.full(0x110000, 3, np.uint8)
@@ -57,31 +60,66 @@ def classes():
     return c
 
 
-def all_at_once(pre, ms, threads):
-    """The scores by ilogs_scores.so (scores.cpp), which looks up every n-gram once for all classifiers; None for
-    classifiers that it cannot read: it knows those of ilogs.CATEGORIES and what is trained like them"""
-    lib = os.path.join(HERE, os.environ.get("ILOGS_BUILD", "build"), "ilogs_scores.so")
+def _addresses(arrays):
+    return (ctypes.c_void_p * len(arrays))(*(x.ctypes.data for x in arrays))
+
+
+def _numbers(v):
+    return (ctypes.c_uint64 * len(v))(*v)
+
+
+_TABLES = {}
+
+
+def loaded(names):
+    """what stands for these classifiers as long as this process runs: files of the user can change meanwhile"""
+    return tuple((x, None if x in C.CATEGORIES else os.stat(x).st_mtime_ns) for x in names)
+
+
+def joint(names, threads):
+    """ilogs_scores.so (scores.cpp) with the table of all classifiers, made once: it looks up every n-gram once for all
+    of them. None for classifiers that it cannot read: it knows those of ilogs.CATEGORIES and what is trained like
+    them"""
+    if loaded(names) in _TABLES:
+        return _TABLES[loaded(names)]
+    _TABLES[loaded(names)] = None
+    ms = C._resolve(names)[1]
+    path = os.path.join(HERE, os.environ.get("ILOGS_BUILD", "build"), "ilogs_scores.so")
     windows = {m.window for m in ms}
     same = all(m._native[1:5] == (2, 1, 0, 1) and not m._native[7] for m in ms)
     if not (same and len(ms) <= 200 and len(windows) == 1 and 0 < min(windows) <= 2048):
         return None
-    if not os.path.exists(lib):
-        print(f"{lib} is missing (make -C ilogs_search): the scores take five times as long", file=sys.stderr)
+    if not os.path.exists(path):
+        print(f"{path} is missing (make -C ilogs_search): the scores take five times as long", file=sys.stderr)
         return None
-    text = [np.memmap(p + ".text", np.uint8, "r") if os.path.getsize(p + ".text") else np.zeros(0, np.uint8) for p in pre]
+    lib = ctypes.CDLL(path)
+    lib.ilogs_scores_table.restype = ctypes.c_void_p
+    table = [np.frombuffer(m._native[0], np.uint8) for m in ms]
+    made = lib.ilogs_scores_table(
+        threads, len(ms), _addresses(table), _numbers([len(x) // 8 for x in table]), _addresses([m._keys for m in ms]),
+        _addresses([m._values for m in ms]), _numbers([len(m._keys) for m in ms]),
+    )  # fmt: skip
+    _TABLES[loaded(names)] = lib, ctypes.c_void_p(made), ms
+    return _TABLES[loaded(names)]
+
+
+def all_at_once(pre, names, threads):
+    """The scores of the events of all parts by ilogs_scores.so, or None"""
+    j = joint(names, threads)
+    if j is None:
+        return None
+    lib, table, ms = j
+    text = [
+        np.memmap(p + ".text", np.uint8, "r") if os.path.getsize(p + ".text") else np.zeros(0, np.uint8) for p in pre
+    ]
     off = [np.fromfile(p + ".doff", np.uint64) for p in pre]
     out = np.zeros((len(ms), sum(map(len, off))), np.uint8)
-    table = [np.frombuffer(m._native[0], np.uint8) for m in ms]
-    at = lambda v: (ctypes.c_void_p * len(v))(*(x.ctypes.data for x in v))
-    num = lambda v: (ctypes.c_uint64 * len(v))(*v)
     scale = np.concatenate([m._scale for m in ms]).astype(np.float32)
     const = np.concatenate([m._const for m in ms]).astype(np.float32)
     one = lambda x: ctypes.c_void_p(x.ctypes.data)
-    cls = classes()
-    ctypes.CDLL(lib).ilogs_scores(
-        threads, len(pre), at(text), at(off), num([len(x) for x in off]), num([len(x) for x in text]),
-        len(ms), at(table), num([len(x) // 8 for x in table]), at([m._keys for m in ms]), at([m._values for m in ms]),
-        num([len(m._keys) for m in ms]), one(scale), one(const), ctypes.c_uint64(min(windows)), one(cls), one(out),
+    lib.ilogs_scores(
+        table, threads, len(pre), _addresses(text), _addresses(off), _numbers([len(x) for x in off]),
+        _numbers([len(x) for x in text]), one(scale), one(const), ctypes.c_uint64(ms[0].window), one(classes()), one(out),
     )  # fmt: skip
     return out
 
@@ -94,19 +132,54 @@ def one_by_one(pre, names, procs):
     return np.concatenate([r[2] for r in res], 1)
 
 
-def main():
+@functools.cache
+def stamp(names):
+    """what the scores of a part depend on besides its text: the classifiers of loaded(), in this order"""
+    x = 0
+    for (name, _), m in zip(names, C._resolve([name for name, _ in names])[1]):
+        x = zlib.crc32(name.encode(), x)
+        for v in (m._keys, m._values, m._scale, m._const):
+            x = zlib.crc32(np.ascontiguousarray(v).data.cast("B"), x)
+    return x
+
+
+def scores(pre, names, threads):
+    """a row per classifier, with the events of all parts; what is not in PART.scores yet is found and written there"""
+    kept, new = {}, []
+    for p in pre:
+        n = os.path.getsize(p + ".doff") // 8
+        head = np.array([MAGIC, stamp(loaded(names)), len(names), n], np.uint64)
+        x = np.fromfile(p + ".scores", np.uint8) if os.path.exists(p + ".scores") else np.zeros(0, np.uint8)
+        if len(x) == 32 + len(names) * n and np.array_equal(x[:32].view(np.uint64), head):
+            kept[p] = x[32:].reshape(len(names), n)
+        else:
+            new.append((p, n, head))
+    if new:
+        s = all_at_once([p for p, _, _ in new], names, threads)
+        if s is None:
+            s = one_by_one([p for p, _, _ in new], names, threads)
+        at = 0
+        for p, n, head in new:
+            kept[p] = s[:, at : at + n]
+            at += n
+            with contextlib.suppress(OSError):  # parts that are only to be read
+                with open(p + ".scores.tmp", "wb") as f:
+                    f.write(head.tobytes() + kept[p].tobytes())
+                os.replace(p + ".scores.tmp", p + ".scores")
+    return np.concatenate([kept[p] for p in pre], 1)
+
+
+def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("index")
     p.add_argument("--classifiers", default=",".join(C.CATEGORIES))
     p.add_argument("--procs", type=int, default=mp.cpu_count())
-    a = p.parse_args()
+    a = p.parse_args(argv)
     names = a.classifiers.split(",")
     t0 = time.time()
     pre = [l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")]
-    names_, ms = C._resolve(names)  # loaded once, shared by forked workers
-    s = all_at_once(pre, ms, a.procs)
-    if s is None:
-        s = one_by_one(pre, names, a.procs)
+    names_ = C._resolve(names)[0]  # loaded once, shared by forked workers
+    s = scores(pre, names, a.procs)
     at = 0
     with open(a.index + "/scores.bin.tmp", "wb") as f, open(a.index + "/scores.txt.tmp", "w") as g:
         for k, nm in enumerate(names_):
@@ -121,10 +194,6 @@ def main():
             os.remove(f"{a.index}/{x}")
     for x in ("scores.bin", "scores.txt"):
         os.replace(f"{a.index}/{x}.tmp", f"{a.index}/{x}")
-    programs = os.path.join(HERE, os.environ.get("ILOGS_BUILD", "build"))
-    subprocess.run([programs + "/ilogs_grams", a.index, str(a.procs), "best"], check=True, stdout=sys.stderr)
-    if os.path.exists(a.index + "/cols.txt"):  # the best events per value of a field
-        subprocess.run([programs + "/ilogs_peaks", a.index, str(a.procs)], check=True, stdout=sys.stderr)
     print(
         json.dumps(
             {

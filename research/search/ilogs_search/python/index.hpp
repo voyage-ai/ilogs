@@ -11,6 +11,7 @@
 #include <pybind11/stl.h>
 #include "core/cache.hpp"
 #include "index/catalog.hpp"
+#include "index/ranks.hpp"
 #include "index/sessions.hpp"
 #include "index/shapes.hpp"
 #include "index/strings.hpp"
@@ -27,6 +28,36 @@ using namespace pybind11::literals;
 // The filter of a query for every segment, and for the bits that say which segments can have an event that passes
 struct Filts : std::vector<Filt> {
     Where where;
+    std::vector<u8> made;  // per segment: those that a Share left out are compiled when they are asked for
+};
+// The part of a query that one process does (serve.py): only some of the segments, and no new one is begun when the
+// time is over. Those that are then left are named, and other processes get them
+struct Share {
+    std::vector<u8> mine;  // per segment; empty: all
+    double until = 1e300;
+    std::vector<u32> piece;  // per segment; empty: each is one. What is begun of a piece is done
+    size_t done = 0;
+    std::vector<u8> begun;  // per piece
+    std::vector<u32> left;
+    bool has(size_t i) const { return mine.empty() || mine[i]; }
+    // called for a segment that has to be searched: true if it is left
+    bool leaves(size_t i) {
+        const size_t p = of(i);
+        if (begun.size() <= p)
+            begun.resize(p + 1);
+        if (done && !begun[p] && now() >= until) {
+            left.push_back((u32)i);
+            return true;
+        }
+        done++;
+        begun[p] = 1;
+        return false;
+    }
+    size_t of(size_t i) const { return piece.empty() ? i : piece[i]; }
+    // after the search: whether the piece of segment i is left
+    bool was_left(size_t i) const {
+        return std::any_of(left.begin(), left.end(), [&](u32 x) { return of(x) == of(i); });
+    }
 };
 // A query with its strings and expression made ready (nothing of Python is left in it, so it runs without the GIL), and
 // what comes out
@@ -41,7 +72,9 @@ struct Ask {
     u64 least = 0;  // with rank: events with a lower value may be left out, as better ones are known from elsewhere
     u64 per = 1;
     int T = 1, typos = 1;
-    bool every = false;    // all events are wanted, not the newest: see Index::every
+    bool every = false;      // all events are wanted, not the newest: see Index::every
+    Share* share = nullptr;  // null: all segments
+    bool has(size_t i) const { return !share || share->has(i); }
     bool as_text = false;  // no engine accepts the expression: it is searched as plain text, and the answer says so
 };
 struct Answer {
@@ -62,6 +95,23 @@ struct Part {
     std::shared_ptr<Catalog> bits;
     size_t first = 0;
     size_t end() const { return first + bits->h->segments; }
+    bool has(const Part& x, size_t j) const {  // from its segment j on it has those of x
+        const u64 n = x.bits->h->segments;
+        bool same = j + n <= bits->h->segments;
+        for (u64 i = 0; same && i < n; i++)
+            same = x.bits->facts[i].id == bits->facts[j + i].id;
+        return same;
+    }
+};
+// The words of some segments of an index that follow each other (index/ranks.hpp)
+struct RankPart {
+    std::shared_ptr<Ranks> words;
+    size_t first = 0;
+    size_t end() const { return first + words->h->segments; }
+    bool has(const RankPart& x, size_t j) const {
+        const u64 n = x.words->h->segments;
+        return j + n <= words->h->segments && !memcmp(x.words->seg, words->seg + j, n * sizeof(RankedSegment));
+    }
 };
 // Which segments can hold the strings of a query. The pieces of the strings are hashed once for all segments; a part is
 // asked when the search comes to one of its segments (the newest first), and by then its rows are in the cache, as each
@@ -183,13 +233,13 @@ struct Index {
         std::shared_ptr<Dead> d;
     };
     mutable std::vector<std::shared_ptr<Odd>> odd, tiny;
-    static std::mutex& odd_lock() {
-        static std::mutex m;
+    static Lock& odd_lock() {
+        static Lock m;
         return m;
     }
     std::shared_ptr<Odd> odd_of(size_t i, bool small) const {
         auto& v = small ? tiny : odd;
-        std::lock_guard<std::mutex> l(odd_lock());
+        std::lock_guard<Lock> l(odd_lock());
         v.resize(shards.size());
         const Shard& s = *shards[i];
         const auto was = v[i] && v[i]->s == &s ? v[i] : nullptr;
@@ -203,27 +253,19 @@ struct Index {
             o->many = was->many;
             o->ev = was->ev;
         } else {
-            const u64 a = s.h.C['\n'], n = s.h.C['\n' + 1] - a, N = s.h.ndocs;
-            o->many = n > 1000;
-            if (n && !o->many) {
-                const Shard::Span x{a, a + n};
-                s.docs_of(&x, 1, o->ev);
-            }
-            if (small)
-                for (u64 d = 0; d < N && !o->many; d++)
-                    if ((d + 1 < N ? s.doc_start[d + 1] : s.h.n - 1) - s.doc_start[d] <= 3) {
-                        o->ev.push_back((u32)d);
-                        o->many = o->ev.size() > 10000;
-                    }
-            std::sort(o->ev.begin(), o->ev.end());
-            o->ev.erase(std::unique(o->ev.begin(), o->ev.end()), o->ev.end());
+            const Array<u32>& known = cols[i]->tiny;  // of open.bin: whether they are many, then they
+            if (small && !known.empty()) {
+                o->many = known[0];
+                o->ev.assign(known.begin() + 1, known.end());
+            } else
+                o->ev = s.odd_events(small, o->many);
         }
         if (!o->ev.empty() && !o->many) {
             o->d = std::make_shared<Dead>();
             if (dead[i])
                 *o->d = *dead[i];
             else
-                o->d->bits.assign(s.h.ndocs / 64 + 1, 0);
+                o->d->bits.assign(s.h.ndocs / 64 + 2, 0);  // Filt::bits reads one more
             for (u32 d : o->ev)
                 if (!o->d->has(d)) {
                     o->d->list.push_back(d);
@@ -242,6 +284,7 @@ struct Index {
     std::vector<Covered> covered;
     std::shared_ptr<Index> rest;  // the segments without a table; null: none, or no table at all
     std::vector<Part> parts;      // the bits that say which segments a query has to ask, in the order of the segments
+    std::vector<RankPart> ranks;  // what a ranking by words knows of the segments before it opens them, likewise
     Kept<Filts> filters;          // compiled, by what search.py passed
     Kept<RankOrder> orders;       // of rankings, by the field and the filter
     Index(const std::string& path, bool ram) {
@@ -329,9 +372,15 @@ struct Index {
         lists.push_back(w);
         grams.push_back(gr);
         sets.push_back(se);
-        marks.push_back(segment_mark(*s, *c));
+        Array<u64> mark;
+        if (c->shelf) {
+            c->shelf.take(c->tiny);
+            c->shelf.take(mark);
+        }
+        marks.push_back(mark.empty() ? segment_mark(*s, *c) : mark[0]);
         odd_of(shards.size() - 1, true);
         bits_of(shards.size() - 1, ram);
+        ranks_of(shards.size() - 1, ram);
     }
     // the bits of segment i alone, after those of the segments before it; without them the segment is always asked
     void bits_of(size_t i, bool ram) {
@@ -341,37 +390,49 @@ struct Index {
             bits->facts[0].text == s.h.n && bits->facts[0].events == s.h.ndocs)
             parts.push_back({bits, i});  // else as if it had not been built
     }
+    // the same for the words of segment i; without them a ranking opens it always
+    void ranks_of(size_t i, bool ram) {
+        const Shard& s = *shards[i];
+        auto x = std::make_shared<Ranks>();
+        if (!switches().no_ranks && lists[i]->h && x->open(s.dir + "/ranks.bin", ram) && x->h->segments == 1 &&
+            x->seg[0].text == s.h.n && x->seg[0].events == s.h.ndocs)
+            ranks.push_back({x, i});
+    }
     // the same index with the bits of many segments in one file each (ilogs_route merge), in place of their own. A file
     // that is not made from the bits of segments that follow each other here is left out
     std::shared_ptr<Index> with_routes(const std::vector<std::string>& files, bool ram) const {
         auto o = std::make_shared<Index>(*this);
         for (auto& f : files) {
             auto bits = std::make_shared<Catalog>();
-            if (switches().no_route || !bits->open(f, ram))
-                continue;
-            auto& v = o->parts;
-            const size_t n = bits->h->segments;
-            for (size_t a = 0; a < v.size(); a++) {
-                size_t e = a, j = 0;  // the parts from a to e have the first j segments of the file
-                const auto same = [&](const Part& p) {
-                    const u64 m = p.bits->h->segments;
-                    if (p.first != v[a].first + j || j + m > n)
-                        return false;
-                    for (u64 x = 0; x < m; x++)
-                        if (p.bits->facts[x].id != bits->facts[j + x].id)
-                            return false;
-                    return true;
-                };
-                for (; j < n && e < v.size() && same(v[e]); e++)
-                    j += v[e].bits->h->segments;
-                if (j < n)
-                    continue;
-                v[a].bits = bits;
-                v.erase(v.begin() + a + 1, v.begin() + e);
-                break;
-            }
+            if (!switches().no_route && bits->open(f, ram))
+                together(o->parts, Part{bits, 0});
         }
         return o;
+    }
+    // the same with their words (ilogs_ranks)
+    std::shared_ptr<Index> with_ranks(const std::vector<std::string>& files, bool ram) const {
+        auto o = std::make_shared<Index>(*this);
+        for (auto& f : files) {
+            auto words = std::make_shared<Ranks>();
+            if (!switches().no_ranks && words->open(f, ram))
+                together(o->ranks, RankPart{words, 0});
+        }
+        return o;
+    }
+    // puts `many` in place of the parts that have its segments
+    template <class P> static void together(std::vector<P>& v, P many) {
+        const size_t n = many.end();
+        for (size_t a = 0; a < v.size(); a++) {
+            size_t e = a, j = 0;  // the parts from a to e have the first j of them
+            for (; j < n && e < v.size() && v[e].first == v[a].first + j && many.has(v[e], j); e++)
+                j += v[e].end() - v[e].first;
+            if (j < n)
+                continue;
+            many.first = v[a].first;
+            v[a] = many;
+            v.erase(v.begin() + a + 1, v.begin() + e);
+            return;
+        }
     }
     // the same index without these events (all that are deleted, not only new ones)
     std::shared_ptr<Index> without(std::vector<u64> ids) const {
@@ -398,6 +459,43 @@ struct Index {
         o->arrange();
         return o;
     }
+    // the segments of all these indexes, in this order, without tables: they are shared, not opened again
+    static std::shared_ptr<Index> joined(const std::vector<std::shared_ptr<Index>>& all) {
+        auto o = std::make_shared<Index>(*all.at(0));
+        o->tables.clear();
+        o->pattern_view = nullptr;
+        o->odd.resize(o->shards.size());
+        o->tiny.resize(o->shards.size());
+        for (size_t j = 1; j < all.size(); j++) {
+            const Index& x = *all[j];
+            const size_t first = o->shards.size();
+            const u64 events = o->doc_base.back() + o->shards.back()->h.ndocs;
+            const auto add = [](auto& to, const auto& v) {
+                to.insert(to.end(), v.begin(), v.end());
+            };
+            add(o->shards, x.shards);
+            add(o->own, x.own);
+            add(o->shapes, x.shapes);
+            add(o->dead, x.dead);
+            add(o->cols, x.cols);
+            add(o->lists, x.lists);
+            add(o->grams, x.grams);
+            add(o->sets, x.sets);
+            add(o->marks, x.marks);
+            add(o->odd, x.odd);
+            add(o->tiny, x.tiny);
+            o->odd.resize(o->shards.size());
+            o->tiny.resize(o->shards.size());
+            for (u64 b : x.doc_base)
+                o->doc_base.push_back(events + b);
+            for (auto& p : x.parts)
+                o->parts.push_back({p.bits, first + p.first});
+            for (auto& p : x.ranks)
+                o->ranks.push_back({p.words, first + p.first});
+        }
+        o->arrange();
+        return o;
+    }
     // the first n segments, shared with this index, and the segments in dirs: searches that run on this one are not
     // disturbed
     std::shared_ptr<Index> with(size_t n, const std::vector<std::string>& dirs, bool ram) const {
@@ -416,6 +514,10 @@ struct Index {
             o->parts.pop_back();
         for (size_t i = o->parts.empty() ? 0 : o->parts.back().end(); i < n; i++)
             o->bits_of(i, ram);  // they shared a file with segments that are gone
+        while (!o->ranks.empty() && o->ranks.back().end() > n)
+            o->ranks.pop_back();
+        for (size_t i = o->ranks.empty() ? 0 : o->ranks.back().end(); i < n; i++)
+            o->ranks_of(i, ram);
         for (auto& d : dirs)
             o->attach(d, ram);
         o->arrange();
@@ -467,7 +569,8 @@ struct Index {
     Filt filter(size_t i, const py::handle& h) const;
     static const std::vector<PyObject*>& names(const Col& c);
     Where where(const py::handle& h) const;
-    std::unique_ptr<Filts> filts(const py::handle& h, const std::string& key) const;
+    std::unique_ptr<Filts> filts(const py::handle& h, const std::string& key, const Share* share = nullptr) const;
+    void fill(Filts& v, const py::handle& h, const Share* share) const;
     void run(Ask& a, Answer& ans) const;
     void compile(const Ask& a, Compiled& c) const;
     void add_odd(size_t i, const Odd& odd, const Query& q, const std::shared_ptr<Regex>& re, Out& o) const;
@@ -491,14 +594,14 @@ struct Index {
     py::dict result(Ask& a, Answer& x) const;
     py::dict query(const std::vector<Strs>& all, const Strs& none, const py::object& regex, bool icase, bool implied,
                    const py::object& filt, size_t k, bool count, const std::string& group, u64 per, int T,
-                   const std::string& rank, const std::string& fuzzy, int typos, const std::string& prog,
-                   u64 least) const;
+                   const std::string& rank, const std::string& fuzzy, int typos, const std::string& prog, u64 least,
+                   Share* share) const;
     std::vector<std::tuple<py::bytes, bool, double>> terms(const std::vector<u64>& ev, size_t most) const;
-    bool text(const std::string& q, size_t k, bool count, long long& docs, std::vector<u64>& top,
-              std::string& plan) const;
+    bool text(const std::string& q, size_t k, bool count, long long& docs, std::vector<u64>& top, std::string& plan,
+              Share* share = nullptr) const;
     py::dict words(const Strs& ws, const std::vector<double>& weight, const std::vector<bool>& exact,
                    const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, int T,
-                   const std::vector<double>& given, double floor) const;
+                   const std::vector<double>& given, double floor, Share* share) const;
     static bool one_string(const Ask& a, std::string& x);
     static bool table_classes(const Totals& t, const py::handle& where, std::vector<u8>& ok);
     static bool table_times(const py::handle& where, u64& lo, u64& hi);
@@ -546,6 +649,8 @@ struct Index {
         }
         for (auto& p : parts)
             f.push_back(p.bits->path);
+        for (auto& p : ranks)
+            f.push_back(p.words->path);
         return f;
     }
     py::bytes text_slice(size_t s, u64 pos, u64 len) const {

@@ -347,6 +347,7 @@ inline std::shared_ptr<Index> Index::pick(const std::vector<size_t>& keep) const
     take(o->marks);
     // the bits of many segments in one file stay only if all of them do, side by side; else those segments are asked
     o->parts.clear();
+    o->ranks.clear();  // counts do not need them
     for (auto& p : parts) {
         const size_t at = std::lower_bound(keep.begin(), keep.end(), p.first) - keep.begin(), m = p.end() - p.first;
         if (at + m <= keep.size() && keep[at] == p.first && keep[at + m - 1] == p.end() - 1)

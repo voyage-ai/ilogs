@@ -321,6 +321,7 @@ struct Runner {
         Gate g;
         std::string name;
         std::shared_ptr<RxLit> lit;
+        std::shared_ptr<RxScan> scan;  // when it is no RxLit: where it can begin, or null
     };
 
     // ---- query/regex/order.hpp
@@ -335,6 +336,17 @@ struct Runner {
             Th t;
             std::vector<Cand> c;
             std::vector<u32> good;
+            u32 skip = 0;                                             // see ask_zones
+            void open(const std::vector<Seg>& segs, const Work& W) {  // for `walk`, once
+                if (f)
+                    return;
+                f.reset(new RxWalk);
+                f->tally = W.tally;
+                for (auto& x : segs) {
+                    g.push_back(x.g);
+                    f->add(x.rx->T, *x.rx->fw, x.gap, x.lit, x.scan);
+                }
+            }
         };
         std::vector<Own> own;
         std::shared_ptr<RxWalk::Tally> tally = std::make_shared<RxWalk::Tally>();
@@ -348,7 +360,10 @@ struct Runner {
     EvSet::P repeats(const std::vector<Seg>& segs, EvSet& a) const;
     template <class F> void walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, u64* m, u32 sure, F out) const;
     std::vector<u32> in_order(const std::vector<Seg>& segs, const std::vector<u32>& d, Work& W, u32 sure) const;
-    template <class F> void put_zones(const EvSet& a, EvSet& o, int T, F f) const;
+    template <class M> void ask_zones(Work::Own& w, size_t first, bool back, size_t k, M map) const;
+    void ask_events(const std::vector<u32>& d, size_t a, size_t e) const;
+    bool zone_map(const EvSet& a, u64 z, u64* m) const;
+    template <class A, class F> void put_zones(const EvSet& a, EvSet& o, int T, A ask, F f) const;
     void in_order(const std::vector<Seg>& segs, const EvSet& a, Work& W, u32 sure, EvSet& out) const;
     void make(Work& W) const;
     std::vector<u32> holds(const std::vector<u32>& d, Work& W) const;
@@ -533,6 +548,7 @@ inline bool Runner::matches(const u8* p, u64 len, Th& t, const Gate* g, u32 u, u
         return q.rx->any || (q.rx->one && len > 0);
     if (!t.dfa)
         t.dfa = Shared<RxDfa>::take(dfas, q.T, *q.rx->fw);
+    t.dfa->next_event();
     if (!g || !g->rx.on)
         return rx_run(*t.dfa, p, 0, len, len, len, t.seen);
     u64 to;

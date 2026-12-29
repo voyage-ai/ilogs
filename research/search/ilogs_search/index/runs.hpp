@@ -11,8 +11,8 @@ namespace ilogs_search {
 struct Runs {
     static constexpr u64 HOUR = 3600;
     struct List {
-        std::vector<u32> at, val, first, low;
-        std::vector<u64> some;
+        Array<u32> at, val, first, low;
+        Array<u64> some;
         u64 lo = 0, hi = 0;
     };  // at: first event of every stretch, then the number of events; val: its value; first: per zone of 4096 events
         // the stretch that holds its first event.
@@ -25,13 +25,13 @@ struct Runs {
         u64 a, b, c;
     };
     static constexpr u64 FAR = 64;
-    std::map<const Col*, std::vector<Far>> far;
-    std::vector<u8> len;
-    std::vector<std::pair<u8, u8>> zlen;  // len: class of the length of an event, zlen: per zone the least and greatest
+    std::map<const Col*, Array<Far>> far;
+    Array<u8> len;
+    Array<std::pair<u8, u8>> zlen;  // len: class of the length of an event, zlen: per zone the least and greatest
     // up to 256 classes with about as many events each: class c starts at length from[c]. The roundest number in reach
     // starts a class, as people ask for round ones
-    std::vector<u64> from;
-    std::vector<u8> small;  // small: classes of lengths below 65536
+    Array<u64> from;
+    Array<u8> small;  // small: classes of lengths below 65536
     u32 cls(u64 x) const {
         return x < small.size() ? small[x] : (u32)(std::upper_bound(from.begin(), from.end(), x) - from.begin() - 1);
     }
@@ -45,25 +45,30 @@ struct Runs {
     }  // the roundest of a + 1 .. b
     void classes(std::vector<u64> v) {
         std::sort(v.begin(), v.end());
-        from.assign(1, 0);
-        small.clear();
+        std::vector<u64> at{0};
         for (int i = 1; i < 256; i++)
-            if (const u64 x = v[i * v.size() / 256]; x > from.back())
-                from.push_back(round(from.back(), x));
+            if (const u64 x = v[i * v.size() / 256]; x > at.back())
+                at.push_back(round(at.back(), x));
+        from = std::move(at);
+        small = {};
         std::vector<u8> t(65536);
         for (u32 i = 0; i < 65536; i++)
             t[i] = (u8)cls(i);
-        small.swap(t);
+        small = std::move(t);
     }
-    void open(const Cols& C, const u64* D, u64 end) {
+    void open(Cols& C, const u64* D, u64 end) {
         const u64 n = C.n, nz = (n + 4095) / 4096;
         if (!n)
             return;
+        if (C.shelf) {
+            made(C.shelf, C);
+            return;
+        }
         const auto L = [&](u64 d) {
             return (d + 1 < n ? D[d + 1] : end) - D[d] - 1;
         };
-        len.resize(n + 64);
-        zlen.assign(nz, {255, 0});
+        std::vector<u8> len(n + 64);
+        std::vector<std::pair<u8, u8>> zlen(nz, {255, 0});
         std::vector<u64> v;
         for (u64 d = 0; d < n; d += n / 65536 + 1)
             v.push_back(L(d));
@@ -75,11 +80,17 @@ struct Runs {
                 zlen[b].first = std::min(zlen[b].first, c);
                 zlen[b].second = std::max(zlen[b].second, c);
             }
+        this->len = std::move(len);
+        this->zlen = std::move(zlen);
         for (auto& [nm, c] : C.c)
             if (c.w == 4) {
                 const bool num = c.values.empty();
                 const u32* p = (const u32*)c.p;
-                List l;
+                struct {
+                    std::vector<u32> at, val, first, low;
+                    std::vector<u64> some;
+                    u64 lo = 0, hi = 0;
+                } l;
                 if (num) {
                     l.some.assign(n / 64 + 1, 0);
                     l.low.assign(nz, ~0u);
@@ -114,12 +125,13 @@ struct Runs {
                         i++;
                     l.first.push_back(i);
                 }
-                of.emplace(&c, std::move(l));
+                of.emplace(&c, List{std::move(l.at), std::move(l.val), std::move(l.first), std::move(l.low),
+                                    std::move(l.some), l.lo, l.hi});
             }
         for (auto& [nm, c] : C.c) {
             const auto& z = C.zone.at(nm);
             const List* const l = list(c);
-            auto& v = far[&c];
+            std::vector<Far> v;
             for (u64 b = 0; b < nz; b++) {
                 const u64 low = l && !l->low.empty() ? l->low[b] : z[b].first;
                 if (b % FAR == 0)
@@ -128,6 +140,35 @@ struct Runs {
                 x.a = c.values.empty() ? std::min(x.a, z[b].first) : x.a | z[b].first;
                 x.b = std::min(x.b, low);
                 x.c = std::max(x.c, z[b].second);
+            }
+            far[&c] = std::move(v);
+        }
+    }
+    // reads from open.bin or writes to it what open() makes
+    template <class S> void made(S& s, const Cols& C) {
+        s.take(from);
+        s.take(small);
+        s.take(len);
+        s.take(zlen);
+        for (auto& [nm, c] : C.c) {
+            s.take(far[&c]);
+            if (c.w != 4)
+                continue;
+            const auto i = of.find(&c);
+            List l = i == of.end() ? List() : i->second;
+            Array<u64> ends;
+            if (!l.at.empty())
+                ends = std::vector<u64>{l.lo, l.hi};
+            s.take(ends);
+            s.take(l.at);
+            s.take(l.val);
+            s.take(l.first);
+            s.take(l.low);
+            s.take(l.some);
+            if (i == of.end() && !l.at.empty()) {
+                l.lo = ends[0];
+                l.hi = ends[1];
+                of.emplace(&c, std::move(l));
             }
         }
     }

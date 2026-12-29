@@ -577,10 +577,13 @@ OPT = [
     "cols.bin",
     "scores.txt",
     "cols.txt",
+    "open.bin",
 ]
+OLD = "a typos.bin of the old format"  # is ignored
 tmp = tempfile.mkdtemp()
 for f in [
     *[(x,) for x in OPT],
+    (OLD,),
     ("rows.bin", "sets.bin"),
     ("rows.bin", "grams.bin", "sets.bin"),
     ("mx.bin", "grams.bin"),
@@ -599,6 +602,10 @@ for f in [
             for y in os.listdir(f"{P}/{s}")
             if y not in f or s not in part
         ]
+        if OLD in f and os.path.exists(f"{X}/{s}/typos.bin"):
+            b = open(f"{X}/{s}/typos.bin", "rb").read()
+            os.remove(f"{X}/{s}/typos.bin")
+            open(f"{X}/{s}/typos.bin", "wb").write(b"iltypos1" + b[8:])
     if os.path.exists(P + "/plan"):
         os.symlink(os.path.realpath(P + "/plan"), X + "/plan")
     try:

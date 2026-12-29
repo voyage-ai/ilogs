@@ -1,5 +1,6 @@
 """ilogs prepare: input files (jsonl with a "text" field, or parquet with a "text" column) -> OUT/<name>.text/.doff/.meta/.moff,
-one process per input file. A file whose text exceeds --chunk_bytes is split into parts <name>_pNN.
+one process per input file. A file whose text exceeds --chunk_bytes is split into parts <name>_pNNNNN, and so is a jsonl
+file when there are fewer files than processes (PIECE bytes for each part).
 
 .text = for each document 0xFF + UTF-8 text (as infini-gram mini's prepare), .doff = u64 offset of each document's 0xFF,
 .meta = one JSON line per document {"path", "linenum", "metadata"} (the same record infini-gram mini stores; linenum = line
@@ -11,6 +12,9 @@ import argparse, glob, os, time
 import multiprocessing as mp
 import numpy as np
 import orjson
+
+
+PIECE = 1 << 23  # bytes of a jsonl file that one process reads at a time
 
 
 def records(path):
@@ -44,6 +48,9 @@ class Writer:
         self.t += len(b)
         self.m += len(r)
 
+    def event(self, text, meta, rel, line):
+        self.add(b"\xff" + text.encode("utf-8"), orjson.dumps({"path": rel, "linenum": line, "metadata": meta}) + b"\n")
+
     def close(self):
         for ext, data in (
             (".text", b"".join(self.text)),
@@ -57,22 +64,52 @@ class Writer:
             os.replace(self.base + ext + ".tmp", self.base + ext)
 
 
+def clear(name):
+    """removes the parts of an earlier run, and what is kept next to them"""
+    for f in glob.glob(glob.escape(name) + ".*") + glob.glob(glob.escape(name) + "_p[0-9][0-9]*"):
+        os.remove(f)
+
+
+def pieces(path, rel, out):
+    """a jsonl file as pieces from line to line: (path, rel, name of the part, first byte, bytes, number of the first line)"""
+    name, todo, a, line = os.path.join(out, os.path.basename(path).rsplit(".", 1)[0]), [], 0, 0
+    clear(name)
+    with open(path, "rb") as f:
+        while x := f.read(PIECE):
+            x += f.readline()
+            todo.append((path, rel, f"{name}_p{len(todo):05d}", a, len(x), line))
+            a += len(x)
+            line += x.count(b"\n")
+    return todo
+
+
+def piece(path, rel, base, a, size, line):
+    """one part from a piece of a jsonl file"""
+    with open(path, "rb") as f:
+        f.seek(a)
+        lines = f.read(size).split(b"\n")
+    w = Writer(base)
+    for i, x in enumerate(lines if lines[-1] else lines[:-1]):
+        d = orjson.loads(x)
+        w.event(d.pop("text"), d, rel, line + i)
+    w.close()
+
+
 def one(path, rel, out, chunk_bytes, delete_input, split_key=""):
     name = os.path.join(out, os.path.basename(path).rsplit(".", 1)[0])
     if os.path.exists(name + ".done"):  # every part of this file is finished
         return
-    for f in glob.glob(glob.escape(name) + ".*") + glob.glob(glob.escape(name) + "_p[0-9][0-9]*"):
-        os.remove(f)  # parts of an interrupted run (a finished first part does not mean the file is done)
-    parts, cur, nparts = [], {}, {}  # with split_key: one stream of parts per label, named NAME_k<label>_pNN
+    clear(name)  # parts of an interrupted run (a finished first part does not mean the file is done)
+    parts, cur, nparts = [], {}, {}  # with split_key: one stream of parts per label, named NAME_k<label>_pNNNNN
     for i, (text, meta) in enumerate(records(path)):
         lab = str(meta.get(split_key)) if split_key else None
         w = cur.get(lab)
         if w is None:
             k = nparts.get(lab, 0)
             nparts[lab] = k + 1
-            w = cur[lab] = Writer(f"{name}_k{lab}_p{k:02d}" if split_key else f"{name}_p{k:02d}")
+            w = cur[lab] = Writer(f"{name}_k{lab}_p{k:05d}" if split_key else f"{name}_p{k:05d}")
             parts.append(w)
-        w.add(b"\xff" + text.encode("utf-8"), orjson.dumps({"path": rel, "linenum": i, "metadata": meta}) + b"\n")
+        w.event(text, meta, rel, i)
         if w.t >= chunk_bytes:
             w.close()
             cur[lab] = None
@@ -87,7 +124,7 @@ def one(path, rel, out, chunk_bytes, delete_input, split_key=""):
         os.remove(path)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data_dir", required=True)
     ap.add_argument("--out", required=True)
@@ -96,7 +133,7 @@ def main():
     ap.add_argument("--delete_input", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="only the first N input files (sorted)")
     ap.add_argument("--split_key", default="", help="metadata field (e.g. int_score): separate parts per value")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     paths = sorted(
         glob.glob(os.path.join(a.data_dir, "**", "*.jsonl"), recursive=True)
@@ -105,12 +142,18 @@ def main():
     if a.limit:
         paths = paths[: a.limit]
     t = time.time()
-    with mp.Pool(min(a.procs, len(paths))) as p:
-        p.starmap(
-            one,
-            [(x, os.path.relpath(x, a.data_dir), a.out, a.chunk_bytes, a.delete_input, a.split_key) for x in paths],
-            chunksize=1,
-        )
+    rel = lambda x: os.path.relpath(x, a.data_dir)
+    large = []  # jsonl files whose pieces are read side by side, when there are fewer files than processes
+    if not (a.delete_input or a.split_key) and 2 * len(paths) <= a.procs:
+        large = [x for x in paths if x.endswith(".jsonl") and PIECE < os.path.getsize(x) <= a.chunk_bytes]
+    whole = [(x, rel(x), a.out, a.chunk_bytes, a.delete_input, a.split_key) for x in paths if x not in large]
+    cut = [y for x in large for y in pieces(x, rel(x), a.out)]
+    if len(whole) + len(cut) == 1:
+        [one(*x) for x in whole] or piece(*cut[0])
+    else:
+        with mp.Pool(min(a.procs, len(whole) + len(cut))) as p:
+            p.starmap(one, whole, chunksize=1)
+            p.starmap(piece, cut, chunksize=1)
     print(f"[step] prepare: {time.time() - t:.3f} s ({len(paths)} files)")
 
 

@@ -81,7 +81,7 @@ if __name__ == "__main__":
     for i in r.sample(range(n), min(n, 40)):
         x = B.text_slice(i, 0, B.shard_n(i) - 1).split(b"\xff")[1:]
         texts += r.sample(x, min(len(x), 20))
-    values = {f: set() for f in ("source", "role", "tool", "model", "session")}
+    values = {f: set() for f in ("source", "role", "tool", "error", "model", "session")}
     for s in r.sample(segments, min(n, 40)):
         f = open(s + "/cols.txt").read().split("\n")
         v = open(s + "/cols.vals", "rb").read()
@@ -138,6 +138,9 @@ if __name__ == "__main__":
             q["any"] = [piece(30), piece(30)]
         elif c < 0.72:
             x = [re.escape(re.sub(r"[^ -~]", "", piece(20))) for _ in range(3)]
+            lines = r.choice(texts).decode("utf-8", "replace").split("\n")  # ^ and $ are at lines
+            line, m = r.choice(lines), r.randint(1, 12)
+            start, end = re.escape(line[:m]), re.escape(line[-m:])
             q["regex"] = r.choice(
                 [
                     x[0] + r"\w*",
@@ -146,12 +149,21 @@ if __name__ == "__main__":
                     f"(?i){x[0]}",
                     rf"{x[0]}[0-9a-f]+{x[1]}",
                     r"\d+ " + x[2],
+                    r"\b" + x[0][:9],
+                    f'(?<="){x[0][:5]}',
+                    f"(^|{x[1]}){x[0][:3]}",
+                    f"{x[0]}$" + r.choice(["", x[1]]),
+                    f"^({start}|{x[1]})",
+                    f"({end}|{x[1]})$",
                 ]
             )
         elif c < 0.8:
-            y = list(piece(40))
-            y[r.randrange(len(y))] = "x"
-            q |= dict(fuzzy="".join(y), typos=r.choice([1, 2]))
+            y, q["typos"] = list(piece(40)), r.choice([1, 1, 2, 3])
+            for _ in range(r.randint(1, q["typos"])):
+                p = r.randrange(len(y))
+                y[p : p + r.randint(0, 1)] = r.choice(["", "x", r.choice(y), "_"])
+                y = y or ["a"]
+            q["fuzzy"] = "".join(y)
         if r.random() < 0.15:
             q["none"] = [piece(6)]
         if r.random() < 0.25 and "fuzzy" not in q:
@@ -209,9 +221,9 @@ if __name__ == "__main__":
         [os.remove(f) for f in old]  # as add() does
     A = [A, Search(segments[0], ram=False, new_dir=f"{work}/new")]
     for x in A:
-        assert sum(f.endswith("route.bin") for f in x.ix.files()) == 1 + (n - 1) % 3, x.routes
-        assert sum(k for _, k in x.routes) == (n - 1) // 3 * 3
-        assert len([f for f in os.listdir(work + "/new") if f.startswith("routes")]) == len(x.routes)
+        assert sum(f.endswith("route.bin") for f in x.ix.files()) == 1 + (n - 1) % 3, x.groups["routes"]
+        assert sum(k for _, k in x.groups["routes"]) == (n - 1) // 3 * 3
+        assert len([f for f in os.listdir(work + "/new") if f.startswith("routes")]) == len(x.groups["routes"])
         for t in r.sample(texts, 100):
             q = dict(text=t[:30], limit=0, count=True)
             assert (

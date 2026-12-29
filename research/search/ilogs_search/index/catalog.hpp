@@ -6,6 +6,9 @@
 //         each other, and of every 4 runs of 12 bytes in a row the one with the lowest hash. A string can only be in
 //         the segments that have all its pieces. Half of the bits are set: a string has many pieces, and more bits for
 //         each would hardly refuse more (what fails is a string whose pieces are all there, but not together).
+//         Also every 2 to 5 bytes, for short strings, expressions and strings with typos: there are few different
+//         ones, so they get more bits each. And for some fields (Key::paired) the pieces of the events with a value, as
+//         long as these are a small part of the text: they refuse a string that only occurs in other events.
 //   keys: ROWS rows for every value of a field, for the hours and days with events, and for the highest score of each
 //         classifier among the events with a value (levels).
 // And per segment: its first and last time and highest scores (Facts).
@@ -15,13 +18,14 @@
 // low bits: so the table of a segment with fewer rows is repeated when it is put together with larger ones.
 #pragma once
 #include "core/files.hpp"
+#include "core/switches.hpp"
 #include <map>
 #include <memory>
 
 namespace ilogs_search {
 
 struct CatalogHeader {
-    static constexpr u64 MAGIC = 0x3147544143534C49ULL;
+    static constexpr u64 MAGIC = 0x3247544143534C49ULL;
     static constexpr int SCORES = 16;
     u64 magic = MAGIC, segments = 0, width = 0, key_rows = 0, text_rows = 0, names = 0, names_bytes = 0, keys = 0,
         text = 0, unused[7] = {};
@@ -37,6 +41,7 @@ static_assert(sizeof(Facts) == 64, "catalog");
 
 struct Pieces {
     static constexpr u64 SHORT = 8, LONG = 12, RUN = 4;
+    static constexpr int SMALL = 2, SMALLS = 4, BITS[SMALLS] = {4, 4, 4, 3};  // 2 to 5 bytes, bits for each
     static u8 fold(u8 c) { return c >= 'A' && c <= 'Z' ? c | 32 : c; }
     static u64 mix(u64 x) {
         x ^= x >> 33;
@@ -45,6 +50,13 @@ struct Pieces {
         x *= 0xC4CEB9FE1A85EC53ULL;
         return x ^ (x >> 33);
     }
+    // the n < 8 bytes at the low end of v
+    static u64 small(u64 v, int n) { return mix((v & ((1ULL << 8 * n) - 1)) + (u64)n * 0x9E3779B97F4A7C15ULL); }
+    // All other rows of a piece are among the 512 around its first: in one segment they are one read of the memory
+    static u64 more(u64 h, int bit) { return bit ? (h & ~511ULL) | (h >> (28 + 9 * bit) & 511) : h; }
+    // a piece of an event with this value (Key::value)
+    static u64 with(u64 h, u64 value) { return (h & ~511ULL) | (mix(h ^ value) & 511); }
+    static bool paired(int n) { return n == 5 || n == 8; }  // the lengths that are kept with a value too
     // The pieces of p[0, m), a stretch of text without the separators of events: a(hash) for those of 8 bytes, b(hash)
     // for the chosen ones of 12. plain: only pieces and runs that are all ASCII, for a search that ignores case (which
     // other bytes count as letters there is not ours to say)
@@ -107,6 +119,9 @@ struct Key {
     static u64 scored(u64 value, const std::string& classifier, int i) {
         return Pieces::mix(value ^ hash(classifier, 4 + i));
     }
+    // Fields whose values have pieces of their own. Not with too many events: the value is named as left_out then
+    static bool paired(const std::string& field) { return field == "tool" || field == "error" || field == "role"; }
+    static u64 left_out(u64 value) { return Pieces::mix(value + 5); }
     static u64 levels(const std::string& field) { return hash(field, 3); }  // its values have levels
     static u64 row(u64 key, int i) { return Pieces::mix(key + (u64)i * 0x9E3779B97F4A7C15ULL); }
 };
@@ -172,117 +187,174 @@ struct Catalog {
 // The strings of a query as rows of the text table, hashed once for all segments
 struct Sieved {
     struct Str {
-        u32 from, to;  // its hashes in h
+        u32 from, to;  // its rows
+    };
+    struct Row {
+        u64 h;
+        int value;  // -1, or a piece of the events with values[value]
     };
     typedef std::vector<Str> Clause;
-    static constexpr size_t MOST = 8;  // pieces asked per string and length of piece
-    std::vector<u64> h;
+    static constexpr size_t MOST = 8;  // pieces of 8 and of 12 bytes asked per string
+    std::vector<u64> values;           // that every event of the answer has, of the fields Key::paired. Given first
+    std::vector<Row> rows;
     std::vector<Clause> clauses;  // the query needs every clause: one of its strings
     std::vector<Clause> ways;     // of an expression; it needs one of them: all its strings
-    std::vector<u64> fuzzy;       // of a string with typos: at most `spare` of these may be missing
-    int spare = 0;
-    bool empty() const { return clauses.empty() && fuzzy.empty() && ways.empty(); }
+    std::string fuzzy;            // with a-z for A-Z
+    std::vector<u64> whole;       // the rows of its pieces as they are, in the order in which Near reads them
+    int typos = 0;
+    bool never = false;  // no event of any segment matches
+    bool empty() const { return !never && clauses.empty() && fuzzy.empty() && ways.empty(); }
     bool string(const std::string& x, bool plain, Clause& c) {
-        const u32 a = (u32)h.size();
+        const u32 a = (u32)rows.size();
+        thread_local std::vector<u64> h;
+        const auto put = [&](int n, size_t most) {  // so many pieces of n bytes, spread over the string
+            const size_t all = h.size(), m = std::min(all, most);
+            const int bits = n < (int)Pieces::SHORT ? Pieces::BITS[n - Pieces::SMALL] : 1;
+            for (size_t k = 0; k < m; k++) {
+                const u64 y = h[all <= most ? k : k * (all - 1) / (most - 1)];
+                for (int b = 0; b < bits; b++)
+                    rows.push_back({Pieces::more(y, b), -1});
+                for (size_t v = 0; Pieces::paired(n) && v < values.size(); v++)
+                    rows.push_back({Pieces::with(y, values[v]), (int)v});
+            }
+        };
         thread_local std::vector<u64> longer;
+        h.clear();
         longer.clear();
         Pieces::of((const u8*)x.data(), x.size(), plain, [&](u64 y) { h.push_back(y); },
                    [&](u64 y) { longer.push_back(y); });
-        few(h, a);
-        few(longer, 0);
-        h.insert(h.end(), longer.begin(), longer.end());
-        if (h.size() == a)
+        put(Pieces::SHORT, MOST);
+        h.swap(longer);
+        put(Pieces::LONG, MOST);
+        if (x.size() < Pieces::LONG && x.size() >= (size_t)Pieces::SMALL) {  // a longer one has enough of 8 bytes
+            // the longest that fit; the next shorter ones too when there are few bits else
+            const int most = std::min<int>(x.size(), Pieces::SMALL + Pieces::SMALLS - 1);
+            for (int n = most; n >= Pieces::SMALL && n >= most - (x.size() < Pieces::SHORT); n--) {
+                u64 v = 0;
+                int ascii = 0;
+                h.clear();
+                for (size_t i = 0; i < x.size(); i++) {
+                    v = v << 8 | Pieces::fold((u8)x[i]);
+                    ascii = (u8)x[i] < 128 ? ascii + 1 : 0;
+                    if (i + 1 >= (size_t)n && (!plain || ascii >= n))
+                        h.push_back(Pieces::small(v, n));
+                }
+                put(n, 3);
+            }
+        }
+        if (rows.size() == a)
             return false;
-        c.push_back({a, (u32)h.size()});
+        c.push_back({a, (u32)rows.size()});
         return true;
     }
     // A clause with a string too short for the pieces refuses nothing and is left out
     void add(const Strs& any, bool plain) {
         Clause c;
-        const size_t was = h.size();
+        const size_t was = rows.size();
         for (auto& x : any)
             if (!string(x, plain, c)) {
-                h.resize(was);
+                rows.resize(was);
                 return;
             }
         if (!c.empty())
             clauses.push_back(std::move(c));
     }
-    // A string with up to `typos` bytes added, dropped or replaced: cut into stretches of 8 bytes, all but `typos` of
-    // them are in the text as they are
-    void add_typos(const std::string& x, int typos) {
-        if (typos < 0 || x.size() / Pieces::SHORT <= (u64)typos)
+    // A string with up to n bytes added, dropped or replaced
+    void add_typos(const std::string& x, int n) {
+        if (n < 0 || x.size() > 64 || x.size() < (size_t)Pieces::SMALL)
             return;
-        for (u64 a = 0; a + Pieces::SHORT <= x.size(); a += Pieces::SHORT)
-            Pieces::of((const u8*)x.data() + a, Pieces::SHORT, false, [&](u64 y) { fuzzy.push_back(y); }, [](u64) {});
-        spare = typos;
+        fuzzy = x;
+        for (char& c : fuzzy)
+            c = (char)Pieces::fold((u8)c);
+        typos = n;
+        u64 v = 0;
+        for (size_t e = 1; e <= x.size(); e++) {
+            v = v << 8 | (u8)fuzzy[e - 1];
+            for (int l : Near::LENGTHS)
+                for (int b = 0; e >= (size_t)l && b < Near::bits(l); b++)
+                    whole.push_back(Pieces::more(Near::hash(v, l), b));
+        }
     }
     // An expression: every match holds all strings of one of the ways (they are given with A-Z as a-z). A way without
-    // a string that is long enough: nothing can be refused
+    // a string that is long enough: nothing can be refused. No way at all: it never matches
     void add_ways(const std::vector<Strs>& all) {
-        const size_t was = h.size();
+        const size_t was = rows.size();
+        never |= all.empty();
         std::vector<Clause> v;
         for (auto& strs : all) {
             Clause c;
             for (auto& x : strs)
                 string(x, false, c);
             if (c.empty()) {
-                h.resize(was);
+                rows.resize(was);
                 return;
             }
             v.push_back(std::move(c));
         }
         ways = std::move(v);
     }
-    static void few(std::vector<u64>& h, size_t a) {  // at most MOST of those from h[a], spread over the string
-        const size_t n = h.size() - a;
-        if (n <= MOST)
-            return;
-        for (size_t k = 0; k < MOST; k++)
-            h[a + k] = h[a + k * (n - 1) / (MOST - 1)];
-        h.resize(a + MOST);
-    }
     void fetch(const Catalog& c) const {
-        for (u64 x : h)
-            c.fetch(true, x);
-        for (u64 x : fuzzy)
+        for (auto& x : rows)
+            c.fetch(true, x.h);
+        for (u64 x : whole)
             c.fetch(true, x);
     }
-    // keep() for the bits of one segment: can it hold a match? No early end within a string: the reads of its rows wait
-    // together
-    bool one(const Catalog& c) const {
-        const auto has = [&](u64 x) {
-            return *c.at(true, x) >> (x & 7) & 1;
-        };
+    // in free[c.words * v ..]: the segments whose pieces of events with values[v] were left out
+    void left_out(const Catalog& c, std::vector<u64>& free) const {
+        free.assign(values.size() * c.words, ~0ULL);
+        for (size_t v = 0; v < values.size(); v++)
+            for (u64 i = 0, some = 1; some && i < Key::ROWS; i++) {
+                u64* const f = &free[v * c.words];
+                c.keep(false, Key::row(Key::left_out(values[v]), (int)i), f);
+                some = 0;
+                for (size_t w = 0; w < c.words; w++)
+                    some |= f[w];
+            }
+    }
+    // keep() for the bits of one segment, without typos: can it hold a match? No early end within a string: the reads
+    // of its rows wait together
+    bool one(const Catalog& c, const std::vector<u64>& free) const {
         const auto all = [&](const Str& x) {
             bool y = true;
             for (u32 i = x.from; i < x.to; i++)
-                y &= has(h[i]);
+                y &= (*c.at(true, rows[i].h) >> (rows[i].h & 7) & 1) || (rows[i].value >= 0 && free[rows[i].value] & 1);
             return y;
         };
         for (auto& clause : clauses)
             if (std::none_of(clause.begin(), clause.end(), all))
                 return false;
-        int lost = 0;
-        for (u64 x : fuzzy)
-            lost += !has(x);
-        return lost <= spare && (ways.empty() || std::any_of(ways.begin(), ways.end(), [&](const Clause& way) {
-                                     return std::all_of(way.begin(), way.end(), all);
-                                 }));
+        return ways.empty() || std::any_of(ways.begin(), ways.end(),
+                                           [&](const Clause& way) { return std::all_of(way.begin(), way.end(), all); });
     }
     // keeps in may[0, c.words) the segments of c that can hold a match
     void keep(const Catalog& c, u64* may) const {
-        if (c.h->width == 1) {
-            may[0] = may[0] & 1 && one(c);
+        const size_t W = c.words;
+        if (never) {
+            std::fill(may, may + W, 0);
             return;
         }
-        const size_t W = c.words;
-        thread_local std::vector<u64> buffer;
-        buffer.assign((3 + (size_t)spare) * W, 0);
-        u64 *one = buffer.data(), *any = one + W, *left = any + W;
+        thread_local std::vector<u64> buffer, free;
+        left_out(c, free);
+        if (c.h->width == 1) {
+            may[0] = may[0] & 1 && one(c, free);
+            if (may[0] && !fuzzy.empty())
+                Near(c, *this, may).run();
+            return;
+        }
+        buffer.resize(3 * W);
+        u64 *one = buffer.data(), *any = one + W, *row = any + W;
         const auto all = [&](const Str& x) {
-            for (u32 i = x.from; i < x.to; i++)
-                c.keep(true, h[i], one);
+            for (u32 i = x.from; i < x.to; i++) {
+                if (rows[i].value < 0) {
+                    c.keep(true, rows[i].h, one);
+                    continue;
+                }
+                std::copy(one, one + W, row);
+                c.keep(true, rows[i].h, row);
+                const u64* const f = &free[rows[i].value * W];
+                for (size_t w = 0; w < W; w++)
+                    one[w] &= row[w] | f[w];
+            }
         };
         for (auto& clause : clauses) {
             std::fill(any, any + W, 0);
@@ -305,20 +377,153 @@ struct Sieved {
             }
             std::copy(any, any + W, may);
         }
-        if (fuzzy.empty())
-            return;
-        // left[j]: the segments that miss at most j of the stretches so far
-        for (int j = 0; j <= spare; j++)
-            std::copy(may, may + W, left + j * W);
-        for (u64 x : fuzzy) {
-            std::fill(one, one + W, ~0ULL);
-            c.keep(true, x, one);
-            for (int j = spare; j >= 0; j--)
-                for (size_t i = 0; i < W; i++)
-                    left[j * W + i] = (left[j * W + i] & one[i]) | (j ? left[(j - 1) * W + i] : 0);
-        }
-        std::copy(left + spare * W, left + (spare + 1) * W, may);
+        if (!fuzzy.empty())
+            Near(c, *this, may).run();
     }
+    // A string with typos: every string that it can stand for is written byte by byte, together with the segments that
+    // have all pieces of what is written so far. That ends early: after a wrong byte hardly a segment is left. No piece
+    // of these strings is unknown, so this refuses about as much as for a string without typos
+    struct Near {
+        static constexpr int LENGTHS[] = {3, 4, 5, 8};
+        static constexpr int KINDS = 4;
+        // The rows to read: 20,000 are mostly enough for one typo, some millions for two. Many segments are worth them,
+        // as each that is asked costs time. When they are used up, and at once for few segments, those are left that
+        // have the pieces between the typos
+        static u64 rows(u64 segments, int typos) {
+            const u64 few = switches().small ? 0 : typos < 2 ? 64 : 512;
+            return segments < few ? 0 : 32768 + std::min<u64>(segments * segments, 1 << 22);
+        }
+        const u64 most;
+        const Catalog& c;
+        const Sieved& s;
+        const std::string& x;
+        const int m, k;
+        const size_t W;
+        u64* const may;
+        std::vector<u64> found, rest, level;  // rest: see left()
+        std::vector<u64> known, segments;     // see three()
+        u64 steps = 0;
+        Near(const Catalog& c, const Sieved& s, u64* may)
+            : most(rows(c.h->segments, s.typos)), c(c), s(s), x(s.fuzzy), m((int)x.size()), k(std::min(s.typos, m)),
+              W(c.words), may(may), found(W, 0) {}
+        // the segments that have all pieces of the rest of the string, x[p, m), with at most j typos in it
+        u64* left(int j, int p) { return &rest[((size_t)j * (m + 1) + p) * W]; }
+        // the piece of the last n bytes of v, and its bits
+        static u64 hash(u64 v, int n) { return n < 8 ? Pieces::small(v, n) : Pieces::mix(v); }
+        static int bits(int n) { return n < 8 ? Pieces::BITS[n - Pieces::SMALL] : 1; }
+        // keeps in o the segments that have it; false: none
+        bool piece(u64 v, int n, u64* o) {
+            const u64 h = hash(v, n);
+            for (int b = 0; b < bits(n); b++) {
+                c.keep(true, Pieces::more(h, b), o);
+                steps++;
+                u64 some = 0;
+                for (size_t i = 0; i < W; i++)
+                    some |= o[i];
+                if (!some)
+                    return false;
+            }
+            return true;
+        }
+        // piece() for 3 bytes, which come again and again: the segments that have them are kept
+        bool three(u64 v, u64* o) {
+            constexpr size_t KEPT = 1 << 12;
+            if (known.empty()) {
+                known.assign(KEPT, ~0ULL);
+                segments.resize(KEPT * W);
+            }
+            v &= 0xFFFFFF;
+            const size_t at = v * 0x9E3779B97F4A7C15ULL >> 52;
+            u64* const k = &segments[at * W];
+            if (known[at] != v) {
+                std::fill(k, k + W, ~0ULL);
+                piece(v, 3, k);
+                known[at] = v;
+            }
+            u64 some = 0;
+            for (size_t i = 0; i < W; i++)
+                some |= o[i] &= k[i];
+            return some != 0;
+        }
+        void run() {
+            if (!most && x.size() / Pieces::SHORT <= (size_t)k)
+                return;  // little is refused then, and a search in few segments takes hardly longer
+            rest.assign((size_t)(k + 1) * (m + 1) * W, 0);
+            thread_local std::vector<u64> end, all;
+            end.assign((size_t)(m + 1) * KINDS * W, ~0ULL);
+            all.resize(W);  // the segments with the piece that ends there
+            const u64* row = s.whole.data();
+            for (int e = 1; e <= m; e++)
+                for (int n = 0; n < KINDS; n++)
+                    for (int b = 0; e >= LENGTHS[n] && b < bits(LENGTHS[n]); b++)
+                        c.keep(true, *row++, &end[(e * KINDS + n) * W]);
+            for (int j = 0; j <= k; j++)
+                for (int p = m; p >= 0; p--) {
+                    u64* const o = left(j, p);
+                    std::copy(may, may + W, all.begin());
+                    for (int e = p; e <= m; e++) {  // no typo in x[p, e), then one
+                        for (int n = 0; n < KINDS; n++)
+                            for (size_t i = 0; e - p >= LENGTHS[n] && i < W; i++)
+                                all[i] &= end[(e * KINDS + n) * W + i];
+                        for (size_t i = 0; i < W; i++)
+                            o[i] |= all[i] & (e == m ? ~0ULL : !j ? 0 : left(j - 1, e)[i] | left(j - 1, e + 1)[i]);
+                    }
+                }
+            if (!most) {
+                std::copy(left(k, 0), left(k, 0) + W, may);
+                return;
+            }
+            level.resize((size_t)(m + 2 * k + 2) * W);
+            std::copy(may, may + W, level.begin());
+            next(0, k, 0, 0);
+            for (size_t i = 0; i < W; i++)
+                may[i] &= steps < most ? found[i] : left(k, 0)[i];
+        }
+        // n bytes are written, v ends with them; the segments that have their pieces are level[n]. To come: x[p, m)
+        // with at most j typos
+        void next(int p, int j, u64 v, int n) {
+            u64* const o = &level[n * W];
+            const auto some = [&](const u64* a) {
+                u64 y = 0;
+                for (size_t i = 0; i < W; i++)
+                    y |= o[i] & a[i] & ~found[i];
+                return y != 0;
+            };
+            if (++steps >= most || !some(left(j, p)))
+                return;
+            if (p == m) {
+                for (size_t i = 0; i < W; i++)
+                    found[i] |= o[i];
+                return;
+            }
+            // one more byte, for the segments that have the rest a (or z) too
+            const auto write = [&](u8 b, const u64* a, const u64* z) {
+                u64* const y = o + W;
+                u64 any = 0;
+                for (size_t i = 0; i < W; i++)
+                    any |= y[i] = o[i] & (a[i] | z[i]) & ~found[i];
+                for (int l : LENGTHS)
+                    if (any && n + 1 >= l && !(l == 3 ? three(v << 8 | b, y) : piece(v << 8 | b, l, y)))
+                        return false;
+                return any != 0;
+            };
+            if (write((u8)x[p], left(j, p + 1), left(j, p + 1)))
+                next(p + 1, j, v << 8 | (u8)x[p], n + 1);
+            if (!j)
+                return;
+            next(p + 1, j - 1, v, n);  // x[p] is not in the text
+            if (!n)
+                return;  // another byte at the start: the text holds the rest too
+            for (int b = 0; b < 256; b++) {
+                if ((b >= 'A' && b <= 'Z') || b == (u8)x[p])
+                    continue;
+                if (!write((u8)b, left(j - 1, p + 1), left(j - 1, p)))
+                    continue;
+                next(p + 1, j - 1, v << 8 | b, n + 1);  // in place of x[p]
+                next(p, j - 1, v << 8 | b, n + 1);      // before x[p]
+            }
+        }
+    };
 };
 
 // The filter of a query for the segments of a catalog. What the catalog does not know (Not, the length of events, a
@@ -391,6 +596,14 @@ struct Where {
             if (!keys.empty())
                 one_of(c, keys, may);
         }
+    }
+    // adds the values that every event has that passes, of the fields whose values have pieces of their own
+    void needed(std::vector<u64>& o) const {
+        if (k == VALUE && values.size() == 1 && Key::paired(field))
+            o.push_back(values[0]);
+        for (auto& s : sub)
+            if (k == AND)
+                s.needed(o);
     }
     // no event of segment i that passes has more than top[i] in the number field `rank`
     void lower(const Catalog& c, const std::string& rank, const u64* may, std::vector<u64>& top) const {

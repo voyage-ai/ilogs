@@ -13,26 +13,32 @@ static u64 hash_of(const char* p, size_t n) {
         return (u64)m ^ (u64)(m >> 64);
     };
     u64 h = 0x9E3779B97F4A7C15ULL ^ n;
-    for (; n;) {
-        u64 x = 0;
-        const size_t k = std::min<size_t>(n, 8);
-        memcpy(&x, p, k);
+    const auto add = [&](u64 x) {
         h = mix(h ^ x, 0xff51afd7ed558ccdULL) + 0x2545F4914F6CDD1DULL;
-        p += k;
-        n -= k;
+    };
+    u64 x = 0;
+    if (n < 8) {
+        for (size_t i = 0; i < n; i++)
+            x = x << 8 | (u8)p[i];
+        add(x);
+    } else {
+        for (size_t i = 0; i + 8 < n; i += 8) {
+            memcpy(&x, p + i, 8);
+            add(x);
+        }
+        memcpy(&x, p + n - 8, 8);
+        add(x);
     }
     return mix(h, 0xc4ceb9fe1a85ec53ULL);
 }
 
-constexpr u32 PARTS = 512;  // the shapes are split by the hash of their first word: what is joined stays in one part
+constexpr size_t AHEAD = 16;  // places in a table of hashes are fetched so many early
+constexpr u32 PARTS = 512;    // the shapes are split by the hash of their first word: what is joined stays in one part
 
-// event d has the shape with hash g
-#pragma pack(push, 4)
+// event d has a shape, by its number among those that the thread found in the part
 struct Rec {
-    u64 g;
-    u32 d;
+    u32 shape, d;
 };
-#pragma pack(pop)
 // numbers 0, 1, .. for hashes, in the order in which they come
 struct Numbers {
     std::vector<std::pair<u64, u32>> slot;
@@ -42,6 +48,7 @@ struct Numbers {
         std::fill(slot.begin(), slot.end(), std::pair<u64, u32>(0, ~0u));
         n = 0;
     }
+    void fetch(u64 g) const { __builtin_prefetch(&slot[g & (slot.size() - 1)]); }
     u32 of(u64 g) {
         for (size_t i = g & (slot.size() - 1);; i = (i + 1) & (slot.size() - 1)) {
             if (slot[i].second == ~0u) {
@@ -66,6 +73,40 @@ struct Numbers {
             }
     }
 };
+// the shapes that a thread has seen, by their hashes: their numbers in their parts, and a second hash of name and part.
+// Two shapes with the same hash end the build: threads compare the names of theirs, a thread its own by both hashes
+struct Known {
+    struct Slot {
+        u64 g;
+        u32 shape = ~0u, check;
+    };
+    std::vector<Slot> slot = std::vector<Slot>(1 << 12);
+    u64 n = 0;
+    void fetch(u64 g) const { __builtin_prefetch(&slot[g & (slot.size() - 1)]); }
+    // is_new: the caller sets the number and the check
+    Slot& of(u64 g, bool& is_new) {
+        if (2 * (n + 1) > slot.size()) {
+            std::vector<Slot> old(4 * slot.size());
+            old.swap(slot);
+            for (const Slot& x : old)
+                if (x.shape != ~0u)
+                    place(x.g) = x;
+        }
+        Slot& x = place(g);
+        is_new = x.shape == ~0u;
+        if (is_new) {
+            x.g = g;
+            n++;
+        }
+        return x;
+    }
+    Slot& place(u64 g) {
+        size_t i = g & (slot.size() - 1);
+        while (slot[i].shape != ~0u && slot[i].g != g)
+            i = (i + 1) & (slot.size() - 1);
+        return slot[i];
+    }
+};
 // strings in one piece of memory
 struct Names {
     std::string all;
@@ -79,7 +120,7 @@ struct Names {
 };
 // what one thread read, per part: the records, and the hash and name of every shape
 struct Own {
-    std::vector<std::vector<Rec>> r;
+    std::vector<Chain<Rec, 1 << 14>> r;
     std::vector<std::vector<u64>> hash;
     std::vector<Names> name;
     Own() : r(PARTS), hash(PARTS), name(PARTS) {}
@@ -116,11 +157,12 @@ struct ShapeBuilder {
     const Shard& s;
     const int P;
     const u32 least;
-    const u64 n;  // events
+    const u64 n;    // events
+    Memory memory;  // the records
     std::vector<Own> own;
     // the events are read in blocks: which thread read each, and where its records end per part. Taken in this order,
     // the records of a shape are in the order of the events without sorting
-    u64 block = 2048;
+    u64 block = 512;
     std::vector<int> reader;
     std::vector<u32> ends;
     std::atomic<bool> bad{false};           // two shapes with the same hash
@@ -140,11 +182,22 @@ struct ShapeBuilder {
 #pragma omp parallel num_threads(P)
         {
             Own& o = own[omp_get_thread_num()];
+            Memory::Part mine(memory);
             Shape::Cutter cut;
             std::string sh, t;
-            Numbers known;                                               // the shapes that this thread has seen
-            std::vector<std::pair<u32, u32>> where;                      // their parts, and their numbers there
-            std::vector<std::pair<u64, u64>> last(1 << 17, {0, ~0ULL});  // hashes that just came, and their events
+            Known known;
+            struct Last {
+                u64 g;
+                u32 d, shape;
+            };
+            std::vector<Last> last(1 << 17, {0, ~0u, 0});  // hashes that just came, with their events and numbers
+            struct Other {
+                u64 g;
+                u32 part, check;
+                size_t name;  // where it ends in `names`
+            };
+            std::vector<Other> others;  // the shapes of an event that are not in `last`: looked up when all are fetched
+            std::string names;
 #pragma omp for schedule(dynamic, 1)
             for (u64 b = 0; b < blocks; b++) {
                 for (u64 d = b * block; d < std::min(n, (b + 1) * block); d++) {
@@ -155,27 +208,41 @@ struct ShapeBuilder {
                     const u64 len = t.size();
                     t.append(64, '\0');
                     Shape::each((const u8*)t.data(), len, cut, [&](u64 g, u64 first, auto shape) {
-                        auto& was = last[g >> 47];
-                        if (was.first == g && was.second == d)
+                        Last& was = last[g >> 47];
+                        if (was.g == g && was.d == d)
                             return;
                         const u32 part = first % PARTS;
-                        if (was.first != g || was.second == ~0ULL) {
-                            shape(sh);
-                            const u32 i = known.of(g);
-                            if (i == where.size()) {
-                                where.push_back({part, (u32)o.name[part].size()});
-                                o.hash[part].push_back(g);
-                                o.name[part].add(sh);
-                            } else if (where[i].first != part || o.name[part][where[i].second] != sh)
-                                bad = true;
+                        if (was.g == g && was.d != ~0u) {
+                            was.d = (u32)d;
+                            o.r[part].push({was.shape, (u32)d}, mine);
+                            return;
                         }
-                        was = {g, d};
-                        o.r[part].push_back({g, (u32)d});
+                        shape(sh);
+                        names += sh;
+                        known.fetch(g);
+                        others.push_back({g, part, (u32)hash_of(sh.data(), sh.size()) ^ part, names.size()});
                     });
+                    size_t from = 0;
+                    for (const Other& x : others) {
+                        bool is_new;
+                        Known::Slot& k = known.of(x.g, is_new);
+                        if (is_new) {
+                            k.shape = (u32)o.name[x.part].size();
+                            k.check = x.check;
+                            o.hash[x.part].push_back(x.g);
+                            o.name[x.part].add({names.data() + from, x.name - from});
+                        } else if (k.check != x.check)
+                            bad = true;
+                        from = x.name;
+                        last[x.g >> 47] = {x.g, (u32)d, k.shape};
+                        o.r[x.part].push({k.shape, (u32)d}, mine);
+                    }
+                    others.clear();
+                    names.clear();
                 }
                 reader[b] = omp_get_thread_num();
                 for (u32 k = 0; k < PARTS; k++)
-                    ends[b * PARTS + k] = (u32)o.r[k].size();
+                    ends[b * PARTS + k] = (u32)o.r[k].n;
             }
         }
     }
@@ -192,7 +259,8 @@ struct ShapeBuilder {
     // `to`. others: gets those whose first word would change, as they may belong to another part
     void settle(Join& join, std::vector<Item>& to, std::vector<Listed>* others) {
         std::vector<u32> v, head;  // head: the first shape of every name
-        std::string x;
+        std::vector<u64> hash;
+        std::string y;
         Numbers number;
         for (u32 w = Shape::WORDS; w; w--)
             while (join.level[w].some.size()) {
@@ -200,9 +268,14 @@ struct ShapeBuilder {
                 std::swap(now, join.level[w]);
                 number.clear();
                 head.clear();
+                hash.resize(now.some.size());
+                for (u32 i = 0; i < now.some.size(); i++)
+                    hash[i] = hash_of(now.name[i].data(), now.name[i].size());
                 for (u32 i = 0; i < now.some.size(); i++) {
                     const std::string_view x = now.name[i];
-                    for (u64 g = hash_of(x.data(), x.size());; g++) {  // the next hash if another name has it
+                    if (i + AHEAD < hash.size())
+                        number.fetch(hash[i + AHEAD]);
+                    for (u64 g = hash[i];; g++) {  // the next hash if another name has it
                         const u32 k = number.of(g);
                         if (k == head.size())
                             head.push_back(i);
@@ -223,12 +296,14 @@ struct ShapeBuilder {
                         std::sort(v.begin(), v.end());
                         v.erase(std::unique(v.begin(), v.end()), v.end());
                     }
-                    x = now.name[h];
-                    const std::string y = v.size() >= least ? "" : Shape::shorter(x);
+                    const std::string_view x = now.name[h];
+                    y.clear();
+                    if (v.size() < least)
+                        Shape::shorter(x, y);
                     if (y.empty())
                         keep(x, v.data(), (u32)v.size(), to);
                     else if (others && y.compare(0, Shape::first(y), x, 0, Shape::first(x)))
-                        others->push_back({x, v});
+                        others->push_back({std::string(x), v});
                     else
                         join.add(y, Shape::words(y), v.data(), v.size());
                 }
@@ -239,9 +314,14 @@ struct ShapeBuilder {
     void settle_part(u32 k) {
         Numbers number;
         std::vector<std::string_view> name;
-        for (auto& o : own)
-            for (size_t i = 0; i < o.hash[k].size(); i++) {
+        std::vector<std::vector<u32>> in_all(own.size());  // per thread: the numbers of its shapes among those of all
+        for (size_t t = 0; t < own.size(); t++)
+            for (size_t i = 0; i < own[t].hash[k].size(); i++) {
+                const Own& o = own[t];
+                if (i + AHEAD < o.hash[k].size())
+                    number.fetch(o.hash[k][i + AHEAD]);
                 const u32 x = number.of(o.hash[k][i]);
+                in_all[t].push_back(x);
                 if (x == name.size())
                     name.push_back(o.name[k][i]);
                 else if (name[x] != o.name[k][i])
@@ -251,21 +331,20 @@ struct ShapeBuilder {
         std::vector<u32> at(name.size() + 1, 0), last(name.size(), ~0u), num, d;
         u64 all = 0;
         for (auto& o : own)
-            all += o.r[k].size();
+            all += o.r[k].n;
         num.reserve(all);
         const auto each = [&](auto f) {
             std::vector<u32> from(own.size(), 0);
             for (size_t b = 0; b < reader.size(); b++) {
-                u32& i = from[reader[b]];
-                const Rec* r = own[reader[b]].r[k].data();
-                for (const u32 e = ends[b * PARTS + k]; i < e; i++)
-                    f(r[i]);
+                const int t = reader[b];
+                const auto& r = own[t].r[k];
+                for (u32 &i = from[t], e = ends[b * PARTS + k]; i < e; i++)
+                    f(in_all[t][r[i].shape], r[i].d);
             }
         };
-        each([&](const Rec& r) {
-            const u32 x = number.of(r.g);
-            const bool again = last[x] == r.d;
-            last[x] = r.d;
+        each([&](u32 x, u32 d) {
+            const bool again = last[x] == d;
+            last[x] = d;
             num.push_back(again ? ~0u : x);
             at[x + 1] += !again;
         });
@@ -274,13 +353,11 @@ struct ShapeBuilder {
         d.resize(at.back());
         size_t i = 0;
         std::vector<u32> to(at.begin(), at.end() - 1);
-        each([&](const Rec& r) {
+        each([&](u32, u32 event) {
             if (num[i] != ~0u)
-                d[to[num[i]]++] = r.d;
+                d[to[num[i]]++] = event;
             i++;
         });
-        for (auto& o : own)
-            std::vector<Rec>().swap(o.r[k]);
         kinds += name.size();
         posts += d.size();
         Join join;
@@ -290,7 +367,7 @@ struct ShapeBuilder {
             if (m >= least)
                 keep(name[x], v, m, out[k]);
             else
-                join.add(name[x], Shape::words(std::string(name[x])), v, m);
+                join.add(name[x], Shape::words(name[x]), v, m);
         }
         for (auto& o : own) {
             Names().all.swap(o.name[k].all);

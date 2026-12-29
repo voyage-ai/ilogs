@@ -178,7 +178,8 @@ struct RxCover {
         if (start(s, T, root, w))
             go(s, w, most, few, threads, limit - (now() - t0));
     }
-    bool stuck = false;  // more steps left as many rows as before
+    bool stuck = false;    // more steps left as many rows as before
+    bool patient = false;  // there are so many events to read otherwise that this may take longer to turn out
     // goes on with the ranges that are left; the new complete ones are added to `yes`
     void more(const Shard& s, u64 most, u64 few, int threads, double limit) {
         std::vector<Way> w;
@@ -293,7 +294,7 @@ struct RxCover {
                     was = z;
                     rest0 = rest.size();
                     nr0 = nr;
-                } else if (steps > 1000 + 4 * step0) {
+                } else if (steps > 1000 + 4 * step0 + (patient ? p / 100 : 0)) {
                     stuck = true;
                     rest.resize(rest0);
                     nr = nr0 + pend0;
@@ -333,8 +334,8 @@ struct RxCover {
                 const size_t a = p * P, e = std::min(z.size(), a + P);
                 if (rl)
                     for (size_t i = a; i < e; i++) {
-                        hint(R.pointers + (z[i].lo >> R.block_shift));
-                        hint(R.pointers + (z[i].hi >> R.block_shift));
+                        hint(R.pointer_of(z[i].lo));
+                        hint(R.pointer_of(z[i].hi));
                         hint_pages(R.supers + (z[i].lo / RSB) * 256, 2048);
                         hint_pages(R.supers + (z[i].hi / RSB) * 256, 2048);
                         if (g_on_disk) {
@@ -407,7 +408,7 @@ struct RxCover {
             while (act.size() < G && !wait.empty()) {
                 act.push_back(wait.back());
                 wait.pop_back();
-                hint(R.pointers + (act.back().row >> R.block_shift));
+                hint(R.pointer_of(act.back().row));
             }
             for (size_t i = 0; i < act.size(); i++) {
                 Gr& g = act[i];
@@ -475,7 +476,7 @@ struct RxCover {
                 const Gr g{s.h.C[c.c] + R.head(c.c, c.row) + c.in, c.mask, c.at, c.x, c.k};
                 if (act.size() < 2 * G) {
                     act.push_back(g);
-                    hint(R.pointers + (g.row >> R.block_shift));
+                    hint(R.pointer_of(g.row));
                 } else
                     wait.push_back(g);
             }

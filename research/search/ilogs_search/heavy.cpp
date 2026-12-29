@@ -434,11 +434,9 @@ int main(int argc, char** argv) {
     s.open(dir, false);
     if (!s.row_events)  // written by ilogs_build2, with the list
         s.row_events.open(dir + "/rows.bin", false, s.h.n, s.h.ndocs);
-    {
-        std::vector<const Region*> files{&s.wt, &s.row_events.r};
-        files.insert(files.end(), s.text.parts.begin(), s.text.parts.end());
-        in_memory(files, threads);
-    }
+    std::vector<const Region*> files{&s.wt, &s.row_events.r};
+    files.insert(files.end(), s.text.parts.begin(), s.text.parts.end());
+    in_memory(files, threads);
     const double t0 = now();
     Nodes v;
     if (write)  // left by ilogs_build2, else searched for in the index
@@ -483,10 +481,7 @@ int main(int argc, char** argv) {
     unlink((dir + "/ev.bin").c_str());
     const u64 bad = fill_slots(s, v, HS, ns, node_of, threads);
     const double t3 = now();
-    if (!write_tree(dir + "/ht.bin", hd, HS)) {
-        fprintf(stderr, "write failed\n");
-        return 1;
-    }
+    std::future<bool> tree = std::async(std::launch::async, [&] { return write_tree(dir + "/ht.bin", hd, HS); });
     if (opt.events) {
         try {
             write_events_of_rows(dir, s, v, par, HS, node_of, *fields.get(), threads, opt);
@@ -495,8 +490,17 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    if (!tree.get()) {
+        fprintf(stderr, "write failed\n");
+        return 1;
+    }
     printf(
         "{\"ht_nodes\": %llu, \"slots\": %llu, \"bytes\": %llu, \"left_out\": %llu, \"enumerate_s\": %.1f, \"sort_parents_s\": %.1f, \"locate_hash_s\": %.1f, \"write_s\": %.1f, \"seconds\": %.1f}\n",
         (unsigned long long)v.size(), (unsigned long long)ns, (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlot)),
         (unsigned long long)bad, t1 - t0, t2 - t1, t3 - t2, now() - t3, now() - t0);
+    // the program would take as long to give back the pages of the files at its end, by one thread
+    constexpr u64 STEP = 1 << 26;
+    for (const Region* r : files)
+        by_few(r->mapped ? (r->n + STEP - 1) / STEP : 0, PAGE_THREADS / 2,
+               [&](u64 k) { madvise(r->p + k * STEP, std::min(STEP, r->n - k * STEP), MADV_DONTNEED); });
 }

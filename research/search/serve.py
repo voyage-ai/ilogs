@@ -12,14 +12,15 @@ PLAN.json: {"token": a file with a secret that only the user can read, "machines
 "ram": false if the files stay on the disks} with the oldest piece first. with_routes(plan, folder) adds the bits that
 say which pieces a query has to ask. The number of an event is the one that a Search over all segments gives it."""
 
-import itertools, json, math, os, random, select, socket, struct, sys, time, traceback
+import bisect, copy, gc, itertools, json, math, os, random, select, socket, struct, sys, time, traceback
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from search import Catalog, Search, _module, merge_routes
+from search import Catalog, Search, _module, merge_ranks, merge_routes
 
 ASK = struct.Struct("<BQBBHHIIQIIIB")  # AskHead and AnswerHead of serve.hpp
-ANSWER = struct.Struct("<BQqQIIIBBIIII")
+ANSWER = struct.Struct("<BQqQIIIBBIIIIB")
 GONE, HIT = struct.Struct("<IB"), struct.Struct("<QIQ")
 WHY = [
     "",
@@ -29,7 +30,8 @@ WHY = [
     "not done in time",
     "loading",
 ]
-LOADING = 8  # pieces that a server loads at the same time
+LATER = 9  # as Why of ilogs_search/workers.hpp
+LOADING = 16  # pieces that a server loads at the same time
 enc = lambda x: x.decode("utf-8", "surrogateescape") if isinstance(x, bytes) else x  # JSON has no bytes
 dec = lambda x: x.encode("utf-8", "surrogateescape") if isinstance(x, str) else x
 bits = lambda x: struct.unpack("<Q", struct.pack("<d", x))[0]  # floats from 0 on keep their order as whole numbers
@@ -40,20 +42,174 @@ def _each(f, x):
     return [f(y) for y in x] if isinstance(x, (list, tuple)) else f(x)
 
 
-def _search(S, op, q, k, least):
-    """(events, gave up, searched as plain text, [(score, event)], {value: number}) of one piece"""
-    for a in ("text", "any", "none", "regex", "fuzzy", "words"):
-        if a in q:
-            q[a] = _each(dec, q[a])
-    if op == "df":
-        r = S.rank_raw(limit=0, **q)
-        return 0, 0, 0, [], {**{i: int(n) for i, n in enumerate(r["df"])}, "n": r["n"]}
-    if op == "words":
-        r = S.rank_raw(limit=k, floor=unbits(least - 1) if least else -1, **q)
-        return -1, 0, 0, [(bits(s), d) for s, d in zip(r["scores"], r["top"])], {}
-    r = S.raw(limit=k, least=least, **q)
-    top = list(zip(r["scores"] or [0] * len(r["top"]), r["top"]))
-    return r["events"], r["regex_gave_up"], bool(r.get("regex_as_text")), top, r.get("groups", {})
+class _Unit:
+    """Pieces that follow each other in one index, so that a search of many of them is one call. A piece with a table of
+    counts is one for itself. pieces: [(number, Search)]"""
+
+    def __init__(self, pieces):
+        self.S = S = copy.copy(pieces[0][1])
+        self.whole = len(pieces) == 1
+        if not self.whole:
+            S.ix = _module().Index.joined([x.ix for _, x in pieces])
+        self.pieces = [i for i, _ in pieces]
+        segments = [x.ix.num_shards for _, x in pieces]
+        self.first = list(itertools.accumulate(segments, initial=0))  # segment of each piece, and all
+        self.base = list(itertools.accumulate((x.ix.ndocs() for _, x in pieces), initial=0))  # event of each piece
+        self.of = [j for j, n in enumerate(segments) for _ in range(n)]  # the piece of every segment, from 0
+        self.single = len(self.of) == len(pieces)
+
+    def share(self, places, seconds):
+        """places: from .. to of self.pieces, for Search.raw: these pieces, and none begun after so many seconds"""
+        if self.whole:
+            return None
+        v = [(self.first[a], self.first[e]) for a, e in places]
+        return _module().Share(self.first[-1], v, seconds, [] if self.single else self.of)
+
+    def hits(self, scores, events):
+        out = []
+        for s, d in zip(scores, events):
+            j = bisect.bisect_right(self.base, d) - 1
+            out.append((s, self.pieces[j], d - self.base[j]))
+        return out
+
+
+def _runs(x):
+    """[2, 3, 4, 7] as [(2, 5), (7, 8)]"""
+    out = []
+    for i in x:
+        if out and out[-1][1] == i:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1])
+    return out
+
+
+class _Pieces:
+    """All open pieces of a server. searches: {number: Search}"""
+
+    def __init__(self, searches, ranks=None):
+        self.units, run = [], []
+        for i, S in sorted(searches.items()):
+            if S.table:
+                self.units += [_Unit(run)] if run else []
+                self.units.append(_Unit([(i, S)]))
+                run = []
+            else:
+                run.append((i, S))
+        self.units += [_Unit(run)] if run else []
+        if ranks and len(self.units) == 1:
+            self.units[0].S.ix = self.units[0].S.ix.with_ranks([ranks])
+        self.units.reverse()  # the newest first
+        self.unit = {i: (u, j) for u in self.units for j, i in enumerate(u.pieces)}
+
+    def places(self, lo, hi, listed):
+        """[(unit, runs of places in it)] for these pieces, the newest first"""
+        out = []
+        for u in self.units:
+            p = u.pieces
+            if listed is None:
+                a, e = bisect.bisect_left(p, lo), bisect.bisect_left(p, hi)
+                v = [(a, e)] if a < e else []
+            else:
+                v = _runs([self.unit[i][1] for i in listed if self.unit[i][0] is u])
+            if v:
+                out.append((u, v))
+        return out
+
+    def search(self, op, q, k, least, all, seconds, places):
+        """An _Answer for these places. When the time is over no other piece is begun: it is in `later`"""
+        for a in ("text", "any", "none", "regex", "fuzzy", "words"):
+            if a in q:
+                q[a] = _each(dec, q[a])
+        out, end = _Answer(k), time.monotonic() + seconds
+        for u, v in places:
+            # one call for all, which looks at the time itself, or one for ever more pieces
+            step = op == "raw" and bool(q.get("rank")) and not u.single
+            todo, n = (_steps(v) if step else [v]), 0
+            for x in todo:
+                left = end - time.monotonic()
+                if out.asked and (left <= 0 or (not all and len(out.top) >= k)):
+                    if left <= 0 and (all or len(out.top) < k):
+                        out.later += [u.pieces[i] for a, e in x for i in range(a, e)]
+                    continue
+                try:
+                    self._one(out, u, x, op, q, k, least, all, left)
+                except RuntimeError as e:
+                    if not str(e).startswith(("no field ", "no number field ")):
+                        raise
+                    out.no_field = out.no_field or str(e)
+                    out.asked += 1
+                n += 1
+        if out.no_field and not out.has_field:  # an error, unless another piece has it: the server sees to that
+            out.error, out.none = out.no_field.encode(), True
+        return out
+
+    def _one(self, out, u, v, op, q, k, least, all, left):
+        n = sum(e - a for a, e in v)
+        if all and k and len(out.top) == k:
+            s, p, _ = out.top[-1]  # at the same score only a newer event is better
+            least = max(least, s + (p > u.pieces[v[-1][1] - 1]))
+        share = u.share(v, 1e9 if op == "df" else left)
+        if op == "df":
+            r = u.S.rank_raw(limit=0, share=share, **q)
+            out.add([], -1, {**{i: int(x) for i, x in enumerate(r["df"])}, "n": r["n"]})
+        elif op == "words":
+            r = u.S.rank_raw(limit=k, floor=unbits(least - 1) if least else -1, share=share, **q)
+            out.add(u.hits(map(bits, r["scores"]), r["top"]), -1)
+        else:
+            r = u.S.raw(limit=k if all else k - len(out.top), least=least, share=share, **q)
+            out.add(u.hits(r["scores"] or itertools.repeat(0), r["top"]), r["events"], r.get("groups"))
+            out.gave_up += r["regex_gave_up"]
+            out.as_text |= bool(r.get("regex_as_text"))
+        if share is not None and share.left:
+            late = sorted({u.of[i] for i in share.left})
+            out.later += [u.pieces[j] for j in late]
+            n -= len(late)
+        out.asked += n
+        out.has_field = True
+
+
+def _steps(v, first=16):
+    """places as several lists, the newest first, each with twice as many pieces as the one before"""
+    out, v = [], [tuple(x) for x in v]
+    while v:
+        n, x = first, []
+        while v and n:
+            a, e = v.pop()
+            if e - a > n:
+                v.append((a, e - n))
+                a = e - n
+            x.append((a, e))
+            n -= e - a
+        out.append(x[::-1])
+        first *= 2
+    return out
+
+
+class _Answer:
+    def __init__(self, k):
+        self.k, self.top, self.events, self.groups = k, [], 0, {}
+        self.later, self.asked, self.gave_up, self.as_text = [], 0, 0, False
+        self.no_field, self.has_field = None, False
+        self.error, self.none = b"", False  # none: the error is that no piece so far has a field
+
+    def add(self, hits, events, groups=None):
+        if self.top and hits:
+            hits = sorted(self.top + hits, reverse=True)[: self.k]
+        self.top = hits or self.top
+        self.events = -1 if events < 0 or self.events < 0 else self.events + events
+        for v, n in (groups or {}).items():
+            self.groups[v] = self.groups.get(v, 0) + n
+
+    def pack(self, id):
+        o = [b"", b"".join(GONE.pack(i, LATER) for i in self.later)]
+        o += [HIT.pack(*x) for x in self.top]
+        for v, n in self.groups.items():
+            v = b"i%d" % v if isinstance(v, int) else b"s" + v.encode()
+            o.append(struct.pack("<IQ", len(v), n) + v)
+        o[0] = ANSWER.pack(2, id, self.events, self.gave_up, self.asked, 0, 0, self.as_text, self.none, len(self.later),
+                           len(self.top), len(self.groups), len(self.error), 0)  # fmt: skip
+        return b"".join(o) + self.error
 
 
 def _frames(sock, buf):
@@ -70,97 +226,167 @@ def _frames(sock, buf):
     return out
 
 
-def _work(sock, S):
-    buf = bytearray()
-    sock.sendall(b"\1\0\0\0\7")  # READY
-    while (all := _frames(sock, buf)) is not None:
-        for f in all:
-            _, id, _, _, _, _, k, _, least, piece, _, listed, _ = ASK.unpack_from(f)
-            events = gave = text = none = 0
-            top, groups, error = [], {}, b""
-            try:
-                op, q = json.loads(f[ASK.size + 4 * listed :])
-                events, gave, text, top, groups = _search(S, op, q, k, least)
-            except Exception as e:
-                error = str(e).encode() or b"error"
-                none = error.startswith((b"no field ", b"no number field "))
-            o = [b"", b"".join(HIT.pack(s, piece, d) for s, d in top)]
-            for v, n in groups.items():
-                v = b"i%d" % v if isinstance(v, int) else b"s" + v.encode()
-                o.append(struct.pack("<IQ", len(v), n) + v)
-            o[0] = ANSWER.pack(2, id, events, gave, 1, 0, 0, text, none, 0, len(top), len(groups), len(error))
-            o = b"".join(o) + error
-            sock.sendall(len(o).to_bytes(4, "little") + o)
+def _work(ends, P):
+    """a process of workers, one thread for each of `ends` (socket, bell, CPU): they search what comes until the server has
+    ended. python/work.hpp does most of it"""
+    work = _module().Work()
+    for u in P.units:
+        work.add(u.S.ix, u.pieces, u.first, u.base, [] if u.single else u.of)
+
+    def answer(f):
+        _, id, every, _, _, slice, k, _, least, lo, hi, listed, _ = ASK.unpack_from(f)
+        try:
+            p = struct.unpack_from(f"<{listed}I", f, ASK.size) if listed else None
+            op, q = json.loads(f[ASK.size + 4 * listed :])
+            a = P.search(op, q, k, least, every, slice * 1e-4, P.places(lo, hi, p))
+        except Exception as e:
+            a = _Answer(k)
+            a.error = str(e).encode() or b"error"
+        return a.pack(id)
+
+    work.serve(ends, answer)
 
 
 def _token(plan):
     return open(plan["token"], "rb").read()
 
 
-def _load(p, i, ends, ram, loaded):
-    """opens piece i and makes a worker for each of its sockets"""
-    for j, _, b in ends:
-        if j != i:
+class _Nursery:
+    """The process that opens the pieces of a server and makes its workers, which share its memory. A worker that ends
+    is replaced. It tells the server about them on `control` (ilogs_search/workers.hpp)"""
+
+    def __init__(self, control, workers, each, cpus):
+        """each: threads of a process; cpus: one for each worker, or none"""
+        self.control, self.workers, self.each, self.cpus = control, workers, each, cpus
+        self.open, self.pids, self.age, self.made = {}, {}, 0, 0
+
+    def tell(self, kind, *numbers, fds=()):
+        m = struct.pack(f"<{len(numbers) + 1}I", ord(kind), *numbers)
+        socket.send_fds(self.control, [m], fds) if fds else self.control.send(m)
+
+    def load(self, plan, me, ram):
+        """opens the pieces, many at a time. The first ones are searched while the others are opened"""
+
+        mine = [i for i, p in enumerate(plan["pieces"]) if me in p["on"]]
+
+        def one(i):
+            p = plan["pieces"][i]
+            try:
+                # one thread, from a disk too: several cost CPU, and turn some regular expressions to a much slower way
+                return i, Search(p["index"], ram=ram, threads=1, new_dir=p.get("new_dir"))
+            except Exception:
+                traceback.print_exc()
+                return i, None
+
+        n = LOADING
+        while mine:
+            now, mine = mine[-n:], mine[:-n]  # the newest first
+            n *= 4
+            with ThreadPoolExecutor(LOADING) as pool:  # they have ended when workers are made
+                got = dict(pool.map(one, now))
+            if bad := [i for i, S in got.items() if S is None]:
+                self.tell("F", *bad)
+            self.open |= {i: S for i, S in got.items() if S is not None}
+            if self.open:
+                # the file has the words of all pieces, so it is of use once they are all open
+                self.pieces = _Pieces(self.open, None if mine or not plan.get("ranks") else plan["ranks"][me])
+                gc.collect()
+                gc.freeze()  # or the first collection of a worker would copy the memory that it shares
+                self.age += 1
+                self.tell("L", self.age, *self.open)
+                for i in range(0, self.workers, self.each):
+                    self.make(range(i, min(i + self.each, self.workers)))
+                self.make(())
+            self.reap(os.WNOHANG)
+
+    def make(self, which):
+        """a process with these of the workers; none: with the one that is alone"""
+        ids = range(self.made, self.made + (len(which) or 1))
+        self.made = ids[-1] + 1
+        ends = [(*socket.socketpair(), os.eventfd(0)) for _ in ids]
+        if not (pid := os.fork()):
+            try:
+                for a, _, _ in ends:
+                    a.close()
+                self.control.close()
+                cpus = [self.cpus[i] for i in which] if self.cpus else [-1] * len(ids)
+                _work([(b.fileno(), bell, c) for (_, b, bell), c in zip(ends, cpus or [-1])], self.pieces)
+            finally:
+                os._exit(0)
+        self.pids[pid] = ids, self.age, which
+        for id, (a, b, bell) in zip(ids, ends):
             b.close()
-    ends = [b for j, _, b in ends if j == i]
-    try:
-        # one thread, from a disk too: several cost CPU, and turn some regular expressions to a much slower way
-        S = Search(p["index"], ram=ram, threads=1, new_dir=p.get("new_dir"))
-        while ends:
-            b = ends.pop()
-            if not os.fork():
-                try:
-                    for x in ends:
-                        x.close()
-                    _work(b, S)
-                finally:
-                    os._exit(0)
-            b.close()
-        os.write(loaded, b".")
-    except Exception:
-        traceback.print_exc()
-        os.write(loaded, b".")
-        os._exit(1)  # the server sees that the workers have ended
+            self.tell("W", id, self.age, not which, fds=[a.fileno(), bell])
+            a.close()
+            os.close(bell)
+
+    def reap(self, how=0):
+        """until none is left, or none has ended (WNOHANG)"""
+        while self.pids:
+            pid, _ = os.waitpid(-1, how)
+            if not pid:
+                return
+            ids, age, which = self.pids.pop(pid)
+            for id in ids:
+                self.tell("D", id)
+            if age == self.age:  # else others with more pieces have taken its place
+                if not how:
+                    time.sleep(0.001)  # at most so many a second, if each ends at once
+                self.make(which)
 
 
-def run(plan, me, workers=None, ram=None, listening=None):
-    """serves the pieces of machine `me`, each with `workers` processes, and does not return. Until a piece is loaded
-    the server says so when it is asked for it. ram: the files are held in memory; False: they are read from the disk.
-    By default as the plan says ("ram"), and more workers for a disk, as they wait for it most of the time"""
+def run(plan, me, workers=None, ram=None, listening=None, threads=None):
+    """serves the pieces of machine `me` and does not return. workers: threads that search, for all pieces together, by
+    default one per CPU, and four from a disk, as they wait for it most of the time. They are in several processes, as a
+    search that ends its process ends the others in it too (they are done again). threads: that pass on messages,
+    by default one for 6 CPUs. They have CPUs of their own: where a worker took theirs, all others waited for the next
+    task, and most of the machine was idle. Until a piece is loaded the server says so when it is asked for it.
+    ram: the files are held in memory; False: they are read from the disk. By default as the plan says ("ram")"""
     plan = json.load(open(plan)) if isinstance(plan, str) else plan
     ram = plan.get("ram", True) if ram is None else ram
-    workers = workers or (8 if ram else 32)
+    cpus = sorted(os.sched_getaffinity(0))
+    threads = threads or max(1, len(cpus) // 6)
+    first = me * threads % len(cpus)  # other CPUs for each server, where several are on one machine
+    cpus = cpus[first:] + cpus[:first]
+    ours, theirs = (cpus[:threads], cpus[threads:]) if len(cpus) >= 2 * threads + 2 else (cpus, cpus)
+    workers = workers or (len(theirs) if ram else 4 * len(theirs))
     if listening is None:
         listening = socket.socket()
         listening.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listening.bind(tuple(plan["machines"][me]))
         listening.listen(4096)
-    ends = [(i, *socket.socketpair()) for i, p in enumerate(plan["pieces"]) if me in p["on"] for _ in range(workers)]
-    if not os.fork():  # makes a process for each piece, which loads it and makes its workers
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    if not os.fork():
         try:
             listening.close()
-            for _, a, _ in ends:
-                a.close()  # a worker ends when the server has ended
-            ready, loaded = os.pipe()
-            for n, i in enumerate(sorted({i for i, _, _ in ends})):
-                if n >= LOADING:
-                    os.read(ready, 1)
-                if not os.fork():
-                    _load(plan["pieces"][i], i, ends, ram, loaded)
-                    break
-                for j, _, b in ends:
-                    if j == i:
-                        b.close()
-            while True:
-                os.wait()  # until none is left
+            a.close()
+            os.sched_setaffinity(0, theirs)
+            nursery = _Nursery(b, workers, 8 if ram else 32, theirs if ram and workers <= len(theirs) else None)
+            nursery.load(plan, me, ram)
+            nursery.reap()
+        except BrokenPipeError:  # the server has ended
+            pass
+        except BaseException:
+            traceback.print_exc()
         finally:
             os._exit(0)
-    for _, _, b in ends:
-        b.close()
+    b.close()
+    os.sched_setaffinity(0, ours)
     owners = [p["on"] for p in plan["pieces"]]
-    _module().serve(
-        me, plan["machines"], owners, _token(plan), [(i, a.fileno()) for i, a, _ in ends], listening.fileno()
-    )
+    _module().serve(me, plan["machines"], owners, _token(plan), listening.fileno(), a.fileno(),
+                    threads, min(len(theirs), workers))  # fmt: skip
+
+
+def with_ranks(plan, folder, threads=16):
+    """the plan with a file in `folder` for every machine, which has the words of all its segments: rankings by words
+    then read one place for all of them. They can be made where the segments are and `folder` be another one for each"""
+    ranks = []
+    for m in range(len(plan["machines"])):
+        mine = [p for p in plan["pieces"] if m in p["on"]]
+        dirs = [d for p in mine for d in Search(p["index"], ram=False, new_dir=p.get("new_dir")).ix.dirs]
+        ranks.append(os.path.join(folder, f"ranks_{m}.bin"))
+        merge_ranks(ranks[-1], [d + "/ranks.bin" for d in dirs], threads)
+    return dict(plan, ranks=ranks)
 
 
 def with_routes(plan, folder, threads=16):
@@ -217,9 +443,9 @@ class Cluster:
 
     def _ask(self, asks, late=0.02, again=0.25):
         """asks: [(op, arguments, k, all, wave, pieces, highest score of each or None)]. Any machine can answer. A PING
-        goes along, and another one every `again` seconds: a server answers it at once, however long the search takes.
-        So when nothing comes for `late` seconds another machine is asked too, and later searches ask the silent one
-        last. The answers as (head, missing, hits, {value: number})"""
+        goes along, and others later, at last every `again` seconds: a server answers it at once, however long the
+        search takes. So when nothing comes for `late` seconds another machine is asked too, and later searches ask
+        the silent one last. The answers as (head, missing, hits, {value: number})"""
         wait, frames = {}, {}
         for i, (op, q, k, all, wave, pieces, high) in enumerate(asks):
             self.id += 1
@@ -241,6 +467,7 @@ class Cluster:
         rank = lambda m: (self.bad.get(m, 0) > now, m in self.owes, random.random())
         order = sorted(range(len(self.machines)), key=rank)
         end, busy = now + self.seconds + 1, {}  # machines that were asked: when they get the next PING
+        begin = now
         while wait:
             now = time.monotonic()
             if now > end or (not order and not busy):
@@ -251,12 +478,13 @@ class Cluster:
                     self._connect(m).sendall(b"".join(frames[x] for x in wait))
                     self.owes[m] = now
                     self._ping(m)
-                    busy[m] = now + again
+                    busy[m] = now + late
                 except OSError:
                     self._drop(m)
                 continue
             for m in [m for m, t in busy.items() if t <= now]:
-                busy[m] = now + again
+                # soon at first: a server may be lost after it has answered one, and most searches take a few ms
+                busy[m] = now + min(again, max(late, now - begin))
                 try:
                     self._ping(m)
                 except OSError:
@@ -356,7 +584,7 @@ class Cluster:
         n = df.get("n", 0)
         df = [float(df.get(i, 0)) for i in range(len(words))]
         idf = [math.log(1 + (n - x + 0.5) / (x + 0.5)) for x in df]
-        words = "words", dict(q, idf=idf), limit, 1, self.wave, pieces, None
+        words = "words", dict(q, idf=idf), limit, 1, 0, pieces, None
         ((_, missing, hits, _, error),) = self._ask([words])
         if error:
             raise RuntimeError(error)

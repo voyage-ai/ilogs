@@ -21,7 +21,7 @@ inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::
             w.f.dead = dead[i].get();
             w.re = re;  // q has none when it is met by every other event
             const auto x = std::make_shared<Rx>(re->prog, s.h.C, true);
-            x->check(RxLocalTest::tests(re, s.h.C, true));
+            x->check(RxLocalTest::tests(re, s.h.C));
             w.rx = x->ok ? x : nullptr;
             runner.reset(new Runner(s, *cols[i], w));
         }
@@ -84,7 +84,7 @@ inline void Index::regex_for_segment(size_t i, const Compiled& c, Query& q, std:
     if (no && no->many)
         no = nullptr;
     auto x = std::make_shared<Rx>(re->prog, s.h.C, !no);
-    x->check(RxLocalTest::tests(re, s.h.C, !no));
+    x->check(RxLocalTest::tests(re, s.h.C));
     if (x->ok && x->pairs) {
         auto y = no ? odd_of(i, true) : nullptr;
         if (y && !y->many)
@@ -163,7 +163,8 @@ inline bool Index::strings_for_segment(size_t i, const Ask& a, const Compiled& c
 
 // Strings that every match of an expression holds, in whatever segment: for each of its alternatives (ways) the
 // stretches of at least `least` places that allow one byte each, a letter in both cases counting as one (the strings
-// have a-z for them, as the pieces of the segments do). False: an alternative has none, or the expression is too large.
+// have a-z for them, as the pieces of the segments do). No way: nothing can match. False: an alternative has none, or
+// the expression is too large.
 static inline bool rx_literals(const std::string& prog, size_t least, std::vector<Strs>& ways) {
     u64 C[257];
     for (int c = 0; c <= 256; c++)
@@ -172,27 +173,29 @@ static inline bool rx_literals(const std::string& prog, size_t least, std::vecto
     try {
         RxTree T;
         T.open(prog, C, true);
-        all = RxChains{T, 32, true}.all();
+        all = RxChains{T, 128, true, true}.all();
     } catch (const std::exception&) {
         return false;
     }
-    if (all.empty() || all.size() > 256)
+    if (all.size() > 256)
         return false;
     for (auto& ch : all) {
         Strs v;
+        bool never = false;  // a place where no byte can be
         for (auto& r : ch.r) {
             std::string cur;
             for (size_t i = 0; i <= r.s.size(); i++) {
                 int b = -1;  // the one byte of the place, or -1
                 if (i < r.s.size())
                     for (int c = 0; c < 256; c++)
-                        if (r.s[i].has((u8)c)) {
-                            const int f = c >= 0xFA ? -2 : Pieces::fold((u8)c);
+                        if (r.s[i].has((u8)c) && (c != 0xFA || !r.s[i].has(0xFF))) {  // both: the end of an event
+                            const int f = c == 0xFA ? -2 : Pieces::fold((u8)c);
                             if (b == -1)
                                 b = f;
                             else if (b != f)
                                 b = -2;
                         }
+                never |= b == -1 && i < r.s.size();
                 if (b >= 0) {
                     cur += (char)b;
                     continue;
@@ -202,6 +205,8 @@ static inline bool rx_literals(const std::string& prog, size_t least, std::vecto
                 cur.clear();
             }
         }
+        if (never)
+            continue;
         if (v.empty())
             return false;
         ways.push_back(std::move(v));
@@ -209,14 +214,16 @@ static inline bool rx_literals(const std::string& prog, size_t least, std::vecto
     return true;
 }
 
-static inline void sieve(const Ask& a, Sieved& x) {
+static inline void sieve(const Ask& a, const Where* where, Sieved& x) {
+    if (where)
+        where->needed(x.values);
     if (!(a.regex && a.implied))
         for (auto& clause : a.all)
             x.add(clause, a.icase);
     if (!a.fuzzy.empty())
         x.add_typos(a.fuzzy, a.typos);
     std::vector<Strs> ways;
-    if (a.regex && !a.prog.empty() && rx_literals(a.prog, Pieces::SHORT, ways))
+    if (a.regex && !a.prog.empty() && rx_literals(a.prog, Pieces::SMALL, ways))
         x.add_ways(ways);
 }
 
@@ -226,9 +233,16 @@ static inline void sieve(const Ask& a, Sieved& x) {
 inline void Index::compile(const Ask& a, Compiled& c) const {
     if (!a.fuzzy.empty())
         c.fuzzy = std::make_shared<Fuzzy>(a.fuzzy, a.typos);
-    if (a.regex)
+    if (a.regex) {
         c.regex = std::make_shared<Regex>(a.re, a.icase, a.prog);
-    c.sift.open(parts, shards.size(), [&](Sieved& x) { sieve(a, x); });
+        c.regex->most = switches().regex_most;
+        if (!c.regex->most) {
+            c.regex->most = 10000000000;
+            for (const Shard* s : shards)
+                c.regex->most += 20 * s->h.n;
+        }
+    }
+    c.sift.open(parts, shards.size(), [&](Sieved& x) { sieve(a, a.filt ? &a.filt->where : nullptr, x); });
 }
 
 // Segment i alone: its newest k (or best k; those with a value below `least` may be left out), numbers and what shown()
@@ -282,6 +296,7 @@ inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, si
         if (no)
             add_odd(i, *no, q, c.regex, o);
     }
+    q.f.dead = dead[i].get();  // the filter is kept: a later query must not miss the events of `no`
     if (a.filt)
         (*a.filt)[i] = std::move(q.f);
     r.done = true;
@@ -297,7 +312,7 @@ inline void Index::search_small_segments(Ask& a, const Compiled& c, std::vector<
         n += s->h.n;
     std::vector<size_t> v;
     for (size_t i = shards.size(); i-- > 0;)
-        if ((any_size || shards[i]->h.n <= n / 4) && !lacks_field(i, a))
+        if (a.has(i) && (any_size || shards[i]->h.n <= n / 4) && !lacks_field(i, a))
             v.push_back(i);
     if (a.T < 2 || v.size() < 2 || (c.regex && !any_size))
         return;
@@ -411,6 +426,11 @@ inline void Index::search_ranked(Ask& a, const Compiled& c, Answer& ans) const {
     if (!a.k)
         return;
     std::unique_ptr<RankOrder> order = rank_order(a);
+    std::vector<std::pair<u64, u32>> all;  // of a share
+    if (a.share)
+        std::copy_if(order->at.begin(), order->at.end(), std::back_inserter(all),
+                     [&](auto& x) { return a.share->has(x.second); });
+    const auto& ordered = a.share ? all : order->at;
     typedef std::pair<u64, std::pair<size_t, u64>> P;  // value, segment, event: the best k so far, the best first
     std::vector<P> best;
     std::mutex mu;
@@ -437,6 +457,8 @@ inline void Index::search_ranked(Ask& a, const Compiled& c, Answer& ans) const {
             std::lock_guard<std::mutex> l(mu);
             if (!wins(x, least))
                 return;
+            if (a.share && a.share->leaves(i))
+                return;
         }
         SegmentAnswer r;
         search_segment(i, a, c, T, a.k, r, least);
@@ -451,9 +473,9 @@ inline void Index::search_ranked(Ask& a, const Compiled& c, Answer& ans) const {
     std::vector<std::pair<u64, u32>> left;
     const bool fields_only = a.all.empty() && a.none.empty() && !a.regex && a.fuzzy.empty();
     if (!fields_only)
-        left = order->at;
+        left = ordered;
     else
-        for (auto& x : order->at) {
+        for (auto& x : ordered) {
             u64 least;
             if (!wins(x, least))
                 break;
@@ -487,6 +509,10 @@ inline void Index::search_ranked(Ask& a, const Compiled& c, Answer& ans) const {
         c.sift.ask_all();
     const int each = small.empty() ? 1 : std::max(1, a.T / (int)small.size());
     parallel_for(a.T, small.size(), 1, [&](size_t j, size_t, int) { search(small[j], each); });
+    if (a.share && !a.share->left.empty())  // who searches a piece that is left finds its stored best events too
+        best.erase(
+            std::remove_if(best.begin(), best.end(), [&](const P& x) { return a.share->was_left(x.second.first); }),
+            best.end());
     for (auto& x : best) {
         ans.sc.push_back(x.first);
         ans.top.push_back(doc_base[x.second.first] + x.second.second);
@@ -542,7 +568,7 @@ inline void Index::run(Ask& a, Answer& ans) const {
     auto& top = ans.top;
     std::unordered_map<std::string_view, size_t> group_place;
     for (size_t i = shards.size(); i-- > 0;) {
-        if (lacks_field(i, a))
+        if (!a.has(i) || lacks_field(i, a) || (a.share && a.share->leaves(i)))
             continue;
         SegmentAnswer& r = got[i];
         if (!r.done)
@@ -655,8 +681,9 @@ inline py::dict Index::result(Ask& a, Answer& x) const {
 inline py::dict Index::query(const std::vector<Strs>& all, const Strs& none, const py::object& regex, bool icase,
                              bool implied, const py::object& filt, size_t k, bool count, const std::string& group,
                              u64 per, int T, const std::string& rank, const std::string& fuzzy, int typos,
-                             const std::string& prog, u64 least) const {
+                             const std::string& prog, u64 least, Share* share) const {
     Ask a;
+    a.share = share;
     a.all = all;
     a.none = none;
     if (!regex.is_none()) {
@@ -678,7 +705,7 @@ inline py::dict Index::query(const std::vector<Strs>& all, const Strs& none, con
     Answer x;
     TablePlan plan;
     if (!plan_tables(a, filt, plan) || k)
-        a.filt = filts(filt, "");
+        a.filt = filts(filt, "", share);
     {
         py::gil_scoped_release g;
         if (plan.on)
@@ -688,6 +715,101 @@ inline py::dict Index::query(const std::vector<Strs>& all, const Strs& none, con
     }
     return result(a, x);
 }
+
+// The words of a ranking in the segments whose ranks.bin is there (index/ranks.hpp)
+struct RankedWords {
+    const std::vector<RankPart>& parts;
+    std::vector<Ranks::List> lists;  // per part, per word
+    size_t words = 0;
+    std::vector<u8> known;  // per segment: all its numbers are here
+    std::vector<u64> has;   // per segment: the words with events there, a bit for each of the first 64
+    // low: words in lower case, and pairs; use: the segments
+    RankedWords(const std::vector<RankPart>& parts, const Strs& low, const std::vector<size_t>& use, size_t segments)
+        : parts(parts), words(low.size()), known(segments, 0), has(segments, 0) {
+        std::vector<u64> hash;
+        for (auto& x : low)
+            hash.push_back(whash((const u8*)x.data(), (u32)x.size()));
+        lists.reserve(parts.size() * words);
+        for (int step = 0; step < 2; step++)
+            for (auto& p : parts)
+                for (u64 h : hash)
+                    p.words->ahead(h, step);
+        for (auto& p : parts)
+            for (u64 h : hash)
+                lists.push_back(p.words->find(h));
+        size_t p = 0;
+        for (size_t i : use) {
+            while (p < parts.size() && parts[p].end() <= i)
+                p++;
+            known[i] = p < parts.size() && parts[p].first <= i;
+        }
+    }
+    // f(word, segment, Ranked) for the known segments
+    template <class F> void each(F f) const {
+        for (size_t p = 0; p < parts.size(); p++)
+            for (size_t x = 0; x < words; x++) {
+                Ranks::List l = lists[p * words + x];
+                Ranked y;
+                while (l.next(y))
+                    if (known[parts[p].first + y.segment])
+                        f(x, parts[p].first + y.segment, y);
+            }
+    }
+    // adds the numbers of events; a segment with a pair that is not stored is not known then
+    void count(std::vector<double>& df) {
+        each([&](size_t, size_t i, const Ranked& y) {
+            if (!y.events)
+                known[i] = 0;
+        });
+        each([&](size_t x, size_t i, const Ranked& y) {
+            df[x] += y.events;
+            has[i] |= 1ULL << std::min<size_t>(x, 63);
+        });
+    }
+    // The known segments with the highest score that an event can have there. g: what a factor of 1 is worth per word
+    void bounds(const std::vector<float>& g, std::vector<Ranker::Later>& out) const {
+        std::vector<Ranks::List> l(words);
+        std::vector<Ranked> at(words);
+        for (size_t p = 0; p < parts.size(); p++) {
+            u32 next = ~0u;  // the first segment that a word is at
+            for (size_t x = 0; x < words; x++) {
+                l[x] = lists[p * words + x];
+                if (g[x] <= 0 || !l[x].next(at[x]))
+                    at[x].segment = ~0u;
+                next = std::min(next, at[x].segment);
+            }
+            while (next != ~0u) {
+                const u32 i = next;
+                next = ~0u;
+                float all = 0;
+                __m512 v[4] = {};
+                for (size_t x = 0; x < words; x++) {
+                    Ranked& y = at[x];
+                    if (y.segment == i) {
+                        if (y.parts) {
+                            const __m512i f = _mm512_maskz_expandloadu_epi8(y.parts, y.each);
+                            const __m512 w = _mm512_set1_ps(g[x]);
+                            const auto add = [&](__m512& to, __m128i b) {
+                                to = _mm512_fmadd_ps(w, _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(b)), to);
+                            };
+                            add(v[0], _mm512_castsi512_si128(f));
+                            add(v[1], _mm512_extracti32x4_epi32(f, 1));
+                            add(v[2], _mm512_extracti32x4_epi32(f, 2));
+                            add(v[3], _mm512_extracti32x4_epi32(f, 3));
+                        } else
+                            all += g[x] * y.most;
+                        if (!l[x].next(y))
+                            y.segment = ~0u;
+                    }
+                    next = std::min(next, y.segment);
+                }
+                all += _mm512_reduce_max_ps(_mm512_max_ps(_mm512_max_ps(v[0], v[1]), _mm512_max_ps(v[2], v[3])));
+                if (known[parts[p].first + i])
+                    out.push_back({all, (u32)(parts[p].first + i)});
+            }
+        }
+    }
+};
 
 // the words and pairs that say most about some events: (string, is a pair, share of the events with it). See
 // Search.terms
@@ -715,85 +837,145 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
         }
         t.keep(600);
         std::vector<const Term*> w;
-        std::vector<BQ> q;
+        Strs low;
         for (auto& x : t.v)
             if (ev.size() <= 2 || x.own >= 2) {
                 w.push_back(&x);
-                if (x.two)
-                    q.push_back({(const u8*)x.x.data(), (uint32_t)x.x.size()});
+                low.push_back(std::string(x.x));
+                if (!x.two)
+                    Ranker::lower(low.back());
             }
-        std::vector<u64> cnt(q.size(), 0);
+        // Events with each, from the lists of all segments at once where these are there (ranks.hpp). Of a pair they
+        // are the least number that counts here, as the string may also be a part of longer words
+        std::vector<double> n(w.size(), 0);
+        std::vector<u8> many(w.size(), 0);  // a pair in more events than count
+        std::vector<size_t> use, rest;      // all segments; those without such lists
+        for (size_t i = 0; i < shards.size(); i++)
+            use.push_back(i);
+        static const std::vector<RankPart> no_parts;
+        const RankedWords table(shards.size() > 1 ? ranks : no_parts, low, use, shards.size());
+        table.each([&](size_t x, size_t, const Ranked& y) {
+            n[x] += y.events;
+            many[x] |= !y.events;
+        });
+        for (size_t i : use)
+            if (!table.known[i])
+                rest.push_back(i);
         // which segments can have x, by their bits; not asked for the only segment, which has the events of `ev`
         const auto sifter = [&](const std::string& x) {
             Sifter f;
             f.open(parts, shards.size(), [&](Sieved& y) { y.add({x}, true); });
             return f;
         };
-        std::vector<Sifter> pairs;
-        for (auto& y : q)
-            pairs.push_back(sifter(std::string((const char*)y.q, y.m)));
-        std::vector<BQ> here;  // the pairs that a segment can have
-        std::vector<size_t> which;
-        std::vector<u64> found;
-        for (size_t i = 0; i < shards.size(); i++) {
-            here.clear();
-            which.clear();
-            for (size_t y = 0; y < q.size(); y++)
-                if (!pairs[y].refuses(i)) {
-                    here.push_back(q[y]);
-                    which.push_back(y);
-                }
-            found.assign(here.size(), 0);
-            count_block(*shards[i], here.data(), here.size(), 16, found.data());
-            for (size_t y = 0; y < here.size(); y++)
-                cnt[which[y]] += found[y];
-        }
-        size_t j = 0, ahead = 0;
+        const auto worth = [&](const Term* x, double n) {
+            return std::log((double)N / n) * x->tf / ev.size();
+        };
+        const auto put = [&](const Term* x, double n) {
+            if (n > x->own && (x->two ? n < MAXP : n < N / 50.))
+                v.push_back({worth(x, n), x->x, x->two, (double)x->own / ev.size()});
+        };
+        std::vector<std::pair<double, size_t>> pairs;  // the most that each can be worth
+        size_t ahead = 0;
         for (size_t at = 0; at < w.size(); at++) {
             const Term* const x = w[at];
-            if (shards.size() > 2 && at == ahead) {  // of the next 16 words
-                Strs low;
-                for (; ahead < w.size() && low.size() < 16; ahead++)
-                    if (!w[ahead]->two) {
-                        low.push_back(std::string(w[ahead]->x));
-                        Ranker::lower(low.back());
-                    }
-                Ranker::read_ahead(lists, low);
+            if (rest.size() > 2 && at == ahead) {  // of the next 16 words
+                Strs next;
+                for (; ahead < w.size() && next.size() < 16; ahead++)
+                    if (!w[ahead]->two)
+                        next.push_back(low[ahead]);
+                Ranker::read_ahead(lists, next, rest);
             }
-            u64 n = 0;
-            if (x->two)
-                n = cnt[j++];
-            else {
-                size_t left = 0;
-                std::vector<bool> no(shards.size());
-                std::string y(x->x);
-                Ranker::lower(y);
-                for (size_t i = 0; i < shards.size(); i++) {
-                    if (const WdWord* e = lists[i]->find(y))
-                        n += e->df;
-                    else if (const u8* f = lists[i]->find_rare(y))
-                        n += *f;
-                    else {
-                        no[i] = true;
-                        left++;
-                        if (!lists[i]->h || y.size() > 64)
-                            left += x->own;
-                    }
+            if (x->two) {
+                if (!many[at] && n[at] < MAXP)
+                    pairs.push_back({worth(x, std::max(1., n[at])), at});
+                continue;
+            }
+            const std::string& y = low[at];
+            size_t left = 0;
+            std::vector<bool> no(rest.empty() ? 0 : shards.size());
+            for (size_t i : rest) {
+                if (const WdWord* e = lists[i]->find(y))
+                    n[at] += e->df;
+                else if (const u8* f = lists[i]->find_rare(y))
+                    n[at] += *f;
+                else {
+                    no[i] = true;
+                    left++;
+                    if (!lists[i]->h || y.size() > 64)
+                        left += x->own;
                 }
-                if (left && n + left <= x->own)
-                    continue;
-                const Sifter can = left ? sifter(y) : Sifter();
-                for (size_t i = 0; left && i < shards.size(); i++)
-                    if (no[i] && !can.refuses(i)) {
-                        Query q;
-                        Runner r(*shards[i], *cols[i], q);
-                        Word z;
-                        z.text = y;
-                        n += Ranker(r, *lists[i], {z}).w[0].df;
+            }
+            if (left && n[at] + left <= x->own)
+                continue;
+            const Sifter can = left ? sifter(y) : Sifter();
+            for (size_t i : rest)
+                if (no[i] && !can.refuses(i)) {
+                    Query q;
+                    Runner r(*shards[i], *cols[i], q);
+                    Word z;
+                    z.text = y;
+                    n[at] += Ranker(r, *lists[i], {z}).w[0].df;
+                }  // not stored: in one event at most
+            put(x, n[at]);
+        }
+        // The pairs are counted in the text indexes, 16 at a time, those that can be worth most first, until no other
+        // one can be among the `most` best
+        std::sort(pairs.rbegin(), pairs.rend());
+        std::vector<double> best;
+        for (size_t a = 0; a < pairs.size() && most;) {
+            best.clear();
+            for (auto& x : v)
+                best.push_back(std::get<0>(x));
+            double least = -1;
+            if (best.size() >= most) {
+                std::nth_element(best.begin(), best.begin() + (most - 1), best.end(), std::greater<double>());
+                least = best[most - 1] * (1 - 1e-9);
+            }
+            std::vector<const Term*> now;
+            std::vector<Sifter> can;
+            for (; a < pairs.size() && now.size() < 16 && pairs[a].first >= least; a++) {
+                now.push_back(w[pairs[a].second]);
+                can.push_back(sifter(low[pairs[a].second]));
+            }
+            if (now.empty())
+                break;
+            std::vector<u64> all(now.size(), 0), found;
+            std::vector<BQ> here;
+            std::vector<size_t> which;
+            std::vector<Task> small;  // those of small segments: together, as each waits for the memory
+            for (size_t i = 0; i < shards.size(); i++) {
+                here.clear();
+                which.clear();
+                for (size_t y = 0; y < now.size(); y++)
+                    if (all[y] < MAXP && !can[y].refuses(i)) {
+                        here.push_back({(const u8*)now[y]->x.data(), (uint32_t)now[y]->x.size()});
+                        which.push_back(y);
                     }
-            }  // not stored: in one event at most
-            if (n > x->own && (x->two ? n < MAXP : n < N / 50.))
-                v.push_back({std::log((double)N / n) * x->tf / ev.size(), x->x, x->two, (double)x->own / ev.size()});
+                if (!shards[i]->tables.q8) {
+                    for (size_t y = 0; y < here.size(); y++)
+                        small.push_back(Task{shards[i], here[y].q, here[y].m, false, 0, 0, which[y]});
+                    continue;
+                }
+                found.assign(here.size(), 0);
+                if (!here.empty())
+                    count_block(*shards[i], here.data(), here.size(), 16, found.data());
+                for (size_t y = 0; y < here.size(); y++)
+                    all[which[y]] += found[y];
+            }
+            size_t next = 0;
+            run_tasks(
+                16, true,
+                [&](Task& t) {
+                    if (next == small.size())
+                        return false;
+                    t = small[next++];
+                    return true;
+                },
+                [&](const Task& t) { all[t.out] += t.hi - t.lo; });
+            for (size_t y = 0; y < now.size(); y++)
+                put(now[y], all[y]);
+            if (switches().trace)
+                fprintf(stderr, "[terms: %zu of %zu pairs counted] ", a, pairs.size());
         }
         std::sort(v.rbegin(), v.rend());
         if (v.size() > most)
@@ -807,7 +989,7 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
 // query() for one string without other conditions, when the answer is stored or its matches are few: (events,
 // newest k, plan); false: use query()
 inline bool Index::text(const std::string& q, size_t k, bool count, long long& docs, std::vector<u64>& top,
-                        std::string& plan) const {
+                        std::string& plan, Share* share) const {
     g_disk.tick();
     docs = 0;
     top.clear();
@@ -820,8 +1002,12 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
     sift.open(parts, shards.size(), [&](Sieved& x) { x.add({q}, false); });
     for (size_t i = shards.size(); i-- > 0;) {
         const Shard& s = *shards[i];
+        if (share && !share->has(i))
+            continue;
         if (dead[i])
             return false;
+        if (share && share->leaves(i))  // first: the bits of a segment that this process has not used yet take time too
+            continue;
         if (sift.refuses(i)) {
             plan += plan.empty() ? "no match" : ";no match";
             continue;
@@ -870,7 +1056,7 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
 // scores are of no use
 inline py::dict Index::words(const Strs& ws, const std::vector<double>& weight, const std::vector<bool>& exact,
                              const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, int T,
-                             const std::vector<double>& given, double floor) const {
+                             const std::vector<double>& given, double floor, Share* share) const {
     g_disk.tick();
     std::vector<double> idf(ws.size()), df(ws.size(), 0);
     Leaders lead(k, floor);
@@ -878,71 +1064,146 @@ inline py::dict Index::words(const Strs& ws, const std::vector<double>& weight, 
     std::string plan, key;
     if (!filt.is_none() && !key_of(filt.ptr(), key))
         key.clear();
-    std::unique_ptr<Filts> filters_of = filts(filt, key);  // kept between queries
+    std::unique_ptr<Filts> filters_of = filts(filt, key, share);  // kept between queries
     {
         py::gil_scoped_release g;
-        std::vector<Query> Q(shards.size());
-        std::vector<std::unique_ptr<Runner>> R(shards.size());
-        std::vector<std::unique_ptr<Ranker>> K(shards.size());
-        std::vector<Ranker*> every;
+        struct Opened {
+            Query q;
+            std::unique_ptr<Runner> r;
+            std::unique_ptr<Ranker> k;
+        };
+        std::vector<std::unique_ptr<Opened>> K(shards.size());
+        std::vector<size_t> use;  // the segments
+        for (size_t i = 0; i < shards.size(); i++)
+            if (!share || share->has(i)) {
+                use.push_back(i);
+                N += shards[i]->h.ndocs;
+            }
         std::vector<Word> v(ws.size());
         Strs low = ws;
+        bool stored = use.size() > 1;
         for (size_t x = 0; x < ws.size(); x++) {
             if (!exact[x])
                 Ranker::lower(low[x]);
             v[x].text = ws[x];
             v[x].phrase = exact[x];
             v[x].weight = weight[x];
+            stored = stored && Ranker::stored(low[x], exact[x]);
         }
+        // what is known of the segments before they are opened; the others are opened now
+        static const std::vector<RankPart> no_parts;
+        RankedWords table(stored ? ranks : no_parts, low, use, shards.size());
+        table.count(df);
+        std::vector<size_t> rest;
+        for (size_t i : use)
+            if (!table.known[i])
+                rest.push_back(i);
         std::vector<Sifter> can(ws.size());  // which segments can have a word
-        for (size_t x = 0; x < ws.size(); x++) {
+        for (size_t x = 0; x < ws.size() && !rest.empty(); x++) {
             can[x].open(parts, shards.size(), [&](Sieved& y) { y.add({low[x]}, !exact[x]); });
             can[x].ask_all();
         }
-        if (shards.size() > 2)
-            Ranker::read_ahead(lists, low);
-        // f(segment) for all: one after the other as long as they are few, as threads take longer to wake up
-        const auto each = [&](const auto& f) {
-            parallel_for(shards.size() < 32 ? 1 : std::min(T, 8), shards.size(), 8, [&](size_t a, size_t e, int) {
-                for (size_t i = a; i < e; i++)
-                    f(i);
+        Sifter all_of;  // which can have an event with the strings that all need
+        all_of.open(parts, shards.size(), [&](Sieved& y) {
+            for (auto& c : all)
+                y.add(c, false);
+        });
+        all_of.ask_all();
+        // f(segment) for these: one after the other as long as they are few, as threads take longer to wake up
+        const auto each = [&](const std::vector<size_t>& of, const auto& f) {
+            if (of.size() > 2)
+                Ranker::read_ahead(lists, low, of);
+            parallel_for(of.size() < 32 ? 1 : std::min(T, 8), of.size(), 8, [&](size_t a, size_t e, int) {
+                for (size_t j = a; j < e; j++)
+                    f(of[j]);
             });
         };
-        each([&](size_t i) {
+        const auto open = [&](size_t i) {
+            K[i].reset(new Opened());
+            Query& q = K[i]->q;
             if (filters_of)
-                Q[i].f = std::move((*filters_of)[i]);
+                q.f = std::move((*filters_of)[i]);
             else
-                Q[i].f.finish(shards[i]->h.ndocs);
-            Q[i].f.dead = dead[i].get();
-            Q[i].all = all;
-            Q[i].none = none;
-            Q[i].T = std::max(1, T);
-            R[i].reset(new Runner(*shards[i], *cols[i], Q[i], grams[i].get(), sets[i].get()));
+                q.f.finish(shards[i]->h.ndocs);
+            q.f.dead = dead[i].get();
+            q.all = all;
+            q.none = none;
+            q.T = std::max(1, T);
+            K[i]->r.reset(new Runner(*shards[i], *cols[i], q, grams[i].get(), sets[i].get()));
             std::vector<Word> here = v;
             for (size_t x = 0; x < ws.size(); x++)
-                here[x].absent = can[x].refuses(i);
-            K[i].reset(new Ranker(*R[i], *lists[i], here));
-        });
-        for (size_t i = 0; i < shards.size(); i++) {
-            N += shards[i]->h.ndocs;
-            every.push_back(K[i].get());
+                here[x].absent = table.known[i] ? !(table.has[i] >> std::min<size_t>(x, 63) & 1) : can[x].refuses(i);
+            K[i]->k.reset(new Ranker(*K[i]->r, *lists[i], here));
+            K[i]->k->segment = (u32)i;
+        };
+        each(rest, open);
+        for (size_t i : rest)
             for (size_t x = 0; x < ws.size(); x++)
-                df[x] += K[i]->w[x].df;
-        }
+                df[x] += K[i]->k->w[x].df;
         for (size_t x = 0; x < ws.size(); x++)
             idf[x] = given.empty() ? std::log(1 + (N - df[x] + 0.5) / (df[x] + 0.5)) : given.at(x);
         if (k) {
-            each([&](size_t i) {
+            const auto prepare = [&](size_t i) {
                 for (size_t x = 0; x < ws.size(); x++)
-                    K[i]->w[x].idf = idf[x];
-                K[i]->prepare(lead, doc_base[i]);
-            });
-            Ranker::best_of_all(std::move(every), lead, T);
+                    K[i]->k->w[x].idf = idf[x];
+                K[i]->k->prepare(lead, doc_base[i]);
+            };
+            std::vector<Ranker*> ready;
+            for (size_t i : rest)
+                if (!all_of.refuses(i)) {
+                    prepare(i);
+                    ready.push_back(K[i]->k.get());
+                }
+            std::vector<float> g;
+            for (size_t x = 0; x < ws.size(); x++)
+                g.push_back((float)std::max(0., Ranker::short_weight(weight[x] * idf[x] / 255)));
+            std::vector<Ranker::Later> later;
+            table.bounds(g, later);
+            later.erase(std::remove_if(later.begin(), later.end(),
+                                       [&](const Ranker::Later& x) {
+                                           return x.high <= 0 || all_of.refuses(x.segment) ||
+                                                  (filters_of && !(*filters_of)[x.segment].d1);
+                                       }),
+                        later.end());
+            std::vector<u8> left;  // per piece of the share, once the time is over: it is left
+            Ranker::best_of_all(
+                std::move(ready), std::move(later), lead, T,
+                [&](const Ranker::Later* x, size_t n, std::vector<Ranker*>& to) {
+                    std::vector<size_t> of;
+                    for (size_t j = 0; j < n; j++)
+                        of.push_back(x[j].segment);
+                    each(of, [&](size_t i) {
+                        open(i);
+                        prepare(i);
+                    });
+                    for (size_t i : of)
+                        to.push_back(K[i]->k.get());
+                },
+                share ? share->until : 1e300,
+                [&](const std::vector<u32>& some) {
+                    left.assign(share->of(shards.size() - 1) + 1, 0);
+                    for (u32 i : some)
+                        left[share->of(i)] = 1;
+                    // never all: then the search would not get on
+                    if (std::all_of(use.begin(), use.end(), [&](size_t i) { return left[share->of(i)]; }))
+                        return false;
+                    share->left = some;
+                    return true;
+                });
+            // the pieces that are left are searched elsewhere, and their events come from there
+            if (share && !share->left.empty())
+                lead.best.erase(std::remove_if(lead.best.begin(), lead.best.end(),
+                                               [&](const Leaders::Scored& x) {
+                                                   const auto next =
+                                                       std::upper_bound(doc_base.begin(), doc_base.end(), x.second);
+                                                   return left[share->of(next - doc_base.begin() - 1)];
+                                               }),
+                                lead.best.end());
         }
         plan = std::to_string(lead.did.load()) + " of " + std::to_string(N / WZ + 1) + " groups";
-        if (filters_of)
-            for (size_t i = 0; i < shards.size(); i++)
-                (*filters_of)[i] = std::move(Q[i].f);
+        for (size_t i = 0; filters_of && i < shards.size(); i++)
+            if (K[i])
+                (*filters_of)[i] = std::move(K[i]->q.f);
     }
     if (filters_of)
         filters.give(key, std::move(filters_of));

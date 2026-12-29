@@ -1,6 +1,7 @@
 #pragma once
 #include "index/strings.hpp"
 #include <mutex>
+#include <semaphore.h>
 
 namespace ilogs_search {
 
@@ -30,16 +31,19 @@ static inline std::string da_name(const std::string& dir, const std::string& ind
     return dir + "/ilogs_da" + x;
 }
 
-// A file that is written in pieces, by any threads; it has its name once it is whole
+// A file that is written in pieces, by any threads; it has its name once it is whole. The system lets one thread at a
+// time write to a file: the others sleep, as waiting in the system takes several times the CPU time of the writing
 struct FilePieces {
     std::string f;
     int fd;
+    mutable std::mutex one;
     FilePieces(const std::string& f, u64 bytes)
         : f(f), fd(open((f + ".tmp").c_str(), O_RDWR | O_CREAT | O_TRUNC, 0644)) {
         if (fd < 0 || ftruncate(fd, bytes))  // bytes: how many are expected
             throw std::runtime_error("cannot write " + f);
     }
     void put(const void* p, u64 k, u64 at) const {
+        const std::lock_guard<std::mutex> l(one);
         while (k) {
             const ssize_t w = pwrite(fd, p, std::min<u64>(k, 1 << 30), at);
             if (w <= 0) {
@@ -59,6 +63,14 @@ struct FilePieces {
     }
 };
 
+// a whole file from memory
+static inline void put_all(const FilePieces& f, const u8* p, u64 n, int threads) {
+    constexpr u64 C = 1 << 26;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+    for (u64 a = 0; a < n; a += C)
+        f.put(p + a, std::min(C, n - a), a);
+}
+
 // How many of the strings around a row, whose first rows are lo in order, start at row `prev` or before. Without
 // branches, as their number is seldom foreseen
 static inline size_t holds(const std::vector<u64>& lo, u64 prev) {
@@ -71,12 +83,54 @@ static inline size_t holds(const std::vector<u64>& lo, u64 prev) {
 }
 
 // The pages of new memory at once, in steps: else every page of 4 KB is a wait for the system, and the threads of a
-// program wait for each other there
+// program wait for each other there. 16 threads at a time, while others sleep: 160 GB take 4.6 s and 74 CPU seconds,
+// with 128 threads 2.6 s and 270
 static inline void get_pages(void* p, u64 n) {
     constexpr u64 STEP = 1 << 21;
-    for (u64 a = 0; a < n; a += STEP)
+    const u64 off = (u64)p & 4095;  // the system wants whole pages
+    p = (u8*)p - off;
+    n += off;
+    static struct Turns {
+        sem_t free;
+        Turns() { sem_init(&free, 0, 16); }
+    } turns;
+    for (u64 a = 0; a < n; a += STEP) {
+        while (sem_wait(&turns.free)) {
+        }
         madvise((u8*)p + a, std::min(STEP, n - a), 23 /* MADV_POPULATE_WRITE; without it the pages come when used */);
+        sem_post(&turns.free);
+    }
 }
+// The system hands out pages no faster to more than PAGE_THREADS threads, and takes them back no faster from more than
+// half as many: the others would only wait busily. f(i) for i < n by so many threads (of all: a smaller team would end
+// the other threads)
+constexpr int PAGE_THREADS = 24;
+template <class F> static inline void by_few(u64 n, int threads, F f) {
+    std::atomic<u64> next{0};
+#pragma omp parallel if (n > 4)
+    if (omp_get_thread_num() < threads)
+        for (u64 i; (i = next++) < n;)
+            f(i);
+}
+// The pages of p[0, n) back to the system. One thread takes over 20 s for 250 GB; 128 are no faster than 12, and take
+// ten times their CPU time
+static inline void give_back(void* p, u64 n) {
+    constexpr u64 C = 1 << 26;
+    by_few(p ? (n + C - 1) / C : 0, PAGE_THREADS / 2,
+           [&](u64 k) { madvise((u8*)p + k * C, std::min(C, n - k * C), MADV_DONTNEED); });
+}
+static inline void big_drop(void* p, u64 n) {  // big_free by many threads
+    give_back(p, n);
+    big_free(p, n);
+}
+// the pages of memory that many threads will write here and there: taken in order first, as threads that fault in the
+// same part of memory wait for each other
+static inline void* all_pages(void* p, u64 n) {
+    constexpr u64 C = 1 << 26;
+    by_few((n + C - 1) / C, PAGE_THREADS, [&](u64 k) { get_pages((u8*)p + k * C, std::min(C, n - k * C)); });
+    return p;
+}
+
 // Files of the index that another builder has just written, so that they are in memory: they are read as such, and all
 // their pages are made ready at once
 static inline void in_memory(std::vector<const Region*> files, int threads) {
@@ -89,9 +143,9 @@ static inline void in_memory(std::vector<const Region*> files, int threads) {
         for (u64 a = 0; r->mapped && a < r->n; a += STEP)
             v.push_back({r->p + a, std::min(STEP, r->n - a)});
     }
-#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-    for (size_t i = 0; i < v.size(); i++)
+    by_few(v.size(), std::min(PAGE_THREADS, threads), [&](u64 i) {
         madvise(v[i].first, v[i].second, 22 /* MADV_POPULATE_READ; without it the pages come when used */);
+    });
 }
 
 // a vector whose items are not set when it is made or grows
@@ -108,12 +162,7 @@ template <class X> using Items = std::vector<X, NotSet<X>>;
 template <class X> struct BigArray {
     X* p = nullptr;
     u64 n = 0, room = 0;
-    BigArray(u64 n) : p((X*)big_alloc(n * sizeof(X))), n(n), room(n) {
-        const u64 C = 1 << 26, m = n * sizeof(X);
-#pragma omp parallel for schedule(dynamic, 1) if (m > 4 * C)
-        for (u64 a = 0; a < m; a += C)
-            get_pages((u8*)p + a, std::min(C, m - a));
-    }
+    BigArray(u64 n) : p((X*)big_alloc(n * sizeof(X))), n(n), room(n) { all_pages(p, n * sizeof(X)); }
     BigArray(const BigArray&) = delete;
     ~BigArray() { big_free(p, room * sizeof(X)); }
     X& operator[](u64 i) { return p[i]; }
@@ -124,10 +173,32 @@ template <class X> struct BigArray {
 };
 
 // Memory that is given back all at once. Each thread has a Part, which takes large pieces: with malloc the threads
-// wait for each other
+// wait for each other. The pieces come from large areas of addresses, which take no memory by themselves: whenever a
+// thread asks the system for addresses, no other can get pages
 struct Memory {
+    static constexpr u64 AREA = 1ULL << 38;
     std::mutex mu;
-    std::vector<std::pair<u8*, u64>> all;
+    std::vector<std::pair<u8*, u64>> areas;
+    u64 used = 0;  // of the last area
+    u8* piece(u64 n) {
+        n = (n + 4095) / 4096 * 4096;
+        const std::lock_guard<std::mutex> l(mu);
+        if (areas.empty() || used + n > areas.back().second)
+            for (u64 k = std::max(n, AREA);; k = std::max(n, k / 4)) {  // less where the system limits addresses
+                void* const p =
+                    mmap(nullptr, k, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+                if (p != MAP_FAILED) {
+                    madvise(p, k, MADV_HUGEPAGE);
+                    areas.push_back({(u8*)p, k});
+                    used = 0;
+                    break;
+                }
+                if (k == n)
+                    throw std::runtime_error("no memory");
+            }
+        used += n;
+        return areas.back().first + used - n;
+    }
     struct Part {
         static constexpr u64 PIECE = 1 << 25, STEP = 1 << 21;
         Memory& m;
@@ -136,10 +207,8 @@ struct Memory {
         u8* get(u64 n) {
             if (n > (u64)(end - at)) {
                 const u64 k = std::max(n, PIECE);
-                at = ready = big_alloc(k);
+                at = ready = m.piece(k);
                 end = at + k;
-                std::lock_guard<std::mutex> l(m.mu);
-                m.all.push_back({at, k});
             }
             u8* const o = at;
             at += n;
@@ -155,15 +224,21 @@ struct Memory {
     Memory(const Memory&) = delete;
     ~Memory() { clear(); }
     void clear() {
-#pragma omp parallel for schedule(dynamic, 1)
-        for (size_t i = 0; i < all.size(); i++)
-            big_free(all[i].first, all[i].second);
-        all.clear();
+        for (size_t i = 0; i < areas.size(); i++) {
+            auto [p, n] = areas[i];
+            if (i + 1 == areas.size())
+                give_back(p, used);
+            else
+                give_back(p, n);
+            munmap(p, n);
+        }
+        areas.clear();
+        used = 0;
     }
 };
 // a list that grows, in pieces of a Memory
-template <class X> struct Chain {
-    static constexpr u64 PER = (1 << 16) / sizeof(X);
+template <class X, u64 BYTES = 1 << 16> struct Chain {
+    static constexpr u64 PER = BYTES / sizeof(X);
     std::vector<X*> pieces;
     u64 n = 0;
     void push(const X& x, Memory::Part& from) {
@@ -171,6 +246,7 @@ template <class X> struct Chain {
             pieces.push_back((X*)from.get(PER * sizeof(X)));
         pieces.back()[n++ % PER] = x;
     }
+    const X& operator[](u64 i) const { return pieces[i / PER][i % PER]; }
     // f(items, how many) for every piece
     template <class F> void each(F f) const {
         for (size_t i = 0; i < pieces.size(); i++)
@@ -178,36 +254,88 @@ template <class X> struct Chain {
     }
 };
 
-// big_free by many threads: the system takes back 4 KB at a time, over 20 s for 250 GB by one thread
-static inline void big_drop(void* p, u64 n) {
-    const u64 C = 1 << 26;
-#pragma omp parallel for schedule(dynamic, 1) if (p && n > 4 * C)
-    for (u64 a = 0; a < n; a += C)
-        madvise((u8*)p + a, std::min(C, n - a), MADV_DONTNEED);
-    big_free(p, n);
-}
-
-// run-length BWT of B[0, n) with the marks of the rows whose bit is set in MK (RunLengthBwt::Marks): codes set so that
-// a backward-search step is two "levels" (Shard::level); bytes = size of wt.bin
-static inline u8* build_rl(const u8* B, u64 n, const u64 freq[256], Header& h, int threads, u64& bytes,
-                           const Line* MK) {
-    h.arity = 1;
-    h.nnodes = 1;
-    for (int c = 0; c < 256; c++) {
-        h.code_len[c] = freq[c] ? 2 : 0;
-        h.code[c] = c;
+// many items, zero at first, whose memory is given back by many threads
+template <class X> struct Zeros {
+    X* p = nullptr;
+    u64 n = 0;
+    void make(u64 k) {
+        drop();
+        n = k;
+        p = (X*)all_pages(big_alloc(k * sizeof(X) + 64), k * sizeof(X) + 64);
     }
-    constexpr u64 RBL = 1024;  // the marks of a block have four quarters of 256 rows
-    const u64 ns = rl_supers(n), nb = rl_blocks(n, RBL);
-    std::vector<u64> st(ns * 256, 0);
-    std::vector<uint32_t> sz(nb, 0);
-    std::vector<std::string> out(ns);
-#pragma omp parallel for schedule(dynamic, 16) num_threads(threads)
-    for (u64 k = 0; k < ns; k++) {
-        const u64 a = k * RSB, e = std::min(n, a + RSB);
-        u64 f[256] = {};
-        for (u64 i = a; i < e; i++)
-            f[B[i]]++;
+    void drop() {
+        if (p)
+            big_drop(p, n * sizeof(X) + 64);
+        p = nullptr;
+    }
+    operator X*() const { return p; }
+    Zeros() = default;
+    Zeros(const Zeros&) = delete;
+    ~Zeros() { drop(); }
+};
+
+// The run-length BWT with the marks of the rows whose bit is set in MK (RunLengthBwt::Marks), made from its blocks of
+// RSB rows, which come in any order from many threads. Codes are set so that a backward-search step is two "levels"
+// (Shard::level)
+struct RunLengths {
+    static constexpr u64 RBL = 1024;  // the marks of a block have four quarters of 256 rows
+    const u64 n, ns, nb;
+    std::vector<u64> st;       // the super table
+    std::vector<uint32_t> sz;  // of every block, in 16 bytes
+    struct Super {
+        const u8* p = nullptr;
+        u32 bytes = 0, marks = 0;
+    };
+    std::vector<Super> out;
+    Memory memory;
+
+    explicit RunLengths(u64 n) : n(n), ns(rl_supers(n)), nb(rl_blocks(n, RBL)), st(ns * 256, 0), sz(nb, 0), out(ns) {
+        for (u64 k = n / RSB * 256; k < ns * 256; k++)  // the last rows may have no block of their own
+            st[k] = 255;
+    }
+
+    // What a thread needs for a block of rows
+    struct Room {
+        Memory::Part mem;
+        std::vector<u8> o;
+        explicit Room(RunLengths& r) : mem(r.memory), o(RSB * 2 + 64 * (600 + 1024)) {}
+    };
+
+    // The rows [k * RSB, k * RSB + m), whose bytes are B (B[-1] can be read); every bit of theirs in MK is
+    // set. short_run: the rows in runs of fewer rows (as far as they lie in this block) and those with bytes from 0xFA
+    // on get a bit in few[]
+    void block(u64 k, const u8* B, u64 m, const Line* MK, u64 short_run, u64* few, Room& room) {
+        u32 f[256] = {};
+        u64 start[RSB / 64 + 1];  // where runs start
+        start[0] = 0;
+        for (u64 i = 0; i < m; i += 64) {
+            const __m512i x = _mm512_loadu_si512(B + i);
+            const __m512i y = _mm512_loadu_si512(B + i - 1);
+            start[i / 64] = _mm512_cmpneq_epi8_mask(x, y) & (m - i < 64 ? (1ULL << (m - i)) - 1 : ~0ULL);
+        }
+        start[0] |= 1;
+        const u64 words = (m + 63) / 64;
+        // f(first row, past the last) for the runs
+        const auto runs = [&](auto g) {
+            u64 a = 0;
+            for (u64 w = 0; w < words; w++)
+                for (u64 x = start[w] & (w ? ~0ULL : ~1ULL); x; x &= x - 1) {
+                    const u64 e = 64 * w + __builtin_ctzll(x);
+                    g(a, e);
+                    a = e;
+                }
+            if (m)
+                g(a, m);
+        };
+        runs([&](u64 a, u64 e) {
+            f[B[a]] += (u32)(e - a);
+            if (e - a < short_run || B[a] >= 0xFA)
+                for (u64 i = a; i < e;) {
+                    const u64 z = std::min(e, (i | 63) + 1);
+                    few[i >> 6] |= (z - i == 64 ? ~0ULL : (1ULL << (z - i)) - 1) << (i & 63);
+                    i = z;
+                }
+        });
         uint32_t loc[256], nl = 0;
         for (int c = 0; c < 256; c++)
             loc[c] = f[c] ? nl++ : 255;
@@ -216,84 +344,129 @@ static inline u8* build_rl(const u8* B, u64 n, const u64 freq[256], Header& h, i
             abort();
         }
         for (int c = 0; c < 256; c++)
-            st[k * 256 + c] = f[c] << 8 | loc[c];
-        std::vector<uint16_t> cnt(nl, 0);
-        std::string& o = out[k];
-        for (u64 b = k * (RSB / RBL); b < std::min(nb, (k + 1) * (RSB / RBL)); b++) {
-            const u64 x = b * RBL, y = std::min(n, x + RBL);
-            std::string hd, ln;
+            st[k * 256 + c] = (u64)f[c] << 8 | loc[c];
+        uint16_t cnt[256] = {};
+        u8* o = room.o.data();
+        const u8* const o0 = o;
+        u32 marks = 0;
+        for (u64 x = 0; x < m || (x == m && k * RSB + x == n && x < RSB); x += RBL) {
+            const u64 y = std::min(m, x + RBL), rows = y - x;
+            u8 hd[RBL], ln[RBL];
+            u32 nr = 0;
             for (u64 i = x; i < y;) {
-                u64 j = i + 1;
-                while (j < y && B[j] == B[i] && j - i < 256)
-                    j++;
-                hd += (char)B[i];
-                ln += (char)(j - i - 1);
+                u64 j = i + 1;  // the next run
+                for (u64 w = j >> 6; j < y;) {
+                    const u64 z = start[w] >> (j & 63);
+                    if (z) {
+                        j += __builtin_ctzll(z);
+                        break;
+                    }
+                    j = ++w << 6;
+                }
+                j = std::min(j, y);
+                for (; i < j; i += 256) {
+                    hd[nr] = B[i];
+                    ln[nr++] = (u8)(std::min<u64>(j - i, 256) - 1);
+                }
                 i = j;
             }
-            const size_t s0 = o.size();
-            const bool raw = 2 * hd.size() >= y - x && y > x;
-            // the marks first: samples before the block, up to the end of each quarter, the low byte of every row
+            u8* const s0 = o;
+            const bool raw = 2 * nr >= rows && rows;
+            // the marks first: samples before the block (here: in these RSB rows), up to the end of each quarter, the
+            // low byte of every row
             RunLengthBwt::Marks k0{};
-            u64 bit;
-            k0.base = (uint32_t)bit_rank1(MK, x, bit);
-            char low[RBL + 1];
-            uint32_t c = 0;
+            k0.base = marks;
+            u32 c = 0;
             for (u64 q = 0; q < 4; q++) {
-                for (u64 i = x + 256 * q, e = std::min(y, i + 256); i < e; i++)
-                    if (MK[i / LB].w[(i % LB) >> 6] >> (i % LB & 63) & 1)
-                        low[c++] = (char)(i & 255);
+                for (u64 i = k * RSB + x + 256 * q, e = std::min(k * RSB + y, i + 256); i < e;) {
+                    const Line& l = MK[i / LB];
+                    const u64 b = i % LB, z = std::min(e, i - (b & 63) + 64);  // LB is a multiple of 64
+                    u64 w = l.w[b >> 6] >> (b & 63);
+                    if (z - i < 64)
+                        w &= (1ULL << (z - i)) - 1;
+                    for (; w; w &= w - 1)
+                        o[12 + c++] = (u8)(i + __builtin_ctzll(w));
+                    i = z;
+                }
                 k0.q[q] = (uint16_t)c;
             }
-            low[c] = 0;
-            o.append((const char*)&k0, 12);
-            o.append(low, (c + 1) & ~1u);
-            const uint16_t w[2] = {raw ? (uint16_t)0xFFFF : (uint16_t)hd.size(), (uint16_t)nl};
-            o.append((const char*)w, 4);
-            o.append((const char*)cnt.data(), 2 * nl);
-            if (raw)
-                o.append((const char*)B + x, y - x);
-            else {
-                o += hd;
-                o += ln;
+            marks += c;
+            o[12 + c] = 0;
+            memcpy(o, &k0, 12);
+            o += 12 + ((c + 1) & ~1u);
+            const uint16_t w[2] = {raw ? (uint16_t)0xFFFF : (uint16_t)nr, (uint16_t)nl};
+            memcpy(o, w, 4);
+            memcpy(o + 4, cnt, 2 * nl);
+            o += 4 + 2 * nl;
+            if (raw) {
+                memcpy(o, B + x, rows);
+                o += rows;
+            } else {
+                memcpy(o, hd, nr);
+                memcpy(o + nr, ln, nr);
+                o += 2 * nr;
             }
-            for (u64 i = x; i < y; i++)
-                cnt[loc[B[i]]]++;
-            while (o.size() % 16)
-                o += '\0';
-            sz[b] = (uint32_t)((o.size() - s0) / 16);
+            for (u32 i = 0; i < nr; i++)
+                cnt[loc[hd[i]]] += ln[i] + 1;
+            while ((o - s0) % 16)
+                *o++ = 0;
+            sz[(k * RSB + x) / RBL] = (uint32_t)((o - s0) / 16);
         }
+        out[k].bytes = (u32)(o - o0);
+        out[k].marks = marks;
+        u8* const to = room.mem.get(out[k].bytes);
+        memcpy(to, o0, out[k].bytes);
+        out[k].p = to;
     }
-    u64 acc[256] = {};
-    for (u64 k = 0; k < ns; k++)
+
+    // all of them: bytes = size of wt.bin, and what of the header follows from the text
+    u8* join(Header& h, int threads, u64& bytes) {
+        h.arity = 1;
+        h.nnodes = 1;
+        u64 acc[256] = {};
+        for (u64 k = 0; k < ns; k++)
+            for (int c = 0; c < 256; c++) {
+                u64& e = st[k * 256 + c];
+                const u64 f = e >> 8;
+                e = acc[c] << 8 | (e & 255);
+                acc[c] += f;
+            }
         for (int c = 0; c < 256; c++) {
-            u64& e = st[k * 256 + c];
-            const u64 f = e >> 8;
-            e = acc[c] << 8 | (e & 255);
-            acc[c] += f;
+            h.C[c + 1] = h.C[c] + acc[c];
+            h.code_len[c] = acc[c] ? 2 : 0;
+            h.code[c] = c;
         }
-    u64 tot = 0;
-    std::vector<uint32_t> bp(nb);
-    for (u64 b = 0; b < nb; b++) {
-        if (tot >> 32) {
-            fprintf(stderr, "run-length BWT over 64 GB\n");
-            abort();
+        u64 tot = 0;
+        std::vector<uint32_t> bp(nb), base(ns, 0);
+        for (u64 b = 0; b < nb; b++) {
+            if (tot >> 32) {
+                fprintf(stderr, "run-length BWT over 64 GB\n");
+                abort();
+            }
+            bp[b] = (uint32_t)tot;
+            tot += sz[b];
         }
-        bp[b] = (uint32_t)tot;
-        tot += sz[b];
-    }
-    const u64 o1 = ns * 256 * 8, o2 = o1 + (nb * 4 + 15) / 16 * 16;
-    bytes = o2 + tot * 16 + 512;  // readers may load a little past the last block
-    u8* p = big_alloc(bytes);
-    memcpy(p, st.data(), o1);
-    memcpy(p + o1, bp.data(), nb * 4);
+        for (u64 k = 1; k < ns; k++)
+            base[k] = base[k - 1] + out[k - 1].marks;
+        const u64 o1 = ns * 256 * 8, o2 = o1 + (nb * 4 + 15) / 16 * 16;
+        bytes = o2 + tot * 16 + 512;  // readers may load a little past the last block
+        u8* p = (u8*)all_pages(big_alloc(bytes), bytes);
+        memcpy(p, st.data(), o1);
+        memcpy(p + o1, bp.data(), nb * 4);
 #pragma omp parallel for schedule(dynamic, 16) num_threads(threads)
-    for (u64 k = 0; k < ns; k++)
-        if (!out[k].empty()) {
-            memcpy(p + o2 + (u64)bp[k * (RSB / RBL)] * 16, out[k].data(), out[k].size());
-            std::string().swap(out[k]);
+        for (u64 k = 0; k < ns; k++) {
+            if (!out[k].bytes)
+                continue;
+            memcpy(p + o2 + (u64)bp[k * (RSB / RBL)] * 16, out[k].p, out[k].bytes);
+            for (u64 b = k * (RSB / RBL); b < std::min(nb, (k + 1) * (RSB / RBL)); b++) {
+                RunLengthBwt::Marks* const x = (RunLengthBwt::Marks*)(p + o2 + (u64)bp[b] * 16);
+                x->base += base[k];
+            }
         }
-    h.nlines = RBL;
-    return p;
-}
+        memory.clear();
+        h.nlines = RBL;
+        return p;
+    }
+};
 
 }  // namespace ilogs_search

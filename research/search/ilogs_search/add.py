@@ -5,7 +5,7 @@ without extension), which merges them. This is the whole recipe of a segment: ev
 when the files it reads are there.
   python ilogs_search/add.py OUT FILE..."""
 
-import glob, os, shutil, subprocess, sys, tempfile, threading, time, warnings
+import atexit, contextlib, glob, json, os, shutil, subprocess, sys, tempfile, threading, time, warnings
 
 H = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("ILOGS_BIN", "build")
@@ -14,16 +14,107 @@ SHM = dict(ILOGS_DA_DIR="/dev/shm")  # ilogs_build2 leaves lists of the frequent
 # threads that fill and free vectors, most of them wait (the sets took 3 times as long). So each thread's heap grows
 # by 256 MB at once and keeps what is freed
 MALLOC = dict(MALLOC_TOP_PAD_=str(1 << 28), MALLOC_TRIM_THRESHOLD_=str(1 << 36), MALLOC_MMAP_THRESHOLD_=str(1 << 25))
+MOST = 1 << 36  # bytes of text of a segment: several files hold places in the text in 36 bits
 
 
 # a builder ends when this process ends, however it ends: one that is left behind would run on for hours
 WITH_PARENT = ["setpriv", "--pdeathsig", "KILL"] if shutil.which("setpriv") else []
 
 
+def environment(env):
+    # OPENBLAS: numpy starts a thread per CPU when it is imported, which took 5 CPU seconds each time and is not used
+    return {
+        **MALLOC,
+        "OPENBLAS_NUM_THREADS": "1",
+        **os.environ,
+        "OMP_WAIT_POLICY": "passive",
+        "ILOGS_Q8_T": "4096",
+        **env,
+    }
+
+
+class Helper:
+    """A process that runs the steps in Python (prepare.py, fields.py, scores.py) and stays for the next batch of logs
+    (helper.py): starting Python and loading the classifiers takes longer than all else for a small batch. It has one
+    job at a time; while all are busy, another one is started"""
+
+    idle, lock = {}, threading.Lock()  # (this process, python) -> those with nothing to do
+
+    def __init__(self, python):
+        self.python, self.used = python, False
+        self.p = subprocess.Popen(
+            [python, H + "/helper.py"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=environment({})
+        )
+
+    @classmethod
+    def get(cls, python):
+        with cls.lock:
+            free = cls.idle.get((os.getpid(), python))
+            while free:
+                h = free.pop()
+                if h.p.poll() is None:
+                    return h
+                h.end()
+        return cls(python)
+
+    def back(self):
+        with self.lock:
+            self.idle.setdefault((os.getpid(), self.python), []).append(self)
+
+    def end(self):
+        self.p.kill()
+        self.p.wait()
+        for f in (self.p.stdin, self.p.stdout):
+            with contextlib.suppress(OSError):  # a job that it did not read any more
+                f.close()
+
+    @classmethod
+    def end_all(cls):
+        with cls.lock:
+            for (pid, _), free in cls.idle.items():
+                while free and pid == os.getpid():
+                    free.pop().end()
+
+    def do(self, name, args, env, live):
+        """Runs a step; False: this process had ended before, as it had nothing to do for long"""
+        live.add(self.p)
+        try:
+            self.p.stdin.write(json.dumps({"step": name, "args": args, "env": env}) + "\n")
+            self.p.stdin.flush()
+            line = self.p.stdout.readline()
+        except BrokenPipeError:
+            line = ""
+        finally:
+            live.discard(self.p)
+        if not line and self.used and not self.p.wait():
+            return False
+        self.used = True
+        error = json.loads(line)["error"] if line else f"ended with {self.p.wait()}"
+        if error:
+            raise RuntimeError(f"{name}: {error[-500:]}")
+        return True
+
+
+atexit.register(Helper.end_all)
+
+
+def run_python(python, name, *args, live, keep, **env):
+    """Runs main(args) of a module here; keep: the process stays for the next one"""
+    done = False
+    while not done:
+        h = Helper.get(python)
+        try:
+            done = h.do(name, [str(x) for x in args], environment(env), live)
+        finally:
+            if done and keep:
+                h.back()
+            else:
+                h.end()
+
+
 def run(*a, on_line=None, live=None, **env):
     """Runs a builder; on_line gets every line it prints, as it prints them; live: the set it is in while it runs"""
-    # OPENBLAS: numpy starts a thread per CPU when it is imported, which took 5 CPU seconds each time and is not used
-    env = {**MALLOC, "OPENBLAS_NUM_THREADS": "1", **os.environ, "OMP_WAIT_POLICY": "passive", "ILOGS_Q8_T": "4096", **env}
+    env = environment(env)
     with tempfile.TemporaryFile("w+") as err:
         p = subprocess.Popen(WITH_PARENT + [str(x) for x in a], stdout=subprocess.PIPE, stderr=err, text=True, env=env)
         if live is not None:
@@ -82,7 +173,7 @@ class Steps:
             raise self.failed[0]
 
 
-def prepare(files, out, threads, step):
+def prepare(files, out, threads, python):
     """jsonl files to the text, offsets and metadata of the segment (prepare.py); returns the parts"""
     src = out + ".in"
     shutil.rmtree(src, ignore_errors=True)
@@ -90,7 +181,8 @@ def prepare(files, out, threads, step):
     for i, f in enumerate(files):
         os.symlink(os.path.abspath(f), f"{src}/{i:06d}.jsonl")
     prep = out + ".prep"
-    step("prepare", sys.executable, H + "/prepare.py", "--data_dir", src, "--out", prep, "--procs", threads,
+    shutil.rmtree(prep, ignore_errors=True)  # of an earlier build, maybe of other files
+    python("prepare", sys.executable, "prepare", "--data_dir", src, "--out", prep, "--procs", threads,
          "--chunk_bytes", 250000000)  # fmt: skip
     shutil.rmtree(src)
     return sorted(p[:-5] for p in glob.glob(prep + "/*.moff"))
@@ -142,8 +234,9 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
 
     mean: bytes per event of the index that the segment is added to, for the scores of words; scores: its classifiers.
     Without the ilogs package or its classifiers (ILOGS_PYTHON: a Python that has them) the new events get no such
-    scores. several: the segment will be searched together with others, so it gets the bits (route.bin, 0.01 bytes per
-    byte of text) by which a search skips the segments that cannot match; a search of one segment never reads them.
+    scores. several: the segment will be searched together with others, so it gets the bits (route.bin, up to 0.05 bytes
+    per byte of text) by which a search skips the segments that cannot match, and ranks.bin (0.04 to 0.16 bytes) with
+    the highest score that each word can give in it; a search of one segment never reads them.
     gone: events of prepared parts to leave out (deleted ones, in a merge), as ascending numbers.
 
     The steps overlap: a builder starts when the files it reads are there. Those that read only the events run while
@@ -161,19 +254,33 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
         run(*a, live=steps.live, **env)
         took[name] = round(time.time() - t, 2)
 
+    def python(name, *a, **env):
+        t = time.time()
+        run_python(*a, live=steps.live, keep=small, **env)
+        took[name] = round(time.time() - t, 2)
+
     def after(needs, name, *a, **env):
         steps.after(needs, name, lambda: step(name, *a, **env))
 
+    small = sum(map(os.path.getsize, files if files[0].endswith(".jsonl") else [p + ".text" for p in files])) < 5e8
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    parts = prepare(files, out, threads, step) if files[0].endswith(".jsonl") else leave_out(files, gone, out + ".prep")
+    parts = (
+        prepare(files, out, threads, python) if files[0].endswith(".jsonl") else leave_out(files, gone, out + ".prep")
+    )
     with open(out + ".plan", "w") as f:
         f.write(" ".join([out] + parts) + "\n")
-    if not any(os.path.getsize(p + ".doff") for p in parts):
+    size = sum(os.path.getsize(p + ".text") for p in parts)
+    if not any(os.path.getsize(p + ".doff") for p in parts) or size >= MOST:
         shutil.rmtree(out)
         shutil.rmtree(out + ".prep", ignore_errors=True)
+        if size >= MOST:
+            raise ValueError(
+                f"{size / 1e9:.0f} GB of text are too much for one segment (about 50 GB are best): split them"
+            )
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
-    small = sum(os.path.getsize(p + ".text") for p in parts) < 5e8
+    small = size < 5e8
+    threads = min(threads, max(4, int(2.5 * (size / 1e6) ** 0.5)))  # more would only wait for each other
     da = SHM["ILOGS_DA_DIR"] + "/ilogs_da" + os.path.realpath(out).replace("/", "_")  # as da_name of builders.hpp
     TEXT = dict(ILOGS_TEXT_ONLY="1")  # for the builders that open the segment before its text index is there
 
@@ -213,21 +320,23 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
 
     steps.after("shapes", "text", text)
     after("events", "metadata", X + "/ilogs_ztext", out, 9, 1024, 0 if small else 64, threads, "meta", **TEXT)
-    after("metadata", "fields", sys.executable, H + "/fields.py", out, "--procs", threads)
+    steps.after("metadata", "fields", lambda: python("fields", sys.executable, "fields", out, "--procs", threads))
     after("fields", "patterns", X + "/ilogs_patterns", out, threads)  # the pattern of every event, for audits
-    after("events", "words", X + "/ilogs_words", out, threads, WD_MEAN=repr(mean), **TEXT)
+    after("events", "words", X + "/ilogs_words", out, threads, WD_MEAN=repr(mean), WD_RANKS=str(int(several)), **TEXT)
     after("words", "pieces", X + "/ilogs_grams", out, threads, **TEXT)
 
     def score():
-        python = os.environ.get("ILOGS_PYTHON", sys.executable)
         try:
-            step("scores", python, H + "/scores.py", out, "--classifiers", ",".join(scores), "--procs", threads,
+            python("scores", os.environ.get("ILOGS_PYTHON", sys.executable), "scores", out, "--classifiers", ",".join(scores), "--procs", threads,
                  ILOGS_BUILD=BIN, **TEXT)  # fmt: skip
         except (RuntimeError, OSError) as e:
             if steps.failed:
                 raise
             why = str(e).strip().splitlines()[-1][:200]
             warnings.warn(f"the added events have no classifier scores: {why}")
+            return
+        step("best", X + "/ilogs_grams", out, threads, "best", **TEXT)  # the 3 bytes of those with the highest scores
+        step("peaks", X + "/ilogs_peaks", out, threads, **TEXT)  # the best events per value of a field
 
     if scores:
         steps.after("fields", "scores", score)  # best.bin reads the columns
@@ -243,6 +352,7 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     # and sets of events, and the newest events per value of a field
     after("rows fields", "tree", X + "/ilogs_heavy", out, threads, 256, 4096, "write", **SHM)
     after("rows", "starts", X + "/ilogs_starts", out, threads, **SHM)
+    after("tables tree" + (" scores" if scores else ""), "open", X + "/ilogs_open", out, threads)  # when all others are
     if not small:
         after("tables starts", "typos", X + "/ilogs_typos", out, threads, **SHM)  # what search with typos needs
 

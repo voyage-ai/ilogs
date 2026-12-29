@@ -36,14 +36,7 @@ static u64 mix(u64 x) {
 struct Sim : Server {
   std::mt19937_64 r;
   std::normal_distribution<double> z;
-  Sim(u32 me, std::vector<sockaddr_in> where,
-      std::vector<std::vector<u32>> owners, std::string token,
-      const std::vector<std::pair<u32, int>> &workers, int listening)
-      : Server(me, std::move(where), std::move(owners), std::move(token),
-               workers, listening) {
-    for (auto &[piece, o] : own)
-      o.ready = o.workers;
-  }
+  using Server::Server;
   static Fake fake(const std::string &s) {
     AskHead h;
     Fake f;
@@ -63,25 +56,33 @@ struct Sim : Server {
         start(fd, s);
     });
   }
-  void work(u32 piece, u64 key, std::string s) override {
+  // a wait for all pieces of the request: a search of one more hardly adds to it
+  void work(std::shared_ptr<Task> t) override {
+    const std::string &s = t->frame;
     const Fake f = fake(s);
     AskHead h;
     memcpy(&h, s.data(), sizeof h);
+    std::vector<u32> pieces(h.listed);
+    memcpy(pieces.data(), s.data() + sizeof h, 4 * pieces.size());
+    for (u32 i = h.lo; !h.listed && i < h.hi; i++)
+      pieces.push_back(i);
     std::uniform_real_distribution<double> u;
     double us =
         f.median_us * std::exp(z(r) * std::log(f.p99_us / f.median_us) / 2.326);
     us += 1000 * (u(r) < f.slow ? f.slow_ms : 0) +
           1000 * (mix(me + 7) * 0x1p-64 < f.bad ? f.bad_ms : 0);
     Answer a;
-    const u64 x = mix(f.seed * 1000003 + piece);
-    const u64 n = (u64)f.density +
-                  ((x >> 11) * 0x1p-53 < f.density - std::floor(f.density));
-    a.h.events = n;
-    a.h.asked = 1;
-    for (u64 i = 0; i < std::min<u64>(n, h.k); i++)
-      a.top.push_back({0, piece, n - 1 - i});
+    a.h.asked = pieces.size();
+    for (size_t p = pieces.size(); p-- > 0;) {
+      const u64 x = mix(f.seed * 1000003 + pieces[p]);
+      const u64 n = (u64)f.density +
+                    ((x >> 11) * 0x1p-53 < f.density - std::floor(f.density));
+      a.h.events += n;
+      for (u64 i = 0; i < n && a.top.size() < h.k; i++)
+        a.top.push_back({0, pieces[p], n - 1 - i});
+    }
     at(clock_ns() + (u64)(1000 * us),
-       [this, key, b = a.write()] { take(key, b.data(), b.size()); });
+       [this, key = t->key, b = a.write()] { take(key, b.data(), b.size()); });
   }
 };
 
@@ -129,12 +130,11 @@ int main(int argc, char **argv) {
       CPU_ZERO(&one);
       CPU_SET(cpus[spare + m % (cpus.size() - spare)], &one);
       sched_setaffinity(0, sizeof one, &one);
-      std::vector<std::pair<u32, int>> mine;
-      for (u32 i = 0; i < M; i++)
-        for (u32 x : owners[i])
-          if (x == m)
-            mine.push_back({i, open("/dev/null", O_RDWR)});
-      Sim s(m, where, owners, token, mine, listening[m]);
+      const Plan plan(owners, M);
+      Workers workers(M, 1);
+      workers.all_ready();
+      std::vector<Server *> threads;
+      Sim s(m, where, plan, token, workers, threads, listening[m], -1);
       s.r.seed(mix(m + 1));
       s.run();
     }

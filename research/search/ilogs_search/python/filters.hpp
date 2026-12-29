@@ -238,36 +238,52 @@ inline Where Index::where(const py::handle& h) const {
 
 // the filter on every segment, from the kept ones or compiled now (needs the GIL). The newest segment always gets it,
 // so that a wrong one is reported; the others only if an event of theirs can pass
-inline std::unique_ptr<Filts> Index::filts(const py::handle& h, const std::string& key) const {
+inline std::unique_ptr<Filts> Index::filts(const py::handle& h, const std::string& key, const Share* share) const {
     if (h.is_none())
         return nullptr;
     auto v = filters.take(key);
-    if (v)
-        return v;
-    v.reset(new Filts());
+    if (!v)
+        v.reset(new Filts());
+    fill(*v, h, share);
+    return v;
+}
+// compiles it for the segments of the share that have none yet
+inline void Index::fill(Filts& v, const py::handle& h, const Share* share) const {
+    const size_t n = shards.size();
+    const bool fresh = v.made.empty();
+    if (fresh) {
+        v.made.assign(n, 0);
+        v.resize(n);
+    }
+    std::vector<size_t> todo;
+    for (size_t i = 0; i < n; i++)
+        if (!v.made[i] && (!share || share->has(i)))
+            todo.push_back(i);
+    if (todo.empty())
+        return;
     std::vector<bool> no(shards.size());
     if (shards.size() > 1 && !parts.empty()) {
-        v->where = where(h);
+        if (fresh)
+            v.where = where(h);
         std::vector<u64> may;
         for (auto& p : parts) {
             may.assign(p.bits->words, ~0ULL);
-            v->where.keep(*p.bits, may.data());
+            v.where.keep(*p.bits, may.data());
             for (size_t j = 0; j < p.bits->h->segments; j++)
                 no[p.first + j] = !(may[j >> 6] >> (j & 63) & 1);
         }
     }
-    for (size_t i = 0; i < shards.size(); i++) {
-        if (no[i] && i + 1 < shards.size()) {
-            v->emplace_back();
-            v->back().k = Filt::OR;  // of nothing: no event passes
-            v->back().d1 = 0;
-            v->back().est = 0;
+    for (size_t i : todo) {
+        v.made[i] = 1;
+        if (no[i] && i != todo.back()) {
+            v[i].k = Filt::OR;  // of nothing: no event passes
+            v[i].d1 = 0;
+            v[i].est = 0;
             continue;
         }
-        v->push_back(filter(i, h));
-        v->back().finish(shards[i]->h.ndocs);
+        v[i] = filter(i, h);
+        v[i].finish(shards[i]->h.ndocs);
     }
-    return v;
 }
 
 }  // namespace ilogs_search

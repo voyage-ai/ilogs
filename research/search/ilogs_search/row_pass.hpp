@@ -6,7 +6,7 @@
 // The rows of two strings are apart, or one's are inside the other's. So the strings that hold a row are nested
 // ("open", the outermost first), and the event of a row is new in those that do not hold its last row before. That row
 // is in the outer ones: how many of them is all that has to be found out per row. The rows are cut into stretches, one
-// per thread; what the strings over a border counted twice is taken off at the end.
+// per core; what the strings over a border counted twice is taken off at the end.
 #pragma once
 #include "builders.hpp"
 #include "index/near.hpp"
@@ -160,6 +160,18 @@ struct EventFacts {
     }
 };
 
+// How many of so many threads have a core of their own. Every row of the pass waits for memory, and a core does not
+// wait less with two threads: the second one would take a table of all events more and next to no time off
+static inline int on_own_cores(int threads) {
+    int two = 0;
+    if (FILE* f = fopen("/sys/devices/system/cpu/smt/active", "r")) {
+        if (fscanf(f, "%d", &two) != 1)
+            two = 0;
+        fclose(f);
+    }
+    return std::min(threads, std::max(1, omp_get_num_procs() / (two ? 2 : 1)));
+}
+
 template <class Nodes> struct RowPass {
     static constexpr u64 AT_ONCE = 1 << 14, FAR = 32, GROUP = Near::BL * Near::L2;
     static_assert(AT_ONCE % Near::BL == 0 && GROUP % AT_ONCE == 0);
@@ -184,10 +196,10 @@ template <class Nodes> struct RowPass {
     RowPass(const Shard& s, const Nodes& v, const std::vector<u32>& parent, const EventFacts& facts,
             const Frequent& counted, const Frequent& with_set, int threads)
         : s(s), v(v), parent(parent), facts(facts), counted(counted), with_set(with_set), n(s.h.n), N(s.h.ndocs),
-          zones((N + 4095) / 4096), K((int)std::max<u64>(std::min<u64>(threads, n / GROUP + 1), (n >> 31) + 1)),
-          rec(v.size()), lists(K + 1), sets(with_set.size()),
-          groups(facts.values * ((n + GROUP - 1) / GROUP), NearGroup{}), numbers(K), docs(K), seen(K), part(K),
-          twice(K) {}
+          zones((N + 4095) / 4096),
+          K((int)std::max<u64>(std::min<u64>(on_own_cores(threads), n / GROUP + 1), (n >> 31) + 1)), rec(v.size()),
+          lists(K + 1), sets(with_set.size()), groups(facts.values * ((n + GROUP - 1) / GROUP), NearGroup{}),
+          numbers(K), docs(K), seen(K), part(K), twice(K) {}
 
     u64 from(int c) const { return c >= K ? n : n / GROUP * c / K * GROUP; }
 
@@ -201,11 +213,10 @@ private:
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
         for (int c = 1; c < K; c++)
             count_twice<What>(c);
-#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-        for (int c = 0; c < K; c++) {
+        by_few(K, PAGE_THREADS / 2, [&](u64 c) {
             big_free(docs[c], N * sizeof(Doc<What>));
             seen[c] = Seen();
-        }
+        });
         of_seen.clear();
         join();
     }

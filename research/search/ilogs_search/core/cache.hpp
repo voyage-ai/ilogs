@@ -5,14 +5,15 @@
 #pragma once
 #include <memory>
 #include "core/switches.hpp"
+#include "core/lock.hpp"
 #include <mutex>
 #include <string>
 #include <unordered_map>
 namespace ilogs_search {
 template <class V> struct Kept {
     static constexpr size_t MOST = 256;
-    mutable std::mutex m;
-    mutable std::unordered_map<std::string, std::unique_ptr<V>> at;
+    mutable Lock m;
+    mutable std::unordered_map<std::string, std::vector<std::unique_ptr<V>>> at;  // one for each thread that uses it
     static bool on() { return switches().cache; }
     Kept() {}
     Kept(const Kept&) {}
@@ -23,21 +24,21 @@ template <class V> struct Kept {
     std::unique_ptr<V> take(const std::string& k) const {
         if (k.empty() || !on())
             return nullptr;
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<Lock> l(m);
         const auto i = at.find(k);
-        if (i == at.end())
+        if (i == at.end() || i->second.empty())
             return nullptr;
-        auto v = std::move(i->second);
-        at.erase(i);
+        auto v = std::move(i->second.back());
+        i->second.pop_back();
         return v;
     }
     void give(const std::string& k, std::unique_ptr<V> v) const {
         if (k.empty() || !v || !on())
             return;
-        std::lock_guard<std::mutex> l(m);
-        if (at.size() >= MOST)
+        std::lock_guard<Lock> l(m);
+        if (at.size() >= MOST && !at.count(k))
             at.clear();
-        at[k] = std::move(v);
+        at[k].push_back(std::move(v));
     }
 };
 }  // namespace ilogs_search

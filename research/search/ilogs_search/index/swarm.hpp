@@ -10,7 +10,8 @@ struct SwarmColumn {
     static constexpr u64 BLOCK = 256;   // events
     static constexpr u32 STORED = ~0u;  // in place of a code: the block has several and is stored
     u8* p = nullptr;
-    u64 bytes = 0;
+    u64 bytes = 0;  // 0: of open.bin
+    explicit SwarmColumn(const u8* p) : p((u8*)p) {}
 
     // file: a u32 per block, then the stored blocks one after another
     SwarmColumn(const u8* file, const u8* end, u64 ndocs, int width) : bytes(blocks_of(ndocs) * BLOCK * width + 64) {
@@ -36,7 +37,10 @@ struct SwarmColumn {
             }
         }
     }
-    ~SwarmColumn() { munmap(p, bytes); }
+    ~SwarmColumn() {
+        if (bytes)
+            munmap(p, bytes);
+    }
     SwarmColumn(const SwarmColumn&) = delete;
     SwarmColumn& operator=(const SwarmColumn&) = delete;
 

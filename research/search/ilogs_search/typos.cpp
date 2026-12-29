@@ -21,7 +21,14 @@ struct Bytes {
 // later, when the line that was fetched for it has arrived
 static Items<u64> text_filter(const Shard& s, const TyHeader& h, int threads) {
     const u64 n = s.h.n, CHUNK = 1 << 22;
+    const auto text_at = [&](u64 a, u64 m, std::string& to) {
+        to.clear();
+        s.text.copy(a, m, to);
+        return (const u8*)to.data();
+    };
     Items<u64> filter(h.words, 0);
+    const std::vector<u64> split = typo_splits(n, threads, text_at);
+    filter.insert(filter.end(), split.begin(), split.end());
 #pragma omp parallel num_threads(threads)
     {
         std::string text;
@@ -46,7 +53,7 @@ static Items<u64> text_filter(const Shard& s, const TyHeader& h, int threads) {
                 if (i >= 32)
                     put(i & 31);
                 u32 x;
-                word[i & 31] = Typos::place(w, h.words, x);
+                word[i & 31] = Typos::place(w, h.words, &filter[h.words], x);
                 x ^= w >> 32 & 255;
                 word[i & 31] += x >> 6;
                 bit[i & 31] = 1ULL << (x & 63);
@@ -60,7 +67,7 @@ static Items<u64> text_filter(const Shard& s, const TyHeader& h, int threads) {
 }
 
 // The strings of 1, 2 and 3 bytes and the bytes before each, in the order of their numbers (the number of c + x is
-// c * S^len + the number of x): entries, and first[i] = the first entry of string i
+// that of c + S * the number of x): entries, and first[i] = the first entry of string i
 static void short_strings(const Shard& s, const Bytes& bytes, int threads, std::vector<uint32_t>& first,
                           std::vector<TyNext>& entries) {
     const u64 S = bytes.byte.size();
@@ -89,7 +96,7 @@ static void short_strings(const Shard& s, const Bytes& bytes, int threads, std::
                             {(uint32_t)lo, (uint32_t)m,
                              (uint32_t)bytes.byte[c] << 24 | (uint32_t)(lo >> 32) << 12 | (uint32_t)(m >> 32)});
                         if (len < 3)
-                            next[c * K + x] = {lo, hi};
+                            next[x * S + c] = {lo, hi};
                     }
                 counts[p].push_back(k);
             }
@@ -154,13 +161,13 @@ int main(int argc, char** argv) {
     const Bytes bytes(s);
     h.syms = bytes.byte.size();
 
-    Items<u64> filter = take_list<u64>(list_name(dir, "filter"), h.n, 8, h.words, threads);
+    Items<u64> filter = take_list<u64>(list_name(dir, "filter"), h.n, 8, h.words + Typos::SPLIT, threads);
     if (filter.empty())
         filter = text_filter(s, h, threads);
     const double t1 = now();
     u64 bits_set = 0;
-    for (u64 x : filter)
-        bits_set += __builtin_popcountll(x);
+    for (u64 i = 0; i < h.words; i++)
+        bits_set += __builtin_popcountll(filter[i]);
 
     std::vector<uint32_t> first;
     std::vector<TyNext> entries;
@@ -175,12 +182,12 @@ int main(int argc, char** argv) {
     const u64 size = Typos::bytes(h);
     u8* file = big_alloc(size);
     memcpy(file, &h, 64);
-    u8* w = file + 64;
+    u8* w = file + Typos::PAGE;
     const auto add = [&](const void* p, u64 b) {
         memcpy(w, p, b);
         w += b;
     };
-    add(filter.data(), 8 * h.words);
+    add(filter.data(), 8 * filter.size());
     add(bytes.num.data(), 256);
     add(first.data(), 4 * first.size());
     add(entries.data(), entries.size() * sizeof(TyNext));

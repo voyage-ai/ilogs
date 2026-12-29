@@ -152,6 +152,8 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
     for (auto* o : ops) {
         (o->no ? no : yes).push_back(o);
         views += o->v.size();
+        for (auto& y : o->v)
+            y.ask_counts(z0, z1 + 1);
     }
     const EvSet* in = old ? a.get() : nullptr;
     for (auto* o : yes)
@@ -208,6 +210,18 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
                 return -1;
         return !filter || (f.zone_all(b) && b * Cols::Z >= f.d0 && b * Cols::Z + Cols::Z <= f.d1) ? (int)c : -1;
     };
+    std::vector<int> found;  // alone(b) of each zone of v, on a disk
+    if (g_on_disk && views) {
+        std::vector<u8> want(z1 + 1, 0);
+        for (const u32 b : v) {
+            if (plain)
+                found.push_back(alone(b));
+            want[b] = !plain || found.back() < 0;
+        }
+        for (auto* o : ops)
+            for (auto& y : o->v)
+                y.ask(z0, z1 + 1, [&](u64 b) { return want[b]; });
+    }
     std::vector<const Col*> use;
     if (in) {
         if (test)
@@ -228,7 +242,7 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
             if (i >= e)
                 return;
             const u64 b = v[i];
-            if (plain && (known[i & 7] = alone(b)) >= 0)
+            if (plain && (known[i & 7] = found.empty() ? alone(b) : found[i]) >= 0)
                 return;
             Sets::View::At* at = &ring[(i & 7) * views];
             for (auto* o : ops) {

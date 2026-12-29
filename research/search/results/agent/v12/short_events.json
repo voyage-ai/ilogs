@@ -1,0 +1,17 @@
+{
+ "from": "other agent logs, one build each on one node; v12 before its last changes, which do not touch the build",
+ "text": 50599585659,
+ "events": 152608033,
+ "v11": {
+  "all": 932.54,
+  "cpu_seconds": 35524,
+  "peak_gb": 413,
+  "size": 238207194923
+ },
+ "v12": {
+  "all": 518.22,
+  "cpu_seconds": 26019,
+  "peak_gb": 313,
+  "size": 244951001969
+ }
+}

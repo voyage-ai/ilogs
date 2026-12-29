@@ -6,7 +6,7 @@
 // File: header, the values, the numbers stored before every value (u64, m + 1); then for every value the newest event
 // of every 64 blocks (u32), for every value its groups, and the numbers of all values.
 #pragma once
-#include "core/types.hpp"
+#include "core/array.hpp"
 namespace ilogs_search {
 struct NearHeader {
     u64 magic = MAGIC, n = 0, ndocs = 0, m = 0, n1 = 0, n2 = 0, pad[2] = {};
@@ -47,7 +47,7 @@ struct Near {
         return {(const u32*)(p + at_tops(h)) + i * h.n2, (const NearGroup*)(p + at_groups(h)) + i * h.n2,
                 (const u32*)(p + at_numbers(h)) + starts(h)[i]};
     }
-    static u64 hash(const std::vector<u64>& b, u64 n) {
+    static u64 hash(const Array<u64>& b, u64 n) {
         u64 x = n;
         for (u64 i = 0; i < (n + 63) / 64; i++)
             x = (x ^ b[i]) * 0x9E3779B97F4A7C15ULL, x ^= x >> 29;

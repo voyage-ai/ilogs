@@ -93,8 +93,13 @@ static PyObject* raw_result(const Index& ix, Ask& a, Answer& x) {
 static void answer(const Index& ix, Args& r, Answer& x, std::vector<Shown>* v, size_t width) {
     if (r.plan.on)
         ix.run_tables(r.a, r.plan, x);
-    else if (!(r.one && ix.text(r.a.all[0][0], r.a.k, r.a.count, x.docs, x.top, x.plan))) {
+    else if (!(r.one && ix.text(r.a.all[0][0], r.a.k, r.a.count, x.docs, x.top, x.plan, r.a.share))) {
         x = Answer();
+        if (r.a.share) {  // text() may have begun
+            r.a.share->done = 0;
+            r.a.share->begun.clear();
+            r.a.share->left.clear();
+        }
         ix.run(r.a, x);
     }
     if (v) {

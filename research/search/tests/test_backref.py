@@ -1,7 +1,7 @@
 """Expressions that are not regular (back references, atomic groups, possessive repeats) against Python's re on all
 events of a small index: test_backref.py INDEX [n]. Groups of one byte of a class are unrolled (rxparse._unroll), the
-others are decided by PCRE2 on the stretches of an event where the loose automaton has a match (local.hpp);
-ILOGS_RX_LOCAL=0 whole events, 2 always the stretches. SEED, DELETE=1 (some events deleted first)"""
+others are decided by PCRE2 or exact.hpp (see pcre.hpp), which must know all of these small events; ILOGS_RX_EXACT=0:
+PCRE2 alone, which may give up, 2: exact.hpp alone. SEED, DELETE=1 (some events deleted first)"""
 
 import collections, os, random, re, signal, sys
 
@@ -47,8 +47,36 @@ def place():  # a word of an event, with what stands before and after it
 
 
 ONE = [r"\w", r"\d", ".", "[a-z]", "[A-F0-9]", r"[^\w\s]", "[=-]", r"\S", r"[^a-z\"]", "[ab]", r"[\\/]", "[a-f]"]
-GROUP = [r"\w+", "[a-z]+", r"\d+", r"[A-Za-z_]\w*", r"\w{2,}", r"[a-z]{3}", r"\S+?", ".{2,4}", r"[a-z]+\d*", "[A-Z][a-z]+"]
-SEP = [" ", "=", "_", ": ", r"\s+", ",", "/", r"\.", "-", '":"', r"\W{1,3}", ".{0,3}", r"[^\n]{0,20}", " = ", r"\\n", ""]
+GROUP = [
+    r"\w+",
+    "[a-z]+",
+    r"\d+",
+    r"[A-Za-z_]\w*",
+    r"\w{2,}",
+    r"[a-z]{3}",
+    r"\S+?",
+    ".{2,4}",
+    r"[a-z]+\d*",
+    "[A-Z][a-z]+",
+]
+SEP = [
+    " ",
+    "=",
+    "_",
+    ": ",
+    r"\s+",
+    ",",
+    "/",
+    r"\.",
+    "-",
+    '":"',
+    r"\W{1,3}",
+    ".{0,3}",
+    r"[^\n]{0,20}",
+    " = ",
+    r"\\n",
+    "",
+]
 
 
 def one_byte():  # a group of one byte and what refers to it
@@ -71,7 +99,7 @@ def one_byte():  # a group of one byte and what refers to it
 def words():  # a longer group
     g, s = r.choice(GROUP), r.choice(SEP)
     x = r.random()
-    b = r.choice(["", "", r"\b"])
+    b = r.choice(["", "", r"\b", r"\W", "[a-z(]"])
     if x < 0.3:
         return b + "(%s)%s" % (g, s) + r"\1" + r.choice(["", "", r"\b", r"\W", "$"])
     if x < 0.4:  # with lookarounds, which the automaton of the stretches does not take
@@ -133,6 +161,7 @@ for n in range(int(sys.argv[2]) if len(sys.argv) > 2 else 200):
     plans[b["plan"].split(";")[-1]] += 1
     if a["regex_gave_up"] or b["regex_gave_up"]:
         skip += 1
+        bad += os.environ.get("ILOGS_RX_EXACT") != "0"
         print("gave up", a["regex_gave_up"], b["regex_gave_up"], repr(p[:200]))
         continue
     if a["events"] == len(m) and list(a["top"]) == m[::-1][:k] == list(b["top"]):

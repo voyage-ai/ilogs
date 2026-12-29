@@ -10,7 +10,7 @@
 #include "python/sessions.hpp"
 #include "audit/python.hpp"  // module ilogs_search.audit: the audit tools
 #include "python/strings.hpp"
-#include "serve.hpp"
+#include "python/work.hpp"
 using namespace ilogs_search;
 
 // Methods called for every query, without the argument handling of pybind11 (about 0.2 us)
@@ -75,13 +75,11 @@ extern "C" void GOMP_critical_start(void);
 extern "C" void GOMP_critical_end(void);  // the lock of `omp critical`
 static void after_fork() {
     GOMP_critical_end();
-    Marks::lock().unlock();
-    EvSet::lock().unlock();
-    Index::odd_lock().unlock();
+    Lock::give_back_all();
 }
 static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
-    if (na != 18 && na != 19) {
-        PyErr_SetString(PyExc_TypeError, "ask: 18 or 19 arguments");
+    if (na < 18 || na > 20) {
+        PyErr_SetString(PyExc_TypeError, "ask: 18 to 20 arguments");
         return nullptr;
     }
     const Index& ix = self_of(self);
@@ -89,6 +87,8 @@ static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
     try {
         Args r;
         bool py = false;
+        if (na == 20 && a[19] != Py_None)
+            r.a.share = py::cast<Share*>(py::handle(a[19]));
         if (!read_args(ix, a + 1, r, py)) {
             if (!py)
                 return nullptr;
@@ -100,7 +100,7 @@ static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
             if (PyErr_Occurred())
                 return nullptr;
         }
-        if (na == 19) {
+        if (na >= 19) {
             r.a.least = PyLong_AsUnsignedLongLong(a[18]);
             if (PyErr_Occurred())
                 return nullptr;
@@ -358,11 +358,12 @@ static void bind_strings(py::class_<Index, std::shared_ptr<Index>>& cls) {
 // queries with conditions, ranking by words, numbers per value
 static void bind_queries(py::class_<Index, std::shared_ptr<Index>>& cls) {
     cls.def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a,
-            "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "", "least"_a = 0)
+            "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "", "least"_a = 0,
+            "share"_a = nullptr)
         .def("query_events", &Index::query_events, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a,
              "threads"_a, "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "", "limit"_a = 0)
         .def("words", &Index::words, "words"_a, "weight"_a, "exact"_a, "all"_a, "none"_a, "filter"_a, "k"_a,
-             "threads"_a, "idf"_a = std::vector<double>(), "floor"_a = -1.)
+             "threads"_a, "idf"_a = std::vector<double>(), "floor"_a = -1., "share"_a = nullptr)
         .def("terms", &Index::terms, "events"_a, "most"_a)
         // the hits for events found in another way. scores: one for each, or none. first: the score comes right after
         // the id. text, regex, fuzzy: what a snippet shows
@@ -413,6 +414,7 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
              })
         .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true,
              py::call_guard<py::gil_scoped_release>())
+        .def("with_ranks", &Index::with_ranks, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
         .def("with_routes", &Index::with_routes, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
         .def("expand",
              [](const Index& x, const Strs& sets, u64 most, size_t keep) -> py::object {
@@ -484,9 +486,7 @@ PYBIND11_MODULE(ilogs_search, m) {
     // start again with the next query. No lock is held by another thread meanwhile
     pthread_atfork(
         [] {
-            Index::odd_lock().lock();
-            EvSet::lock().lock();
-            Marks::lock().lock();
+            Lock::hold_all();
             omp_pause_resource_all(omp_pause_hard);
             GOMP_critical_start();
         },
@@ -494,20 +494,37 @@ PYBIND11_MODULE(ilogs_search, m) {
     bind_helpers(m);
     if (!hit_types(m.ptr()))
         throw py::error_already_set();
+    // segments: how many the index has; of them [first, end) of each pair; seconds: from now; piece: of every segment
+    py::class_<Share>(m, "Share")
+        .def(py::init([](size_t segments, const std::vector<std::pair<u32, u32>>& mine, double seconds,
+                         std::vector<u32> piece) {
+                 Share x;
+                 x.mine.assign(segments, 0);
+                 for (auto [a, e] : mine)
+                     for (; a < e; a++)
+                         x.mine.at(a) = 1;
+                 x.until = now() + seconds;
+                 x.piece = std::move(piece);
+                 return x;
+             }),
+             "segments"_a, "mine"_a, "seconds"_a, "piece"_a = std::vector<u32>())
+        .def_readonly("left", &Share::left);
     py::class_<Index, std::shared_ptr<Index>> cls(m, "Index");
     cls.def(py::init<const std::string&, bool>(), py::call_guard<py::gil_scoped_release>());
+    cls.def_static("joined", &Index::joined, "indexes"_a);
     bind_strings(cls);
     bind_queries(cls);
     bind_text(cls);
     bind_sessions(cls);
     bind_catalogs(m);
+    bind_work(m);
     ilogs_search::audit::bind(m);
     m.attr("LOST_SECONDS") = serve::Server::LOST / 1e9;
     // answers searches for this machine until the process is ended: serve.hpp, serve.py
     m.def(
         "serve",
         [](u32 me, const std::vector<std::pair<std::string, u16>>& where, std::vector<std::vector<u32>> owners,
-           std::string token, const std::vector<std::pair<u32, int>>& workers, int listening) {
+           std::string token, int listening, int control, int threads, size_t cpus) {
             std::vector<sockaddr_in> v;
             for (auto& [host, port] : where) {
                 sockaddr_in a{};
@@ -518,9 +535,9 @@ PYBIND11_MODULE(ilogs_search, m) {
                 v.push_back(a);
             }
             py::gil_scoped_release g;
-            serve::Server(me, std::move(v), std::move(owners), std::move(token), workers, listening).run();
+            serve::Server::serve(me, v, std::move(owners), token, listening, control, threads, cpus);
         },
-        "me"_a, "machines"_a, "owners"_a, "token"_a, "workers"_a, "listening"_a);
+        "me"_a, "machines"_a, "owners"_a, "token"_a, "listening"_a, "control"_a, "threads"_a, "cpus"_a);
     for (auto& f : FAST) {
         PyObject* d = PyDescr_NewMethod((PyTypeObject*)cls.ptr(), &f);
         if (!d)

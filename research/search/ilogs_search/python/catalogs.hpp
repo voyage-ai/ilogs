@@ -23,7 +23,7 @@ struct Catalogs {
     // higher than the next one
     void route(const Ask& a, const Where& w, std::vector<u32>& left, std::vector<u64>& most) const {
         Sieved x;
-        sieve(a, x);
+        sieve(a, &w, x);
         for (size_t p = parts.size(); p-- > 0;)
             if (!x.empty())
                 x.fetch(*parts[p].bits);

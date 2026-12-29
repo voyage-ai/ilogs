@@ -38,8 +38,8 @@ struct Marks {
         static std::vector<std::unique_ptr<Marks>> v;
         return v;
     }
-    static std::mutex& lock() {
-        static std::mutex m;
+    static Lock& lock() {
+        static Lock m;
         return m;
     }
     struct Back {
@@ -49,7 +49,7 @@ struct Marks {
                     memset(&s->w[b * 64], 0, 512);
                     s->z[b] = 0;
                 }
-            std::lock_guard<std::mutex> g(lock());
+            std::lock_guard<Lock> g(lock());
             pool().emplace_back(s);
         }
     };
@@ -62,7 +62,7 @@ struct Marks {
     static P get(u64 n) {
         Marks* s = nullptr;
         {
-            std::lock_guard<std::mutex> g(lock());
+            std::lock_guard<Lock> g(lock());
             auto& v = pool();
             if (!v.empty()) {
                 s = v.back().release();

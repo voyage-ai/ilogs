@@ -16,6 +16,7 @@ struct RxScan {
     struct Way {
         std::vector<Piece> v;
         u32 len = 0;
+        bool top = false;  // only at the start of the event (^)
     };
     struct alignas(64) Lut {
         u8 t[256];
@@ -34,9 +35,21 @@ struct RxScan {
             for (int c : x.v)
                 bytes(T, c, o);
     }
+    // of the expression itself: T also keeps those that were rewritten
+    static u64 nodes(const RxTree& T, int n) {
+        u64 c = 1;
+        for (int x : T.t[n].v)
+            c += nodes(T, x);
+        return c;
+    }
+    static std::shared_ptr<RxScan> of(const RxTree& T, const u64* C, u64 lookbehind) {
+        auto r = std::make_shared<RxScan>();
+        r->open(T, C, lookbehind);
+        return r->on ? r : nullptr;
+    }
     void open(const RxTree& T, const u64* C, u64 lookbehind) {
 #ifdef __AVX512VBMI__
-        if (T.t.size() > 1000)
+        if (nodes(T, T.root) > 1000)
             return;
         std::vector<RxChain> alts = RxChains{T, 8}.all();
         if (alts.empty() || alts.size() > 8)
@@ -68,6 +81,9 @@ struct RxScan {
             u64 far = 0;
             for (auto& r : ch.r) {
                 u64 at = r.before;
+                BSet edge;
+                edge.add(0xFF);
+                const bool top = !at && !r.s.empty() && r.s[0] == edge;
                 while (!r.s.empty() && r.s[0].has(0xFF))
                     r.s.erase(r.s.begin());
                 while (!r.s.empty() && r.s.back().has(0xFF))
@@ -75,7 +91,8 @@ struct RxScan {
                 if ((at > 512 && !narrow) || r.s.empty())
                     continue;
                 Way y;
-                double q = 1;
+                double q = top ? 1e-4 : 1;
+                y.top = top;
                 y.len = (u32)std::min<size_t>(64, r.s.size());
                 for (u32 i = 0; i < y.len;) {
                     u32 j = i + 1;
@@ -215,16 +232,44 @@ struct RxScan {
 #endif
         return D.run(p, a, e, n, z);
     }
+    // as RxDfa::find(p, a, e, n): where the first match in [a, e) to end does, or ~0
+    u64 find(RxDfa& D, const u8* p, u64 a, u64 e, u64 n, Seen& s) const {
+        if (s.never || e - a <= 64)
+            return D.find(p, a, e, n);
+        const int w = s.more() ? s.pick(e - a) : 0;
+        u64 r = ~0ULL;
+        const u64 t = __rdtsc();
+#ifdef __AVX512VBMI__
+        if (w)
+            around(p, a, e, n, e, [&](u64 b, u64 f) {
+                r = D.find(p, b > a + behind ? b - behind : a, f, n, e);
+                if (r != ~0ULL && f < r)
+                    r = std::min(r, D.find(p, f, r, n));  // one that begins later can end earlier
+                return r != ~0ULL;
+            });
+        else
+#endif
+            r = D.find(p, a, e, n);
+        s.add(w, __rdtsc() - t, std::min(r, e) - a);
+        return r;
+    }
 #ifdef __AVX512VBMI__
     bool scan(RxDfa& D, const u8* p, u64 a, u64 e, u64 n, u64 z) const {
         z = std::max(z, e);
+        return around(p, a, e, n, z, [&](u64 b, u64 f) { return D.run(p, b > behind ? b - behind : 0, f, n, z); });
+    }
+    // at(b, f): the stretches of [a, e) where a match can begin that ends before z >= e, until one returns true
+    template <class F> bool around(const u8* p, u64 a, u64 e, u64 n, u64 z, F at) const {
         const u64 last = before >= RXINF ? z : std::min(n, e + before);
         u64 from = a;  // from: no match begins before it
         for (u64 i = a; i < last; i += 64) {
             const Text t = text(p, i, n);
             u64 m = 0;
             for (auto& y : w)
-                m |= starts(y, t);
+                if (!y.top)
+                    m |= starts(y, t);
+                else if (!i)
+                    m |= starts(y, t) & 1;
             for (; m; m &= m - 1) {
                 const u64 h = i + __builtin_ctzll(m);
                 if (h >= last)
@@ -243,7 +288,7 @@ struct RxScan {
                 const u64 f = std::min(e, h + 1);
                 if (b >= f)
                     continue;
-                if (D.run(p, b > behind ? b - behind : 0, f, n, z))
+                if (at(b, f))
                     return true;
                 from = f;
             }

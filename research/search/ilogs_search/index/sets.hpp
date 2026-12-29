@@ -74,14 +74,14 @@ struct EvSet {
         static std::vector<std::unique_ptr<EvSet>> v;
         return v;
     }
-    static std::mutex& lock() {
-        static std::mutex m;
+    static Lock& lock() {
+        static Lock m;
         return m;
     }
     struct Back {
         void operator()(EvSet* s) const {
             s->clear();
-            std::lock_guard<std::mutex> g(lock());
+            std::lock_guard<Lock> g(lock());
             pool().emplace_back(s);
         }
     };
@@ -89,7 +89,7 @@ struct EvSet {
     static P get(u64 docs) {
         EvSet* s = nullptr;
         {
-            std::lock_guard<std::mutex> g(lock());
+            std::lock_guard<Lock> g(lock());
             auto& v = pool();
             if (!v.empty()) {
                 s = v.back().release();
@@ -171,7 +171,7 @@ struct Lists {
     }
     Lists() {
         {
-            std::lock_guard<std::mutex> g(EvSet::lock());
+            std::lock_guard<Lock> g(EvSet::lock());
             auto& k = kept();
             if (!k.empty()) {
                 v = std::move(k.back());
@@ -182,7 +182,7 @@ struct Lists {
             v.reset(new V);
     }
     ~Lists() {
-        std::lock_guard<std::mutex> g(EvSet::lock());
+        std::lock_guard<Lock> g(EvSet::lock());
         if (kept().size() < 8)
             kept().push_back(std::move(v));
     }
@@ -359,6 +359,31 @@ struct Sets {
                 e = f;
             }
         }
+        // On a disk: asks for all that is stored about the zones [a, e), in two rounds: first the directory
+        // (ask_counts; of all sets that are wanted), then the data of the stretches with a zone for which want(z)
+        void ask_counts(u64 a, u64 e) const {
+            for (int k = 0; k < n && a < e && g_on_disk; k++)
+                hint_pages(g[k] + a / PER, ((e - 1) / PER - a / PER + 1) * sizeof(StDir));
+        }
+        template <class F> void ask(u64 a, u64 e, F want) const {
+            for (int k = 0; k < n && a < e && g_on_disk; k++) {
+                u64 from = 0, to = 0;  // stretches that follow each other are read in one go
+                for (u64 q = a / PER, last = (e - 1) / PER; q <= last; q++) {
+                    bool any = false;
+                    for (u64 z = std::max(a, q * PER); z < std::min(e, q * PER + PER) && !any; z++)
+                        any = count(z) && want(z);
+                    if (!any)
+                        continue;
+                    const u64 x = g[k][q].at, y = q * PER + PER < nz ? g[k][q + 1].at : x + 1;
+                    if (x > to + 4096) {
+                        hint_pages(d[k] + from, to - from);
+                        from = x;
+                    }
+                    to = y;
+                }
+                hint_pages(d[k] + from, to - from);
+            }
+        }
         // adds the events of zone z to m: a list of few goes in event by event
         void add(const At& a, u64 z, u64* m) const {
             const u32 c = a.n ? a.e[0] & 8191 : 0;
@@ -443,32 +468,78 @@ struct Sets {
     void events(const Shard& s, const std::vector<std::pair<u64, u64>>& R, EvSet& o, int T,
                 const u8* may = nullptr) const {
         std::vector<std::pair<u64, u64>> rest;
-        for (auto& x : R) {
-            const StTop* t = stored(x.first, x.second);
-            if (!t) {
-                rest.push_back(x);
-                continue;
-            }
-            const View v = view(t->set);
+        std::vector<u32> sets;
+        for (auto& x : R)
+            cut(
+                x.first, x.second, (bool)s.row_events, [&](const StTop& t) { sets.push_back(t.set); },
+                [&](u64 lo, u64 hi) { rest.push_back({lo, hi}); });
+        std::sort(sets.begin(), sets.end());
+        sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+        for (const u32 y : sets) {
+            if (st[y].ref != NOREF && std::binary_search(sets.begin(), sets.end(), st[y].ref))
+                continue;  // its events are among those of the other
+            const View v = view(y);
+            v.ask_counts(0, nz);
+            v.ask(0, nz, [&](u64 z) { return !may || may[z]; });
             par(v.docs < 50000 ? 1 : T, (nz + 63) / 64, [&](size_t i, int) {
                 u64 m[64];
-                View::At a;
-                for (u64 z = i * 64; z < std::min(nz, i * 64 + 64); z++)
+                View::At a[64];
+                const u64 z0 = i * 64;
+                u64 use = 0;  // the reads of 64 zones overlap
+                for (u64 z = z0; z < std::min(nz, z0 + 64); z++)
                     if ((!may || may[z]) && v.count(z)) {
-                        v.find(z, a);
-                        v.get(a, z, m);
-                        u64* w = &o.w[z * 64];
-                        for (int j = 0; j < 64; j++)
-                            w[j] |= m[j];
-                        o.z[z] = 1;
+                        v.find(z, a[z - z0]);
+                        use |= 1ULL << (z - z0);
                     }
+                for (; use; use &= use - 1) {
+                    const u32 k = (u32)__builtin_ctzll(use);
+                    v.get(a[k], z0 + k, m);
+                    u64* w = &o.w[(z0 + k) * 64];
+                    for (int j = 0; j < 64; j++)
+                        w[j] |= m[j];
+                    o.z[z0 + k] = 1;
+                }
             });
         }
         if (!rest.empty())
             fill(s, rest, o, T);
     }
+    // Rows [lo, hi) as the strings with a set, the longest ranges first, and the rows between them: a range of an
+    // expression ([0-9], or a string that is followed by one of these bytes) is seldom that of one string, but is made
+    // of some. set(string), rows(lo, hi). A set that takes longer than its rows stays rows
+    template <class S, class F> void cut(u64 lo, u64 hi, bool rt, S set, F rows) const {
+        if (!h || hi - lo < h->n / 1000000) {
+            if (const StTop* t = stored(lo, hi))
+                set(*t);
+            else
+                rows(lo, hi);
+            return;
+        }
+        const StTop *e = top + h->ntop,
+                    *t = std::lower_bound(top, e, lo, [](const StTop& a, u64 x) { return a.lo < x; });
+        u64 at = lo;
+        while (t < e && t->lo < hi) {
+            if (t->hi > hi || cost(t, 0, rt) > cost(nullptr, t->hi - t->lo, rt)) {
+                t++;
+                continue;
+            }
+            if (at < t->lo)
+                rows(at, t->lo);
+            set(*t);
+            at = t->hi;
+            t = std::lower_bound(t + 1, e, at, [](const StTop& a, u64 x) { return a.lo < x; });
+        }
+        if (at < hi)
+            rows(at, hi);
+    }
     // seconds on one thread to find the events of rows [lo, hi)
-    double cost(u64 lo, u64 hi, bool rt) const { return cost(stored(lo, hi), hi - lo, rt); }
+    double cost(u64 lo, u64 hi, bool rt) const {
+        double c = 0;
+        cut(
+            lo, hi, rt, [&](const StTop& t) { c += cost(&t, 0, rt); },
+            [&](u64 a, u64 b) { c += cost(nullptr, b - a, rt); });
+        return c;
+    }
     static double cost(const StTop* t, u64 rows, bool rt) {
         if (t)
             return std::min(cost::STORED_MOST_S, cost::LOOKUP_S + t->docs * cost::STORED_EVENT_S);

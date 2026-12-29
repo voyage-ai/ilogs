@@ -434,11 +434,54 @@ def _atomic(q):
     return bool(v) and not any(a is not b and b.startswith(a) for a in v for b in v)
 
 
+def _whole(q, icase, dot, bytes_of, out):
+    """adds the expression with all that is not regular, for exact.hpp"""
+    n2 = lambda x: x.to_bytes(2, "little")
+    out.append(b"C" + n2(len(q)))
+    if len(out) > 40000:
+        raise ValueError
+    for op, av in q:
+        if op in ONE:
+            out.append(b"S" + bytes_of(op, av, icase, dot).to_bytes(32, "little"))
+        elif op is C.SUBPATTERN:
+            if (av[1] | av[2]) & ~(re.I | re.S):
+                raise ValueError
+            out.append(b"(" + n2(av[0]) if av[0] else b"C" + n2(1))
+            ic, d = (bool((x or av[1] & f) and not av[2] & f) for x, f in ((icase, re.I), (dot, re.S)))
+            _whole(av[3], ic, d, bytes_of, out)
+        elif op is C.BRANCH:
+            out.append(b"|" + n2(len(av[1])))
+            for x in av[1]:
+                _whole(x, icase, dot, bytes_of, out)
+        elif op in (C.MAX_REPEAT, C.MIN_REPEAT, POSS):
+            if av[0] >= 65535 or 65535 <= av[1] != C.MAXREPEAT:
+                raise ValueError
+            out.append(b"*" if op is POSS else b"")
+            out.append((b"r" if op is C.MIN_REPEAT else b"R") + n2(av[0]) + n2(min(av[1], 65535)))
+            _whole(av[2], icase, dot, bytes_of, out)
+        elif op is ATOMIC:
+            out.append(b"*")
+            _whole(av, icase, dot, bytes_of, out)
+        elif op is C.GROUPREF:
+            out.append(b"\\" + n2(av) + n2(icase))
+        elif op is C.GROUPREF_EXISTS:
+            out.append(b":" + n2(av[0]))
+            _whole(av[1], icase, dot, bytes_of, out)
+            _whole(av[2] or (), icase, dot, bytes_of, out)
+        elif op is C.AT and av in ATS:
+            out.append(b"A" + ATS[av])
+        elif op in (C.ASSERT, C.ASSERT_NOT):
+            out.append((b"!" if av[0] > 0 else b"N") if op is C.ASSERT_NOT else b">" if av[0] > 0 else b"<")
+            _whole(av[1], icase, dot, bytes_of, out)
+        else:
+            raise ValueError
+
+
 def program(p, icase, wide=ONE_BYTE):
     """The parsed expression for rx.hpp, which finds matches without PCRE2; b"" when it has something that Python and
     PCRE2 read differently. wide: a group of one byte is unrolled when its class has at most so many bytes.
     Where something is not regular (a back reference, an atomic group) the program lets more through and says so with
-    "?": then PCRE2 decides on the events that are left"""
+    "?": then the whole expression follows, for exact.hpp, which decides on the events that are left"""
     if re.search(rb"(?<!\\)(?:\\\\)*\\v|\{\s*,|\{[\d,]* [\d, ]*\}|\[:(?s:.)*:\]", p):
         return b""  # ([:=] is a set of two bytes, only [:..:] may be a class)
     t = sre.parse(p)
@@ -524,19 +567,15 @@ def program(p, icase, wide=ONE_BYTE):
                     out.append(b"R" + n2(0) + n2(65535))
                     put(ALL)
             elif op is C.GROUPREF_EXISTS:
-                out.append(b"C" + n2(2) + b"?|" + n2(2))
+                out.extend([b"C" + n2(2), b"?", b"|" + n2(2)])
                 seq(av[1], icase, dot, loose)
                 seq(av[2] or (), icase, dot, loose)
             elif op in (C.ASSERT, C.ASSERT_NOT) and more(av[1]) and (op is C.ASSERT_NOT or av[0] < 0):
                 out.append(b"?")
             elif op in (C.MAX_REPEAT, C.MIN_REPEAT):
                 big = av[0] > 1000 or 1000 < av[1] != C.MAXREPEAT
-                out.append(
-                    (b"C" + n2(2) + b"?" if big else b"")
-                    + b"R"
-                    + n2(min(av[0], 1000))
-                    + n2(65535 if big or av[1] is C.MAXREPEAT else av[1])
-                )
+                out.extend([b"C" + n2(2), b"?"] if big else [])
+                out.append(b"R" + n2(min(av[0], 1000)) + n2(65535 if big or av[1] is C.MAXREPEAT else av[1]))
                 seq(av[2], icase, dot, loose)
             elif op is C.AT and av in ATS:
                 out.append(b"A" + ATS[av])
@@ -579,7 +618,7 @@ def program(p, icase, wide=ONE_BYTE):
                     out.append(b"AZ")
             elif op is POSS:
                 big = av[0] > 1000 or av[1] > 1000
-                out.append(b"C" + n2(2) + b"?R" + n2(min(av[0], 1000)) + n2(65535 if big else av[1]))
+                out.extend([b"C" + n2(2), b"?", b"R" + n2(min(av[0], 1000)) + n2(65535 if big else av[1])])
                 seq(av[2], icase, dot, loose)
             else:
                 raise ValueError
@@ -592,10 +631,16 @@ def program(p, icase, wide=ONE_BYTE):
         )
     except (ValueError, OverflowError):
         return b""
+    if b"?" in out:
+        parts = len(out)
+        try:
+            _whole(t, icase or bool(fl & re.I), bool(fl & re.S), bytes_of, out)
+        except (ValueError, OverflowError):  # PCRE2 decides
+            del out[parts:]
     return b"".join(out)
 
 
-NEVER = b"\xff\xff\xff"
+NEVER = b"\xff\xfe\xff"
 _can = lambda x: (
     b"\xff" not in x and b"\xfa" not in x
 )  # these two bytes separate the events and are in none; in the index they stand for the start or end of one

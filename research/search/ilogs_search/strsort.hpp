@@ -70,9 +70,10 @@ struct PairSort {
 
 // What S says of a string, by its reference (64 bits): fetch(ref): it will be asked for; at(ref): its place in the text
 // `T`; BACK: whether it is read backwards from there. Strings that share MOST bytes are compared by order(ref) instead.
-// SHARED: share[i] gets how many bytes strings i - 1 and i of the order share (255: that or more), for i > 0
+// SHARED: each has 64 bits more in more[], and share[i], i > 0, gets how many bytes strings i - 1 and i of the order
+// share (255: that or more)
 template <class S> struct StringSort {
-    static constexpr u32 BITS = 14;
+    static constexpr u32 BITS = 16;
     static constexpr u64 PART = 1 << BITS, TASK = 1 << 12;
     struct Group {  // strings that share `depth` bytes
         u32 at, n;
@@ -85,9 +86,11 @@ template <class S> struct StringSort {
     const S& s;
     const u8* const T;
     u64* const all;
+    u64* const more;  // 64 bits that go with each string, or null
     u8* const share;
 
-    StringSort(const S& s, u64* all, u8* share = nullptr) : s(s), T(s.T), all(all), share(share) {}
+    StringSort(const S& s, u64* all, u64* more = nullptr, u8* share = nullptr)
+        : s(s), T(s.T), all(all), more(more), share(share) {}
 
     static Room& room() {
         static thread_local Room b;
@@ -115,19 +118,21 @@ template <class S> struct StringSort {
             share[a - all] = (u8)std::min<u64>(bytes, 255);
     }
 
-    // n <= PART strings that share `depth` bytes; known: their next 8 bytes, or none
-    void part(u64* a, u64 n, u64 depth, const u64* known) const {
+    // n <= PART strings that share `depth` bytes; known: their next 8 bytes, or none. They come back in the new order
+    void part(u64* a, u64 n, u64 depth, u64* known) const {
         if (n < 2)
             return;
         Room& b = room();
         u64 *const k = b.k.data(), *const w = b.w.data();  // w: place << BITS | number
         for (u64 i = 0; i < n; i++) {
+            w[i] = i;
+            if (known)  // most of these places are never asked for
+                continue;
             if (i + 24 < n)
                 s.fetch(a[i + 24]);
             const u64 at = s.at(a[i]);
-            if (!known)
-                fetch(at, depth);
-            w[i] = at << BITS | i;
+            fetch(at, depth);
+            w[i] |= at << BITS;
         }
         const auto keys = [&](const Group& x) {
             u64 *const kk = k + x.at, *const ww = w + x.at;
@@ -137,6 +142,22 @@ template <class S> struct StringSort {
                 kk[j] = x.depth < S::MOST ? load(ww[j] >> BITS, x.depth) : s.order(a[ww[j] & (PART - 1)]);
             }
         };
+        // the places of the strings that share the known bytes too
+        const auto look_up = [&] {
+            u64 m = 0;
+            for (const Group& x : b.h)
+                for (u32 j = x.at; j < x.at + x.n; j++)
+                    b.tk[m++] = j;
+            for (u64 i = 0; i < m; i++) {
+                if (i + 24 < m)
+                    s.fetch(a[w[b.tk[i + 24]]]);
+                u64& x = w[b.tk[i]];
+                const u64 at = s.at(a[x]);
+                fetch(at, depth + 8);
+                x |= at << BITS;
+            }
+        };
+        bool first = known;
         b.g.assign(1, {0, (u32)n, depth});
         if (known)
             memcpy(k, known, n * 8);
@@ -164,6 +185,11 @@ template <class S> struct StringSort {
                     i = j;
                 }
             }
+            if (first) {
+                memcpy(known, k, n * 8);
+                look_up();
+                first = false;
+            }
             const size_t G = b.h.size();
             for (size_t i = 0; i < G; i++) {
                 if (i + 8 < G)
@@ -183,9 +209,14 @@ template <class S> struct StringSort {
             }
             b.g.swap(b.h);
         }
-        for (u64 i = 0; i < n; i++)
-            b.r[i] = a[w[i] & (PART - 1)];
-        memcpy(a, b.r.data(), n * 8);
+        const auto permute = [&](u64* x) {
+            for (u64 i = 0; i < n; i++)
+                b.r[i] = x[w[i] & (PART - 1)];
+            memcpy(x, b.r.data(), n * 8);
+        };
+        permute(a);
+        if (S::SHARED)
+            permute(more + (a - all));
     }
 
     // f(from, to) for parts of n, as tasks if there is much
@@ -193,6 +224,65 @@ template <class S> struct StringSort {
 #pragma omp taskloop grainsize(1) if (T > 1)
         for (u64 x = 0; x < T; x++)
             f(x, n * x / T, n * (x + 1) / T);
+    }
+
+    // n numbers for a while, not set. Where they are many, some of the threads get their pages (see PAGE_THREADS)
+    struct Numbers {
+        u64* const p;
+        const u64 n;
+        explicit Numbers(u64 n) : p((u64*)malloc(n * 8)), n(n) {
+            if (n >> 24)
+                parts(n, PAGE_THREADS, [&](u64, u64 i, u64 e) { get_pages(p + i, (e - i) * 8); });
+        }
+        Numbers(const Numbers&) = delete;
+        ~Numbers() {
+            if (n >> 24)
+                parts(n / 512 - 1, PAGE_THREADS / 2, [&](u64, u64 i, u64 e) {  // whole pages
+                    madvise((u8*)(((u64)p + 4095) & ~4095ULL) + i * 4096, (e - i) * 4096, MADV_DONTNEED);
+                });
+            free(p);
+        }
+        operator u64*() const { return p; }
+    };
+
+    // Strings and their keys by group: of(key) < 256. Returns where every group starts, then n
+    template <class Of> std::vector<u64> spread(u64* a, u64* k, u64 n, Of of) const {
+        const u64 P = std::min<u64>(256, n >> 16) + 1;
+        std::vector<std::array<u64, 256>> f(P);
+        parts(n, P, [&](u64 x, u64 i, u64 e) {
+            f[x].fill(0);
+            for (; i < e; i++)
+                f[x][of(k[i])]++;
+        });
+        u64 z = 0;
+        std::vector<u64> at(257, n);
+        bool one = false;
+        for (int b = 0; b < 256; b++) {
+            at[b] = z;
+            for (u64 x = 0; x < P; x++)
+                z += std::exchange(f[x][b], z);
+            one |= z - at[b] == n;
+        }
+        if (one)
+            return at;
+        const Numbers ta(n), tk(n), tm(S::SHARED ? n : 0);
+        u64* const m = S::SHARED ? more + (a - all) : nullptr;
+        parts(n, P, [&](u64 x, u64 i, u64 e) {
+            for (; i < e; i++) {
+                const u64 o = f[x][of(k[i])]++;
+                ta[o] = a[i];
+                tk[o] = k[i];
+                if (S::SHARED)
+                    tm[o] = m[i];
+            }
+        });
+        parts(n, P, [&](u64, u64 i, u64 e) {
+            memcpy(a + i, ta + i, (e - i) * 8);
+            memcpy(k + i, tk + i, (e - i) * 8);
+            if (S::SHARED)
+                memcpy(m + i, tm + i, (e - i) * 8);
+        });
+        return at;
     }
 
     // n strings that share `depth` + d bytes; k: their 8 bytes from `depth` on
@@ -203,40 +293,12 @@ template <class S> struct StringSort {
             if (n <= PART)
                 return part(a, n, depth, k);
             const u32 shift = 56 - 8 * d;
-            const u64 P = std::min<u64>(256, n >> 16) + 1;
-            std::vector<std::array<u64, 256>> f(P);
-            parts(n, P, [&](u64 x, u64 i, u64 e) {
-                f[x].fill(0);
-                for (; i < e; i++)
-                    f[x][k[i] >> shift & 255]++;
-            });
-            u64 z = 0;
-            std::vector<u64> at(257, n);
-            bool one = false;
-            for (int b = 0; b < 256; b++) {
-                at[b] = z;
-                for (u64 x = 0; x < P; x++)
-                    z += std::exchange(f[x][b], z);
-                one |= z - at[b] == n;
-                if (at[b] && z > at[b])
+            const std::vector<u64> at = spread(a, k, n, [=](u64 x) { return x >> shift & 255; });
+            for (int b = 1; b < 256; b++)
+                if (at[b] && at[b + 1] > at[b])
                     shares(a + at[b], depth + d);
-            }
-            if (one)
+            if (std::adjacent_find(at.begin(), at.end(), [&](u64 x, u64 y) { return y - x == n; }) != at.end())
                 continue;
-            u64 *ta = (u64*)malloc(n * 8), *tk = (u64*)malloc(n * 8);
-            parts(n, P, [&](u64 x, u64 i, u64 e) {
-                for (; i < e; i++) {
-                    const u64 o = f[x][k[i] >> shift & 255]++;
-                    ta[o] = a[i];
-                    tk[o] = k[i];
-                }
-            });
-            parts(n, P, [&](u64, u64 i, u64 e) {
-                memcpy(a + i, ta + i, (e - i) * 8);
-                memcpy(k + i, tk + i, (e - i) * 8);
-            });
-            free(ta);
-            free(tk);
             for (int b = 0; b < 256; b++) {
                 const u64 i = at[b], m = at[b + 1] - i;
 #pragma omp task firstprivate(i, m) if (m > TASK)
@@ -248,11 +310,88 @@ template <class S> struct StringSort {
         }
     }
 
+    // bytes that the strings at x and y share, if the first `depth` are equal; at most MOST
+    u64 common(u64 x, u64 y, u64 depth) const {
+        for (; depth < S::MOST; depth += 8)
+            if (const u64 z = load(x, depth) ^ load(y, depth))
+                return std::min<u64>(S::MOST, depth + __builtin_clzll(z) / 8);
+        return S::MOST;
+    }
+    // A run of one byte (or of a few) in a long string: its suffixes share up to MOST bytes and differ one after the
+    // other, so that 8 bytes at a time all of them are moved again and again. If most of the n strings share much with
+    // one of them, they are put in order by how much that is, in one pass, and which of the two is smaller. False: not
+    // so
+    bool by_one(u64* a, u64 n, u64 depth) const {
+        const u64 one = s.at(a[n / 2]);
+        u32 much = 0;
+        for (u64 i = 0; i < 64; i++)
+            much += common(s.at(a[n * i / 64]), one, depth) >= depth + 64;
+        if (much < 32)
+            return false;
+        // smaller strings by what they share, those that share MOST, greater ones from the most shared to the least
+        constexpr u64 K = 2 * S::MOST + 1;
+        const u64 P = std::min<u64>(256, n >> 16) + 1;
+        std::vector<std::vector<u64>> f(P, std::vector<u64>(K, 0));
+        std::vector<u64> at(K + 1, n);
+        {
+            Items<uint16_t> k(n);
+            parts(n, P, [&](u64 x, u64 i, u64 e) {
+                for (; i < e; i++) {
+                    if (i + 24 < e)
+                        s.fetch(a[i + 24]);
+                    if (i + 12 < e)
+                        fetch(s.at(a[i + 12]), depth);
+                    const u64 p = s.at(a[i]), l = common(p, one, depth);
+                    k[i] = (uint16_t)(l < S::MOST && T[p + l] > T[one + l] ? K - 1 - l : l);
+                    f[x][k[i]]++;
+                }
+            });
+            u64 z = 0, before = 0;
+            for (u64 b = 0; b < K; b++) {
+                at[b] = z;
+                for (u64 x = 0; x < P; x++)
+                    z += std::exchange(f[x][b], z);
+                const u64 l = std::min(b, K - 1 - b);
+                if (z > at[b]) {
+                    if (at[b])
+                        shares(a + at[b], std::min(before, l));
+                    before = l;
+                }
+            }
+            const Numbers t(n), tm(S::SHARED ? n : 0);
+            u64* const m = S::SHARED ? more + (a - all) : nullptr;
+            parts(n, P, [&](u64 x, u64 i, u64 e) {
+                for (; i < e; i++) {
+                    const u64 o = f[x][k[i]]++;
+                    t[o] = a[i];
+                    if (S::SHARED)
+                        tm[o] = m[i];
+                }
+            });
+            parts(n, P, [&](u64, u64 i, u64 e) {
+                memcpy(a + i, t + i, (e - i) * 8);
+                if (S::SHARED)
+                    memcpy(m + i, tm + i, (e - i) * 8);
+            });
+        }
+        for (u64 b = 0; b < K; b++) {
+            const u64 i = at[b], m = at[b + 1] - i, l = std::min(b, K - 1 - b);
+#pragma omp task firstprivate(i, m, l) if (m > TASK)
+            if (m > 1)
+                sort(a + i, m, l);
+        }
+#pragma omp taskwait
+        return true;
+    }
+
     // called in a parallel region by one thread; n strings that share `depth` bytes
     void sort(u64* a, u64 n, u64 depth) const {
         if (n <= PART)
             return part(a, n, depth, nullptr);
-        u64* k = (u64*)malloc(n * 8);
+        if constexpr (S::MOST < 32768)
+            if (depth < S::MOST && by_one(a, n, depth))
+                return;
+        const Numbers k(n);
         parts(n, std::min<u64>(256, n >> 16) + 1, [&](u64, u64 i, u64 e) {
             for (; i < e; i++) {
                 if (i + 24 < e)
@@ -263,7 +402,6 @@ template <class S> struct StringSort {
             }
         });
         keyed(a, k, n, depth, 0);
-        free(k);
     }
 };
 

@@ -17,14 +17,14 @@ struct Filt {
     enum K { ALL, AND, OR, NOT, SET, RANGE } k = ALL;
     std::vector<Filt> sub;
     const Col* col = nullptr;
-    const std::vector<std::pair<u64, u64>>* zone = nullptr;
+    const Array<std::pair<u64, u64>>* zone = nullptr;
     std::vector<u8> lut;
     u64 zmask = 0, lo = 0, hi = ~0ULL;
     std::vector<u32> also;
     bool len = false;
     const Runs* runs = nullptr;
     const Runs::List* list = nullptr;
-    const std::vector<Runs::Far>* far = nullptr;
+    const Array<Runs::Far>* far = nullptr;
     const u64* D = nullptr;
     u64 nd = 0, end = 0;
     u64 d0 = 0, d1 = ~0ULL;

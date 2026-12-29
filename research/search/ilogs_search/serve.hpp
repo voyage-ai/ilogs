@@ -4,8 +4,11 @@
 // not reach.
 //   waves     Without a count only the newest k events are wanted: the newest pieces are asked first, then ever more
 //             older ones, until k are found. What an older piece says cannot change them.
-//   tree      More than `fan` pieces at once are cut into `fan` groups; one machine of each group is asked for the
-//             whole group and does the same again.
+//   machines  A machine is asked with one request for all pieces that it is to search, and merges what it finds.
+//   workers   The same goes for a worker: the first task of a search has all pieces of this machine. Most searches are
+//             done with them in less than the time that a second message takes. After 0.3 ms a worker begins no other
+//             piece, and as many workers as are idle do the rest, in tasks of 2 ms.
+//   tree      Of more than `fan` machines, `fan` are asked for all pieces and ask the others.
 //   best k    With scores the k-th best so far goes along as the value to beat.
 //   replicas  Of the machines that have a piece the one that was fastest of late is asked. When it is late it gets a
 //             rival: another one is asked too, and the first whole answer counts. A
@@ -14,8 +17,10 @@
 //             in silence. A server answers PINGs while its pieces are still loading, and says so when asked for one.
 //   highest   For the best k the highest score that each piece can give may come along: pieces that cannot change the
 //             answer any more are not asked, and those with the highest are asked first.
-// One thread and epoll; what is written to one connection in one round of the loop goes out in one call. The searches
-// are done by other processes (workers), so a slow one never holds up the merging.
+// Each thread of a server has its own connections, queries and epoll, and shares only the workers (workers.hpp) with
+// the others; what is written to one connection in one round of the loop goes out in one call. The searches are done by
+// other processes, so a slow one never holds up the merging. One that ends its process ends those of
+// the same process with it: they are done again (died).
 #pragma once
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -30,15 +35,15 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <thread>
 #include <unordered_map>
-#include "core/types.hpp"
+#include <sys/eventfd.h>
+#include "workers.hpp"
 
 namespace ilogs_search::serve {
 
 // A frame: its length (u32, without itself), then a type and the rest. Numbers as x86 stores them.
-enum : u8 { ASK = 1, ANSWER, CANCEL, PING, PONG, STATS, READY };  // READY: a worker has loaded its piece
-// Why a piece is missing; of several machines that have it, what the one with the best prospects says
-enum Why : u8 { NO_CONNECTION = 1, ENDED, NO_REPLY, NO_TIME, LOADING };  // WHY of serve.py
+enum : u8 { ASK = 1, ANSWER, CANCEL, PING, PONG, STATS };
 #pragma pack(push, 1)
 struct AskHead {
     u8 type = ASK;
@@ -46,7 +51,7 @@ struct AskHead {
     u8 all = 0;    // every piece is needed (counts, groups, scores); 0: only the newest k events
     u8 hop = 0;    // machines passed on the way here
     u16 fan = 16;  // at most so many requests at once from one machine; 0 or 1: no tree
-    u16 wave = 1;  // pieces of the first wave; 0: all at once
+    u16 wave = 1;  // pieces of the first wave; 0: all at once. For a worker: after so many 0.1 ms it begins no piece
     u32 k = 10;
     u32 left_us = 5000000;  // time for the answer
     u64 least = 0;          // events with a lower score are of no use
@@ -70,6 +75,7 @@ struct AnswerHead {
     u8 as_text = 0;                                   // the expression was searched as plain text
     u8 no_field = 0;                                  // no piece has the field to rank or group by; the error says so
     u32 missing = 0, top = 0, groups = 0, error = 0;  // how many follow: Gones, Hits, groups, bytes
+    u8 waited = 0;                                    // only from a worker: it mostly waited for the disk
 };
 struct Hit {  // newer events are higher at the same score
     u64 score;
@@ -154,47 +160,76 @@ struct Answer {
     }
 };
 
-static inline u64 clock_ns() {
-    timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec * 1000000000ULL + t.tv_nsec;
-}
+// What the threads of a server share: the plan and the workers
+struct Plan {
+    std::vector<std::vector<u32>> owners;  // of every piece, the machines that have it
+    std::vector<std::vector<u32>> sets;    // the different ones among these
+    std::vector<u32> set_of;               // of every piece
+    Plan(std::vector<std::vector<u32>> o, size_t machines) : owners(std::move(o)) {
+        std::map<std::vector<u32>, u32> number;
+        for (auto& v : owners) {
+            for (u32 m : v)
+                if (m >= machines)
+                    throw std::runtime_error("a piece is on a machine without an address");
+            const auto [i, fresh] = number.emplace(v, (u32)sets.size());
+            if (fresh)
+                sets.push_back(v);
+            set_of.push_back(i->second);
+        }
+    }
+    bool has(u32 machine, u32 piece) const {
+        const auto& v = owners[piece];
+        return std::find(v.begin(), v.end(), machine) != v.end();
+    }
+};
 
 class Server {
 public:
     static constexpr u64 MS = 1000000, LATE = 20 * MS, LOST = 1000 * MS;  // how long a machine owes a PONG
-    static constexpr size_t FEW =
-        8;  // workers of a piece that search at the same time, but for those with a slow search
-    static constexpr u64 SLOW = 5 * MS;
-    static constexpr size_t LARGEST = 1 << 28;  // bytes of a frame
+    static constexpr size_t LARGEST = 1 << 28;                            // bytes of a frame
+    // 0.1 ms: how long a worker may begin new pieces, for the first task of a search and for those after it
+    static constexpr u16 FIRST = 3, THEN = 20;
+    static constexpr u32 DEATHS = 24;  // of workers, for one search
+    static constexpr size_t FEW = 8;   // so few pieces are asked at once
 
-    // me: the number of this machine; where: the address of every machine; owners: of every piece, the machines that
-    // have it; workers: (piece, socket) of the processes that search the pieces of this machine; listening: a socket
-    Server(u32 me, std::vector<sockaddr_in> where, std::vector<std::vector<u32>> owners, std::string token,
-           const std::vector<std::pair<u32, int>>& workers, int listening)
-        : me(me), machines(where.size()), owners(std::move(owners)), token(std::move(token)), listening(listening) {
+    // me: the number of this machine; where: the address of every machine; listening: a socket, control: that of
+    // workers.hpp (-1: another thread has them); threads: all of this server, this one too
+    Server(u32 me, const std::vector<sockaddr_in>& where, const Plan& plan, std::string token, Workers& workers,
+           std::vector<Server*>& threads, int listening, int control)
+        : me(me), machines(where.size()), plan(plan), token(std::move(token)), workers(workers), threads(threads),
+          thread(threads.size()), listening(listening), control(control), group_of(where.size(), -1) {
         for (size_t i = 0; i < where.size(); i++)
             machines[i].at = where[i];
-        for (auto& v : this->owners)
-            for (u32 m : v)
-                if (m >= machines.size())
-                    throw std::runtime_error("a piece is on a machine without an address");
         ep = epoll_create1(EPOLL_CLOEXEC);
-        fcntl(listening, F_SETFL, O_NONBLOCK);
-        epoll_event e{EPOLLIN, {}};
-        e.data.fd = listening;
-        epoll_ctl(ep, EPOLL_CTL_ADD, listening, &e);
-        for (auto [piece, fd] : workers) {
-            Conn& c = open(fd);
-            c.known = true;
-            c.piece = piece;
-            own[piece].workers++;
-        }
+        inbox = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (listening >= 0)
+            fcntl(listening, F_SETFL, O_NONBLOCK);
+        for (int fd : {listening, control, inbox})
+            if (fd >= 0)
+                watch(fd);
+        threads.push_back(this);
+        workers.join(ep);
     }
     virtual ~Server() = default;
 
+    // T threads that pass the messages on; cpus: so many short searches at the same time. Does not return
+    static void serve(u32 me, const std::vector<sockaddr_in>& where, std::vector<std::vector<u32>> owners,
+                      const std::string& token, int listening, int control, int T, size_t cpus) {
+        const Plan plan(std::move(owners), where.size());
+        Workers workers(plan.owners.size(), cpus);
+        std::vector<Server*> threads;
+        std::vector<std::unique_ptr<Server>> all;
+        for (int i = 0; i < std::max(1, T); i++)
+            all.emplace_back(
+                new Server(me, where, plan, token, workers, threads, i ? -1 : listening, i ? -1 : control));
+        for (size_t i = 1; i < all.size(); i++)
+            std::thread([&s = *all[i]] { s.run(); }).detach();
+        all[0]->run();
+    }
+
     void run() {
         std::vector<epoll_event> ev(4096);
+        std::vector<int> came;
         for (;;) {
             timespec t{1, 0};
             if (!timers.empty()) {
@@ -205,10 +240,27 @@ public:
             const int n = epoll_pwait2(ep, ev.data(), (int)ev.size(), &t, nullptr);
             const bool all = n >= 0 && n < (int)ev.size();  // else more is waiting, or a signal came first
             for (int i = 0; i < n; i++) {
-                const int fd = ev[i].data.fd;
+                if (ev[i].data.u64 & Workers::MARK) {
+                    from_worker(ev[i].data.u64 & ~Workers::MARK);
+                    continue;
+                }
+                const int fd = (int)ev[i].data.u64;
                 if (fd == listening)
                     welcome();
-                else if (fd < (int)conns.size() && conns[fd]) {
+                else if (fd == control) {
+                    while (workers.control(fd)) {
+                    }
+                    work();
+                } else if (fd == inbox) {
+                    u64 x;
+                    if (::read(inbox, &x, 8) == 8) {
+                        std::lock_guard<std::mutex> l(mu);
+                        came.swap(arrivals);
+                    }
+                    for (int c : came)
+                        greet(c);
+                    came.clear();
+                } else if (fd < (int)conns.size() && conns[fd]) {
                     if (ev[i].events & (EPOLLIN | EPOLLHUP | EPOLLERR))
                         receive(fd);
                     if (conns[fd] && ev[i].events & EPOLLOUT)
@@ -237,63 +289,51 @@ public:
 
 protected:
     struct Conn {
-        u64 serial;                    // file numbers are used again: this tells an old connection from a new one
-        bool known = false;            // has shown the token, or is ours
-        int machine = -1, piece = -1;  // the other end: a machine that we ask, a worker, or (neither) who asks us
+        u64 serial;          // file numbers are used again: this tells an old connection from a new one
+        bool known = false;  // has shown the token, or is ours
+        int machine = -1;    // the other end, if it is a machine that we ask; else who asks us
         std::string in, out;
         size_t sent = 0;
         bool waiting = false, full = false;  // in unsent; the socket takes no more for now
-        bool ready = false;                  // a worker that has loaded its piece
-        u64 job = 0;                         // what a worker does: a key of `sent`
-        std::string doing;                   // its request, for another worker if it dies
     };
     struct Machine {
         sockaddr_in at;
         int fd = -1;
         u32 open = 0;        // requests without an answer
-        double took = 0;     // ns for the search of a piece, a mean of the last ones
+        double took = 0;     // ns for a request, per piece (WITH more), a mean of the last ones
         u64 pinged = 0;      // since when it owes a PONG
         bool lost = false;   // has owed it for too long, on this connection or the one before
         bool again = false;  // connected anew because it was lost
         u64 closed = 0;      // until when no new connection is tried
     };
-    struct Own {  // a piece of this machine
-        std::vector<int> idle;
-        std::vector<std::pair<int, u64>> busy;  // since when
-        bool timer = false;                     // next() will be called
-        u32 workers = 0, ready = 0;
-        std::deque<std::pair<u64, std::string>> queue;  // key of `sent`, frame
-        void rest(int fd) {
-            for (auto& x : busy)
-                if (x.first == fd) {
-                    x = busy.back();
-                    busy.pop_back();
-                    break;
-                }
-        }
-    };
-    struct Part {  // pieces asked for with one request
+    static constexpr double WITH = 8;
+    struct Part {  // pieces asked for with one request, without an answer so far
         std::vector<u32> pieces;
         std::vector<u32> tried;
         std::vector<u64> open;  // keys of `sent`
-        bool done = false, rival = false;
-        u8 why = 0;  // it has no answer yet
-        u32 found = 0;
+        bool rival = false;
+        bool direct = true;               // the machine has all the pieces; else it asks others, and what is missing is
+                                          // missing
+        bool alone = false;               // for the worker that is a process of its own
+        u8 why = 0;                       // it has no answer yet
         std::unique_ptr<Answer> partial;  // with missing pieces, while a rival is still out
     };
+    typedef std::map<u32, Part, std::greater<u32>> Parts;  // by their newest piece, newest first
+    typedef std::multimap<u64, std::function<void()>> Timers;
     struct Job {
         int fd;
         u64 serial, start, end, waved;
         AskHead h;
         std::string query;
-        std::vector<u32> pieces;                        // ascending; those of the waves so far are cut off
-        std::vector<std::pair<u64, u32>> best;          // or these: (highest score, piece), ascending
-        std::map<u32, Part, std::greater<u32>> parts;   // by their newest piece, newest first
-        size_t left = 0, wave = 0, size = 0, seen = 0;  // parts not done; parts and pieces of this wave; pieces so far
-        u32 front = 0;                                  // the newest part that is not done, and
-        size_t sure = 0;                                // the events that the parts before it found
-        bool hurry = false;                             // the few last parts of the wave have got their timer
-        bool here = false;  // another server wants one piece of ours: it is searched here, and rivals are its business
+        std::vector<u32> pieces;                // ascending; those of the waves so far are cut off
+        std::vector<std::pair<u64, u32>> best;  // or these: (highest score, piece), ascending
+        Parts parts;
+        size_t wave = 0, size = 0, seen = 0;  // parts and pieces of this wave; pieces so far
+        u32 deaths = 0;
+        Timers::iterator due;  // the timer of its end; timers.end(): it is over
+        bool hurry = false;    // the few last parts of the wave have got their timer
+        // another server wants only pieces of ours: they are searched here, and rivals are its business
+        bool here = false;
         Answer a;
     };
     struct Sent {
@@ -301,46 +341,75 @@ protected:
         u32 part = 0;
         u32 machine = 0;  // this one: a worker of ours
         u64 at = 0;
-        bool again = false;  // its first worker died
+        std::shared_ptr<Task> task;
     };
 
-    u32 me;
+    const u32 me;
     std::vector<Machine> machines;
-    std::vector<std::vector<u32>> owners;
-    std::string token;
-    int listening, ep;
+    const Plan& plan;
+    const std::string token;
+    Workers& workers;
+    std::vector<Server*>& threads;
+    const size_t thread;
+    const int listening, control;
+    int ep, inbox;
+    std::mutex mu;  // of arrivals: connections that another thread has accepted for this one
+    std::vector<int> arrivals;
+    size_t accepted = 0;
     std::vector<std::unique_ptr<Conn>> conns;  // by file number
     std::vector<int> unsent;
     std::vector<u32> pings;  // machines that get a PING in this round
-    std::map<u32, Own> own;
     std::unordered_map<u64, std::unique_ptr<Job>> jobs;
     std::map<std::pair<int, u64>, u64> asked;  // (connection, id of who asks) -> job
     std::unordered_map<u64, Sent> sent;
-    std::multimap<u64, std::function<void()>> timers;
-    u64 serial = 0;
-    u64 polled = 0;  // what came in before this time has been read. This process may have been held up since
-    double usual[2] = {5e6, 20e6};  // 95% of the answers for one piece, for a group, come within so many ns
+    Timers timers;
+    std::vector<int> group_of;  // of a machine, while place() works
+    u64 serial = 0, turn = 0;
+    u64 polled = 0;        // what came in before this time has been read. This process may have been held up since
+    bool working = false;  // work() will be called
+    double usual[2] = {5e6, 20e6};  // 95% of the answers for one piece, for several, come within so many ns
     double budget = 10;             // rivals that may be sent: a tenth of all requests, so that they never pile up
 
-    void at(u64 t, std::function<void()> f) { timers.emplace(t, std::move(f)); }
+    Timers::iterator at(u64 t, std::function<void()> f) { return timers.emplace(t, std::move(f)); }
+    static bool in(const std::vector<u32>& v, u32 x) { return std::find(v.begin(), v.end(), x) != v.end(); }
 
     // ---- connections
+    void watch(int fd) {
+        epoll_event e{EPOLLIN, {}};
+        e.data.u64 = fd;
+        epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
+    }
     Conn& open(int fd) {
         fcntl(fd, F_SETFL, O_NONBLOCK);
         if (fd >= (int)conns.size())
             conns.resize(fd + 1);
         conns[fd].reset(new Conn());
         conns[fd]->serial = ++serial;
-        epoll_event e{EPOLLIN, {}};
-        e.data.fd = fd;
-        epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
+        watch(fd);
         return *conns[fd];
     }
-    void welcome() {
+    // Who does not show the token soon is sent away: silent strangers would use up the file numbers
+    void greet(int fd) {
+        const u64 was = open(fd).serial;
+        at(clock_ns() + 5000 * MS, [this, fd, was] {
+            if (conns[fd] && conns[fd]->serial == was && !conns[fd]->known)
+                close(fd);
+        });
+    }
+    void welcome() {  // the threads take the connections in turn
         for (int fd; (fd = accept4(listening, nullptr, nullptr, SOCK_CLOEXEC)) >= 0;) {
             const int one = 1;
             setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-            open(fd);
+            Server& s = *threads[accepted++ % threads.size()];
+            if (&s == this) {
+                greet(fd);
+                continue;
+            }
+            std::lock_guard<std::mutex> l(s.mu);
+            s.arrivals.push_back(fd);
+            const u64 x = 1;
+            if (::write(s.inbox, &x, 8) < 0) {  // it is full: the thread wakes up anyway
+            }
         }
     }
     void write(int fd, const void* p, size_t n, const void* q = nullptr, size_t m = 0) {
@@ -394,28 +463,6 @@ protected:
                     lost.push_back(key);
             for (u64 key : lost)
                 fail(key, NO_CONNECTION);
-            return;
-        }
-        if (c->piece >= 0) {  // a worker died: its search goes to another one, here or on another machine
-            Own& o = own[c->piece];
-            o.idle.erase(std::remove(o.idle.begin(), o.idle.end(), fd), o.idle.end());
-            o.rest(fd);
-            std::vector<u64> lost;
-            o.ready -= c->ready;
-            if (const auto i = sent.find(c->job); i != sent.end()) {
-                if (o.ready && !i->second.again) {  // only once: the search itself may be what ends them
-                    i->second.again = true;
-                    o.queue.emplace_front(c->job, std::move(c->doing));
-                } else
-                    lost.push_back(c->job);
-            }
-            if (!--o.workers)
-                for (auto& x : o.queue)
-                    lost.push_back(x.first);
-            const u32 piece = c->piece;
-            for (u64 key : lost)
-                fail(key, ENDED);
-            next(piece);
             return;
         }
         std::vector<u64> gone;  // nobody waits for these any more
@@ -483,14 +530,8 @@ protected:
         if (*p == ASK || *p == CANCEL)
             arrived(fd, std::string(p, n));
         else if (*p == ANSWER)
-            answered(fd, id, p, n);
-        else if (*p == READY && c.piece >= 0 && !c.ready) {
-            Own& o = own[c.piece];
-            c.ready = true;
-            o.ready++;
-            o.idle.push_back(fd);
-            next(c.piece);
-        } else if (*p == PING) {
+            take(id, p, n);
+        else if (*p == PING) {
             const u8 t = PONG;
             write(fd, &t, 1);
         } else if (*p == STATS) {
@@ -582,10 +623,10 @@ protected:
             j->pieces.resize(j->h.listed);
             memcpy(j->pieces.data(), &s[sizeof j->h], 4 * j->pieces.size());
         } else
-            for (u32 i = j->h.lo; i < j->h.hi && i < owners.size(); i++)
+            for (u32 i = j->h.lo; i < j->h.hi && i < plan.owners.size(); i++)
                 j->pieces.push_back(i);
         for (size_t i = 0; i < j->pieces.size(); i++)
-            if (j->pieces[i] >= owners.size() || (i && j->pieces[i] <= j->pieces[i - 1]))
+            if (j->pieces[i] >= plan.owners.size() || (i && j->pieces[i] <= j->pieces[i - 1]))
                 throw std::runtime_error("no such pieces");
         if (j->h.highest) {
             for (size_t i = 0; i < j->pieces.size(); i++) {
@@ -597,7 +638,7 @@ protected:
             j->pieces.clear();
         }
         j->query = s.substr(lists);
-        j->here = j->h.hop && j->pieces.size() == 1 && own.count(j->pieces[0]);
+        j->here = j->h.hop && std::all_of(j->pieces.begin(), j->pieces.end(), [&](u32 p) { return plan.has(me, p); });
         j->fd = fd;
         j->serial = conns[fd]->serial;
         j->start = clock_ns();
@@ -606,7 +647,10 @@ protected:
         const u64 id = ++serial;
         asked[{fd, j->h.id}] = id;
         Job& x = *(jobs[id] = std::move(j));
-        at(x.end, [this, id] { end(id, true); });
+        x.due = at(x.end, [this, id] {
+            jobs.at(id)->due = timers.end();
+            end(id, true);
+        });
         wave(id, x);
     }
     // asks the next pieces: the newest first, or those with the highest scores
@@ -619,9 +663,20 @@ protected:
         if (!rest)
             return end(id, true);
         size_t n = rest;
-        if (j.h.wave && !j.seen)
-            n = j.h.wave;
-        else if (j.h.wave && j.h.highest)
+        int first = -1;
+        if (j.h.wave && !j.seen) {
+            n = std::min<size_t>(j.h.wave, rest);
+            if (!j.h.all && !j.h.highest && rest <= FEW && rest < plan.owners.size())
+                n = rest;  // the bits of the segments left only these: a rare string, so the others will be asked too
+            if (!j.h.all && !j.h.highest && n < rest) {
+                // The machine that gets the newest piece also gets those before it that it has: it searches them one
+                // after the other until k events are found, so it costs nothing to name them
+                u8 why = 0;
+                first = choose(plan.owners[j.pieces.back()], {}, false, why);
+                while (first >= 0 && n < rest && n < 4096 && plan.has(first, j.pieces[rest - n - 1]))
+                    n++;
+            }
+        } else if (j.h.wave && j.h.highest)
             n = 4 * j.size;
         else if (j.h.wave && !j.h.all)  // twice what should hold the others, by what the pieces so far held
             n = std::max(4 * j.size, std::min(32 * j.size, 2 * j.seen * (k - found) / std::max<size_t>(found, 1)));
@@ -640,96 +695,162 @@ protected:
         j.seen += n;
         j.waved = clock_ns();
         j.hurry = false;
-        j.wave = j.h.fan > 1 && n > j.h.fan ? j.h.fan : n;
-        j.left = j.wave;
-        j.front = now.back();
-        for (size_t g = 0; g < j.wave; g++) {
-            Part p;
-            p.pieces.assign(now.begin() + n * g / j.wave, now.begin() + n * (g + 1) / j.wave);
-            const u32 newest = p.pieces.back();
-            Part& q = j.parts[newest] = std::move(p);
-            if (!ask(id, j, newest, q))
-                give_up(id, j, newest);
-        }
+        j.wave = 0;
+        place(id, j, now, {}, 0, first);
         at(j.waved + (u64)usual[n > j.wave], [this, id] { check(id); });
         settle(id);
     }
-    // sends the request for a part to a machine that has not had it; false: there is none
-    bool ask(u64 id, Job& j, u32 newest, Part& p) {
-        const u64 now = clock_ns();
-        if (now >= j.end || j.h.hop > 32)
-            return false;
-        const bool one = p.pieces.size() == 1;
-        if (!one && p.tried.size() == 2)
-            return false;
-        const auto fresh = [&](u32 m) {
-            return std::find(p.tried.begin(), p.tried.end(), m) == p.tried.end();
-        };
+    // Of these machines the one to ask: the healthiest, then by the time that a piece should take; -1: none is left.
+    // why: the best prospects of those that cannot be asked
+    int choose(const std::vector<u32>& of, const std::vector<u32>& tried, bool not_me, u8& why) {
         int best = -1;
-        std::pair<int, double> least{2, 0};  // the healthiest, then by the time that the piece should take
-        const auto offer = [&](u32 m) {
+        std::pair<int, double> least{2, 0};
+        for (size_t i = 0, first = ++serial; i < of.size(); i++) {
+            const u32 m = of[(i + first) % of.size()];
+            if (m == me && not_me)
+                continue;
             Machine& x = machines[m];
-            if (m == me && (!one || !own.count(newest) || !own[newest].ready)) {
-                if (one)
-                    p.why = std::max<u8>(p.why, own.count(newest) && own[newest].workers ? LOADING : ENDED);
-                return;
-            }
-            const std::pair<int, double> y{health(m), x.took * (1 + x.open)};
+            // a machine that gets other pieces of the same search anyway saves a message
+            const std::pair<int, double> y{health(m), x.took * (1 + x.open) * (group_of[m] >= 0 ? .5 : 1)};
             if (y.first == 2)
-                p.why = std::max(p.why, silence(m));
-            if (y.first == 2 || !fresh(m))
-                return;
+                why = std::max(why, silence(m));
+            if (y.first == 2 || in(tried, m))
+                continue;
             if (best >= 0)  // who is passed over is slowly forgiven, and so tried again
                 machines[y < least ? best : m].took *= .98;
             if (best < 0 || y < least) {
                 best = m;
                 least = y;
             }
+        }
+        return best;
+    }
+    // Asks for these pieces: one request for each machine that is chosen for some of them. A piece without a machine
+    // that is not in `tried` is missing. first: take this machine where it has the piece
+    void place(u64 id, Job& j, const std::vector<u32>& pieces, const std::vector<u32>& tried, u8 why, int first = -1) {
+        if (clock_ns() >= j.end || j.h.hop > 32) {
+            for (u32 p : pieces)
+                j.a.missing.push_back({p, std::max<u8>(why, j.h.hop > 32 ? NO_CONNECTION : NO_TIME)});
+            return;
+        }
+        struct Choice {
+            int machine = -2;  // not made yet
+            u8 why = 0;
         };
-        const u64 key = ++serial;
-        if (one) {
-            const auto& v = owners[newest];
-            for (size_t i = 0; i < v.size(); i++) {
-                const u32 m = v[(i + key) % v.size()];
-                if (!j.here || m == me)
-                    offer(m);
+        std::unordered_map<u64, Choice> chosen;  // by owners << 1 | not this machine
+        std::vector<std::pair<u32, std::vector<u32>>> groups;
+        u64 last = ~0ULL;
+        Choice c;
+        for (u32 p : pieces) {
+            const auto& of = plan.owners[p];
+            u8 no = 0;  // why not this machine
+            if (plan.has(me, p))
+                no = workers.why(p);
+            if (j.here) {
+                if (no || in(tried, me)) {
+                    j.a.missing.push_back({p, std::max(why, no)});
+                    continue;
+                }
+                c.machine = me;
+                last = ~0ULL;
+            } else if (const u64 key = (u64)plan.set_of[p] << 1 | (no != 0); key != last) {
+                last = key;
+                Choice& x = chosen[key];
+                if (x.machine == -2)
+                    x.machine =
+                        first >= 0 && in(of, first) && !(no && first == (int)me) ? first : choose(of, tried, no, x.why);
+                c = x;
             }
-        } else {  // any machine that has some of the pieces can ask for all; one of the same four as long as they are
-                  // well
-            const size_t n = p.pieces.size();
-            for (size_t i = 0; i < n && least.first; i++)
-                for (u32 m : owners[p.pieces[(n - 1 - key % 4 % n + i) % n]])
-                    offer(m);
+            if (c.machine < 0) {
+                // `why` may be what was wrong with a machine that was asked for this piece and others, and that has
+                // only the others: what is wrong with those that have it is known better
+                const bool silent = why == NO_CONNECTION || why == NO_REPLY;
+                const u8 w = std::max({silent && c.why ? (u8)0 : why, no, c.why});
+                j.a.missing.push_back({p, w ? w : (u8)NO_CONNECTION});
+                continue;
+            }
+            int& g = group_of[c.machine];
+            if (g < 0) {
+                g = groups.size();
+                groups.push_back({(u32)c.machine, {}});
+            }
+            groups[g].second.push_back(p);
         }
-        if (best < 0)
-            return false;
-        p.tried.push_back(best);
-        const int fd = best == (int)me ? -1 : reach(best);
-        if (fd < 0 && best != (int)me)
-            return ask(id, j, newest, p);
+        for (auto& g : groups)
+            group_of[g.first] = -1;
+        // more machines than `fan`: some of them ask the others
+        const auto mine = std::stable_partition(groups.begin(), groups.end(), [&](auto& g) { return g.first == me; });
+        const size_t own = mine - groups.begin(), others = groups.size() - own;
+        const bool tree = j.h.fan > 1 && others > j.h.fan;
+        if (tree) {
+            turn++;
+            for (size_t f = 0; f < j.h.fan; f++) {
+                const size_t a = own + others * f / j.h.fan, e = own + others * (f + 1) / j.h.fan, n = e - a;
+                // One of four in turn: they keep their connections to the others, and the same few do not merge the
+                // answers of all searches. The next one that is well
+                size_t h = 0;
+                while (h + 1 < n && health(groups[a + (n - 1 - turn % 4 % n + h) % n].first))
+                    h++;
+                std::swap(groups[a], groups[a + (n - 1 - turn % 4 % n + h) % n]);
+                auto& to = groups[a];
+                for (size_t g = a + 1; g < e; g++)
+                    to.second.insert(to.second.end(), groups[g].second.begin(), groups[g].second.end());
+                std::sort(to.second.begin(), to.second.end());
+                if (&to != &groups[own + f])
+                    groups[own + f] = std::move(to);
+            }
+            groups.resize(own + j.h.fan);
+        }
+        for (auto& [m, v] : groups) {
+            Part p;
+            p.pieces = std::move(v);
+            p.tried = tried;
+            p.why = why;
+            p.direct = !tree || m == me;
+            if (m != me && reach(m) < 0) {
+                p.tried.push_back(m);
+                place(id, j, p.pieces, p.tried, std::max(why, silence(m)));
+                continue;
+            }
+            const u32 newest = p.pieces.back();
+            j.wave++;
+            ask(id, j, newest, j.parts[newest] = std::move(p), m, FIRST);
+        }
+    }
+    // sends the request for a part to a machine, or to a worker of this one
+    void ask(u64 id, Job& j, u32 newest, Part& p, u32 m, u16 slice, bool waits = false) {
+        const u64 now = clock_ns(), key = ++serial;
         p.open.push_back(key);
-        sent[key] = {id, newest, (u32)best, now};
-        machines[best].open++;
-        if (fd < 0) {
-            work(newest, key, request(j, p, key, now) + j.query);
-            return true;
+        machines[m].open++;
+        Sent& s = sent[key] = {id, newest, m, now, nullptr};
+        const std::string h = request(j, p, key, now, m == me ? slice : 0);
+        if (m == me) {
+            s.task = std::make_shared<Task>();
+            s.task->thread = thread;
+            s.task->key = key;
+            s.task->waits = waits;
+            s.task->alone = p.alone;
+            s.task->frame = h + j.query;
+            return work(s.task);
         }
+        if (!in(p.tried, m))
+            p.tried.push_back(m);
         j.a.h.sent++;
         budget = std::min(budget + .1, 100.);
-        const std::string h = request(j, p, key, now);
-        write(fd, h.data(), h.size(), j.query.data(), j.query.size());
-        return true;
+        write(machines[m].fd, h.data(), h.size(), j.query.data(), j.query.size());
     }
-    std::string request(const Job& j, const Part& p, u64 key, u64 now) const {
+    std::string request(const Job& j, const Part& p, u64 key, u64 now, u16 slice) const {
         AskHead h = j.h;
         h.id = key;
         h.hop++;
-        h.wave = 0;
+        h.wave = slice;
         h.highest = 0;
-        h.left_us = (j.end - now) / 1000 * 7 / 8;  // so that it can still say what is missing
+        h.left_us = (std::max(j.end, now) - now) / 1000 * 7 / 8;  // so that it can still say what is missing
         const auto& top = j.a.top;
-        if (!h.all)
-            h.k -= std::min<size_t>(h.k, j.sure);
+        if (!h.all)  // those that are newer than the pieces are in the answer already
+            h.k -= std::min<size_t>(h.k, std::partition_point(top.begin(), top.end(), [&](const Hit& x) {
+                                             return x.piece > p.pieces.back();
+                                         }) - top.begin());
         else if (h.k && top.size() == h.k)  // at the same score only a newer event is better
             h.least = std::max(h.least, top.back().score + (top.back().piece > p.pieces.back()));
         h.lo = p.pieces[0];
@@ -737,64 +858,75 @@ protected:
         h.listed = h.hi - h.lo == p.pieces.size() ? 0 : p.pieces.size();
         return std::string((const char*)&h, sizeof h).append((const char*)p.pieces.data(), 4 * h.listed);
     }
-    // a search for a worker of this machine
-    virtual void work(u32 piece, u64 key, std::string s) {
-        own[piece].queue.emplace_back(key, std::move(s));
-        next(piece);
+    virtual void work(std::shared_ptr<Task> t) {  // a task for a worker of this machine
+        workers.add(std::move(t));
+        work();
     }
-    void next(u32 piece) {
-        Own& o = own[piece];
-        while (!o.idle.empty() && !o.queue.empty()) {
-            // short searches are done sooner by a few workers in turn than by all at once; slow ones must not hold them
-            // up
-            if (o.busy.size() >= FEW) {
-                const u64 now = clock_ns();
-                u64 first = now;
-                size_t n = 0;
-                for (auto& x : o.busy)
-                    if (now < x.second + SLOW) {
-                        n++;
-                        first = std::min(first, x.second);
-                    }
-                if (n >= FEW) {
-                    if (!o.timer)
-                        at(first + SLOW, [this, piece] {
-                            own[piece].timer = false;
-                            next(piece);
-                        });
-                    o.timer = true;
-                    break;
-                }
-            }
-            auto [key, s] = std::move(o.queue.front());
-            o.queue.pop_front();
-            if (!sent.count(key))
-                continue;  // cancelled
-            const int fd = o.idle.back();
-            o.idle.pop_back();
-            o.busy.push_back({fd, clock_ns()});
-            conns[fd]->job = key;
-            write(fd, s.data(), s.size());
-            conns[fd]->doing = std::move(s);
+    void work() {
+        const u64 again = workers.next();
+        if (again && !working) {
+            working = true;
+            at(again, [this] {
+                working = false;
+                work();
+            });
         }
     }
-    void answered(int fd, u64 key, const char* p, size_t n) {
-        Conn& c = *conns[fd];
-        if (c.piece >= 0) {
-            c.job = 0;
-            own[c.piece].idle.push_back(fd);
-            own[c.piece].rest(fd);
+    // these pieces to workers of this machine, in n tasks
+    void split(u64 id, Job& j, const std::vector<u32>& pieces, size_t n, const Part& of, bool alone = false,
+               bool waits = false) {
+        n = std::max<size_t>(1, std::min(n, pieces.size()));
+        for (size_t i = n; i-- > 0;) {  // the newest first
+            Part p;
+            p.pieces.assign(pieces.begin() + pieces.size() * i / n, pieces.begin() + pieces.size() * (i + 1) / n);
+            p.tried = of.tried;
+            p.why = of.why;
+            p.alone = alone;
+            const u32 newest = p.pieces.back();
+            j.wave++;
+            ask(id, j, newest, j.parts[newest] = std::move(p), me, THEN, waits);
         }
-        take(key, p, n);
-        if (conns[fd] && conns[fd]->piece >= 0)
-            next(conns[fd]->piece);
+    }
+    void from_worker(u64 worker) {
+        std::shared_ptr<Task> t;
+        std::string answer;
+        const int r = workers.read(worker, t, answer);
+        if (r == 1 || r == -1 || r == 2)
+            work();
+        if (r == 1)
+            take(t->key, answer.data(), answer.size());
+        else if (r == -1)
+            died(t->key);
+    }
+    // A worker died. The search may be what ends them, or another one of the same process: it is tried again with fewer
+    // pieces each time, then alone, so that only those are lost that it cannot be done on, and then on another machine
+    void died(u64 key) {
+        Sent s;
+        Part* p = forget(key, s);
+        if (!p || !p->open.empty())
+            return;
+        Job& j = *jobs.at(s.job);
+        if (p->partial) {
+            finish(s.job, j, s.part);
+            return settle(s.job);
+        }
+        const Part was = std::move(*p);
+        j.parts.erase(s.part);
+        if (++j.deaths < DEATHS && (was.pieces.size() > 1 || !was.alone))
+            split(s.job, j, was.pieces, 8, was, was.alone || j.deaths > 1);
+        else {
+            std::vector<u32> tried = was.tried;
+            tried.push_back(me);
+            place(s.job, j, was.pieces, tried, std::max<u8>(was.why, ENDED));
+        }
+        settle(s.job);
     }
     // forgets a request; the part it was for, or null when nobody waits for it any more
     Part* forget(u64 key, Sent& s) {
         const auto i = sent.find(key);
         if (i == sent.end())
             return nullptr;
-        s = i->second;
+        s = std::move(i->second);
         sent.erase(i);
         machines[s.machine].open--;
         Part& p = jobs.at(s.job)->parts.at(s.part);
@@ -803,9 +935,14 @@ protected:
     }
     void cancel(u64 key) {
         Sent s;
-        forget(key, s);
+        const Part* p = forget(key, s);
+        if (s.task) {
+            s.task->off = true;
+            return;
+        }
         Machine& m = machines[s.machine];
-        m.took = std::max(m.took, .2 * (clock_ns() - s.at) + .8 * m.took);  // at least so long
+        const double took = (clock_ns() - s.at) / (WITH + p->pieces.size());
+        m.took = std::max(m.took, .2 * took + .8 * m.took);  // at least so long
         if (m.fd < 0)
             return;
         char b[9] = {CANCEL};
@@ -822,71 +959,81 @@ protected:
             return;
         Job& j = *jobs.at(s.job);
         const double took = clock_ns() - s.at;
-        const bool one = p->pieces.size() == 1;
-        if (one && !x->missing.empty()) {  // that machine has it, but cannot search it: another one may
-            p->why = std::max(p->why, x->missing[0].why);
-            machines[s.machine].took = std::max<double>(machines[s.machine].took, LATE);
-            if (p->open.empty() && !ask(s.job, j, s.part, *p))
-                finish(j, *p);
-            return settle(s.job);
-        }
-        if (one)
-            machines[s.machine].took += .2 * (took - machines[s.machine].took);
-        double& u = usual[!one];
+        Machine& m = machines[s.machine];
+        m.took += .2 * (took / (WITH + p->pieces.size()) - m.took);
+        double& u = usual[p->pieces.size() > 1];
         u = std::max(u + (.05 * u + 1000) * (took > u ? .95 : -.05), 20000.);
         j.a.h.sent += x->h.sent + (s.machine != me);
         j.a.h.asked += x->h.asked;
         j.a.h.rivals += x->h.rivals;
+        if (s.machine == me && !x->missing.empty()) {
+            // Its time was over: others that are idle do the rest, each about as much as this one has done
+            const size_t each = std::max<size_t>(1, x->h.asked);
+            const bool waited = x->h.waited;
+            std::vector<u32> later;
+            for (auto& g : x->missing)
+                later.push_back(g.piece);
+            std::sort(later.begin(), later.end());
+            x->missing.clear();
+            p->partial = std::move(x);
+            const Part was = finish(s.job, j, s.part);
+            if (j.h.all || j.a.top.size() < j.h.k || j.a.top.back().piece < later.back())
+                split(s.job, j, later, std::min(workers.spare(waited), later.size() / each + 1), was, false, waited);
+            return settle(s.job);
+        }
         if (!p->partial || x->missing.size() < p->partial->missing.size())
             p->partial = std::move(x);
         if (p->partial->missing.empty() || p->open.empty())
-            finish(j, *p);
+            finish(s.job, j, s.part);
         settle(s.job);
     }
-    void finish(Job& j, Part& p) {
-        if (!p.open.empty() || !p.why)
-            p.why = std::max<u8>(p.why, clock_ns() >= j.end ? NO_TIME : NO_CONNECTION);
-        while (!p.open.empty())
-            cancel(p.open.back());
-        p.done = true;
-        j.left--;
-        if (!p.partial)  // nobody answered
+    // The end of a part: its answer goes into that of the query. Pieces that the machine has but could not search are
+    // asked for elsewhere, unless this is the end of the query too
+    Part finish(u64 id, Job& j, u32 newest, bool last = false) {
+        const auto i = j.parts.find(newest);
+        if (!i->second.open.empty() || !i->second.why)
+            i->second.why = std::max<u8>(i->second.why, clock_ns() >= j.end ? NO_TIME : NO_CONNECTION);
+        const u8 why = i->second.why;
+        while (!i->second.open.empty())
+            cancel(i->second.open.back());
+        Part p = std::move(i->second);
+        j.parts.erase(i);
+        if (!p.partial) {  // nobody answered
             for (u32 x : p.pieces)
-                j.a.missing.push_back({x, p.why});
-        else {
-            p.found = p.partial->top.size();
-            j.a.add(*p.partial, j.h.k);
-            p.partial.reset();
+                j.a.missing.push_back({x, why});
+            return p;
         }
-    }
-    // no machine is left to ask: a group is asked for piece by piece, a piece is missing
-    void give_up(u64 id, Job& j, u32 newest) {
-        Part& p = j.parts.at(newest);
-        if (p.pieces.size() == 1 || clock_ns() >= j.end)
-            return finish(j, p);
-        const std::vector<u32> v = std::move(p.pieces);
-        j.parts.erase(newest);
-        j.left += v.size() - 1;
-        for (u32 x : v)
-            j.parts[x].pieces = {x};
-        for (u32 x : v)
-            if (!ask(id, j, x, j.parts.at(x)))
-                finish(j, j.parts.at(x));
+        std::vector<Gone> missing;
+        if (p.direct && !last)
+            missing.swap(p.partial->missing);
+        j.a.add(*p.partial, j.h.k);
+        p.partial.reset();
+        std::map<u8, std::vector<u32>> by_reason;
+        for (auto& g : missing)
+            by_reason[g.why].push_back(g.piece);
+        for (auto& [w, v] : by_reason) {
+            std::sort(v.begin(), v.end());
+            place(id, j, v, p.tried, w);
+        }
+        return p;
     }
     // a request will get no answer
     void fail(u64 key, u8 why) {
         Sent s;
         Part* p = forget(key, s);
-        if (!p || p->done)
+        if (!p)
             return;
         p->why = std::max(p->why, why);
         if (!p->open.empty())
             return;
         Job& j = *jobs.at(s.job);
         if (p->partial)
-            finish(j, j.parts.at(s.part));
-        else if (!ask(s.job, j, s.part, j.parts.at(s.part)))
-            give_up(s.job, j, s.part);
+            finish(s.job, j, s.part);
+        else {
+            const Part was = std::move(*p);
+            j.parts.erase(s.part);
+            place(s.job, j, was.pieces, was.tried, was.why);
+        }
         settle(s.job);
     }
     // after a part is done: the end of the query, the next wave, or a timer for the last few
@@ -895,17 +1042,12 @@ protected:
         if (i == jobs.end())
             return;
         Job& j = *i->second;
-        if (!j.h.all)
-            for (auto p = j.parts.find(j.front); p != j.parts.end(); ++p) {
-                j.front = p->first;
-                if (!p->second.done)
-                    break;
-                j.sure += p->second.found;
-                p->second.found = 0;
-                if (j.sure >= j.h.k)
-                    return end(id, true);
-            }
-        if (!j.left)
+        const auto& top = j.a.top;
+        // the newest k are found when all parts that are out are older than these
+        if (!j.h.all && top.size() >= j.h.k &&
+            (!j.h.k || j.parts.empty() || j.parts.begin()->first < top[j.h.k - 1].piece))
+            return end(id, true);
+        if (j.parts.empty())
             return j.pieces.empty() && j.best.empty() ? end(id, true) : wave(id, j);
         if (!j.hurry && j.wave >= 3 && few_left(j)) {
             j.hurry = true;  // the others took `took`: twice that, or three times when they were only a few
@@ -915,13 +1057,14 @@ protected:
     }
     // the parts that are not done are few, or all with one machine while others have answered: that one is slow
     bool few_left(const Job& j) const {
-        if (j.left <= std::max<size_t>(1, j.wave / 10))
+        const size_t left = j.parts.size();
+        if (left <= std::max<size_t>(1, j.wave / 10))
             return true;
-        if (j.left > 16 || j.left == j.wave)
+        if (left > 16 || left == j.wave)
             return false;
         int slow = -1;
         for (auto& [newest, p] : j.parts)
-            if (!p.done && !p.rival)
+            if (!p.rival)
                 for (u64 key : p.open) {
                     const int m = sent.at(key).machine;
                     if (slow >= 0 && slow != m)
@@ -940,8 +1083,6 @@ protected:
         const bool few = few_left(j);
         std::vector<u64> gone;
         for (auto& [newest, p] : j.parts) {
-            if (p.done)
-                continue;
             bool late = false;
             for (u64 key : p.open) {
                 const u32 m = sent.at(key).machine;
@@ -954,7 +1095,7 @@ protected:
                 else
                     ping(m);
             }
-            if (!p.rival && !j.here && (late || (few && budget >= 1)) && ask(id, j, newest, p)) {
+            if (!p.rival && !j.here && (late || (few && budget >= 1)) && rival(id, j, newest, p)) {
                 p.rival = true;
                 j.a.h.rivals++;
                 budget -= !late;
@@ -966,17 +1107,39 @@ protected:
             if (sent.count(key))
                 fail(key, silence(sent.at(key).machine));
     }
+    // asks a second machine for a part, one that has some of the pieces and can ask others for the rest
+    bool rival(u64 id, Job& j, u32 newest, Part& p) {
+        std::vector<u32> tried = p.tried;
+        for (u64 key : p.open)
+            tried.push_back(sent.at(key).machine);
+        for (size_t i = 0; i < std::min<size_t>(p.pieces.size(), 8); i++) {
+            const u32 x = p.pieces[p.pieces.size() * i / std::min<size_t>(p.pieces.size(), 8)];
+            u8 why = 0;
+            const bool not_me = !std::all_of(p.pieces.begin(), p.pieces.end(),
+                                             [&](u32 y) { return plan.has(me, y) && !workers.why(y); });
+            const int m = choose(plan.owners[x], tried, not_me, why);
+            if (p.pieces.size() == 1)  // else it is the reason of this one, not of all
+                p.why = std::max(p.why, why);
+            if (m < 0 || (m != (int)me && reach(m) < 0))
+                continue;
+            ask(id, j, newest, p, m, FIRST);
+            return true;
+        }
+        return false;
+    }
     // the end of a query, with an answer or without one (cancelled)
     void end(u64 id, bool reply) {
         const auto i = jobs.find(id);
         if (i == jobs.end())
             return;
         Job& j = *i->second;
-        const bool whole = !j.left && j.pieces.empty();  // those left of `best` when all parts are done do not matter
-        for (auto& [newest, p] : j.parts)
-            if (!p.done)
-                finish(j, p);
+        const bool whole = j.parts.empty() && j.pieces.empty();  // those left of `best` when all parts are done do not
+                                                                 // matter
+        while (!j.parts.empty())
+            finish(id, j, j.parts.begin()->first, true);
         asked.erase({j.fd, j.h.id});
+        if (j.due != timers.end())  // else those of the last 5 s would be kept, a million of them
+            timers.erase(j.due);
         if (reply && conns[j.fd] && conns[j.fd]->serial == j.serial) {
             Answer& a = j.a;
             for (u32 x : j.pieces)

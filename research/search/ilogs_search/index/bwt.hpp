@@ -23,6 +23,14 @@ static inline u64 rl_blocks(u64 n, u64 block_rows) {
 struct RunLengthBwt {
     const u64* supers = nullptr;
     const uint32_t* pointers = nullptr;
+    // The same in a fourth of the memory (open.bin), for files on a disk: 60 blocks per line, the pointer of the first
+    // one and the sizes of all, in the same units
+    struct PointerLine {
+        static constexpr u64 BLOCKS = 60;
+        uint32_t first;
+        u8 size[BLOCKS];
+    };
+    const PointerLine* lines = nullptr;
     const u8* blocks = nullptr;
     u64 block_rows = 1024;  // 1024 or 2048: Header.nlines (0: 1024)
     uint32_t block_shift = 10;
@@ -42,8 +50,39 @@ struct RunLengthBwt {
         uint16_t q[4];
         u8 lo[1];
     };
-    inline const uint32_t* pointer_of(u64 i) const { return pointers + (i >> block_shift); }
-    inline const u8* block_start(u64 i) const { return blocks + (u64)pointers[(i >> block_shift)] * 16; }
+    inline const void* pointer_of(u64 i) const {
+        if (__builtin_expect(lines != nullptr, 0))
+            return lines + (i >> block_shift) / PointerLine::BLOCKS;
+        return pointers + (i >> block_shift);
+    }
+    inline const u8* block_start(u64 i) const {
+        const u64 b = i >> block_shift;
+        if (__builtin_expect(lines != nullptr, 0)) {
+            const PointerLine& l = lines[b / PointerLine::BLOCKS];
+            const __m512i v = _mm512_maskz_loadu_epi8((1ULL << b % PointerLine::BLOCKS) - 1, l.size);
+            return blocks + (l.first + (u64)_mm512_reduce_add_epi64(_mm512_sad_epu8(v, _mm512_setzero_si512()))) * 16;
+        }
+        return blocks + (u64)pointers[b] * 16;
+    }
+    uint32_t block_units(u64 i) const {
+        const u64 b = i >> block_shift;
+        return lines ? lines[b / PointerLine::BLOCKS].size[b % PointerLine::BLOCKS] : pointers[b + 1] - pointers[b];
+    }
+    // empty: a block is too large for a byte
+    std::vector<PointerLine> pointer_lines(u64 n) const {
+        const u64 m = rl_blocks(n, block_rows), B = PointerLine::BLOCKS;
+        std::vector<PointerLine> v((m + B - 1) / B);
+        for (u64 b = 0; b < m; b++) {
+            PointerLine& l = v[b / B];
+            if (b % B == 0)
+                l.first = pointers[b];
+            const u64 size = b + 1 < m ? pointers[b + 1] - pointers[b] : 160;
+            if (size > 255)
+                return {};
+            l.size[b % B] = (u8)size;
+        }
+        return v;
+    }
     inline const u8* block_runs(u64 i) const {
         const u8* p = block_start(i);
         return marks ? p + 12 + ((((const Marks*)p)->q[3] + 1) & ~1) : p;
@@ -156,12 +195,12 @@ struct RunLengthBwt {
     }
     inline void fetch_counts(u8 c, u64 i) const {
         hint(supers + (i / RSB) * 256 + c);
-        hint(pointers + (i >> block_shift));
+        hint(pointer_of(i));
     }
     inline void fetch_block(u64 i) const {
         const char* b = (const char*)block_start(i);
         if (g_on_disk)
-            hint_pages(b, std::min(pointer_of(i)[1] - *pointer_of(i), 160u) * 16);  // (all of it: at most 2.5 KB)
+            hint_pages(b, std::min(block_units(i), 160u) * 16);  // (all of it: at most 2.5 KB)
         for (int k = 0; k < (block_rows > 1024 ? 9 : marks ? 6 : 5); k++)
             __builtin_prefetch(b + 64 * k);
     }

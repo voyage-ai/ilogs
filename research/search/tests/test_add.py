@@ -60,6 +60,13 @@ for b in range(B):
     part = new[len(new) * b // B : len(new) * (b + 1) // B]
     open(f, "wb").writelines(part)
     t = S.add(f)
+    if b == 0:  # a helper that ended meanwhile is replaced
+        from add import Helper
+
+        assert Helper.idle
+        for h in [h for free in Helper.idle.values() for h in free]:
+            h.p.kill()
+            h.p.wait()
     docs += [x for x in (json.loads(l)["text"].encode() for l in part)]
     print(f"batch {b}: {len(part)} events, {os.path.getsize(f) / 1e6:.1f} MB, {t}", flush=True)
     assert len(docs) == S.ix.ndocs() and texts(S.ix) == docs
@@ -73,6 +80,15 @@ try:
     raise AssertionError("an empty file was added")
 except ValueError as e:
     assert "no events" in str(e) and texts(S.ix) == docs
+import add
+
+most, add.MOST = add.MOST, 1000
+try:
+    S.add(W + "/batch0.jsonl")
+    raise AssertionError("more text than fits into a segment was added")
+except ValueError as e:
+    assert "too much" in str(e) and texts(S.ix) == docs
+add.MOST = most
 gone = set(r.sample(range(len(docs)), 300))
 assert S.delete(gone) == 300 and S.delete(list(gone)[:5]) == 0
 

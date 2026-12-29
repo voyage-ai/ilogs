@@ -18,6 +18,7 @@
 #include "rows_table.hpp"
 #include "suffixes.hpp"
 #include <fstream>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -36,7 +37,6 @@ struct Stage1 {
     Job job;
     u64 n = 0, ndocs = 0, msz = 0;
     u8* T = nullptr;  // text
-    u8* B = nullptr;  // BWT (our cyclic convention)
     u64* D = nullptr;
     u8* Mt = nullptr;
     u64* Mo = nullptr;
@@ -68,16 +68,47 @@ static void read_chunks(Stage1& st, int threads) {
     st.D = (u64*)big_alloc(st.ndocs * 8);
     st.Mt = big_alloc(st.msz);
     st.Mo = (u64*)big_alloc((st.ndocs + 1) * 8);
+    struct Piece {
+        const std::string* part;
+        const char* what;
+        u8* to;
+        u64 at, n;
+    };
+    std::vector<Piece> all;
+    const auto add = [&](size_t k, const char* what, void* to, u64 n) {
+        constexpr u64 C = 1 << 24;
+        for (u64 a = 0; a < n; a += C)
+            all.push_back({&pre[k], what, (u8*)to + a, a, std::min(C, n - a)});
+    };
     for (size_t k = 0; k < K; k++) {
-        pread_all(pre[k] + ".text", st.T + tb[k], tsz[k], threads);
-        pread_all(pre[k] + ".doff", (u8*)(st.D + db[k]), dn[k] * 8, 1);
-        pread_all(pre[k] + ".meta", st.Mt + mb[k], msz[k], threads);
-        pread_all(pre[k] + ".moff", (u8*)(st.Mo + db[k]), dn[k] * 8, 1);
+        add(k, ".text", st.T + tb[k], tsz[k]);
+        add(k, ".doff", st.D + db[k], dn[k] * 8);
+        add(k, ".meta", st.Mt + mb[k], msz[k]);
+        add(k, ".moff", st.Mo + db[k], dn[k] * 8);
+    }
+    std::atomic<bool> ok{true};
+    by_few(all.size(), 2 * PAGE_THREADS, [&](u64 i) {
+        const Piece& x = all[i];
+        const int fd = open((*x.part + x.what).c_str(), O_RDONLY);
+        get_pages(x.to, x.n);
+        for (u64 a = 0; a < x.n;) {
+            const ssize_t r = fd < 0 ? -1 : pread(fd, x.to + a, x.n - a, x.at + a);
+            if (r <= 0) {
+                ok = false;
+                break;
+            }
+            a += r;
+        }
+        close(fd);
+    });
+    if (!ok)
+        throw std::runtime_error("cannot read the parts");
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+    for (size_t k = 0; k < K; k++)
         for (u64 j = 0; j < dn[k]; j++) {
             st.D[db[k] + j] += tb[k];
             st.Mo[db[k] + j] += mb[k];
         }
-    }
     st.Mo[st.ndocs] = st.msz;
     st.T[st.n - 1] = 0xFA;
 }
@@ -90,7 +121,7 @@ static void stored_places(Stage1& st, std::vector<std::vector<uint32_t>>& part, 
     for (u64 b = 0; b < nb; b++)
         at[b + 1] = at[b] + part[b].size();
     st.nsp = at[nb];
-    st.SP = (uint32_t*)big_alloc(st.nsp * 4);
+    st.SP = (uint32_t*)all_pages(big_alloc(st.nsp * 4), st.nsp * 4);
 #pragma omp parallel for schedule(static) num_threads(threads)
     for (u64 b = 0; b < nb; b++) {
         std::copy(part[b].begin(), part[b].end(), st.SP + at[b]);
@@ -98,33 +129,118 @@ static void stored_places(Stage1& st, std::vector<std::vector<uint32_t>>& part, 
     }
 }
 
-// Which rows have a stored position (a multiple of S), and these positions, from the places of the rows in the text:
-// places(a, left, m, o) writes those of rows [a - left, a + m) to o - left ..
-template <class F> static void stored_positions(Stage1& st, const F& places, u64 S, int threads) {
-    constexpr u64 BLOCK = Suffixes::BLOCK;
-    const u64 n = st.n, nb = (n + BLOCK - 1) / BLOCK;
-    if ((n - 1) / S >> 32)
-        throw std::runtime_error("over 2^32 stored positions");
-    st.nl = n / LB + 1;
-    st.MK = (Line*)big_alloc(st.nl * sizeof(Line));
-    std::vector<std::vector<uint32_t>> part(nb);
-#pragma omp parallel num_threads(threads)
-    {
-        std::vector<u64> o(BLOCK, 0);
-#pragma omp for schedule(dynamic, 1)
-        for (u64 b = 0; b < nb; b++) {
-            const u64 a = b * BLOCK, m = std::min(n - a, BLOCK);
-            places(a, 0, m, o.data());
-            Line* const mk = st.MK + b * (BLOCK / LB);
-            for (u64 i = 0; i < m; i++)
-                if (o[i] % S == 0) {
-                    mk[i / LB].w[(i % LB) >> 6] |= 1ULL << (i % LB & 63);
-                    part[b].push_back((uint32_t)(o[i] / S));
+// The rows in order, as many threads have them: for each its byte of the BWT, its event, and whether it may need an own
+// entry in rows.bin. They come in stretches of any length and go to the BWT in runs and to KeptEvents in blocks; what a
+// thread has of a block that it does not have whole is put together here
+struct RowBlocks {
+    static constexpr u64 BLOCK = RSB;
+    static_assert(BLOCK == KeptEvents::BLOCK);
+    struct Rows {
+        u8 bwt_room[64 + BLOCK + 64];
+        u32 event[BLOCK + 16];
+        u64 few[BLOCK / 64 + 8];  // a bit for every row whose event is kept
+        u8* bwt() { return bwt_room + 64; }
+    };
+    struct Open {
+        std::unique_ptr<Rows> r;
+        u64 have = 0;
+    };
+    const u64 n;
+    const Line* const marks;
+    RunLengths runs;
+    KeptEvents kept;
+    const RowOptions opt;
+    std::mutex mu;
+    std::map<u64, std::shared_ptr<Open>> open;
+    std::vector<std::unique_ptr<Rows>> spare;
+    RowBlocks(u64 n, u64 events, const Line* marks) : n(n), marks(marks), runs(n), kept(n, events) {}
+
+    struct Thread {
+        std::unique_ptr<Rows> r{new Rows()};
+        RunLengths::Room room;
+        Memory::Part mem;
+        explicit Thread(RowBlocks& to) : room(to.runs), mem(to.kept.memory) {}
+    };
+    void whole(u64 b, u64 m, Rows& r, Thread& t) {
+        runs.block(b, r.bwt(), m, marks, opt.short_run, r.few, t.room);
+        kept.add(b, m, r.event, r.few, t.mem);
+        memset(r.few, 0, sizeof r.few);
+    }
+    // The rows from `row` on, one after the other. All marks of the rows are set before they are put
+    struct Writer {
+        RowBlocks& to;
+        Thread& t;
+        Rows* r;
+        u64 row, from;  // the next row; the first one of its block that is in r
+        Writer(RowBlocks& to, Thread& t, u64 row) : to(to), t(t), r(t.r.get()), row(row), from(row) {}
+        Writer(Writer&& x) : to(x.to), t(x.t), r(x.r), row(x.row), from(x.from) { x.from = x.row; }
+        ~Writer() { flush(); }
+        // f(bytes, events, how many are before, how many) fills in k rows; few: their events are kept
+        template <class F> void put(u64 k, bool few, F f) {
+            for (u64 i = 0; i < k;) {
+                const u64 o = row % BLOCK, m = std::min(k - i, BLOCK - o);
+                f(r->bwt() + o, r->event + o, i, m);
+                if (few)
+                    for (u64 a = o; a < o + m;) {
+                        const u64 z = std::min(o + m, (a | 63) + 1);
+                        r->few[a >> 6] |= (z - a == 64 ? ~0ULL : (1ULL << (z - a)) - 1) << (a & 63);
+                        a = z;
+                    }
+                i += m;
+                row += m;
+                if (row % BLOCK == 0)
+                    flush();
+            }
+        }
+        void flush() {
+            if (row == from)
+                return;
+            const u64 b = from / BLOCK, size = std::min(BLOCK, to.n - b * BLOCK), have = row - from, o = from % BLOCK;
+            from = row;
+            if (have == size)
+                return to.whole(b, size, *r, t);
+            std::shared_ptr<Open> x;
+            {
+                std::lock_guard<std::mutex> l(to.mu);
+                auto& y = to.open[b];
+                if (!y) {
+                    y = std::make_shared<Open>();
+                    if (to.spare.empty())
+                        y->r.reset(new Rows());
+                    else {
+                        y->r = std::move(to.spare.back());
+                        to.spare.pop_back();
+                    }
                 }
+                x = y;
+            }
+            memcpy(x->r->bwt() + o, r->bwt() + o, have);
+            memcpy(x->r->event + o, r->event + o, have * 4);
+            for (u64 w = o >> 6; w <= (o + have - 1) >> 6; w++)
+                __atomic_fetch_or(&x->r->few[w], std::exchange(r->few[w], 0), __ATOMIC_RELAXED);
+            bool all;
+            {
+                std::lock_guard<std::mutex> l(to.mu);
+                all = (x->have += have) == size;
+                if (all)
+                    to.open.erase(b);
+            }
+            if (all) {
+                to.whole(b, size, *x->r, t);
+                std::lock_guard<std::mutex> l(to.mu);
+                to.spare.push_back(std::move(x->r));
+            }
+        }
+    };
+    void end() {
+        if (!open.empty())
+            throw std::runtime_error("rows lost");
+        if (n % BLOCK == 0) {  // the BWT in runs has a block after the last row
+            Thread t(*this);
+            runs.block(n / BLOCK, t.r->bwt(), 0, marks, 0, t.r->few, t.room);
         }
     }
-    stored_places(st, part, threads);
-}
+};
 
 // The event that a place in the text belongs to: one look at 16 bytes per 1024 bytes of text, and only where more than
 // 6 events start among these a search
@@ -160,52 +276,6 @@ struct EventAt {
         return c.before + __builtin_popcount(m) - 1;
     }
 };
-
-// rows.bin has all events: the other builders can go on
-static void leave_rows(const Stage1& st, RowsBuilder& rows, int threads) {
-    Timer tm;
-    rows.write(st.job.out, threads);
-    tm.step("rows.bin checked, written");
-    printf("[rows] %s\n", st.job.out.c_str());
-    fflush(stdout);
-}
-
-// What the other builders need of the order of the suffixes, once the index is written, in one pass over the rows: the
-// event of every row (rows.bin) and the frequent strings of the text (prefixes.hpp; in memory, ILOGS_DA_DIR)
-template <class F> static void read_rows(Stage1& st, const F& places, int threads) {
-    constexpr u64 BLOCK = Suffixes::BLOCK;
-    static_assert(BLOCK == RowsBuilder::BLOCK);
-    const u64 n = st.n, nb = (n + BLOCK - 1) / BLOCK;
-    Timer tm;
-    Shard s;
-    s.open(st.job.out, false);
-    RowsBuilder rows(s);
-    rows.prepare();
-    tm.step("pieces of the rows");
-    const EventAt event(st.D, st.ndocs, n, threads);
-    Prefixes strings(st.T, n, nb, threads);
-#pragma omp parallel num_threads(threads)
-    {
-        std::vector<u64> buffer(Prefixes::LEFT + BLOCK + Prefixes::RIGHT + 32, 0);
-        u64* const o = buffer.data() + Prefixes::LEFT;
-        std::vector<uint32_t> docs(BLOCK);
-#pragma omp for schedule(dynamic, 1)
-        for (u64 b = 0; b < nb; b++) {
-            const u64 a = b * BLOCK, m = std::min(n - a, BLOCK);
-            places(a, std::min(a, Prefixes::LEFT), std::min(n - a, m + Prefixes::RIGHT), o);
-            for (u64 i = 0; i < m; i++) {
-                event.fetch(o[i + 24]);
-                docs[i] = event(std::min<u64>(o[i], n - 2));
-            }
-            rows.events(a, m, docs.data());
-            strings.read(b, a, m, o, omp_get_thread_num());
-        }
-    }
-    strings.join();
-    strings.leave(st.job.out, threads);
-    tm.step("events of the rows, frequent strings");
-    leave_rows(st, rows, threads);
-}
 
 static bool g_textref = false;
 
@@ -263,144 +333,151 @@ static void write_early(const Stage1& st, u64 S, int threads) {
     fflush(stdout);
 }
 
-static void write_index(Stage1& st, u64 S, int threads);
+static u8* write_index(Stage1& st, RowBlocks& rows, Header& h, u64 S, int threads, u64& bytes,
+                       std::future<void>& written);
 
-// the files, from the BWT and the places of the rows
-template <class F> static void after_sort(Stage1& st, const F& places, u64 S, int threads) {
+// What is left to do once all rows were gone through: the files. Lists and the text index are written meanwhile
+static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBlocks& rows, Prefixes* strings, u64 S,
+                   int threads) {
     Timer tm;
-    stored_positions(st, places, S, threads);
-    tm.step("stored positions");
-    write_index(st, S, threads);
-    tm.step("BWT in runs, written");
-    printf("[index] %s\n", st.job.out.c_str());
-    fflush(stdout);
-    if (getenv("ILOGS_DA_DIR"))
-        read_rows(st, places, threads);
+    rows.end();
+    stored_places(st, part, threads);
+    std::future<void> lists, index;
+    if (strings) {
+        strings->join(threads);
+        lists = std::async(std::launch::async, [&st, strings] { strings->leave(st.job.out, 4); });
+    }
+    if (g_textref) {
+        big_drop(st.T, st.n + PAD);
+        st.T = nullptr;
+    }
+    Shard s;  // from memory
+    const std::unique_ptr<Header> none(new Header());
+    memcpy((void*)&s.h, none.get(), sizeof(Header));  // with zeros between its fields, as it is written to the file
+    u64 bytes = 0;
+    u8* const L = write_index(st, rows, s.h, S, threads, bytes, index);
+    tm.step("BWT in runs");
+    if (strings) {
+        s.bwt.init(L, s.h.n, s.h.nlines);
+        s.bwt.marks = true;
+        RowsBuilder b(s, rows.kept);
+        b.make();
+        tm.step("rows.bin");
+        b.write(st.job.out);
+        tm.step("rows.bin checked, written");
+        lists.get();
+        index.get();  // who waits for the rows (ilogs_heavy) opens the text index too
+        tm.step("lists and index waited for");
+        printf("[rows] %s\n", st.job.out.c_str());
+        fflush(stdout);
+    } else
+        index.get();
+    big_drop(L, bytes);
 }
 
-// Events of rows that come in stretches of any length, to RowsBuilder::events, which takes whole blocks: what a thread
-// has of a block that it does not have whole is put together here
-struct BlockEvents {
-    static constexpr u64 BLOCK = RowsBuilder::BLOCK;
-    struct Open {
-        std::vector<uint32_t> d;
-        u64 have = 0;
-    };
-    RowsBuilder& rows;
-    const u64 n;
-    std::mutex mu;
-    std::map<u64, std::shared_ptr<Open>> open;
-    BlockEvents(RowsBuilder& rows, u64 n) : rows(rows), n(n) {}
+static void new_marks(Stage1& st) {
+    st.nl = st.n / LB + 1;
+    st.MK = (Line*)all_pages(big_alloc(st.nl * sizeof(Line)), st.nl * sizeof(Line));
+}
+static void mark(Stage1& st, u64 row) {  // (two threads may share a word)
+    __atomic_fetch_or(&st.MK[row / LB].w[(row % LB) >> 6], 1ULL << (row % LB & 63), __ATOMIC_RELAXED);
+}
 
-    struct Writer {
-        BlockEvents& to;
-        u64 row, from;  // the next row; the first one of its block that is in d
-        std::vector<uint32_t> d;
-        Writer(BlockEvents& to, u64 row) : to(to), row(row), from(row), d(BLOCK) {}
-        void add(const uint32_t* e, u64 k) {
-            while (k) {
-                const u64 m = std::min(k, BLOCK - row % BLOCK);
-                memcpy(d.data() + row % BLOCK, e, m * 4);
-                e += m;
-                k -= m;
-                row += m;
-                if (row % BLOCK == 0)
-                    flush();
-            }
-        }
-        void flush() {
-            if (row == from)
-                return;
-            const u64 b = from / BLOCK, size = std::min(BLOCK, to.n - b * BLOCK), have = row - from;
-            if (have == size)
-                to.rows.events(b * BLOCK, size, d.data());
-            else {
-                std::shared_ptr<Open> x;
-                {
-                    std::lock_guard<std::mutex> l(to.mu);
-                    auto& o = to.open[b];
-                    if (!o) {
-                        o = std::make_shared<Open>();
-                        o->d.resize(size);
-                    }
-                    x = o;
+// All files from the places of the rows in the text: places(a, left, m, o) writes those of rows [a - left, a + m) to
+// o - left .., a a multiple of BLOCK
+template <class F> static void from_places(Stage1& st, const F& places, u64 S, int threads) {
+    constexpr u64 BLOCK = Suffixes::BLOCK;
+    const u64 n = st.n, nb = (n + BLOCK - 1) / BLOCK;
+    const bool more = getenv("ILOGS_DA_DIR");
+    if ((n - 1) / S >> 32)
+        throw std::runtime_error("over 2^32 stored positions");
+    new_marks(st);
+    const EventAt event(st.D, st.ndocs, n, threads);
+    std::unique_ptr<Prefixes> strings;
+    if (more)
+        strings = std::make_unique<Prefixes>(st.T, n, nb, threads);
+    RowBlocks rows(n, st.ndocs, st.MK);
+    std::vector<std::vector<uint32_t>> part(nb);
+#pragma omp parallel num_threads(threads)
+    {
+        std::vector<u64> buffer(Prefixes::LEFT + BLOCK + Prefixes::RIGHT + 32, 0);
+        u64* const o = buffer.data() + Prefixes::LEFT;
+        RowBlocks::Thread t(rows);
+#pragma omp for schedule(dynamic, 1)
+        for (u64 b = 0; b < nb; b++) {
+            const u64 a = b * BLOCK, m = std::min(n - a, BLOCK);
+            places(a, std::min(a, Prefixes::LEFT), std::min(n - a, m + Prefixes::RIGHT), o);
+            for (u64 i = 0; i < m; i++)
+                if (o[i] % S == 0) {
+                    mark(st, a + i);
+                    part[b].push_back((uint32_t)(o[i] / S));
                 }
-                memcpy(x->d.data() + from % BLOCK, d.data() + from % BLOCK, have * 4);
-                bool whole;
-                {
-                    std::lock_guard<std::mutex> l(to.mu);
-                    whole = (x->have += have) == size;
-                    if (whole)
-                        to.open.erase(b);
+            RowBlocks::Writer to(rows, t, a);
+            to.put(m, true, [&](u8* bwt, u32* e, u64 i, u64 k) {
+                for (u64 j = 0; j < k; j++) {
+                    const u64 p = o[i + j];
+                    event.fetch(o[i + j + 24]);
+                    __builtin_prefetch(st.T + o[i + j + 24] - 1);
+                    bwt[j] = st.T[p ? p - 1 : n - 1];
+                    e[j] = event(std::min<u64>(p, n - 2));
                 }
-                if (whole)
-                    to.rows.events(b * BLOCK, size, x->d.data());
-            }
-            from = row;
+            });
+            if (more)
+                strings->read(b, a, m, o, omp_get_thread_num());
         }
-    };
-};
+    }
+    finish(st, part, rows, strings.get(), S, threads);
+}
 
-// All files from the order that phrases.hpp gives. The text goes as soon as the rows were gone through once
+// All files from the order that phrases.hpp gives
 static void from_phrases(Stage1& st, Phrases& ph, u64 S, int threads) {
     const u64 n = st.n;
     const bool more = getenv("ILOGS_DA_DIR");
     Timer tm;
-    st.nl = n / LB + 1;
-    st.MK = (Line*)big_alloc(st.nl * sizeof(Line));
-    st.B = big_alloc(n);
-    std::vector<std::vector<uint32_t>> part(ph.steps());
-    {
-        Prefixes strings(st.T, n, ph.steps(), threads);
-        ph.walk(more, [&](u64 g, u64 s, u64 row, Phrases::Mixed& room) {
-            std::vector<uint32_t> to;  // (not in `part` itself: threads would write to the same lines of memory)
-            ph.read(g, s, row, st.B, S, more ? &strings : nullptr, room, omp_get_thread_num(), [&](u64 r, u64 p) {
-                // (two steps may share a word)
-                __atomic_fetch_or(&st.MK[r / LB].w[(r % LB) >> 6], 1ULL << (r % LB & 63), __ATOMIC_RELAXED);
-                to.push_back((uint32_t)(p / S));
-            });
-            part[s] = std::move(to);
-        });
-        if (more) {
-            strings.join();
-            strings.leave(st.job.out, threads);
-        }
-    }
-    stored_places(st, part, threads);
-    tm.step("BWT, stored positions, frequent strings");
-    if (g_textref) {
-        big_drop(st.T, n + PAD);
-        st.T = nullptr;
-    }
-    write_index(st, S, threads);
-    tm.step("BWT in runs, written");
-    printf("[index] %s\n", st.job.out.c_str());
-    fflush(stdout);
-    if (!more)
-        return;
-    Shard s;
-    s.open(st.job.out, false);
-    RowsBuilder rows(s);
-    rows.prepare();
-    tm.step("pieces of the rows");
-    BlockEvents blocks(rows, n);
-    constexpr u64 MANY = 32;  // steps at a time: some blocks
-#pragma omp parallel num_threads(threads)
-    {
-        Phrases::Mixed room;
-#pragma omp for schedule(dynamic, 1)
-        for (u64 a = 0; a < ph.steps(); a += MANY) {
-            BlockEvents::Writer to(blocks, ph.first_row[a]);
-            for (u64 x = a; x < std::min(ph.steps(), a + MANY); x++)
-                ph.events(x, room, [&](const uint32_t* e, u64 k) { to.add(e, k); });
-            to.flush();
-        }
-    }
-    if (!blocks.open.empty())
-        throw std::runtime_error("rows: events lost");
-    tm.step("events of the rows");
-    ph.drop_rows();
-    leave_rows(st, rows, threads);
+    new_marks(st);
+    std::unique_ptr<Prefixes> strings;
+    if (more)
+        strings = std::make_unique<Prefixes>(st.T, n, 0, threads);
+    RowBlocks rows(n, st.ndocs, st.MK);
+    typedef std::pair<u64, std::vector<uint32_t>> Places;  // the stored places of some rows, with the first row
+    std::vector<std::vector<Places>> of(threads);
+    std::vector<std::unique_ptr<RowBlocks::Thread>> room(threads);
+    const u32 every = (u32)S - 1;
+    ph.walk(strings.get(), [&](u64 first) {
+        const int t = omp_get_thread_num();
+        if (!room[t])
+            room[t] = std::make_unique<RowBlocks::Thread>(rows);
+        of[t].push_back({first, {}});
+        return [&st, &rows, every, S, stored = &of[t].back().second, to = RowBlocks::Writer(rows, *room[t], first)](
+                   u64 row, u64 k, const Phrases::Occurrence* o, int before, u32 l, u64 text) mutable {
+            for (u64 j = 0; j < k; j++)
+                if (const u64 p = o[j].end() - l; !(p & every)) {
+                    mark(st, row + j);
+                    stored->push_back((uint32_t)(p / S));
+                }
+            to.put(k, rows.opt.chosen(__builtin_bswap32((u32)(text >> 32))) || text >> 56 >= 0xFA,
+                   [&](u8* bwt, u32* e, u64 i, u64 m) {
+                       if (before < 0)
+                           for (u64 j = 0; j < m; j++)
+                               bwt[j] = o[i + j].before();
+                       else
+                           memset(bwt, before, m);
+                       for (u64 j = 0; j < m; j++)
+                           e[j] = o[i + j].event;
+                   });
+        };
+    });
+    tm.step("rows");
+    std::vector<Places*> all;
+    for (auto& x : of)
+        for (auto& y : x)
+            all.push_back(&y);
+    std::sort(all.begin(), all.end(), [](const Places* x, const Places* y) { return x->first < y->first; });
+    std::vector<std::vector<uint32_t>> part(all.size());
+    for (size_t i = 0; i < all.size(); i++)
+        part[i] = std::move(all[i]->second);
+    room.clear();
+    finish(st, part, rows, strings.get(), S, threads);
 }
 
 static void sa_stage(Stage1& st, u64 S, int threads) {
@@ -415,17 +492,12 @@ static void sa_stage(Stage1& st, u64 S, int threads) {
     if (pieces > 1 && Suffixes::fits(st.T, n, st.D, st.ndocs, threads)) {
         Suffixes s(st.T, n, st.D, st.ndocs, threads);
         if (s.sort(pieces)) {
-            std::swap(st.B, s.bwt);
-            after_sort(st, [&](u64 a, u64 left, u64 m, u64* o) { s.places(a, left, m, o); }, S, threads);
+            from_places(st, [&](u64 a, u64 left, u64 m, u64* o) { s.places(a, left, m, o); }, S, threads);
             return s.release();
         }
     }
     const auto from_array = [&](const auto* SA) {
-        st.B = big_alloc(n);
-#pragma omp parallel for schedule(static) num_threads(threads)
-        for (u64 i = 0; i < n; i++)
-            st.B[i] = st.T[SA[i] ? SA[i] - 1 : n - 1];
-        after_sort(
+        from_places(
             st, [&](u64 a, u64 left, u64 m, u64* o) { std::copy(SA + a - left, SA + a + m, o - left); }, S, threads);
         big_drop((void*)SA, n * sizeof *SA);
     };
@@ -442,34 +514,16 @@ static void sa_stage(Stage1& st, u64 S, int threads) {
     }
 }
 
-// The BWT with its marks, the stored positions and the header, which goes last; without TEXTREF the text, the metadata
-// and where they start too (else write_early named them). The memory of the BWT is given back
-static void write_index(Stage1& st, u64 S, int threads) {
+// The BWT with its marks (returned, `bytes` long), the stored positions and the header, which goes last; without
+// TEXTREF the text, the metadata and where they start too (else write_early named them). `written` ends when the files
+// are
+static u8* write_index(Stage1& st, RowBlocks& rows, Header& h, u64 S, int threads, u64& bytes,
+                       std::future<void>& written) {
     const u64 n = st.n;
     const std::string& o = st.job.out;
     mkdir(o.c_str(), 0755);
-    Header* hp = new Header();
-    Header& h = *hp;
     h.n = n;
     h.ndocs = st.ndocs;
-    // symbol counts, and runs of equal symbols: n / runs is what a run-length index could gain from repetition
-    std::vector<u64> freq(256, 0);
-    u64 runs = 1;
-#pragma omp parallel num_threads(threads) reduction(+ : runs)
-    {
-        u64 f[256] = {};
-#pragma omp for schedule(static) nowait
-        for (u64 i = 0; i < n; i++) {
-            f[st.B[i]]++;
-            runs += i && st.B[i] != st.B[i - 1];
-        }
-#pragma omp critical
-        for (int c = 0; c < 256; c++)
-            freq[c] += f[c];
-    }
-    printf("[stat] bwt_runs %llu n %llu\n", (unsigned long long)runs, (unsigned long long)n);
-    for (int c = 0; c < 256; c++)
-        h.C[c + 1] = h.C[c] + freq[c];
     h.samp_mode = 1;
     h.rl_marks = 1;
     if (!g_textref) {
@@ -480,23 +534,24 @@ static void write_index(Stage1& st, u64 S, int threads) {
     }
     big_drop(st.Mt, st.msz);
     st.Mt = nullptr;
-    u64 bytes = 0;
-    u8* L = build_rl(st.B, n, freq.data(), h, threads, bytes, st.MK);
-    big_drop(st.B, n);
+    u8* const L = rows.runs.join(h, threads, bytes);
     big_drop(st.MK, st.nl * sizeof(Line));
     h.s = h.samp_unit = S;
     h.sb = 1;
     while ((1ULL << (8 * h.sb)) <= n / S)
         h.sb++;
-    std::vector<u8> sp(st.nsp * h.sb + 8);
-    for (u64 c = 0; c < st.nsp; c++)
-        memcpy(&sp[c * h.sb], &st.SP[c], h.sb);
-    big_drop(st.SP, st.nsp * 4);
-    pwrite_all(o + "/wt.bin", L, bytes, threads);
-    pwrite_all(o + "/samp.bin", sp.data(), st.nsp * h.sb, threads);
-    big_drop(L, bytes);
-    write_header(o, h);
-    delete hp;
+    written = std::async(std::launch::async, [&st, &h, &o, L, bytes] {
+        std::vector<u8> sp(st.nsp * h.sb + 8);
+        for (u64 c = 0; c < st.nsp; c++)
+            memcpy(&sp[c * h.sb], &st.SP[c], h.sb);
+        big_drop(st.SP, st.nsp * 4);
+        pwrite_all(o + "/wt.bin", L, bytes, 4);
+        pwrite_all(o + "/samp.bin", sp.data(), st.nsp * h.sb, 1);
+        write_header(o, h);
+        printf("[index] %s\n", o.c_str());
+        fflush(stdout);
+    });
+    return L;
 }
 
 int main(int argc, char** argv) {
@@ -531,7 +586,7 @@ int main(int argc, char** argv) {
         Stage1 st;
         st.job = j;
         Timer tm;
-        read_chunks(st, std::max(1, threads / 4));
+        read_chunks(st, threads);
         if (g_textref)
             write_early(st, S, threads);
         tm.step("read chunks");

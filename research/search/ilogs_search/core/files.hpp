@@ -18,8 +18,8 @@ static inline u64 file_size(const std::string& p) {
     return st.st_size;
 }
 
-// The system lets one thread at a time write to a file; more than a few that wait for it only use up CPU time
-constexpr int WRITERS = 8;
+// The system lets one thread at a time write to a file: 8 that wait for each other use 6 times the CPU time of 1
+constexpr int WRITERS = 2;
 
 // read a whole file with `threads` parallel preads into dst
 static inline void pread_all(const std::string& p, u8* dst, u64 n, int threads) {

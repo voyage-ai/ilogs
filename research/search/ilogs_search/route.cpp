@@ -7,18 +7,25 @@
 #include <cmath>
 using namespace ilogs_search;
 
-// a table of one bit per row, filled by many threads
+static u64 power(double x, u64 least) {
+    u64 n = least;
+    while ((double)n < x)
+        n *= 2;
+    return n;
+}
+
+// a table of one bit per row
 struct Bits {
     u64 rows, *w;
     explicit Bits(u64 n) : rows(n), w((u64*)big_alloc(n / 8)) {}
     ~Bits() { big_free((u8*)w, rows / 8); }
-    void set(u64 x) {
+    void set(u64 x) { w[(x & (rows - 1)) >> 6] |= 1ULL << (x & 63); }
+    void set_shared(u64 x) {  // while other threads set bits too
         u64& y = w[(x & (rows - 1)) >> 6];
         const u64 bit = 1ULL << (x & 63);
         if (!(__atomic_load_n(&y, __ATOMIC_RELAXED) & bit))
             __atomic_fetch_or(&y, bit, __ATOMIC_RELAXED);
     }
-    void fetch(u64 x) const { __builtin_prefetch(&w[(x & (rows - 1)) >> 6], 1); }
     u64 count(u64 n, int T) const {
         u64 c = 0;
 #pragma omp parallel for schedule(static) num_threads(T) reduction(+ : c)
@@ -28,13 +35,172 @@ struct Bits {
     }
 };
 
+// Sets the bits of many hashes from many threads. The table is far larger than the caches, and a bit at a time would
+// move a line of memory to and fro for each. So the table is cut into regions that a cache holds, the hashes are sorted
+// by them into lists, and the thread that makes a list long sets all its bits at once
+struct Setter {
+    static constexpr u32 LINE = 16, BLOCK = 512, MANY = 2560;  // hashes per line and block, blocks of a long list
+    static constexpr int REGIONS = 11;                         // 2^12 regions of 2 MB for a text of 34 to 69 GB
+    struct Block {
+        u32 x[BLOCK];
+    };
+    struct alignas(64) Region {
+        std::mutex adding, setting;
+        std::vector<std::pair<Block*, u32>> full;  // blocks, and how many hashes are in each
+    };
+    Bits& table;
+    int bits = 0;  // of a place in a region
+    std::vector<Region> regions;
+    Memory memory;
+
+    explicit Setter(Bits& t) : table(t), regions(std::min<u64>(1 << REGIONS, t.rows >> 6)) {
+        while (regions.size() << bits < t.rows)
+            bits++;
+    }
+    struct Thread {
+        Setter& s;
+        Memory::Part part;
+        struct alignas(64) Line {
+            u32 x[LINE];
+        };
+        std::vector<Line> lines;  // the last hashes of every region: written on in whole lines
+        std::vector<Block*> block;
+        std::vector<u32> n;  // hashes in the block and the line
+        std::vector<Block*> spare;
+        explicit Thread(Setter& s)
+            : s(s), part(s.memory), lines(s.regions.size()), block(s.regions.size()), n(s.regions.size(), 0) {}
+        void add(u64 x) {
+            x &= s.table.rows - 1;
+            const u64 r = x >> s.bits;
+            const u32 i = n[r]++;
+            lines[r].x[i % LINE] = (u32)(x & ((1ULL << s.bits) - 1));
+            if (i % LINE == LINE - 1)
+                line_full(r, i);
+        }
+        [[gnu::noinline]] void line_full(u64 r, u32 i) {
+            if (i < LINE)
+                block[r] = get();
+            _mm512_stream_si512((__m512i*)&block[r]->x[i - (LINE - 1)], _mm512_load_si512(&lines[r]));
+            if (i == BLOCK - 1) {
+                give(r, BLOCK);
+                n[r] = 0;
+            }
+        }
+        Block* get() {
+            if (spare.empty())
+                return (Block*)part.get(sizeof(Block));
+            Block* const b = spare.back();
+            spare.pop_back();
+            return b;
+        }
+        void give(u64 r, u32 k) {
+            _mm_sfence();
+            Region& g = s.regions[r];
+            std::vector<std::pair<Block*, u32>> todo;
+            {
+                std::lock_guard<std::mutex> l(g.adding);
+                g.full.push_back({block[r], k});
+                if (g.full.size() < MANY)
+                    return;
+                todo.swap(g.full);
+            }
+            set(r, todo);
+        }
+        void set(u64 r, const std::vector<std::pair<Block*, u32>>& todo) {
+            std::lock_guard<std::mutex> l(s.regions[r].setting);
+            u64* const w = s.table.w + ((r << s.bits) >> 6);
+            for (auto& [b, k] : todo) {
+                for (u32 i = 0; i < k; i++)
+                    w[b->x[i] >> 6] |= 1ULL << (b->x[i] & 63);
+                spare.push_back(b);
+            }
+        }
+        // what is in no full line or block yet
+        void finish() {
+            for (u64 r = 0; r < n.size(); r++)
+                if (const u32 k = n[r]) {
+                    if (k < LINE)
+                        block[r] = get();
+                    memcpy(&block[r]->x[k / LINE * LINE], &lines[r], k % LINE * 4);
+                    give(r, k);
+                    n[r] = 0;
+                }
+        }
+    };
+    // the lists that did not get long, once all threads have finished
+    void rest(int threads) {
+#pragma omp parallel num_threads(threads)
+        {
+            Thread t(*this);
+#pragma omp for schedule(dynamic, 16)
+            for (u64 r = 0; r < regions.size(); r++)
+                t.set(r, regions[r].full);
+        }
+    }
+};
+
+// The stretches of text that came before. Logs repeat themselves: 40% of the bytes are in stretches of about 128 bytes
+// that some event had already, whose bits another thread or this one sets. A stretch is known by 128 bits of a hash;
+// one that is forgotten, because four others took its place, is only read again
+struct Repeats {
+    struct Slot {
+        u64 a, b;  // both parts of the hash, a as a ^ b: what two threads wrote at once does not look like either
+    };
+    static constexpr u64 WAYS = 4;
+    BigArray<Slot> slots;
+    const u64 buckets;
+    explicit Repeats(u64 text) : slots(power((double)text / 100, 1 << 12)), buckets(slots.size() / WAYS) {}
+    void fetch(u64 a) const { __builtin_prefetch(&slots[(a & (buckets - 1)) * WAYS]); }
+    bool known(u64 a, u64 b) {
+        Slot* const s = &slots[(a & (buckets - 1)) * WAYS];
+        size_t to = b >> 62;
+        for (size_t i = 0; i < WAYS; i++) {
+            const u64 y = __atomic_load_n(&s[i].b, __ATOMIC_RELAXED),
+                      x = __atomic_load_n(&s[i].a, __ATOMIC_RELAXED) ^ y;
+            if (x == a && y == b)
+                return true;
+            if (!(x | y)) {
+                to = i;
+                break;
+            }
+        }
+        __atomic_store_n(&s[to].a, a ^ b, __ATOMIC_RELAXED);
+        __atomic_store_n(&s[to].b, b, __ATOMIC_RELAXED);
+        return false;
+    }
+};
+
+// The pieces of 5 bytes that some thread did not long ago, with the values of their events: far fewer different ones
+// than places. The hash is kept whole, and whoever puts it in sets all its bits
+struct Fives {
+    BigArray<u64> last;
+    explicit Fives(u64 text) : last(power((double)text / 1000, 1 << 10)) {}
+    u64& at(u64 x) { return last[(x >> 24) & (last.size() - 1)]; }
+    void fetch(u64 x) { __builtin_prefetch(&at(x)); }
+    bool known(u64 x) {
+        u64& y = at(x);
+        if (__atomic_load_n(&y, __ATOMIC_RELAXED) == x && x)
+            return true;
+        __atomic_store_n(&y, x, __ATOMIC_RELAXED);
+        return false;
+    }
+};
+
 // The hashes of Pieces::of for whole events, 8 at a time, without most of those that came shortly before: logs repeat
 // themselves, so four of five need no look at the table, which is far larger than the caches
 struct PieceReader {
+    struct Shared {  // by all threads
+        Repeats repeats;
+        Fives fives;
+        Bits fours;  // the 4 bytes that occur; for a small text it is less work to do without
+        explicit Shared(u64 text) : repeats(text), fives(text), fours(text < 1 << 28 ? 64 : 1ULL << 32) {}
+    };
     static constexpr u64 BLOCK = 1024;
-    static constexpr int BITS = 18;
+    static constexpr int BITS = 14;
     std::string text;
-    std::vector<u32> seen = std::vector<u32>(1 << BITS, 0);  // the low half of the last hash with these bits above it
+    // The last hash with these bits in the middle. All of it: 32 bits would be equal by chance some times in 50 GB, and
+    // a piece that is left out makes a search miss events
+    std::vector<u64> seen = std::vector<u64>(1 << BITS, 0);
     static __m512i mix(__m512i x) {
         x = _mm512_xor_si512(x, _mm512_srli_epi64(x, 33));
         x = _mm512_mullo_epi64(x, _mm512_set1_epi64((long long)0xFF51AFD7ED558CCDULL));
@@ -53,16 +219,59 @@ struct PieceReader {
         u64 out[BLOCK + 1], m = 0;
         for (u64 i = 0; i < n; i++) {
             const u64 x = h[i];
-            u32& was = seen[x >> 32 & ((1 << BITS) - 1)];
+            u64& was = seen[x >> 32 & ((1 << BITS) - 1)];
             out[m] = x;
-            m += was != (u32)x || !(u32)x;
-            was = (u32)x;
+            m += was != x || !x;
+            was = x;
         }
         for (u64 i = 0; i < m; i++)
             f(out[i]);
     }
-    // f(hash) for the pieces of text, which is without the separators of events; text grows by 64 bytes
-    template <class F> void of(F f) {
+    // The pieces of up to 5 bytes that start at p, with `left` bytes to the end; five: the hash of 5 with the values.
+    // Those of up to 4 are only noted in fours: they come again and again, and few are different (see all_fours)
+    template <class F>
+    void starts(const u8* p, u64 left, u64 five, const std::vector<u64>& values, Shared& shared, F f) {
+        if (left >= 5 && shared.fives.known(five))
+            return;
+        const u64 v = first(p);
+        const bool note = left >= 5 && shared.fours.rows > 64;
+        for (int n = Pieces::SMALL; !note && n <= (int)std::min<u64>(4, left); n++)
+            small(v, n, f);
+        if (left < 5)
+            return;
+        const u64 x = Pieces::small(v >> 24, 5);
+        small(v, 5, f);
+        if (note)
+            shared.fours.set_shared(v >> 32);
+        for (u64 y : values)
+            f(Pieces::with(x, y));
+    }
+    static u64 first(const u8* p) {
+        u64 v;
+        memcpy(&v, p, 8);
+        return __builtin_bswap64(v);
+    }
+    // the first n bytes of v
+    template <class F> static void small(u64 v, int n, F f) {
+        const u64 x = Pieces::small(v >> (64 - 8 * n), n);
+        for (int b = 0; b < Pieces::BITS[n - Pieces::SMALL]; b++)
+            f(Pieces::more(x, b));
+    }
+    template <class F> static void all_fours(const Bits& fours, F f) {
+#pragma omp for schedule(dynamic, 4096)
+        for (u64 i = 0; i < fours.rows / 64; i++)
+            for (u64 w = fours.w[i]; w; w &= w - 1)
+                for (int n = Pieces::SMALL; n <= 4; n++)
+                    small((i << 6 | (u64)__builtin_ctzll(w)) << 32, n, f);
+    }
+    // f(hash) for the pieces of text, which is without the separators of events, also of those with one of the values
+    // of the event; text grows by 64 bytes. A stretch that came before is skipped: with the same values altogether,
+    // else only its pieces with a value are left to do
+    template <class F> void of(Shared& shared, const std::vector<u64>& values, F f) {
+        u64 all = 0;  // the values as one
+        for (u64 v : values)
+            all = Pieces::mix(all + v);
+        const u64 other = Pieces::mix(all ^ 0x2D358DCCAA6C78A5ULL);
         const u64 m = text.size();
         text.append(64, '\0');
         u8* p = (u8*)text.data();
@@ -72,18 +281,129 @@ struct PieceReader {
             const __mmask64 big = _mm512_cmplt_epu8_mask(from_a, _mm512_set1_epi8(26));
             _mm512_storeu_si512(p + i, _mm512_mask_add_epi8(x, big, x, _mm512_set1_epi8(32)));
         }
-        u64 h[BLOCK + 16], g[BLOCK + 16];
-        const u64 shorts = m < Pieces::SHORT ? 0 : m - Pieces::SHORT + 1;
-        for (u64 a = 0; a < shorts; a += BLOCK) {
-            const u64 n = std::min(BLOCK, shorts - a);
+        cut(p, m);
+        Repeats& repeats = shared.repeats;
+        for (const Stretch& x : stretches) {
+            repeats.fetch(x.a);
+            if (all)
+                repeats.fetch(x.a ^ all);
+        }
+        enum { NOTHING, VALUES, EVERYTHING };
+        u64 from = 0, to = 0;  // the range to read next: neighbours with the same to do
+        int todo = NOTHING;
+        for (const Stretch& x : stretches) {
+            int now = repeats.known(x.a, x.b) ? NOTHING : EVERYTHING;
+            if (all && !repeats.known(x.a ^ all, x.b ^ other) && now == NOTHING)
+                now = VALUES;
+            if (now != todo) {
+                if (todo != NOTHING)
+                    range(p, m, from, to, todo == EVERYTHING, all, values, shared, f);
+                from = to;
+                todo = now;
+            }
+            to = x.end;
+        }
+        if (todo != NOTHING)
+            range(p, m, from, to, todo == EVERYTHING, all, values, shared, f);
+    }
+
+private:
+    static constexpr u64 REACH = Pieces::LONG + Pieces::RUN - 2;  // bytes after its first that a piece can have
+    struct Stretch {
+        u64 end, a, b;  // the hash is that of all pieces that start in it: with REACH bytes more
+    };
+    std::vector<Stretch> stretches;
+    static u64 fold(u64 a, u64 b) {
+        const unsigned __int128 m = (unsigned __int128)a * b;
+        return (u64)m ^ (u64)(m >> 64);
+    }
+    // cuts p[0, m) where the 4 bytes at a place have a hash that one of 128 has: the same text has the same cuts
+    void cut(const u8* p, u64 m) {
+        stretches.clear();
+        constexpr u64 LEAST = 32, MOST = 1024;
+        const __m128i step = _mm_set_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+        const __m512i at =
+            _mm512_add_epi32(_mm512_mullo_epi32(_mm512_cvtepu8_epi32(step), _mm512_set1_epi32(0x01010101)),
+                             _mm512_set1_epi32(0x03020100));
+        u64 from = 0;
+        const auto end = [&](u64 to) {
+            const u64 n = std::min(m, to + REACH) - from;
+            const u8* x = p + from;
+            u64 a = n ^ 0xA0761D6478BD642FULL, b = n * 0x9E3779B97F4A7C15ULL;
+            for (u64 i = 0; i < n; i += 16) {
+                u64 w[2];
+                _mm_storeu_si128((__m128i*)w, _mm_maskz_loadu_epi8(
+                                                  (__mmask16)_bzhi_u32(0xFFFF, (u32)std::min<u64>(16, n - i)), x + i));
+                a = fold(a ^ w[0], w[1] ^ 0xE7037ED1A0B428DBULL);
+                b = fold(b ^ w[1], w[0] ^ 0x8EBC6AF09C88C6E3ULL);
+            }
+            stretches.push_back({to, fold(a, 0x589965CC75374CC3ULL) | 1, fold(b, 0x1D8E4E27C47D124FULL)});
+            from = to;
+        };
+        for (u64 i = 0; i < m; i += 16) {
+            const __m512i x =
+                _mm512_permutexvar_epi8(at, _mm512_castsi256_si512(_mm256_loadu_si256((const __m256i*)(p + i))));
+            u32 here = _mm512_cmplt_epu32_mask(_mm512_mullo_epi32(x, _mm512_set1_epi32((int)0x9E3779B1)),
+                                               _mm512_set1_epi32(1 << 25));
+            for (; here; here &= here - 1) {
+                const u64 to = i + (u32)__builtin_ctz(here);
+                if (to >= from + LEAST && to < m)
+                    end(to);
+            }
+            if (i + 16 >= from + MOST && i + 16 < m)
+                end(i + 16);
+        }
+        if (from < m)
+            end(m);
+    }
+    // f(hash) for the pieces of p[0, m) that start in [from, to). plain: not only those with a value
+    template <class F>
+    void range(const u8* p, u64 m, u64 from, u64 to, bool plain, u64 all, const std::vector<u64>& values,
+               Shared& shared, F f) {
+        u64 h[BLOCK + 16], l[BLOCK + 16];
+        // The pieces that start at a place follow from the 8 bytes there and the values: when these came before, there
+        // is nothing new. At the end of the text, zeros follow, and how many counts too
+        for (u64 a = from; a < to; a += BLOCK) {
+            const u64 n = std::min(BLOCK, to - a);
             for (u64 i = 0; i < n; i += 8)
                 _mm512_storeu_si512(h + i, mix(eight(p + a + i)));
-            fresh(h, n, f);
+            u32 at[BLOCK + 1];
+            u64 k = 0;
+            for (u64 i = 0; i < n; i++) {
+                const u64 left = m - a - i, x = h[i] ^ all ^ (left < 8 ? left * 0x9E3779B97F4A7C15ULL : 0);
+                u64& was = seen[x >> 32 & ((1 << BITS) - 1)];
+                at[k] = (u32)i;
+                k += was != x || !x;
+                was = x;
+            }
+            u64 eights = 0, five[BLOCK];
+            for (u64 i = 0; i < k; i++) {
+                five[i] = Pieces::small(first(p + a + at[i]) >> 24, 5) ^ all;
+                shared.fives.fetch(five[i]);
+                l[eights] = h[at[i]];
+                eights += m - a - at[i] >= Pieces::SHORT;
+            }
+            for (u64 i = 0; plain && i < eights; i++)
+                f(l[i]);
+            for (u64 y : values) {  // Pieces::with
+                for (u64 i = 0; i < eights; i += 8) {
+                    const __m512i x = _mm512_loadu_si512(l + i);
+                    _mm512_storeu_si512(h + i, _mm512_ternarylogic_epi64(
+                                                   _mm512_set1_epi64(511), x,
+                                                   mix(_mm512_xor_si512(x, _mm512_set1_epi64((long long)y))), 0xAC));
+                }
+                for (u64 i = 0; i < eights; i++)
+                    f(h[i]);
+            }
+            for (u64 i = 0; i < k; i++)
+                starts(p + a + at[i], m - a - at[i], five[i], values, shared, f);
         }
-        static_assert(Pieces::LONG == 12 && Pieces::RUN == 4);
-        const u64 runs = m < Pieces::LONG + 3 ? 0 : m - Pieces::LONG - 2;
+        if (!plain)
+            return;
+        static_assert(Pieces::SMALL + Pieces::SMALLS == 6 && Pieces::LONG == 12 && Pieces::RUN == 4);
+        const u64 runs = std::min(to, m < Pieces::LONG + 3 ? 0 : m - Pieces::LONG - 2);
         u64 last = ~0ULL;  // the lowest hash of the run before
-        for (u64 a = 0; a < runs; a += BLOCK) {
+        for (u64 a = from; a < runs; a += BLOCK) {
             const u64 n = std::min(BLOCK, runs - a);
             for (u64 i = 0; i < n + 3; i += 8) {
                 const __m512i add = _mm512_set1_epi64((long long)0x9E3779B97F4A7C15ULL);
@@ -100,21 +420,14 @@ struct PieceReader {
                 const __mmask8 turn = _mm512_mask_cmpneq_epu64_mask(in, x, _mm512_alignr_epi64(x, prev, 7));
                 prev = x;
                 const __m512i no = _mm512_xor_si512(x, _mm512_set1_epi64(-1));
-                _mm512_storeu_si512(g + k, mix(_mm512_maskz_compress_epi64(turn, no)));
+                _mm512_storeu_si512(l + k, mix(_mm512_maskz_compress_epi64(turn, no)));
                 k += (u32)__builtin_popcount(turn);
             }
             last = *std::min_element(h + n - 1, h + n + 3);
-            fresh(g, k, f);
+            fresh(l, k, f);
         }
     }
 };
-
-static u64 power(double x, u64 least) {
-    u64 n = least;
-    while ((double)n < x)
-        n *= 2;
-    return n;
-}
 
 static void write_file(const std::string& path, CatalogHeader h, const std::vector<Facts>& facts,
                        const std::string& names, const std::function<void(int fd, const CatalogHeader&)>& tables) {
@@ -144,12 +457,59 @@ static void write_at(int fd, const void* p, u64 n, u64 at) {
     }
 }
 
+// The values of an event that its pieces are kept with
+struct Paired {
+    static constexpr u64 SHARE = 4;  // values with more than 1 / SHARE of the text are left out
+    struct Field {
+        const Col* col;
+        std::vector<u64> key;  // per code; 0: none
+    };
+    std::vector<Field> fields;
+    std::unordered_map<u32, std::vector<u64>> further;  // of the events that call several tools
+    void of(u64 d, std::vector<u64>& o) const {
+        o.clear();
+        for (auto& f : fields)
+            if (const u64 x = f.key[f.col->at(d)])
+                o.push_back(x);
+        if (const auto x = further.find((u32)d); x != further.end())
+            o.insert(o.end(), x->second.begin(), x->second.end());
+    }
+    // keys gets the values that are left out
+    Paired(const Cols& c, const Shard& s, std::vector<u64>& keys) {
+        const u64 nd = s.h.ndocs;
+        for (auto& [name, col] : c.c) {
+            if (!Key::paired(name) || col.values.empty())
+                continue;
+            std::vector<u64> bytes(col.values.size());
+            const auto size = [&](u64 d) {
+                return (d + 1 < nd ? s.doc_start[d + 1] : s.h.n - 1) - s.doc_start[d];
+            };
+            for (u64 d = 0; d < nd; d++)
+                bytes[col.at(d)] += size(d);
+            if (name == "tool")
+                for (auto& [code, events] : c.extra)
+                    for (u32 d : events)
+                        bytes[code] += size(d);
+            Field f{&col, std::vector<u64>(col.values.size())};
+            for (size_t v = 0; v < col.values.size(); v++) {
+                const u64 key = Key::value(name, col.values[v]);
+                if (!col.values[v].empty() && bytes[v] <= s.h.n / SHARE)
+                    f.key[v] = key;
+                else
+                    keys.push_back(Key::left_out(key));
+            }
+            if (name == "tool")
+                for (auto& [code, events] : c.extra)
+                    for (u32 d : events)
+                        if (f.key[code])
+                            further[d].push_back(f.key[code]);
+            fields.push_back(std::move(f));
+        }
+    }
+};
+
 // the keys of the fields, and the facts of the segment
-static void read_fields(const std::string& dir, u64 nd, Facts& f, std::string& names, std::vector<u64>& keys) {
-    Cols c;
-    c.read(dir, false, nd);
-    if (c.scored.size() > CatalogHeader::SCORES)
-        c.scored.resize(CatalogHeader::SCORES);
+static void read_fields(const Cols& c, u64 nd, Facts& f, std::string& names, std::vector<u64>& keys) {
     for (size_t j = 0; j < c.scored.size(); j++) {
         const Col& s = c.c.at(c.scored[j]);
         for (u64 d = 0; d < nd; d++)
@@ -214,7 +574,12 @@ static void segment(const std::string& dir, int T) {
     f.text = s.h.n;
     std::string names;
     std::vector<u64> keys;
-    read_fields(dir, nd, f, names, keys);
+    Cols c;
+    c.read(dir, false, nd);
+    if (c.scored.size() > CatalogHeader::SCORES)
+        c.scored.resize(CatalogHeader::SCORES);
+    read_fields(c, nd, f, names, keys);
+    const Paired paired(c, s, keys);
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
     timer.step("fields");
@@ -222,27 +587,30 @@ static void segment(const std::string& dir, int T) {
     // A bit per piece in a table with more rows than the text has bytes. Halves are laid over each other until a table
     // of half the size would have fewer rows than there are different pieces: then 40 to 63% of its bits are set
     Bits text(power((double)s.h.n, 1 << 12));
-#pragma omp parallel num_threads(T)
     {
-        PieceReader r;
-        constexpr int AHEAD = 32;  // hashes whose rows are on their way from memory
-        u64 wait[AHEAD] = {};
-        u64 n = 0;
-        const auto add = [&](u64 x) {
-            text.fetch(x);
-            if (n >= AHEAD)
-                text.set(wait[n % AHEAD]);
-            wait[n++ % AHEAD] = x;
-        };
+        Setter setter(text);
+        PieceReader::Shared shared(s.h.n);
+#pragma omp parallel num_threads(T)
+        {
+            PieceReader r;
+            Setter::Thread to(setter);
+            std::vector<u64> values;
+            const auto add = [&](u64 x) {
+                to.add(x);
+            };
 #pragma omp for schedule(dynamic, 64)
-        for (u64 d = 0; d < nd; d++) {
-            const u64 a = s.doc_start[d] + 1, len = (d + 1 < nd ? s.doc_start[d + 1] : s.h.n - 1) - a;
-            r.text.clear();
-            s.text.copy(a, len, r.text);
-            r.of(add);
+            for (u64 d = 0; d < nd; d++) {
+                const u64 a = s.doc_start[d] + 1, len = (d + 1 < nd ? s.doc_start[d + 1] : s.h.n - 1) - a;
+                r.text.assign(1, (char)0xFF);  // where it starts and ends: for ^ and $
+                s.text.copy(a, len, r.text);
+                r.text += (char)0xFF;
+                paired.of(d, values);
+                r.of(shared, values, add);
+            }
+            PieceReader::all_fours(shared.fours, add);
+            to.finish();
         }
-        for (u64 i = 0; i < std::min<u64>(n, AHEAD); i++)
-            text.set(wait[i]);
+        setter.rest(T);
     }
     timer.step("pieces");
     u64 rows = text.rows;
@@ -336,7 +704,7 @@ static void merge(const std::string& out, int T, const std::vector<std::string>&
                             for (u64 r = 0; r < STEP; r++) {
                                 const u64* p = (const u64*)c.at(text, a + r);
                                 u64* q = &o[r * W + w];
-                                for (size_t x = 0; x < c.words; x++) {
+                                for (size_t x = 0; x < c.words && w + x < W; x++) {  // the rest is 0
                                     q[x] |= p[x] << shift;
                                     if (shift && w + x + 1 < W)
                                         q[x + 1] |= p[x] >> (64 - shift);

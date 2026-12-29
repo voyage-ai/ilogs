@@ -144,6 +144,11 @@ struct TextStore {
     }
     // fetch ahead what a comparison at pos reads first (not for zstd text)
     inline void fetch(u64 pos) const { hint(addr(pos)); }
+    // on a disk: asks for the pages of [pos, pos + len) in the part that has pos
+    void ask(u64 pos, u64 len) const {
+        const size_t j = parts.size() == 1 ? 0 : std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
+        hint_pages(parts[j]->p + (pos - base[j]), std::min(len, base[j + 1] - pos));
+    }
     bool eq(u64 pos, const u8* q, u64 k) const {
         if (pos + k > end())
             return false;

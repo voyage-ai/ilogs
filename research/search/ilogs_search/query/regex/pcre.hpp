@@ -3,11 +3,11 @@
 #include "core/switches.hpp"
 #include <immintrin.h>
 #include <dlfcn.h>
-#include <chrono>
 #include <mutex>
 #include <functional>
 #include <memory>
 #include "core/types.hpp"
+#include "query/regex/exact.hpp"
 namespace ilogs_search {
 // ---- PCRE2 (the system's libpcre2-8, loaded when first used)
 struct Pcre {
@@ -19,6 +19,7 @@ struct Pcre {
     int (*offset)(void*, size_t) = nullptr;
     int (*callout)(void*, int (*)(void*, void*), void*) = nullptr;
     int (*match)(const void*, const u8*, size_t, size_t, uint32_t, void*, void*) = nullptr;
+    size_t* (*ends)(void*) = nullptr;
     int (*msg)(int, u8*, size_t) = nullptr;
     void (*code_free)(void*) = nullptr;
     void (*md_free)(void*) = nullptr;
@@ -45,6 +46,7 @@ struct Pcre {
             f(x.match, "pcre2_match_8");
             f(x.offset, "pcre2_set_offset_limit_8");
             f(x.callout, "pcre2_set_callout_8");
+            f(x.ends, "pcre2_get_ovector_pointer_8");
             f(x.msg, "pcre2_get_error_message_8");
             f(x.code_free, "pcre2_code_free_8");
             f(x.md_free, "pcre2_match_data_free_8");
@@ -54,42 +56,33 @@ struct Pcre {
         return p;
     }
 };
-// One expression in PCRE2, with a bound on the time of all its events together. The match limit of PCRE2 is no such
-// bound: compiled code starts it anew at every byte where a match may begin, and one step may read the whole event.
-// So an event gets a first attempt with few steps, then parts(), a few places at a time with a look at the clock
-// after each, then timed(), with a clock inside. What parts() takes beyond 10 ms and all of timed() come from a
-// budget for the query, ILOGS_REGEX_SECONDS (default 2; threads that do this at the same time share the cost), of
-// which one event gets half of what is left. The rest may take 50 ns per byte of text and a few seconds more. Events
-// that stay undecided count in gave_up.
+// One expression that the automata cannot decide alone. An event gets a first attempt of PCRE2 with few steps, which is
+// enough for most and quicker, except for some expressions (RxExact::best); then exact.hpp
+// decides, or, when it cannot run the expression (exact().ok), PCRE2 with a call of
+// tick() before each item. Both count steps, never time: what is decided does not depend on how busy the machine is.
+// An event that takes more than a billion of them (and a thousand per byte) stays undecided and counts in gave_up, the
+// same on every run. A search whose events take more than `most` steps together ends with an error.
 struct Regex {
-    std::string text, prog;  // prog: the expression for rx.hpp (empty: only PCRE2 can run it)
+    std::string text, prog;  // prog: the expression for automata.hpp (empty: only PCRE2 can run it)
     uint32_t flags;
     void* code = nullptr;
-    mutable void* sliced = nullptr;  // the same for parts()
+    mutable void* sliced = nullptr;  // the same, for a match that begins before a given place
     mutable void* slow = nullptr;    // and with a call of tick() before each item
-    mutable std::once_flag jit, jit_sliced, jit_slow;
-    mutable std::atomic<u64> gave_up{0};    // events that could not be decided, treated as no match
-    mutable std::atomic<int64_t> spent{0};  // of the budget, nanoseconds
-    mutable std::atomic<int> busy{0};       // threads in parts() or timed(): they pay together
-    mutable std::atomic<int64_t> over{0};   // what the rest took beyond 50 ns per byte
+    mutable std::once_flag jit, jit_sliced, jit_slow, once;
+    mutable RxExact exact_;
+    mutable std::atomic<u64> gave_up{0};  // events that could not be decided, treated as no match
+    mutable std::atomic<u64> steps{0};
+    u64 most = ~0ULL;
     static constexpr uint32_t ICASE = 8, AUTO_CALLOUT = 4, OFFSET_LIMIT = 0x800000, NO_JIT = 0x2000;
     // no start optimization: with it the compiled code of PCRE2 10.39 misses matches of [a-z.]+@[a-z.]+\.[a-z]{2,}
     static constexpr uint32_t FLAGS = 0x400 /* multiline */ | 0x10000;
     static constexpr int NOTHING = -1, STOPPED = -37, STACK = -46, LIMIT = -47;  // results of PCRE2
-    // FIRST and WORK bound the bytes that a call without a clock can read: places * steps * length (few steps read that
-    // far). An event of more than LONG bytes begins with parts()
-    static constexpr size_t FIRST = 10000000000, WORK = 1000000000, LONG = 30000;
+    // The match limit of PCRE2 bounds little: compiled code starts it anew at every byte where a match may begin, and
+    // one step may read the whole event. So the first attempt gets fewer steps for longer events: NEAR in all where
+    // steps are short (what exact.hpp knows, without the best), else FIRST, and none above LONG bytes
+    static constexpr size_t NEAR = 200000000, FIRST = 10000000000, LONG = 30000;
+    static constexpr u64 TICK = 8;  // a call of tick() takes as long as so many steps
 
-    static int64_t budget() {
-        static const int64_t v = [] {
-            return (int64_t)(1e9 * std::max(0.0, switches().regex_seconds));
-        }();
-        return v;
-    }
-    static int64_t clock() {
-        const auto t = std::chrono::steady_clock::now().time_since_epoch();
-        return std::chrono::duration_cast<std::chrono::nanoseconds>(t).count();
-    }
     static void* compiled(const std::string& s, uint32_t flags) {
         const Pcre& P = Pcre::get();
         int err;
@@ -112,6 +105,13 @@ struct Regex {
             Pcre::get().code_free(slow);
     }
 
+    const RxExact& exact() const {
+        std::call_once(once, [&] {
+            if (!prog.empty() && switches().rx_exact)
+                exact_.open(prog);
+        });
+        return exact_;
+    }
     void prepare(void*& c, std::once_flag& once, uint32_t more) const {
         std::call_once(once, [&] {
             c = compiled(text, flags | more);
@@ -119,14 +119,14 @@ struct Regex {
         });
     }
 
-    // what one thread needs. part, far: for the attempts with a clock
+    // what one thread needs. far: for the attempt that counts
     struct Th {
-        void *md, *mc, *part = nullptr, *far = nullptr;
-        size_t steps = 0;
-        int64_t over = 0;
-        const Regex* r = nullptr;
-        int64_t last = 0, end = 0;
-        u32 calls = 0;
+        void *md, *mc, *far = nullptr;
+        size_t limit = 0;
+        std::unique_ptr<RxExact::Walk> walk;
+        u64 steps = 0;  // not yet added to those of all threads
+        u64 left = 0;   // of the event, for tick()
+        size_t at = 0;  // the place in the event, for tick()
         Th(const Regex& r) {
             const Pcre& P = Pcre::get();
             std::call_once(r.jit, [&] { P.jit(r.code, 1); });
@@ -136,153 +136,82 @@ struct Regex {
         Th(const Th&) = delete;
         ~Th() {
             const Pcre& P = Pcre::get();
-            if (part)
-                P.mc_free(part);
             if (far)
                 P.mc_free(far);
             P.md_free(md);
             P.mc_free(mc);
         }
     };
-    static int tick(void*, void* th) {
+    struct Callout {  // pcre2_callout_block
+        uint32_t version, number, top, last;
+        size_t* groups;
+        const u8 *mark, *subject;
+        size_t length, start, current;
+    };
+    static int tick(void* block, void* th) {
         Th& t = *(Th*)th;
-        if (++t.calls & 63)
-            return 0;
-        const int64_t now = clock();
-        t.r->spent += (now - t.last) / t.r->busy;
-        t.last = now;
-        return now < t.end ? 0 : STOPPED;
+        const size_t at = ((const Callout*)block)->current;
+        const u64 cost = 1 + (at > t.at ? at - t.at : t.at - at) / 256;  // (an item may read far)
+        t.at = at;
+        if (t.left < cost)
+            return STOPPED;
+        t.left -= cost;
+        return 0;
     }
 
-    // no stretches known
-    struct Whole {
-        template <class F> int spans(const u8*, u64, F) { return -1; }
-    };
-    bool test(const u8* p, size_t n, Th& t) const { return test(p, n, t, (Whole*)nullptr); }
-    // local: tells where in the event a match can begin (RxLocalTest, local.hpp). When the first attempt on the
-    // whole event stops at its limit of steps, only these stretches are given to PCRE2: a long run of letters without
-    // the byte that the expression wants next costs nothing then. (Not before: where PCRE2 can skip to a byte that
-    // every match has, it is the faster one.) ILOGS_RX_LOCAL=2: the stretches first
-    template <class L> bool test(const u8* p, size_t n, Th& t, L* local) const {
+    // place: from where to where the match is that PCRE2 finds first
+    bool test(const u8* p, size_t n, Th& t, size_t* place = nullptr) const {
         const Pcre& P = Pcre::get();
-        if (over > 1000000000 + 3 * budget())
-            return gave_up++, false;  // even the first attempts take too long
-        const int mode = local ? switches().rx_local : 0;
-        const u64 t0 = __rdtsc();
+        const RxExact& own = exact();
         int r = LIMIT;
-        int64_t paid = 0;
-        bool again = false, done = false;
-        if (mode == 2) {
-            busy++;
-            again = true;
-            r = stretches(p, n, t, paid, *local);
-            done = r != UNKNOWN;
-            if (!done)
-                r = LIMIT;
-        }
-        if (!done && n <= LONG) {
-            const size_t steps = n * n <= FIRST / 20000 ? 20000 : FIRST / n / n + 1;
-            if (steps != t.steps)
-                P.limit(t.mc, (uint32_t)(t.steps = steps));
+        if (n <= (own.ok ? 100 * LONG : LONG) && !(own.ok && (own.best || switches().rx_exact == 2))) {
+            const size_t limit =
+                1 + (own.ok ? std::min<size_t>(2000, NEAR / (n + 1)) : std::min<size_t>(20000, FIRST / (n * n + 1)));
+            if (limit != t.limit)
+                P.limit(t.mc, (uint32_t)(t.limit = limit));
             r = P.match(code, p, n, 0, 0, t.md, t.mc);
+            t.steps += r < NOTHING ? limit : 0;
         }
-        if (!done && r < NOTHING) {
-            if (!again)
-                busy++;
-            again = true;
-            r = mode && mode != 2 ? stretches(p, n, t, paid, *local) : UNKNOWN;
-            if (r == UNKNOWN)
-                r = parts(p, n, t, paid);
+        const u64 limit = switches().regex_steps ? switches().regex_steps : 1000000000 + 1000 * n;
+        const bool by_own = r < NOTHING && own.ok;
+        if (by_own) {
+            if (!t.walk)
+                t.walk.reset(new RxExact::Walk(own));
+            const int x = t.walk->match(p, n, limit, t.steps, place);
+            r = x < 0 ? STOPPED : x - 1;
+        } else if (r < NOTHING)
+            r = counted(p, n, t, limit / TICK);
+        if (t.steps > 1000000) {
+            if ((steps += t.steps) > most)
+                throw std::runtime_error(
+                    "the regular expression takes too much work on these logs: search for less at a time (where) or "
+                    "add a string that the events hold (text)");
+            t.steps = 0;
         }
-        t.over += (int64_t)(__rdtsc() - t0) / 3 - paid - (int64_t)(1000 + 50 * n);  // in about nanoseconds
-        if (std::abs(t.over) > 1000000) {
-            over += t.over;
-            t.over = 0;
-        }
-        if (r < NOTHING && r != STOPPED)
-            r = timed(p, n, t);
-        if (again)
-            busy--;
         if (r < NOTHING)
             gave_up++;
+        if (r >= 0 && place && !by_own) {
+            const size_t* o = P.ends(t.md);
+            place[0] = o[0];
+            place[1] = std::max(o[0], o[1]);
+        }
         return r >= 0;
     }
-    // the stretches of local one by one. UNKNOWN: it can not tell them
-    static constexpr int UNKNOWN = -1000;
-    template <class L> int stretches(const u8* p, size_t n, Th& t, int64_t& paid, L& local) const {
-        int r = NOTHING;
-        int64_t used = 0, all = 0;
-        const int known = local.spans(p, n, [&](u64 a, u64 b) {
-            int64_t x = 0;
-            r = parts(p, n, t, x, a, b, &used);
-            all += x;
-            return r != NOTHING;
-        });
-        paid += all;
-        return known < 0 && r == NOTHING ? UNKNOWN : r;
-    }
-    // a match that begins at a to b; used: the time that earlier calls for this event took
-    int parts(const u8* p, size_t n, Th& t, int64_t& paid, size_t a = 0, size_t b = ~(size_t)0,
-              int64_t* used = nullptr) const {
+    int counted(const u8* p, size_t n, Th& t, u64 limit) const {
         const Pcre& P = Pcre::get();
-        prepare(sliced, jit_sliced, OFFSET_LIMIT);
-        if (!t.part)
-            t.part = P.mctx(nullptr);
-        const size_t len = b >= n ? n : b - a + 64;  // a step reads as far as the stretch goes, about
-        b = std::min(b, n);
-        const size_t few = std::clamp<size_t>(WORK / 2 / (len + 1) / (len + 1), 1, 64);
-        size_t places = few;
-        P.limit(t.part, (uint32_t)std::min<size_t>(1000000, WORK / few / (len + 1) + 1));
-        const int64_t start = clock(), free = std::max<int64_t>(0, 10000000 - (used ? *used : 0)),
-                      most = std::max<int64_t>(0, budget() - spent) / 2;
-        int64_t now = start;
-        int r = NOTHING;
-        for (size_t from = a; from <= b && r == NOTHING;) {
-            const size_t to = std::min(b, from + places - 1);
-            P.offset(t.part, to);
-            r = P.match(sliced, p, n, from, 0, t.md, t.part);
-            from = to + 1;
-            const int64_t last = now;
-            now = clock();
-            if (now - start > free + most && r == NOTHING && from <= b)
-                r = STOPPED;
-            places = now - last < 10000 ? std::min<size_t>(2 * places, 64) : few;
-        }
-        paid = std::clamp<int64_t>(now - start - free, 0, most);
-        if (paid)
-            spent += paid / busy;
-        if (used)
-            *used += now - start;
-        return r;
-    }
-    int timed(const u8* p, size_t n, Th& t) const {
-        const Pcre& P = Pcre::get();
-        const int64_t left = budget() - spent;
-        if (left <= 0)
-            return STOPPED;
         prepare(slow, jit_slow, AUTO_CALLOUT);
         if (!t.far) {
             t.far = P.mctx(nullptr);
             P.limit(t.far, ~0u);
             P.callout(t.far, tick, &t);
         }
-        t.r = this;
-        t.last = clock();
-        t.end = t.last + left / 2;
+        t.left = limit;
+        t.at = 0;
         int r = P.match(slow, p, n, 0, 0, t.md, t.far);
         if (r == STACK)
             r = P.match(slow, p, n, 0, NO_JIT, t.md, t.far);  // the stack of the compiled code is full
-        spent += (clock() - t.last) / busy;
+        t.steps += TICK * (limit - t.left);
         return r;
-    }
-    // for rx.hpp: makes a test of whole events, one per thread
-    static std::function<std::function<bool(const u8*, u64)>()> tests(const std::shared_ptr<Regex>& r) {
-        return [r] {
-            auto t = std::make_shared<Th>(*r);
-            return [r, t](const u8* p, u64 n) {
-                return r->test(p, n, *t);
-            };
-        };
     }
 };
 }  // namespace ilogs_search

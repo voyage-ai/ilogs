@@ -37,7 +37,7 @@ typed and as the JSON of the events stores it (a quote as \\", a line break as \
 given.
 """
 
-import collections, json, math, os, re, subprocess, sys, time, warnings
+import collections, functools, json, math, os, re, subprocess, sys, time, warnings
 
 from rxparse import MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
 from rxparse import ONE_BYTE, ONE_BYTE_NEWEST
@@ -71,6 +71,7 @@ def _where(f):  # probabilities to the bytes of scores.bin (scores.py)
     return f
 
 
+@functools.cache  # once: servers ask for it in every search, and each time sys.path became longer
 def _module(build=None):
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ilogs_search")
     sys.path.insert(0, os.path.join(here, build or os.environ.get("ILOGS_BUILD", "build")))
@@ -80,12 +81,26 @@ def _module(build=None):
     return ilogs_search
 
 
-def merge_routes(out, files, threads=16):
-    """The bits of segments that follow each other (their route.bin, or files made by this) as one file"""
+def _merge(program, out, threads, files):
     here = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "ilogs_search", os.environ.get("ILOGS_BIN", "build")
     )
-    subprocess.run([here + "/ilogs_route", "merge", out, str(threads), *files], check=True, stdout=subprocess.DEVNULL)
+    command = [f"{here}/{program[0]}", *program[1:], out, str(threads), *files]
+    subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+
+
+def merge_routes(out, files, threads=16):
+    """The bits of segments that follow each other (their route.bin, or files made by this) as one file"""
+    _merge(["ilogs_route", "merge"], out, threads, files)
+
+
+def merge_ranks(out, files, threads=16):
+    """The same for what rankings by words know of them (their ranks.bin)"""
+    _merge(["ilogs_ranks"], out, threads, files)
+
+
+# files of many segments: the file of one, how many are put together at a time, by what
+GROUPS = {"routes": ("route.bin", 64, merge_routes), "ranks": ("ranks.bin", 8, merge_ranks)}
 
 
 class Catalog:
@@ -121,7 +136,7 @@ class Search:
         self.threads = threads
         self.new = []  # (folder, prepared parts) of every added segment
         self.new_dir = new_dir or index.rstrip("/") + ".new"
-        self.routes = []  # (file, segments): the bits of the first of them, many in one file
+        self.groups = {k: [] for k in GROUPS}  # [file, segments]: those of the first of them, many in one file
         self.dead = set()
         self.table = None  # file of the table of counts (tabulate)
         p = os.path.join(self.new_dir, "state.json")
@@ -129,8 +144,9 @@ class Search:
             x = json.load(open(p))
             self.new, self.dead = [(d, y) for d, y in x["segments"]], set(x["deleted"])
             self.ix = self.ix.with_segments(self.ix.num_shards, [d for d, _ in self.new], ram)
-            self.routes = x.get("routes", [])
-            self.ix = self.ix.with_routes([f for f, _ in self.routes], ram)
+            for k in GROUPS:
+                self.groups[k] = x.get(k, [])
+                self.ix = getattr(self.ix, "with_" + k)([f for f, _ in self.groups[k]], ram)
             if self.dead:
                 self.ix = self.ix.without(sorted(self.dead))
             self.table = x.get("table")
@@ -142,8 +158,9 @@ class Search:
         the next Search on this index opens again"""
         os.makedirs(self.new_dir, exist_ok=True)
         p = os.path.join(self.new_dir, "state.json")
-        x = {"segments": self.new, "deleted": sorted(self.dead), "table": self.table, "routes": self.routes}
-        json.dump(x, open(p + ".tmp", "w"))
+        x = {"segments": self.new, "deleted": sorted(self.dead), "table": self.table, **self.groups}
+        with open(p + ".tmp", "w") as f:  # an error, as of a full disk, comes before the old state is replaced
+            json.dump(x, f)
         os.replace(p + ".tmp", p)
         self.ix = ix
 
@@ -155,30 +172,44 @@ class Search:
         os.makedirs(self.new_dir, exist_ok=True)
         out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
         parts, took = build(files, out, threads, self.ix.mean, self.ix.scored, several=True)
-        self.new.append((out, parts))
-        ix, old = self._together(self.ix.with_segments(self.ix.num_shards, [out], self.ram))
-        self._state(ix)
+        before = self.new, dict(self.groups)
+        self.new = self.new + [(out, parts)]
+        try:
+            ix, old = self._together(self.ix.with_segments(self.ix.num_shards, [out], self.ram))
+            self._state(ix)
+        except BaseException:  # the segment is not in the index
+            self.new, self.groups = before
+            raise
         for f in old:  # only now, as the state on disk named them until here
             os.remove(f)
         return took
 
-    def _together(self, ix, many=64):
-        """The bits that say which segments a search has to ask: those of every 64 added segments go into one file, and
-        every 64 such files into one. A search then reads one place for all of them. Returns the index with them and
-        the files that are of no more use"""
-        at = sum(n for _, n in self.routes)
-        new = [[d + "/route.bin", 1] for d, _ in self.new[at:]]
-        if len(new) < many or not all(os.path.exists(f) for f, _ in new):
-            return ix, []
-        made, files = [f for f, _ in self.routes], self.routes + new[:many]
-        while len(files) >= many and len({n for _, n in files[-many:]}) == 1:
-            out = os.path.join(self.new_dir, f"routes_{time.time_ns()}.bin")
-            merge_routes(out, [f for f, _ in files[-many:]])
-            made.append(out)
-            files[-many:] = [[out, sum(n for _, n in files[-many:])]]
-        ix = ix.with_routes([files[-1][0]], self.ram)
-        self.routes = files
-        return ix, sorted(set(made) - {f for f, _ in files})
+    def _together(self, ix, many=None):
+        """What a search knows of the segments before it asks them: the bits of every 64 added segments go into one
+        file, and every 64 such files into one; the words, 8 at a time. A search then reads one place for all of them.
+        many: other numbers than these, for tests. Returns the index with these files and those that are not used any
+        more"""
+        gone = []
+        for kind, (name, at_once, put) in GROUPS.items():
+            was, size = self.groups[kind], many or at_once
+            new = [[d + "/" + name, 1] for d, _ in self.new[sum(n for _, n in was) :]]
+            if len(new) < size or not all(os.path.exists(f) for f, _ in new):
+                continue
+            made, files = [f for f, _ in was], was + new[:size]
+            while len(files) >= size and len({n for _, n in files[-size:]}) == 1:
+                out = os.path.join(self.new_dir, f"{kind}_{time.time_ns()}.bin")
+                try:
+                    put(out, [f for f, _ in files[-size:]])
+                except subprocess.CalledProcessError:  # as files of an older version. They only save time
+                    break
+                made.append(out)
+                files[-size:] = [[out, sum(n for _, n in files[-size:])]]
+            if len(files) == len(was) + size:  # none was made
+                continue
+            ix = getattr(ix, "with_" + kind)([files[-1][0]], self.ram)
+            self.groups[kind] = files
+            gone += sorted(set(made) - {f for f, _ in files})
+        return ix, gone
 
     def merge(self, threads=16, last=0, drop=False):
         """The segments added so far as one, or only the newest `last` of them (small ones often, large ones seldom).
@@ -203,19 +234,23 @@ class Search:
         self.new = self.new[: -len(old)] + [(d, parts) for d in new]
         if drop:
             self.dead = {d for d in self.dead if d < first}
-        kept, routes = 0, self.routes  # the files of bits whose segments all stay
-        while kept < len(routes) and sum(n for _, n in routes[: kept + 1]) <= len(self.new) - len(new):
-            kept += 1
-        self.routes = routes[:kept]
+        useless = []  # files with segments that do not stay
+        for k, v in self.groups.items():
+            kept = 0
+            while kept < len(v) and sum(n for _, n in v[: kept + 1]) <= len(self.new) - len(new):
+                kept += 1
+            self.groups[k] = v[:kept]
+            useless += [f for f, _ in v[kept:]]
         self._state(self.ix.with_segments(self.ix.num_shards - len(old), new, self.ram).without(sorted(self.dead)))
         # running searches keep their open files; every segment holds its own text (text.bin)
         for d, _ in old:
             shutil.rmtree(d)
-        for f, _ in routes[kept:]:
+        for f in useless:
             os.remove(f)
         for p in set(before) - set(parts):  # written again without the deleted events
-            for x in (".text", ".meta", ".doff", ".moff"):
-                os.remove(p + x)
+            for x in (".text", ".meta", ".doff", ".moff", ".fields", ".scores"):
+                if os.path.exists(p + x):
+                    os.remove(p + x)
         return took
 
     def tabulate(self, threads=16, new=False):
@@ -282,11 +317,12 @@ class Search:
         typos=1,
         typed=False,
         least=0,
+        share=None,
     ):
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them
         escaped; otherwise exactly the stored bytes. "regex_as_text": True in the answer says that no engine accepts
         the expression (it does not parse, not even as grep reads it), so it was searched as plain text. least: with
-        rank, events with a lower value may be left out"""
+        rank, events with a lower value may be left out. share: only these segments, for some time (serve.py)"""
         r = self.ix.ask(
             False,
             text,
@@ -307,6 +343,7 @@ class Search:
             _where,
             None,
             least,
+            share,
         )  # front.hpp and py.cpp; None: something that they leave to the lines below
         return (
             self._raw(
@@ -326,6 +363,7 @@ class Search:
                 typos,
                 typed,
                 least=least,
+                share=share,
             )[0]
             if r is None
             else r
@@ -350,6 +388,7 @@ class Search:
         typed,
         every=None,
         least=0,
+        share=None,
     ):
         """raw() for all arguments, and what a snippet of its events shows. every: all events in ascending order
         (0) or the oldest so many, as {"ids", "regex_gave_up"}"""
@@ -409,7 +448,8 @@ class Search:
         )
         q = (cl, [enc(x) for x in none], enc(regex) if regex is not None else None, ignore_case, implied, _where(where))
         if every is None:
-            r = self.ix.query(*q, limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog, least)
+            r = self.ix.query(*q, limit, count, by, step, threads or self.threads, rank, enc(fuzzy), typos, prog, least,
+                              share)  # fmt: skip
         else:
             ids, gave_up = self.ix.query_events(*q, threads or self.threads, enc(fuzzy), typos, prog, every)
             r = {"ids": ids, "regex_gave_up": gave_up}
@@ -438,13 +478,13 @@ class Search:
     ):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}],
         newest first}. "regex_as_text": True: the expression does not parse and was searched as plain text (see raw).
-        With "regex_gave_up" the answer may lack so many events, which an expression with back
-        references or atomic groups could not decide in the time that PCRE2 gets for a query (2 s;
-        ILOGS_REGEX_SECONDS). A hit is a dict that reads "text" when it is first asked for (events have up to many
-        MB). snippet: about so many bytes around the match as "snippet", and "match": from where to where it is in
-        them (None: no condition on the text, or an expression that matches everywhere). The match of the expression,
-        or else of the string with typos, or else of the first string; for an expression the first one to end, without
-        parts that do not decide (such as .* at its end)"""
+        With "regex_gave_up" the answer may lack so many events, which an expression with back references or atomic
+        groups could not decide within a fixed number of steps (the same events on every run). An expression that takes
+        too much work on these logs as a whole raises RuntimeError. A hit is a dict that reads "text" when it is first
+        asked for (events have up to many MB). snippet: about so many bytes around the match as "snippet", and "match":
+        from where to where it is in them (None: no condition on the text, or an expression that matches everywhere).
+        The match of the expression, or else of the string with typos, or else of the first string; for an expression
+        the first one to end, without parts that do not decide (such as .* at its end)"""
         a = (
             True,
             text,
@@ -536,7 +576,7 @@ class Search:
         """warnings for answers that are a bare number or array and so cannot say it themselves"""
         if r["regex_gave_up"]:
             warnings.warn(
-                f"the regular expression took too long on {r['regex_gave_up']} events, {missing}",
+                f"the regular expression takes too much work on {r['regex_gave_up']} events, {missing}",
                 RuntimeWarning,
                 stacklevel=3,
             )
@@ -591,7 +631,18 @@ class Search:
         return r["ids"]
 
     def rank_raw(
-        self, words, weights=None, exact=None, text=(), none=(), where=None, limit=10, threads=None, idf=(), floor=-1
+        self,
+        words,
+        weights=None,
+        exact=None,
+        text=(),
+        none=(),
+        where=None,
+        limit=10,
+        threads=None,
+        idf=(),
+        floor=-1,
+        share=None,
     ):
         """words: whole words in any case, or with exact[i] a string as typed. idf: of each word, when these logs are
         a part of more (see "df" and "n" of the answer); floor: only higher scores count"""
@@ -610,6 +661,7 @@ class Search:
             threads or self.threads,
             list(idf),
             floor,
+            share,
         )
 
     def _hits(self, r):
@@ -649,5 +701,6 @@ class Search:
         }
 
     def like(self, events, **kw):
-        """Best matches for the words and pairs of words of one event, or for those that several examples share"""
+        """Best matches for the words and pairs of words of one event, or for those that several examples share (of
+        more than 50 examples the first 50 are read; terms() says what is left out)"""
         return {"hits": self._hits(self.like_raw(events, **kw))}

@@ -187,7 +187,11 @@ static bool read_args(const Index& ix, PyObject* const* v, Args& r, bool& py) {
         if (!a.filt && (!r.plan.on || a.k)) {
             if (!prepared())
                 return false;
-            a.filt = ix.filts(w, "");
+            a.filt = ix.filts(w, "", a.share);
+        } else if (a.filt && std::find(a.filt->made.begin(), a.filt->made.end(), 0) != a.filt->made.end()) {
+            if (!prepared())
+                return false;
+            ix.fill(*a.filt, w, a.share);
         }
     } else if (tables)
         ix.plan_tables(a, py::none(), r.plan);

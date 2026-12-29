@@ -96,10 +96,18 @@ int main(int argc, char** argv) {
     for (auto* r : {&s.wt, &s.samp, &s.doff})
         madvise(r->p, r->n, MADV_NORMAL);
     const std::vector<u32> da = row_docs(s, T);
-    RowsBuilder b(s);
-    b.prepare();
-#pragma omp parallel for schedule(dynamic, 1)
-    for (u64 a = 0; a < b.n; a += b.BLOCK)
-        b.events(a, std::min(b.n - a, b.BLOCK), &da[a]);
-    b.write(dir, T);
+    KeptEvents kept(s.h.n, s.h.ndocs);  // all of them
+    const std::vector<u64> all(KeptEvents::BLOCK / 64, ~0ULL);
+#pragma omp parallel
+    {
+        Memory::Part mem(kept.memory);
+#pragma omp for schedule(dynamic, 1)
+        for (u64 b = 0; b < kept.blocks.size(); b++) {
+            const u64 a = b * KeptEvents::BLOCK;
+            kept.add(b, std::min(s.h.n - a, KeptEvents::BLOCK), &da[a], all.data(), mem);
+        }
+    }
+    RowsBuilder b(s, kept);
+    b.make();
+    b.write(dir);
 }

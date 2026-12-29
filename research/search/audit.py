@@ -35,6 +35,7 @@ import datetime
 import json
 import os
 import re
+import warnings
 
 import numpy as np
 import orjson
@@ -70,6 +71,9 @@ RECENT_EVENTS = 8_000_000  # at most so many events in all (8 bytes each)
 ALL = int(NO_EVENT)
 WHOLE = 1 << 40  # what limit=None and budget=None stand for: nothing is left out
 EACH_CHUNK = 4096  # events that each() reads at a time
+NEAR_MOST = 4096  # how many events away near(seconds=..) looks
+READ_MOST = 1000  # events that read() takes at a time
+SAME_ID = 9  # a call id in more events of a session is no id of a call
 JOIN_LINES = 16  # a record cut over lines that are no JSON is looked for in so many events in a row
 TEXT_FIELDS = ("kind", "line", "match", "capture")  # groups by what the text says
 PATTERN_LEVELS = 4  # of a pattern: 0 frame, 1 + first words, 2 + first line, 3 + last line
@@ -163,6 +167,30 @@ def own_events(tool):
             return result
         finally:
             self._own, self._left = outer
+
+    return wrapped
+
+
+def tells_gaps(tool):
+    """An answer that lacks events says so: those on which a regular expression of a query took too much work."""
+
+    @functools.wraps(tool)
+    def wrapped(self, *arguments, **named):
+        outer, self._gaps = self._gaps, {}
+        try:
+            result = tool(self, *arguments, **named)
+            n = sum(self._gaps.values())
+            if n and isinstance(result, dict):
+                result["regex_gave_up"] = n
+                result["incomplete"] = (
+                    f"a regular expression takes too much work on {n} events: they count as no match, so numbers can "
+                    "be wrong and events can be missing. Use a simpler one, or a string (text) with it"
+                )
+                if "name" in result:
+                    self._kept_gaps[result["name"]] = n
+            return result
+        finally:
+            self._gaps = outer
 
     return wrapped
 
@@ -265,6 +293,8 @@ class Audit:
         self._copied = None  # (index, inherited events ascending, the event each one copies)
         self._all_own = None  # (index, all events that are no copied history)
         self._all = None  # (index, all events)
+        self._gaps = None  # of the running tool: events that a query could not decide; None: no tool runs
+        self._kept_gaps = {}  # the same of kept results
         self._deep = False  # outline(deep=True): the survey reads all events, whatever their number
 
     @property
@@ -298,6 +328,7 @@ class Audit:
                     f"no result named {query}; kept are: {', '.join(self._kept) or 'none'}. Give the query again"
                 )
             self._kept.move_to_end(query)
+            self._gap(query, self._kept_gaps.get(query, 0))
             return self._kept[query]
         if isinstance(query, str) and re.fullmatch(r"p\d+", query):
             query = {"pattern": query}
@@ -322,9 +353,18 @@ class Audit:
         unknown = [k for k in q if k not in QUERY_KEYS]
         if unknown:
             raise AuditError(f"unknown part of a query: {', '.join(unknown)}. A query has: {', '.join(QUERY_KEYS)}")
-        if limit != ALL:
-            return self._guarded(self._run, q, limit)
-        return self._recent_or_run(q)
+        found = self._guarded(self._run, q, limit) if limit != ALL else self._recent_or_run(q)
+        self._gap(json.dumps(q, sort_keys=True, default=repr), int(found.gave_up))
+        return found
+
+    def _gap(self, query, n):
+        """n events of a query are not decided: the tool says so in its answer, a script gets a warning"""
+        if n and self._gaps is not None:
+            self._gaps[query] = n
+        elif n:
+            warnings.warn(
+                f"the regular expression takes too much work on {n} events, which are left out", RuntimeWarning, 4
+            )
 
     # ---- copied history
     def copied(self):
@@ -526,7 +566,7 @@ class Audit:
         name = f"@{self._names}"
         self._kept[name] = events
         while len(self._kept) > self._keep:
-            self._kept.popitem(last=False)
+            self._kept_gaps.pop(self._kept.popitem(last=False)[0], None)
         result["name"] = name
         return result
 
@@ -600,6 +640,7 @@ class Audit:
     # ---- find
     @complete_on_request
     @own_events
+    @tells_gaps
     def find(self, query, order="newest", limit=10, per=None, show="gist", width=None, offset=0, budget=1500, own=True):
         """Events that match a query, one short line each.
 
@@ -647,13 +688,12 @@ class Audit:
             len(hits) < len(ids) or len(ids) == limit
         ):
             result["more"] = offset + len(hits)
-        if found.gave_up:
-            result["regex_gave_up"] = int(found.gave_up)
         return self._keep_result(result, found) if not plain else result
 
     # ---- group
     @complete_on_request
     @own_events
+    @tells_gaps
     def group(
         self,
         query=None,
@@ -860,6 +900,7 @@ class Audit:
     # ---- near
     @complete_on_request
     @own_events
+    @tells_gaps
     def near(
         self, a, b, within=5, seconds=None, order="after", absent=False, limit=10, show="gist", budget=1500, own=True
     ):
@@ -867,14 +908,15 @@ class Audit:
         have none ("an error that nobody answered").
 
         within: b is at most so many events away. Events of a session follow each other in the log, so 1 is the next
-        event. seconds: also at most so many seconds away (only events with a time can be that).
+        event. seconds: also at most so many seconds away (only events with a time can be that); without within=, up to
+        4096 events away.
         order: "after" (b follows a), "before" (b precedes a), "any".
         Returns total (exact), of (events of a), and pairs, newest first: the event of a with its gist, and b (the
         nearest such event)."""
         if order not in ("after", "before", "any"):
             raise AuditError("order: after, before or any")
         if seconds is not None and within == 5:
-            within = 4096  # seconds decide; the search still stops after so many events
+            within = NEAR_MOST  # seconds decide; the search still stops after so many events
         set_a = self.events(a)
         filter_only = isinstance(b, dict) and set(b) == {"where"}
         side_b = _where(b["where"]) if filter_only else self.events(b)
@@ -882,6 +924,8 @@ class Audit:
             self._tools.near, self.ix, set_a, side_b, order, int(within), int(seconds or 0), bool(absent), self.threads
         )
         result = {"total": len(kept), "of": int(of)}
+        if seconds is not None and within == NEAR_MOST:
+            result["within"] = NEAR_MOST  # events that far away were not looked at, whatever their time
         if not of and self._hint(a):
             result["hint"] = self._hint(a)
         ids = kept.ids[::-1][: max(0, int(limit))]
@@ -904,9 +948,12 @@ class Audit:
             errors = self._tools.values_at(self.ix, "error", chunk) if "error" in known else [""] * len(chunk)
             times = self._tools.times(self.ix, chunk).tolist()
             copied = self.inherited(chunk).tolist()
-            yield from _normal_stream(self.ix, list(zip(chunk.tolist(), sessions, agents_, errors, times, copied)), linkers)
+            yield from _normal_stream(
+                self.ix, list(zip(chunk.tolist(), sessions, agents_, errors, times, copied)), linkers
+            )
 
     @own_events
+    @tells_gaps
     def outline(self, session=None, where=None, budget=None, width=70, own=True, deep=False):
         """Without a session: the lay of the land of the whole index, or of the sessions that pass `where` (a filter
         as sessions() takes it, such as ["run", "Eq", "run_7"]), in about 500 tokens. It says how many sessions,
@@ -1143,6 +1190,7 @@ class Audit:
         return self.patterns(side), True, -1, False
 
     @own_events
+    @tells_gaps
     def rule(self, a, b=None, kind="no_after", within=0, query=None, limit=10, width=70, budget=1500, own=True):
         """A rule on the order of events inside a session, checked for every session at once.
 
@@ -1787,6 +1835,7 @@ class Audit:
 
     # ---- read
     @complete_on_request
+    @tells_gaps
     def read(self, events, before=0, after=0, raw=False, links=False, focus=None, budget=1500):
         """The text of events, without the envelope of the log format (ids, token counts, signatures) unless raw=True.
 
@@ -1802,7 +1851,7 @@ class Audit:
         if numbers is None:
             raise AuditError('read takes events: "e12", ["e12", "e40"] or "e12..e20". Use find() for a query')
         ids = []
-        for n in numbers[:1000]:
+        for n in numbers[:READ_MOST]:
             ids += (
                 [int(x) for x in self._guarded(self._tools.neighbors, self.ix, n, int(before), int(after))]
                 if before or after
@@ -1823,6 +1872,12 @@ class Audit:
         result = {"events": kept}
         if len(kept) < len(hits):
             result["left_out"] = [h["ref"] for h in hits[len(kept) :]][:50]
+            if len(hits) - len(kept) > 50:
+                result["cut"] = f"{len(kept)} of {len(hits)} events shown; raise budget= for more"
+        if len(numbers) > READ_MOST:
+            result["note"] = (
+                f"only the first {READ_MOST} of {len(numbers)} events are looked at: ask for fewer at a time"
+            )
         return result
 
     def _links(self, event, hit):
@@ -1858,7 +1913,7 @@ class Audit:
         out = {}
         message = value("msg")
         if message:
-            same = [int(e) for e in self.events({"where": ["msg", "Eq", message]}, limit=200).ids if e != event]
+            same = [int(e) for e in self.events({"where": ["msg", "Eq", message]}).ids if e != event]
             roles = self._tools.values_at(self.ix, "role", np.asarray(same, np.uint64))
             sent = [e for e, role in zip(same, roles) if role == "assistant"]
             received = [e for e, role in zip(same, roles) if role != "assistant"]
@@ -1872,8 +1927,9 @@ class Audit:
             return out
         spawn = value("spawn_call")
         if spawn:
+            by_agents = ASSISTANT if "role" in self._tools.fields(self.ix) else None  # tools and children repeat the id
             callers = [
-                e for e in self.search.raw(f'"{spawn}"', limit=9, typed=False)["top"] if e != event
+                e for e in self.search.raw(f'"{spawn}"', where=by_agents, limit=9, typed=False)["top"] if e != event
             ]  # the whole id
             roles = self._tools.values_at(self.ix, "role", np.asarray(callers, np.uint64))
             calls = sorted(e for e, role in zip(callers, roles) if role == "assistant")
@@ -1899,8 +1955,8 @@ class Audit:
         text = self.ix.doc_text(event)
         same = set()
         for call_id in list(dict.fromkeys(CALL_ID.findall(text[:20000] + text[-2000:])))[:8]:
-            others = self.search.raw(call_id, where=["session", "Eq", session], limit=9, typed=False)["top"]
-            if len(others) <= 9:  # an id in many events is one of the session, not of a call
+            others = self.search.raw(call_id, where=["session", "Eq", session], limit=SAME_ID + 1, typed=False)["top"]
+            if len(others) <= SAME_ID:  # an id in many events is one of the session, not of a call
                 same.update(d for d in others if d != event)
         return {"same_id": [ref(d) for d in sorted(same)]} if same else {}
 
@@ -2110,6 +2166,7 @@ class Audit:
 
     # ---- contrast
     @complete_on_request
+    @tells_gaps
     def contrast(self, a, b, limit=12, sample=1000, budget=1500):
         """What the events of query a say that those of query b do not, and the other way round: words and pairs of
         neighboring words, read from the text without the envelope of the log format (the first 1,500 bytes of an

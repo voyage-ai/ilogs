@@ -9,6 +9,7 @@
 // in one word, or in the other bytes just before it, and is found there. The shapes are sorted, so all that begin alike
 // are decided at once, and are one range of numbers.
 #pragma once
+#include <string_view>
 #include "index/sets.hpp"
 namespace ilogs_search {
 constexpr u64 SH_MAGIC = 0x3465706168736c69ULL;  // "ilshape4"
@@ -164,6 +165,12 @@ struct Shape {
             const u64 *a = &m[(i >> 6) * MASKS + k], s = i & 63;
             return _bzhi_u64(a[0] >> s | (s ? a[MASKS] << (64 - s) : 0), (u32)n);
         }
+        static u32 longest(u64 x) {  // run of ones
+            u32 n = 0;
+            for (; x; x &= x << 1)
+                n++;
+            return n;
+        }
         // the shape of p[at, at + n), as Shape::word makes it
         void word(const u8* p, W& o) {
             const u64 n = o.n, i = o.at;
@@ -200,7 +207,13 @@ struct Shape {
             u64 runs = starts(small) | starts(digit) | starts(large) | starts(line);
             if (__builtin_popcountll(runs) > (int)RUNS) {
                 slow.clear();
-                wide(slow, n, limits(p + i, n));
+                Lim l;  // as limits() has it
+                l.d = longest(digit);
+                l.h = longest(digit | bits(AF, i, n));
+                l.u = longest(large);
+                l.us = std::min(2u, (u32)__builtin_popcountll(line));
+                l.low = small != 0;
+                wide(slow, n, l);
                 o.bytes = (u32)slow.size();
                 memcpy(o.x, slow.data(), o.bytes);
                 return;
@@ -309,14 +322,14 @@ struct Shape {
         }
     }
     // where the first word of a shape ends
-    static size_t first(const std::string& s) {
+    static size_t first(std::string_view s) {
         size_t f = 1;
         while (f + 1 < s.size() && !joins((u8)s[f]))
             f += 2;
         return f;
     }
     // the words of a shape
-    static u32 words(const std::string& s) {
+    static u32 words(std::string_view s) {
         u32 k = 1;
         for (size_t i = 3; i + 1 < s.size();) {
             if (joins((u8)s[i])) {
@@ -336,7 +349,7 @@ struct Shape {
         return (u8)(128 + b);
     }
     // the length of the first word of a shape
-    static u64 length(const std::string& s) {
+    static u64 length(std::string_view s) {
         const size_t e = first(s);
         u64 n = 0;
         for (size_t i = 1; i < e; i += 2)
@@ -344,7 +357,7 @@ struct Shape {
         return std::min<u64>(n, LONG);
     }
     // the limits of a shape of one word that is given as runs
-    static Lim limits_of_runs(const std::string& s) {
+    static Lim limits_of_runs(std::string_view s) {
         Lim l;
         u32 h = 0;
         for (size_t i = 1; i + 1 < s.size(); i += 2) {
@@ -366,34 +379,44 @@ struct Shape {
     // a shape for more: without its last word, then not that there is one; of one word: not what follows it, then only
     // its limits, then only about its length, then without the limits. "": there is none
     static std::string shorter(const std::string& s) {
+        std::string o;
+        shorter(s, o);
+        return o;
+    }
+    static void shorter(std::string_view s, std::string& o) {
+        const auto ending = [&](std::string_view x, u8 end) {
+            o.assign(x);
+            o.push_back((char)end);
+        };
         size_t cut = 0;
         for (size_t i = 1; i + 1 < s.size(); i += 2)
             if (joins((u8)s[i]))
                 cut = i++;
         if (cut)
-            return s[cut + 1] == MORE ? s.substr(0, cut) + (char)CUT : s.substr(0, cut + 1) + (char)MORE;
+            return s[cut + 1] == MORE ? ending(s.substr(0, cut), CUT) : ending(s.substr(0, cut + 1), MORE);
         if (s.back() != CUT)
-            return s.substr(0, s.size() - 1) + (char)CUT;
-        std::string o(1, s[0]);
+            return ending(s.substr(0, s.size() - 1), CUT);
+        o.clear();
         if (s.size() == 4 && one_kind((u8)s[1]))
-            return "";
+            return;
         if (s[1] == 'W') {
             if ((u8)s[4] == ANY)
-                return "";
+                return;
             if ((u8)s[2] < 128) {
-                std::string y = s;
-                y[2] = (char)about((u8)s[2]);
-                return y;
+                o = s;
+                o[2] = (char)about((u8)s[2]);
+                return;
             }
-            o += s.substr(1, 2);
+            o = s.substr(0, 3);
             for (int i = 0; i < 2; i++) {
                 o.push_back('w');
                 o.push_back((char)ANY);
             }
-        } else
+        } else {
+            o.push_back(s[0]);
             wide(o, length(s), limits_of_runs(s));
+        }
         o.push_back((char)CUT);
-        return o;
     }
 };
 // The lists of events: up to MANY as the distances between them, 1, 3 or 5 bytes each; more: per STRIPE events either a
