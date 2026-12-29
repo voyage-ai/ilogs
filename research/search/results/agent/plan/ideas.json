@@ -1,0 +1,1343 @@
+[
+ {
+  "area": "build",
+  "idea": "Sort the text in 128 parts and merge them",
+  "how": "128 pieces of the text are sorted side by side, then neighbours are merged into the order of the whole text.",
+  "result": "One build of 50 GB: 1,927 to 977 s on 128 CPUs, but about 100,000 CPU seconds as before and 792 GB of memory instead of 699 GB (measured, together with other build changes of that round).",
+  "status": "dropped",
+  "why": "It was used in v10 and replaced by sorting only the new text in v11, and the last remains were removed in v13.",
+  "source": "keep_notes/r6/build.md; keep_notes/r8/longruns/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Start the next build before the last one ends",
+  "how": "The next segment of a socket starts as soon as the largest file of the last one is written.",
+  "result": "Six segments: 408 GB per node hour (measured) against 419 one after the other (calculated), and 840 GB of memory at the peak.",
+  "status": "dropped",
+  "why": "No gain and more memory.",
+  "source": "keep_notes/r7/node/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Segments of 100 GB instead of 50 GB",
+  "how": "The limits of the file formats were lifted and one segment of 100 GB was compared with two of 50 GB.",
+  "result": "One segment took 80,439 CPU seconds against 70,384 for two on 128 threads (14% more), was 1.3% larger and no faster in memory; with all 176 threads it took 1,264 instead of 1,258 s (measured).",
+  "status": "dropped",
+  "why": "It costs more to build and only saves some reads from a disk.",
+  "source": "keep_notes/r8/large/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Merge finished segments without sorting again",
+  "how": "The order of the merged text is found from the orders of the parts.",
+  "result": "Ten segments of 5 GB into one of 50 GB: 60,584 CPU seconds against 64,794 for a new build at that time (measured, mean of two pairs); the later new build of v11 takes 33,190.",
+  "status": "dropped",
+  "why": "New builds became cheaper than the merge.",
+  "source": "keep_notes/r7/merge/REPORT.md; research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "build",
+  "idea": "Put sessions of one project into the same segment",
+  "how": "Similar sessions are placed together so that a segment repeats itself more.",
+  "result": "Ten segments of 4 GB: 1 to 3% less CPU time to build, 2.5 to 3.5% smaller, and all searches of agents 0.5 to 3% faster (measured); paths would ask 2.3 to 3.8 times fewer segments (simulated).",
+  "status": "dropped",
+  "why": "The gain is small, and searches in a time range would ask many more segments.",
+  "source": "keep_notes/r8/place/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Build tables from the different words, not the text",
+  "how": "Each different word is numbered once, and the steps work on numbers.",
+  "result": "At best 1.09 times less work for the whole build (calculated from shares measured on 5 GB); four prototypes saved next to nothing, for example 69.3 instead of 71.9 CPU seconds when classifier sums of repeated phrases were kept (measured).",
+  "status": "dropped",
+  "why": "The time goes into rare pieces of text, which stay.",
+  "source": "keep_notes/r8/tokbuild/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Get the order of all bytes from word starts",
+  "how": "Only rows at word starts are sorted, and all other rows follow from them.",
+  "result": "At best 1.18 times less CPU time for the core steps (calculated); a prototype of one variant took 19,482 CPU seconds instead of 15,161 on 50 GB (measured).",
+  "status": "dropped",
+  "why": "The prototype was slower, and even the best case is small.",
+  "source": "keep_notes/r8/induce/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Keep classifier sums per repeated phrase",
+  "how": "The sums of a phrase that occurs again are reused instead of computed again.",
+  "result": "69.3 instead of 71.9 CPU seconds on 4.8 GB, although only 16% of the phrases are new (measured).",
+  "status": "dropped",
+  "why": "Repeated text was already cheap, because its table entries are in the cache.",
+  "source": ""
+ },
+ {
+  "area": "build",
+  "idea": "Store more events directly to save build time",
+  "how": "The table with the event of every row stores more entries itself and fewer by reference.",
+  "result": "That step took 4,725 instead of 15,700 CPU seconds on 50 GB, for 2.6 GB more space (measured).",
+  "status": "dropped",
+  "why": "It made the index larger, and the step was then made cheaper in another way in v11.",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Take memory from the system in larger steps",
+  "how": "Memory is requested in steps of 2 MB instead of page by page.",
+  "result": "45% less system time in a small test (measured), which would be about 2% of the CPU time of a build (estimate).",
+  "status": "dropped",
+  "why": "The gain for a whole build is too small.",
+  "source": "keep_notes/r7/node/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Six segments built side by side",
+  "how": "The logs are cut into six segments that are built at the same time.",
+  "result": "10.0 instead of 27.7 minutes for 50 GB with v6; finding events then took 19 instead of 1.9 µs (measured).",
+  "status": "dropped",
+  "why": "One segment is searched faster; separate segments are only used for more data and for new logs.",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "build",
+  "idea": "All 176 threads for one large segment",
+  "how": "One build uses every thread of the node instead of 128.",
+  "result": "1,264 against 1,258 s for 100 GB, with 91,997 instead of 80,439 CPU seconds (measured, one run each).",
+  "status": "dropped",
+  "why": "It is no faster; two builds side by side use a node better.",
+  "source": ""
+ },
+ {
+  "area": "build",
+  "idea": "Sort only the text that is new",
+  "how": "The text is cut into phrases at places that its own bytes decide, and only the different phrases are sorted.",
+  "result": "Whole build of 50 GB: 61,970 to 43,759 CPU seconds, 743 to 582 s, and 653 to 339 GB of memory, measured on one node.",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/sort/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Find the event of every row without repeated steps",
+  "how": "Each stretch of rows is followed once from its end, and the result goes straight into the final file.",
+  "result": "Whole build of 50 GB: 102,804 to 80,693 CPU seconds and 1,018 to 897 s; temporary files in memory 234 to 28.5 GB (measured, one run each).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/rows/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "One pass over the rows for four lists",
+  "how": "The tree of frequent strings, the counts, the event sets and the newest events are made in one pass instead of four.",
+  "result": "These steps and the table of first steps took 12,105 CPU seconds before and 3,796 to 3,857 after; the whole build of 50 GB went from 43,917 to 34,926 (measured, one run each on different nodes).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/lists/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "One table for the word pieces of all nine classifiers",
+  "how": "One lookup per piece gives the values of all nine classifiers instead of nine lookups.",
+  "result": "Scoring 50 GB took 772 CPU seconds instead of 4,269 (measured, 64 CPUs, one run each).",
+  "status": "in use since v11",
+  "why": "",
+  "source": ""
+ },
+ {
+  "area": "build",
+  "idea": "Read events 64 bytes at a time",
+  "how": "The steps that only read events cut words and compute hashes for many bytes at once and count entries into place instead of sorting them.",
+  "result": "Six steps with the classifier scores took 5,158 CPU seconds instead of 15,205 on 50 GB (measured).",
+  "status": "in use since v11",
+  "why": "",
+  "source": ""
+ },
+ {
+  "area": "build",
+  "idea": "Two builds at a time, one per processor socket",
+  "how": "A script builds a list of segments with one build on each socket and goes on after a stop.",
+  "result": "Four segments of 50 GB took 1,376 s on a whole node, 520 GB per hour, with v11; v12 reached 678 GB per hour (measured, single runs); one build at a time on the whole node reached 323 GB per hour with earlier code.",
+  "status": "in use since v11",
+  "why": "",
+  "source": "STATE3.md; keep_notes/r7/node/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Read off sorted rows while still in the processor cache",
+  "how": "The thread that sorted a group of rows also reads it off at once, and the order of a repeated passage is found only once.",
+  "result": "The two core steps on 50 GB: 25,536 to 17,301 CPU seconds and 431 to 291 s; with 152.6 million short events 697 to 340 s (measured).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/core/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Order strings with long equal starts in one pass",
+  "how": "When many strings share a long start, all are ordered by how much they share with one of them.",
+  "result": "A 50 GB segment with 152.6 million events took 678 s instead of 1,036 s, with about the same CPU time (measured, two runs each).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/large/REPORT.md; STATE3.md"
+ },
+ {
+  "area": "build",
+  "idea": "Skip known stretches when making the segment filter",
+  "how": "A stretch of text that was already seen cannot set new bits, so it is skipped, and the bits are set region by region.",
+  "result": "The step took 920 CPU seconds instead of 1,806 on 50 GB (measured); with the larger filter of v12 1,811 instead of 3,510.",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/once/REPORT.md; keep_notes/r8/route/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Fewer threads that ask for memory or write files",
+  "how": "At most 16 threads give memory back and one thread writes a file at a time.",
+  "result": "Giving back 160 GB took 24 to 35 CPU seconds with 16 threads instead of 230 to 270 with 128, both in about 2 s (measured).",
+  "status": "in use since v12",
+  "why": "",
+  "source": ""
+ },
+ {
+  "area": "build",
+  "idea": "One thread per core for the pass over rows",
+  "how": "The pass waits for memory, so the second thread of each core is left free.",
+  "result": "The whole step took 2,552 CPU seconds with 64 threads and 3,076 with 88, in 88.0 and 87.5 s, on 50 GB (measured, one run each).",
+  "status": "in use since v12",
+  "why": "",
+  "source": ""
+ },
+ {
+  "area": "build",
+  "idea": "Treat a long run of one character as one phrase",
+  "how": "No cut is made inside repeating text, so a long run is sorted once and the slow way out is gone.",
+  "result": "50 GB with one run of 40 MB: 651 to 354 s and 718 to 315 GB of memory (measured, one run each).",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/longruns/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Share memory between threads for many short events",
+  "how": "Threads share a few tables of all events instead of having one each.",
+  "result": "19 GB of logs with 175 million events: 357 to 163 GB of memory at the peak and 694 to 592 CPU seconds per GB (measured, one build each).",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/wild/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "More than 268 million events in one segment",
+  "how": "Block numbers take 32 bits instead of 16 when a segment has more events than that.",
+  "result": "300 million events of about 31 bytes, 9.3 GB, were built in 220 s with 146 GB of memory; before, the build was refused (measured).",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/longruns/REPORT.md"
+ },
+ {
+  "area": "build",
+  "idea": "Run the build steps side by side",
+  "how": "Steps that do not need each other run while the text is still being sorted.",
+  "result": "Full build of 50 GB: 3,382 to 1,951 s (measured).",
+  "status": "in use since v9",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "build",
+  "idea": "Read the log lines in compiled code",
+  "how": "A compiled reader takes the fields out of each log line instead of Python.",
+  "result": "Two steps on 50 GB: 1,941 to 440 CPU seconds (measured).",
+  "status": "open",
+  "why": "It works, but it needs 2,000 lines of code that do the same as the Python code, so it was left out for now.",
+  "source": "keep_notes/r8/once/REPORT.md; keep_notes/r8/tokbuild/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Another way to read files in the system",
+  "how": "Reads go through a newer system interface or bypass the page cache.",
+  "result": "16 searches at once on one file: 885,000 instead of 712,000 reads per second, but over 10 files 820,000 against 823,000 (measured).",
+  "status": "dropped",
+  "why": "With many segments on a machine there is no gain.",
+  "source": "keep_notes/r8/reads/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Order the event table by longest string",
+  "how": "Rows that belong to the same long string lie next to each other.",
+  "result": "274 instead of 259 pages per string, and a file 0.47 GB larger (measured on 50 GB).",
+  "status": "dropped",
+  "why": "It reads more, not less.",
+  "source": ""
+ },
+ {
+  "area": "disk and network",
+  "idea": "Ask the filter before reading an index block",
+  "how": "A small filter would tell that a block is not needed.",
+  "result": "None of 248,000 blocks could be left out (measured).",
+  "status": "dropped",
+  "why": "No gain.",
+  "source": ""
+ },
+ {
+  "area": "disk and network",
+  "idea": "Choose the plan by the number of pages",
+  "how": "A search would pick the plan that reads the fewest pages.",
+  "result": "Even the best of 7 plans, known beforehand, only lowers a string with a tool from 104 to 70 pages and two strings from 846 to 468, and both took longer (measured).",
+  "status": "dropped",
+  "why": "Fewer pages did not mean less time.",
+  "source": "keep_notes/r8/reads/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Ask for all known reads at once",
+  "how": "A search asks the disk for all pages that it already knows it needs, instead of one after another.",
+  "result": "Newest 10 of a string: 0.747 to 0.381 ms at the median from a cold disk, with a tool filter 10.5 to 1.72 ms (measured on 50 GB).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/cold.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Ask again for pages after eight seconds",
+  "how": "A page that the system took back is requested again instead of waited for.",
+  "result": "After the system took pages back, the slowest 1% of rankings went from 92 to 93 ms down to 8.3 ms (measured on 50 GB).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/servers/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Serve files from disk instead of loading them",
+  "how": "The files are mapped and read when needed instead of copied into memory at the start; a server does this when its plan says so.",
+  "result": "Opening 50 GB took 1.9 instead of 31 s, and with files in the system cache 32 clients got 64,222 against 64,086 searches per second (measured).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r5/harness/load.md; keep_notes/r7/servers/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Store what one typo search needs on one page",
+  "how": "Lookups that belong to the same search share a page.",
+  "result": "Two typos from a cold disk: 1,806 to 764 pages and 15.9 to 11.0 ms at the median (measured on 50 GB).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/reads/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Read ahead in rounds for expressions",
+  "how": "Before 16 blocks of events are looked at, all their pages are requested.",
+  "result": "Counting an expression from a cold disk: 632 to 213 ms on average, 8,273 to 2,001 waits, but 19% more pages (measured on 50 GB).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/reads/REPORT.md"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Frequent strings in alphabetical order on disk",
+  "how": "One page holds the count of a string and the place of its newest events.",
+  "result": "A count from a cold disk took 0.12 instead of 0.39 ms and read 1 page instead of 14 (median, measured on 50 GB; the final test of v13 gave 0.12 instead of 0.41 ms); the index grew by 8.5 GB.",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/seeks/REPORT.md; research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Ask for filter and candidate pages together",
+  "how": "Pages for a filter and for the candidate events are requested in one round.",
+  "result": "Newest events with a tool: 48.2 to 12.7 waits on average; with a simulated delay of 30 ms per read 1,453 to 387 ms on average.",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/seeks/REPORT.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Larger count tables above groups of segments",
+  "how": "The table would hold rarer strings and work in groups of 16 segments.",
+  "result": "At most 1.57 times fewer segments to ask, and 1.00 times the CPU time (calculated from 3,000 real searches).",
+  "status": "dropped",
+  "why": "99.8% of the CPU time of counts is in expressions and searches for one of several strings; only 8% of expressions stand for a finite list of strings.",
+  "source": "keep_notes/r8/above/REPORT.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "One of several strings from the count table",
+  "how": "The most frequent string comes from the table and the others are counted without it.",
+  "result": "Segments asked went from 42.4 to 40.2 of 64 (measured).",
+  "status": "dropped",
+  "why": "Almost no gain.",
+  "source": "keep_notes/r6/counts.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Coarser list of newest events per value",
+  "how": "The newest event per value is stored for larger blocks.",
+  "result": "7 GB less, but 14 to 20 µs more per search (measured on 50 GB).",
+  "status": "dropped",
+  "why": "Speed comes first; v9 saved the space in another way.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Counts per field and day inside a segment",
+  "how": "Every common string would have a number of events per field and day.",
+  "result": "The notes say that it brought no gain and give no number.",
+  "status": "dropped",
+  "why": "The notes list it as tried without gain.",
+  "source": ""
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Keep large event sets uncompressed",
+  "how": "Very large event sets are stored as plain bits.",
+  "result": "The notes say that it brought no gain and give no number.",
+  "status": "dropped",
+  "why": "The notes list it as tried without gain.",
+  "source": ""
+ },
+ {
+  "area": "filters and counts",
+  "idea": "A second index for ignoring case",
+  "how": "The text would be indexed again in small letters.",
+  "result": "The notes only list it as already tried and give no number.",
+  "status": "dropped",
+  "why": "Looking up the spellings that occur is fast enough.",
+  "source": "keep_notes/r8/BRIEF.md; research/search/reports/00_plan.html"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Skip blocks of events outside a time range",
+  "how": "The least and greatest value per group of 64 blocks narrows a filter before anything is read.",
+  "result": "Last 30 days, newest 10: 107 to 20 µs at the median on three segments of 50 GB; one session: all searches together 56.6 to 5.8 ms (measured).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/kinds.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Look up all spellings together when ignoring case",
+  "how": "All spellings are searched one byte at a time together, and their rows are kept for the count.",
+  "result": "Newest 10: 67 to 45 µs at the median; count: 262 to 172 µs (measured on three segments of 50 GB).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/kinds.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Look up several alternative strings in turns",
+  "how": "All strings are looked up together, and blocks with only one of them use its stored number.",
+  "result": "Counts of one of several strings: 632 to 526 µs at the median, 9% less in all (measured on three segments of 50 GB).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/kinds.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "One table of exact counts above all segments",
+  "how": "The counts of frequent strings per tool, role and day are stored for a group of segments.",
+  "result": "It answers 25.4% of the counts of agents; with 64 small segments a count with a tool went from 300 to 16 µs (measured on the queries that it answers); the table is off unless it is built by hand.",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/counts.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Store exact event sets of very common strings",
+  "how": "The events of each very common string are stored as a compressed set.",
+  "result": "19.2 GB; without it counts with a filter take 839 times as long and counts of two strings 97 times (measured on 50 GB by leaving the file out).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Store the newest events per value of a field",
+  "how": "For common values of tool, role and other fields the newest events of each block of rows are stored.",
+  "result": "5.4 GB; without it the newest events with a filter take 3.0 times as long (measured on 50 GB).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Store counts per class for common strings",
+  "how": "Common strings have their number of events per tool, role, source and result stored.",
+  "result": "2.8 GB; without it counts with a filter take 18 times as long (measured on 50 GB).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Lists of blocks for pieces of three bytes",
+  "how": "For each piece of 3 bytes the index lists the 4 KB parts of events that hold it.",
+  "result": "19.8 GB; without it the newest events with a filter take 23 times as long and of two strings 15 times (measured on 50 GB).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Keep the answers of earlier searches",
+  "how": "A count that was asked before is answered from a store.",
+  "result": "For the middle of nine sources 1.42 times fewer segments and 1.32 times less CPU time, for the best 2.45 and 3.04 times (calculated from 4.12 million real searches); an earlier note found that 22% of later expressions had been typed before.",
+  "status": "open",
+  "why": "The gain depends on how often the same old logs are searched, and most costly searches do not repeat.",
+  "source": "keep_notes/r8/above/REPORT.md; keep_notes/r7/hard/REPORT.md"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Vectors for finding events by meaning",
+  "how": "Every piece of an event gets a vector, and the nearest ones to a description are returned.",
+  "result": "19% of the first 10 were right against 17% with plain words (measured on 30 needs in a million pieces); the difference is within chance.",
+  "status": "dropped",
+  "why": "No clear gain over words, at the cost of a vector for every piece.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Stored links between similar events",
+  "how": "Each piece of an event is linked to its nearest others, and a search looks at the neighbours of its first hits or walks further.",
+  "result": "20% of the first 10 were right with stored neighbours and 19% with a walk, against 19% with exact vector search and 17% with plain words (measured on 30 needs); differences are within chance.",
+  "status": "dropped",
+  "why": "No gain that can be told from chance.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Walk through links from the first results",
+  "how": "A search moves from its first hits to their linked neighbours.",
+  "result": "With rare filters it found 3% of the events; starting from keyword hits it reached 0.37 against 0.40 for keywords alone (measured).",
+  "status": "dropped",
+  "why": "It was no better than keywords.",
+  "source": ""
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Group events into concepts",
+  "how": "Each piece gets the number of its nearest concept, and a search looks through the nearest concepts.",
+  "result": "18% of the first 10 were right against 19% with exact vectors on 30 hidden needs (measured), for 0.44 GB per 50 GB (projected).",
+  "status": "dropped",
+  "why": "No gain over vectors or words.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Classifier scores as a way to find events",
+  "how": "Nine classifiers give each event one byte that searches can filter and rank by.",
+  "result": "The lookup takes 2.3 µs at the median, but of 507 flagged pieces that a model read only 10 were right (measured).",
+  "status": "in use since v7",
+  "why": "",
+  "source": "research/search/reports/00_plan.html"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Search with the words of invented example events",
+  "how": "An agent invents three events of the kind it looks for and searches with their words.",
+  "result": "33% of the first 10 results were right instead of 17% with a description (measured on 30 needs in a million pieces of events, judged by models).",
+  "status": "open",
+  "why": "It works through the search by words, but there is no single call for it yet and it is untested on the full logs.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "Stored neighbours for events like a given one",
+  "how": "At most 4 neighbours per group of near copies are stored.",
+  "result": "87% of the first 5 were right against 79% with shared words, with overlapping intervals (measured); about 0.78 GB and 26 minutes for 50 GB (projected).",
+  "status": "open",
+  "why": "The gain is within noise, so it was left out for now.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "finding by meaning",
+  "idea": "New classifier on top of vectors",
+  "how": "A small model is trained on vectors with labels made by a model.",
+  "result": "For one category 6 of 14 or 12 of 26 flagged pieces were right (measured).",
+  "status": "open",
+  "why": "Better for one category only, and links between events added nothing for labels.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Store repeated long passages once",
+  "how": "Each long passage of the text is stored once and events point to it.",
+  "result": "239 to 225 GB (6%), but plain searches took 11% longer in all, and texts shown from a cold disk 22 to 24% longer (measured on 50 GB); an earlier version saved 13.44 GB and was slower too.",
+  "status": "dropped",
+  "why": "It slows searches, and storing repeats once saves 1.1 to 1.2 times at best (calculated).",
+  "source": "keep_notes/r8/store/REPORT.md; keep_notes/r6/size.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Keep the event only for rows at word starts",
+  "how": "Other rows find their event by stepping back in the text.",
+  "result": "240.5 to 208.7 GB on 50 GB, but the newest events with a tool filter took 37% longer, expressions 31%, and the build 22% more CPU time (measured).",
+  "status": "dropped",
+  "why": "Speed comes before size.",
+  "source": "keep_notes/r8/rows/REPORT.md"
+ },
+ {
+  "area": "index size",
+  "idea": "An index with rows only at word starts",
+  "how": "Only places where a word starts get a row in the index.",
+  "result": "At best 1.36 times smaller, and 1.63 times less build work only without the tables for parts of words (calculated); reading the events of strings with 256 rows or more took 431 instead of 332 µs at the 90% point (measured).",
+  "status": "dropped",
+  "why": "Most strings can also start inside a word, so nearly every search would have many places to look.",
+  "source": "keep_notes/r8/tokens/REPORT.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Text coded with a dictionary and pointers",
+  "how": "The text is stored as 2-byte codes of 65,536 strings, with pointers to earlier copies.",
+  "result": "3 times smaller text and an index of 1.0 times the text, but counts took 37% longer (measured); another code for the text is only listed as tried, without a number.",
+  "status": "dropped",
+  "why": "Counts became too slow.",
+  "source": "research/search/report_01.py; keep_notes/r8/BRIEF.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Store fewer strings in the table of first steps",
+  "how": "Only strings with at least 64 or 128 rows are stored instead of 32.",
+  "result": "6.5 GB less from 64 rows on or 9.8 GB less from 128 on, of 239 GB; the time that 90% of plain searches stay under grew 1.13 to 1.17 or 1.5 to 1.6 times (measured).",
+  "status": "dropped",
+  "why": "It slows rare strings.",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Fewer entries in the table for long strings",
+  "how": "One entry per 48 bytes of text instead of 24.",
+  "result": "6.9 GB less on 50 GB, but the slowest 1% of plain searches took 2.9 to 3.2 times as long (measured).",
+  "status": "dropped",
+  "why": "It slows strings of 47 to 70 bytes.",
+  "source": ""
+ },
+ {
+  "area": "index size",
+  "idea": "Leave out the table for long strings",
+  "how": "Long strings are searched through the text index alone.",
+  "result": "14.94 GB less on 50 GB; counts of strings of 47 bytes or more became 6.6 times slower and other searches stayed equal (measured).",
+  "status": "dropped",
+  "why": "Speed comes first; only 0.35% of the plain searches of agents are that long.",
+  "source": ""
+ },
+ {
+  "area": "index size",
+  "idea": "Smaller tree of frequent strings",
+  "how": "Only strings with 1,024 or more matches are stored instead of 256.",
+  "result": "4 GB less and 10% slower (measured on 50 GB).",
+  "status": "dropped",
+  "why": "It slows searches.",
+  "source": "research/search/report_01.py"
+ },
+ {
+  "area": "index size",
+  "idea": "Fewer exact event sets",
+  "how": "Only very common strings, with 1 in 100,000 of the rows or more, get a stored set.",
+  "result": "4.1 GB less on 50 GB; counts of several strings took 1.17 to 1.30 times as long (measured).",
+  "status": "dropped",
+  "why": "It slows counts.",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Share repeated text between segments",
+  "how": "Text that also occurs in other segments would be stored in one place.",
+  "result": "Two other segments add only 0.8 points to the 57.5% of text that repeats within a segment in stretches of 256 bytes (measured).",
+  "status": "dropped",
+  "why": "Nearly all repeats lie inside a segment; it would save about 2% of what is left.",
+  "source": "keep_notes/r6/size.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Compress the text with a table of short codes",
+  "how": "The text is stored with short codes for frequent strings and read back during a search.",
+  "result": "The notes only list it as already tried and give no number.",
+  "status": "dropped",
+  "why": "The notes do not give the reason.",
+  "source": ""
+ },
+ {
+  "area": "index size",
+  "idea": "Smaller lists for pieces of three bytes",
+  "how": "Short lists use 12 bits per place instead of 16, and bit lists leave out empty bytes.",
+  "result": "3.05 GB less of 242.1 GB, with no kind of search slower beyond noise (measured).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/size.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Limit best score lists for few long events",
+  "how": "The list of best events holds at most a sixteenth of all events.",
+  "result": "Logs with very long events: index 4.58 to 3.30 and 5.69 to 4.11 times the text (measured on 4 GB each).",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/wild/REPORT.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Store runs of equal bytes in the text index",
+  "how": "The sorted text index stores a run of equal bytes once.",
+  "result": "The text index became 3 times smaller, and the whole index went from 3.15 to 2.13 times the text (measured on 50 GB, together with the new table for long strings).",
+  "status": "in use since v4",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "index size",
+  "idea": "Store equal lists of newest events once",
+  "how": "Strings that always occur together share one record of their newest events.",
+  "result": "56% of the records were copies, which saves 0.11 times the text or 5.4 GB on 50 GB (measured).",
+  "status": "in use since v7",
+  "why": "",
+  "source": "research/search/report_01.py; research/search/reports/00_plan.html"
+ },
+ {
+  "area": "index size",
+  "idea": "Store newest events per value only where they exist",
+  "how": "Empty entries of the table for filters are left out.",
+  "result": "12.63 to 5.24 GB on 50 GB, with search times unchanged (measured); the report gives 5.4 GB for the final file.",
+  "status": "in use since v9",
+  "why": "",
+  "source": "STATE3.md; research/search/reports/00_plan.html"
+ },
+ {
+  "area": "index size",
+  "idea": "Long strings at a fixed distance share one list",
+  "how": "Strings that always occur at the same distance from each other use the same list of places.",
+  "result": "22.03 to 14.94 GB on 50 GB, nothing slower (measured).",
+  "status": "in use since v9",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "index size",
+  "idea": "Smaller entries in the table of first steps",
+  "how": "Entries take 12 bytes instead of 16.",
+  "result": "16.15 to 13.00 GB on 50 GB (measured).",
+  "status": "in use since v9",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "index size",
+  "idea": "One byte per event in middle-sized event sets",
+  "how": "Event sets of middle size are stored with one byte per event.",
+  "result": "20.11 to 19.15 GB on 50 GB (measured).",
+  "status": "in use since v9",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "A filter per segment, asked one by one",
+  "how": "A table of bits per segment says that a string is not in it.",
+  "result": "With 20 segments the newest events of a string took 7.0 instead of 19.0 µs at the median, for 4.63 GB per 50 GB of text (measured).",
+  "status": "dropped",
+  "why": "It was used in v9 and replaced by one file for all segments in v10.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Stay awake while waiting for answers",
+  "how": "A server polls for answers instead of sleeping.",
+  "result": "The newest 10 events took 257 to 322 µs instead of 161 µs (measured).",
+  "status": "dropped",
+  "why": "It made searches slower.",
+  "source": "keep_notes/r6/serve.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "More workers per segment on one server",
+  "how": "Each segment gets 32 workers instead of 8.",
+  "result": "At 8,000 searches per second the slowest 1% took 38 to 51 ms instead of 16 to 22 ms (measured on four machines).",
+  "status": "dropped",
+  "why": "It made the slowest searches worse under load, so at most 8 young searches run per segment.",
+  "source": "keep_notes/r7/servers/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "One file of bits for all segments",
+  "how": "The bits of up to 4,096 segments lie side by side, so one lookup covers all of them.",
+  "result": "Finding the segments of an id among 20,000 entries takes 13 µs in memory (measured on entries made from 8 real segments); the bits took 0.54 to 1.08 GB per segment instead of 1.5 to 4.63 GB, and about twice as much since v12.",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/route.md; keep_notes/r8/route/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Servers ask each other in groups",
+  "how": "Requests go down a tree of servers, and answers are merged on the way back.",
+  "result": "A count over 1,000 simulated servers took 1.7 instead of 13.8 ms; with 8 real servers it is 2 to 3 times slower than asking all directly (measured).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/serve.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Ask the newest segments first, then older ones",
+  "how": "The search stops as soon as enough new events are found.",
+  "result": "The newest 10 events of a common string over 1,000 simulated servers: 0.17 instead of 14.6 ms.",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/serve.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Tell which segments are missing in an answer",
+  "how": "A server judges silence only after it has read all waiting messages, and names segments without an answer.",
+  "result": "False reports of missing segments went from 80 in 20,016 to 0 in 250,008 searches with two copies (simulated servers under heavy load).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "keep_notes/r6/serve.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Bits per hour and day for time ranges",
+  "how": "Both ends of a time range are checked together against bits for each hour and day.",
+  "result": "A count within one day asked 8.2 instead of 52.0 of 200 small segments (measured).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/hard/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Ask a second copy after 20 milliseconds",
+  "how": "If a server is silent, another server with the same segment is asked.",
+  "result": "Slowest 1% in the first second after a server went silent: 564 to 676 ms before and 29 ms after (measured on four machines).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/servers/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Short pieces and pieces with a tool in filters",
+  "how": "The bits also cover pieces of 2 to 5 bytes and pieces together with the tool, role or result.",
+  "result": "Share of 50 GB segments of mixed logs asked for a string with a tool: 0.859 to 0.623; for expressions 0.906 to 0.817 (measured), with about twice the bits.",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/route/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Share worker processes between all segments",
+  "how": "All segments of a machine use one pool of workers, sized by the number of CPUs.",
+  "result": "One server with 200 small segments answers 125,000 instead of 665 searches per second (measured, 64 CPUs).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/shared/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Keep opened state in a file",
+  "how": "What a segment needed in memory at every start is now a file that is mapped.",
+  "result": "Opening 50 GB from disk 9.4 to 1.2 s; memory per further segment 789 to 103 MB, for 557 MB on disk (measured).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/shared/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Workers as threads in compiled code",
+  "how": "Plain searches are read, run and answered without Python.",
+  "result": "One server with 200 small segments: 233,000 to 244,000 searches per second instead of 125,000 to 140,000; rare strings over 8 servers 140 to 144 instead of 230 to 250 µs (measured).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/few/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Hold locks while a program copies itself",
+  "how": "All locks are taken before the process forks, so the copy cannot wait for ever.",
+  "result": "v11 hung in 4 of 4 tests, and the new code in none of 87,360 forks (measured).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Load names of sessions only when needed",
+  "how": "Names stay in the file and are read when a search needs them.",
+  "result": "Opening logs with 3.3 million sessions took 0.20 instead of 2.76 s, and 50 GB of mixed logs 2.2 instead of 14.7 s (measured, one run each).",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/wild/REPORT.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Read and answer searches in compiled code",
+  "how": "The small work around a search runs in compiled code instead of Python.",
+  "result": "With 32 Python threads 313,000 instead of 108,000 plain searches per second on a small index, but a mix of searches only 19,900 instead of 19,000 (measured with a prototype).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r5/harness/load.md"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "One filter file for all segments of a server",
+  "how": "All segments of a server would share one large file of bits.",
+  "result": "A string over 200 small segments took 35 instead of 60 µs and a count 141 instead of 195 µs, but 8.3 instead of 2.4 GB (measured in one process).",
+  "status": "open",
+  "why": "It was not built into the server because of its size.",
+  "source": "keep_notes/r8/few/REPORT.md"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "No lists of best scores for small batches",
+  "how": "Small segments leave out the lists of best events and search another way.",
+  "result": "The index of a 10 MB batch took 5.0 instead of 8.8 times its text, but a string ordered by score took 0.12 instead of 0.08 ms on average over 10 segments (measured).",
+  "status": "dropped",
+  "why": "Ranking by score became slower.",
+  "source": "keep_notes/r8/grow/REPORT.md"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "Keep helper programs running between batches",
+  "how": "The classifiers stay loaded for the next small batch, and the number of threads follows its size.",
+  "result": "1 MB of new logs can be found after 0.14 instead of 2.1 s, 10 MB after 0.51 instead of 2.4 s (measured with 32 threads).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/grow/REPORT.md"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "Keep the results of parts for later merges",
+  "how": "Fields and scores of a batch are stored and used again when batches are merged.",
+  "result": "From batches of 10 MB to one segment of 4.5 GB: 1.063 instead of 1.886 CPU seconds per MB (measured, together with the helper programs).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/grow/REPORT.md"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "Skip deleted events with a list",
+  "how": "Deleted events stay in the files and every search leaves them out.",
+  "result": "Counting a string took 0.031 instead of 0.007 ms with 1 deleted event and 0.485 ms with 100,000 (median, measured on 50 GB before v8).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r5/harness/load.md"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "Merge small batches in fewer steps",
+  "how": "Logs go from 100 MB straight to 50 GB, without a level of 5 GB.",
+  "result": "348 instead of 511 days on one node for 1 PB, with new builds of v11 before its last changes (calculated); an earlier note gives 387 and 588 for v10.",
+  "status": "open",
+  "why": "More small segments stay open, and 100 of them beside a large one make searches 2 to 32 times slower (measured).",
+  "source": "keep_notes/r7/merge/REPORT.md; keep_notes/r8/grow/REPORT.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Use many threads for one search",
+  "how": "The work of one search is shared between threads.",
+  "result": "With 32 clients, 16 threads per search gave 19,560 searches per second and one thread each gave 64,380 (measured on the 50 GB index).",
+  "status": "dropped",
+  "why": "Waking threads costs more than most searches take, so more threads are only used when much work is left.",
+  "source": "keep_notes/r5/harness/load.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Search long strings in pieces",
+  "how": "A long string is cut into pieces that are looked up apart.",
+  "result": "The report only says that it was slower and gives no number.",
+  "status": "dropped",
+  "why": "It was slower.",
+  "source": "research/search/report_01.py"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Tie threads to cores with the standard setting",
+  "how": "The thread library keeps each thread on one core.",
+  "result": "As a server with 32 clients: 2,747 searches per second instead of 10,501 with threads, and 1,742 instead of 64,380 with processes (measured).",
+  "status": "dropped",
+  "why": "All later threads and processes then share one core.",
+  "source": "keep_notes/r5/harness/load.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Large memory pages",
+  "how": "The system maps memory in large pages so that fewer address lookups miss.",
+  "result": "Only 1.15 times faster, and administrators have to turn it on (measured, from the state notes).",
+  "status": "dropped",
+  "why": "The gain is small and the nodes have it turned off.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Jump over frequent entries in long searches",
+  "how": "A long search skips the entries of very common pieces instead of stepping through them.",
+  "result": "The slowest 1% of counts went from 5.6 ms to 226 µs at the same size (measured on 50 GB).",
+  "status": "in use since v2",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "plain searches",
+  "idea": "A tree of all frequent strings",
+  "how": "Every string with 256 or more matches is found with a few lookups in a table.",
+  "result": "The slowest 1% of counts went from 226 to 121 µs, the index from 2.97 to 3.15 times the text (measured on 50 GB).",
+  "status": "in use since v3",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Choose places for long strings by the text itself",
+  "how": "The table for long strings holds places chosen by the text instead of every 24th place.",
+  "result": "The median count went from 8.1 to 3.2 µs (measured on 50 GB, together with storing runs once).",
+  "status": "in use since v4",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Store number and newest ten events of frequent strings",
+  "how": "Every frequent string has its number of events, its sessions and its newest 10 events stored.",
+  "result": "Finding the events of searches that agents ran went from 30 ms to 2.4 µs (median, measured on 50 GB).",
+  "status": "in use since v5",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Store text positions every 16 bytes instead of 32",
+  "how": "Positions lie next to data that is read anyway, and matches with equal text before them are followed together.",
+  "result": "The slowest 1% of finding events went from 972 to 204 µs, the index from 2.35 to 2.57 times the text (measured on 50 GB).",
+  "status": "in use since v6",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Store the newest event of every 64 entries",
+  "how": "Larger result lists skip entries that hold no new enough event.",
+  "result": "3.2 GB; without it the newest events of two strings take 7 times as long and of expressions 21 times (measured on 50 GB by leaving the file out).",
+  "status": "in use since v6",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Store the event of every row",
+  "how": "For each place in the sorted text the index stores its event, so nothing has to be searched for.",
+  "result": "57.9 GB for 50 GB of text; without it counts take 75 to 166 times as long at the median (measured by leaving the file out).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Let waiting helper threads sleep sooner",
+  "how": "Helper threads wait awake for 0.2 ms instead of 5 ms.",
+  "result": "With 32 clients 57,338 searches per second when waiting 0.05 ms and 43,186 with 0.5 ms, instead of 19,560 with 5 ms (measured on 50 GB; the value in use, 0.2 ms, lies between the two and has no time in the note).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r5/harness/load.md"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Table with the first steps of a search",
+  "how": "The index stores where the search for each short string begins.",
+  "result": "13.0 GB; without it the 90% point of plain searches is 2.0 to 2.2 times as high (measured on 50 GB by leaving the file out).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Bounds per word that rule out whole segments",
+  "how": "A simple best score per word and segment would exclude segments.",
+  "result": "With 200 small segments 40% still have to be opened, although only 3.7 hold a result (measured).",
+  "status": "dropped",
+  "why": "The simple form excluded too little; v12 stores bounds for 64 parts of a segment instead.",
+  "source": "keep_notes/r7/hard/REPORT.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Combine keyword ranking with vectors",
+  "how": "Results of keyword ranking and of vectors are mixed into one list.",
+  "result": "The share of right results changed by 0.003, with an interval from -0.050 to 0.053 (measured on 30 needs, judged by a model).",
+  "status": "dropped",
+  "why": "No gain that can be told from chance.",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Store the 64 best events per value and score",
+  "how": "For each value of tool, role and other fields the best events by each score are stored.",
+  "result": "Best score with a tool filter: 1.3 ms to 3.0 µs on three segments of 50 GB, v9 against v10; the file takes 3.67 MB per segment (measured).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html; keep_notes/r6/rank.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "One list of best events for all segments",
+  "how": "A block of events is only scored if it can beat the best ten found so far in any segment, and a filter lists at most 5,000 events first.",
+  "result": "Three words went from 655 to 234 µs on three segments of 50 GB, v9 against v10, and with a tool filter from 2,730 to 395 µs in the test of this change (median, measured).",
+  "status": "in use since v10",
+  "why": "",
+  "source": "research/search/reports/01_exact_search.html; keep_notes/r6/rank.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "List passing events before ranking only when few",
+  "how": "With a filter, at most 5,000 passing events are listed before ranking instead of 200,000.",
+  "result": "Three words with a tool filter: 2,730 to 395 µs at the median on three segments of 50 GB (measured, with all ranking changes of that round).",
+  "status": "in use since v10",
+  "why": "",
+  "source": ""
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Table with the best score of each word per segment",
+  "how": "One lookup per word bounds the score in every segment, segments are opened from the highest bound on, and the words of an example event are chosen from the same table.",
+  "result": "Three words over 200 small segments: 1,254 to 285 µs on average, over 1,000 segments 8,685 to 620 µs; events like one event over 200 segments 22,960 to 1,719 µs, but 7% slower on a single segment (measured with segments of 10 or 100 MB).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/rank/REPORT.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Pick words of similar events from that table",
+  "how": "The words of an example event are chosen with the table over all segments instead of asking each one.",
+  "result": "Events like one event: 22,960 to 1,719 µs on average over 200 small segments (measured); on a single segment the median got 7% slower.",
+  "status": "in use since v12",
+  "why": "",
+  "source": ""
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Lists of events for frequent words",
+  "how": "Words that occur in 64 events or more have a stored list of events for ranking.",
+  "result": "11.9 GB; without it ranking by words takes 94 times as long (measured on 50 GB by leaving the file out).",
+  "status": "in use since v7",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Best events by score for blocks of text pieces",
+  "how": "The lists of pieces are also stored over the best events of each classifier.",
+  "result": "3.8 GB; without it a string ordered by score takes 71 times as long (measured on 50 GB).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Helper tables for looking up misspellings",
+  "how": "Stored strings tell quickly which misspellings can occur at all.",
+  "result": "2.5 GB; without it one typo takes 1.6 to 2.4 times and two typos 2.6 to 5.0 times as long (measured on 50 GB).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Read less text when counting with one typo",
+  "how": "Changes in the search steps avoid slow cases of counts with one typo.",
+  "result": "The slowest 1% went from 1.44 to 0.86 ms on 16 threads (measured on 50 GB).",
+  "status": "in use since v9",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Read many bits at once with wide instructions",
+  "how": "The expression runs on streams of bits instead of one byte after another.",
+  "result": "1.0 times, so no gain once the better choice of candidates was in place (measured).",
+  "status": "dropped",
+  "why": "No gain.",
+  "source": ""
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Run four texts at a time through the pattern",
+  "how": "Four events are read side by side by the same thread.",
+  "result": "The note says no gain and gives no number.",
+  "status": "dropped",
+  "why": "The time is spent waiting for memory, not in the pattern itself.",
+  "source": ""
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Check each different event content only once",
+  "how": "A copy of an event reuses the answer of the first one.",
+  "result": "Finding the copy costs 0.5 µs and reading an event 0.3 µs (measured).",
+  "status": "dropped",
+  "why": "Finding the copy takes longer than reading the event.",
+  "source": "keep_notes/r8/regex/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Check the order of pieces without the text",
+  "how": "Lists of places decide whether one piece comes after another.",
+  "result": "It decides about 10% of the events with several parts and saves 3 to 5% (measured).",
+  "status": "dropped",
+  "why": "The gain is too small.",
+  "source": "keep_notes/r8/rxtail/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Answer expressions as a finite list of strings",
+  "how": "An expression that stands for at most 1,000 strings is answered from the count table.",
+  "result": "Only 8.0% of 1,041 expressions are of this kind, with 0.4% of the counting time (measured).",
+  "status": "dropped",
+  "why": "They cost almost nothing already, and the counts of several strings cannot be added up.",
+  "source": ""
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Newest events of expressions from tables per block",
+  "how": "Tables per block of events would lead to the newest matches of large result sets.",
+  "result": "The notes say that it brought no gain and give no number.",
+  "status": "dropped",
+  "why": "The notes list it as tried without gain.",
+  "source": ""
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Follow rows instead of reading events",
+  "how": "When millions of events are left, the rows in question are followed back instead of reading the events.",
+  "result": "Counting 1,041 expressions of agents took 50.0 instead of 64.9 CPU seconds; the largest single gain was 28.9 to 3.1 s (measured on 50 GB).",
+  "status": "in use since v11",
+  "why": "",
+  "source": "keep_notes/r7/hard/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Use stored sets inside a range of rows",
+  "how": "A range of rows is split into strings whose event sets are stored, and only the rest is read row by row.",
+  "result": "Mean count 51.8 to 31.0 ms, and the slowest 1% 3.5 to 1.5 s on average (measured with 1,041 expressions on 50 GB, together with other changes).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/regex/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Count steps instead of time for repeated matches",
+  "how": "Expressions that compare a match with itself stop after a number of steps, not after 2 seconds, and use an own procedure.",
+  "result": "One such count found all 36,243,416 events in 0.48 s instead of 34,403,594 in 14 s (measured on 50 GB, 64 threads).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/exact/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Check for two equal strings before the slow engine",
+  "how": "Events without two equal strings around the fixed bytes never reach the slow engine.",
+  "result": "A repeated word took 223 instead of 599 CPU seconds, a repeated number 41 instead of 167, and a word with any text in between 333 against 327, so no gain there (measured on 50 GB, one count each).",
+  "status": "in use since v12",
+  "why": "",
+  "source": "keep_notes/r8/regex/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Take the most frequent strings of a pattern first",
+  "how": "The few strings with most rows are looked up first, and only events that are still open are read.",
+  "result": "Mean count 36.3 to 30.2 ms on 50 GB with 16 processes (measured, together with the next idea); the final test of v13 gave 21.9 to 17.6 ms.",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/rxtail/REPORT.md; research/search/reports/01_exact_search.html"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Use word shapes after the start of a line",
+  "how": "The part of an expression before the line start is left out when shapes of words are looked up.",
+  "result": "Hashes of 40 and 64 digits on a line of their own: 32 to 40 s became 3.3 to 3.6 s (measured on 50 GB).",
+  "status": "in use since v13",
+  "why": "",
+  "source": "keep_notes/r8/rxtail/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Look up shapes of words such as dates and ids",
+  "how": "The events of each shape of word, such as digits and dashes, are stored in lists.",
+  "result": "1.4 GB; without it counts of 6 of 12 common expressions for dates and hashes take 3.5 to 35 times as long, but none of 1,041 typed expressions of agents uses it (measured on 50 GB).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r7/small/REPORT.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Keep harmless patterns out of the slow engine",
+  "how": "Two characters inside brackets were taken for something else and sent the expression to the slow engine.",
+  "result": "Counting 50 words with a tail: 60,167 ms, against 10 ms for the same expression written so that the check did not fire (measured on 50 GB, 16 threads).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "keep_notes/r5/harness/slow_cases.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Better plans for expressions under a filter",
+  "how": "Shapes of words, looking ahead and filters are used together to pick the events to read.",
+  "result": "Counts of expressions within one tool became 2.8 times faster and the slowest 1% of newest events 3.5 times (measured in turns on 50 GB, several changes together).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Store counts of whole expressions",
+  "how": "The count of an expression that was typed before is kept.",
+  "result": "22% of later expressions had been typed before, 9.7% with only the 10,000 most common ones (measured on histories of agents).",
+  "status": "open",
+  "why": "It only helps repeats, and the decision was left open.",
+  "source": ""
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Ready tools for agents that audit logs",
+  "how": "Agents find, group, compare and read events through the index.",
+  "result": "In a test with 1.5 GB of invented logs all agents found 222 of 222 cases; with 18 GB on 4 cores the tools took 362 s and own scripts 162 s (measured, one or two agents each).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Short answers that name each event",
+  "how": "The tools print a few lines with the place of each event instead of raw logs.",
+  "result": "The agent with tools read 36,000 tokens and the one with scripts 96,000 (measured, one pair, 17.8 GB of invented logs).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Tables of message patterns",
+  "how": "Numbers and names are masked, and the index stores which pattern each event has.",
+  "result": "338 MB and 7.6 s to build; the tools answer in 10 to 90 ms on 39 million events (measured with the prototype).",
+  "status": "in use since v8",
+  "why": "",
+  "source": "STATE3.md"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Tables of sessions, calls and messages",
+  "how": "The index stores which call belongs to which result and who wrote to whom.",
+  "result": "0.2 GB for 50 GB of logs (measured); the notes give no time before and after.",
+  "status": "in use since v8",
+  "why": "",
+  "source": "research/search/reports/00_plan.html"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Keep the index open between commands",
+  "how": "A small server holds the open index, so a command does not open it again.",
+  "result": "An event search by id took 0.0003 s instead of 1.30 s when each command opens the index, and 1.03 s with a plain search of the files (measured, 17.8 GB, 4 cores).",
+  "status": "in use since v9",
+  "why": "",
+  "source": "keep_notes/r5/s6_audit/out/steps/table.md"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Read all events through the index",
+  "how": "A script goes over every event with the index instead of the raw files.",
+  "result": "173 s through the index against 57 s for one pass over the files (measured, 17.8 GB, 4 cores).",
+  "status": "open",
+  "why": "For a question about every event the raw files are faster; making the index as fast is not done.",
+  "source": "STATE3.md"
+ }
+]

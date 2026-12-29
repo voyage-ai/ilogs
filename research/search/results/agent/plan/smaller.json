@@ -1,0 +1,77 @@
+[
+ {
+  "idea": "Write only the needed rows during the build",
+  "why": "The 1.15 times smaller index would lose most of its extra build work of 22% (a guess); it would still slow filters.",
+  "first": "Make the rows in the main build step instead of in a second pass."
+ },
+ {
+  "idea": "Find frequent strings inside words without sorting all rows",
+  "why": "The build could take 1.63 times less CPU time (calculated, an upper bound).",
+  "first": "Find a way to get these strings and their events without the full order; the note calls it an open question."
+ },
+ {
+  "idea": "Write the largest file of a build in several parts",
+  "why": "About 55 s of a build wait for two files that are written under one lock (measured).",
+  "first": "Split the file with the event of every row, which changes its format."
+ },
+ {
+  "idea": "Lists of words sorted by number instead of by hash",
+  "why": "It might save more than a third of a step of 861 CPU seconds (a guess).",
+  "first": "Try it in the step that makes the word lists."
+ },
+ {
+  "idea": "Share sorting work between segments",
+  "why": "No gain is given; two other segments add only 0.8 points of repeated text (measured).",
+  "first": "The note names no first step; start by counting phrases that several segments share."
+ },
+ {
+  "idea": "Spread the bits of all segments over many servers",
+  "why": "For 1,000 servers 11 to 22 GB each and one round trip instead of 0.6 ms from a disk (calculated with the smaller bits of v10).",
+  "first": "Split the rows of bits by row number over the servers."
+ },
+ {
+  "idea": "Several searches or tasks per message between servers",
+  "why": "Message threads are about 85% busy and limit small searches (measured); the gain is not estimated.",
+  "first": "Find a way in which one long search does not hold up the others."
+ },
+ {
+  "idea": "Keep both start places of an event in one record",
+  "why": "It removes one extra page when repeated passages are stored once, and long strings in the same form would save about 4 GB more (calculated).",
+  "first": "Test it on top of the dropped version that stores repeats once."
+ },
+ {
+  "idea": "Store more event sets as differences to larger sets",
+  "why": "The sets would shrink from 19.2 to 16.1 GB (calculated).",
+  "first": "Measure how much one more read per set slows counts."
+ },
+ {
+  "idea": "Pack run bytes of the text index",
+  "why": "2.3 GB less per 50 GB (estimate).",
+  "first": "Test it in the innermost loop of all searches, as it may slow all of them."
+ },
+ {
+  "idea": "Take word pairs from the text index",
+  "why": "The word lists would shrink from 11.9 to about 8 GB (a rough calculation), with slower ranking.",
+  "first": "Measure ranking without stored pairs."
+ },
+ {
+  "idea": "Alphabetical table only from 64 rows on",
+  "why": "The file would be half as large, and 68% instead of 73% of counts would still take one page (calculated).",
+  "first": "Build it with the higher limit and repeat the cold test."
+ },
+ {
+  "idea": "Make reading every event through the index as fast as files",
+  "why": "A script took 173 s through the index against 57 s over the files (measured).",
+  "first": "Find where the time of the full pass goes."
+ },
+ {
+  "idea": "Order segments by time window, then by source",
+  "why": "No gain is given; by source and then start a path was in 11 instead of 50 of 100 small segments (simulated).",
+  "first": "Simulate this order on the same logs."
+ },
+ {
+  "idea": "Best scores of a small batch in one pass",
+  "why": "This list takes 22% of the CPU time of adding 10 MB (measured), as the text is read once per classifier.",
+  "first": "Read the text once for all classifiers."
+ }
+]
