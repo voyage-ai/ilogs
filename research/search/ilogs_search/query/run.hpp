@@ -107,10 +107,13 @@ inline bool Runner::rare(Plan& p, Out& o) {
 inline u64 Runner::stored_events(const Plan& p, Out& o, std::vector<u64>& d) const {
     u64 horizon = 0, rare_matches = 0;
     std::vector<u32> part;
+    for (auto& x : got)
+        if (x.listed)
+            hint_pages(x.listed, sizeof(EvRec));  // on a disk: all at once
     for (size_t i = 0; i < D().size(); i++) {
         if (!occ[i])
             continue;
-        const EvRec* r = s.record(got[i].z);
+        const EvRec* r = got[i].record(s);
         if (p.plain && r && !q.f.dead)
             o.docs = r->docs;
         if (r) {
@@ -195,10 +198,12 @@ inline bool Runner::regex_first(Plan& p, Out& o) {
             by_rx(o, p.group, force);
             return true;
         }
-        P = RxPlan();
+        if (!P.ok || q.f.k != Filt::ALL || rx_few())
+            P = RxPlan();
     }
-    P.ok = all ? rx_by_cost(cost::RX_COUNT_STEPS * (u64)std::min(q.T, 16), cost::RX_COUNT_FOLLOW * (u64)q.T, force)
-               : rx_plan(cost::RX_NEWEST_STEPS, cost::RX_NEWEST_FOLLOW, cost::RX_NEWEST_LIMIT_S);
+    P.ok = P.ok ||
+           (all ? rx_by_cost(cost::RX_COUNT_STEPS * (u64)std::min(q.T, 16), cost::RX_COUNT_FOLLOW * (u64)q.T, force)
+                : rx_plan(cost::RX_NEWEST_STEPS, cost::RX_NEWEST_FOLLOW, cost::RX_NEWEST_LIMIT_S));
     trace(p, "covers");
     if (switches().trace)
         fprintf(stderr, "[%zu of %zu open, %zu ranges, %.2f ms of sets] ", P.need.size(), P.A.v.size(), P.yes.size(),
@@ -226,7 +231,7 @@ inline bool Runner::regex_first(Plan& p, Out& o) {
 inline bool Runner::counts_and_newest(const Plan& p, Out& o) {
     // (q.every: the newest few are no shortcut to all events; the sets give them at once)
     if (!(p.sets && !p.force && q.k && p.alone && !p.plain && !q.every && D().size() == 1 && C.counts &&
-          C.counts->list(got[0].z, s.tree.slots)))
+          C.counts->list(slot(0), s.tree.slots)))
         return false;
     ByClass k;
     if (!by_class(p.group, k))
@@ -249,7 +254,7 @@ inline bool Runner::counts_and_newest(const Plan& p, Out& o) {
 // segment as in a large one, while the numbers take a few microseconds.
 inline bool Runner::nothing_passes(const Plan& p) const {
     if (!(q.probe && !p.all && !p.force && E->h && q.k && p.alone && !p.plain && !q.every && q.rank.empty() &&
-          D().size() == 1 && C.counts && C.counts->list(got[0].z, s.tree.slots)))
+          D().size() == 1 && C.counts && C.counts->list(slot(0), s.tree.slots)))
         return false;
     ByClass k;
     if (!by_class(nullptr, k))
@@ -572,7 +577,13 @@ inline void Runner::run(Out& o) {
         return;
     // (an expression whose matches are not all known has better ways than reading all events of its rarest piece,
     // unless they are very few)
-    if ((all || !P.ok || P.need.empty() || total <= cost::RX_RARE_PIECE || force) && rare(p, o))
+    if (p.plain && !p.group && !force && got[0].docs >= 0 && (!q.k || got[0].listed)) {  // listed.bin
+        if (!q.k) {
+            o.docs = got[0].docs - dead_with(D()[0]);
+            o.plan = "stored";
+            return;
+        }
+    } else if ((all || !P.ok || P.need.empty() || total <= cost::RX_RARE_PIECE || force) && rare(p, o))
         return;
     if (counts_and_newest(p, o))
         return;
@@ -598,7 +609,7 @@ inline void Runner::run(Out& o) {
         return;
     }
     if (p.plain && !p.group)
-        if (const EvRec* r = s.record(got[0].z)) {  // the number of events is stored too
+        if (const EvRec* r = got[0].record(s)) {  // the number of events is stored too
             o.docs = r->docs - (all ? dead_with(D()[0]) : 0);
             if (!all && q.f.dead)
                 o.docs = -1;

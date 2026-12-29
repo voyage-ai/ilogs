@@ -11,17 +11,17 @@ constexpr u32 NO_FRACTION = ~0u;
 constexpr size_t STAMP_WITHIN = 600;  // bytes at the start of an event in which its time stamp is looked for
 constexpr u32 NS_PER_SECOND = 1000000000;
 
-// 32 bytes: a query can have millions of events, and they are sorted.
+// 40 bytes: a query can have millions of events, and they are sorted.
 struct Timed {
     u64 time = 0;  // whole seconds since 1970
     u64 event = 0;
-    const std::string* session_name = nullptr;  // in the values of its segment; null: the event has no session
-    u32 fraction_ns = NO_FRACTION;              // the part of the second that the text gives
-    bool tied = false;  // same second as an event of another session, and the text does not settle it
+    std::string_view session_name;  // in the values of its segment; empty: the event has no session
+    u32 fraction_ns = NO_FRACTION;  // the part of the second that the text gives
+    bool tied = false;              // same second as an event of another session, and the text does not settle it
 
-    std::string_view session() const { return session_name ? std::string_view(*session_name) : std::string_view(); }
+    std::string_view session() const { return session_name; }
     // The same name can live in two segments, at two addresses.
-    bool same_session(const Timed& o) const { return session_name == o.session_name || session() == o.session(); }
+    bool same_session(const Timed& o) const { return session_name == o.session_name; }
 };
 
 inline bool decimal_digit(char c) {
@@ -143,7 +143,7 @@ inline std::vector<Timed> with_time(const Segments& segments, const std::vector<
                 untimed++;
                 continue;
             }
-            timed.push_back({time, ids[i], s.session ? &s.session->values[s.session->at(d)] : nullptr});
+            timed.push_back({time, ids[i], s.session ? s.session->values[s.session->at(d)] : std::string_view()});
         }
     });
     return timed;

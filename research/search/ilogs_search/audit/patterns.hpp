@@ -618,10 +618,10 @@ private:
             }
             to_index.push_back(std::move(number));
             // sessions with the same name are one, numbered as AllSessions numbers them (index/sessions.hpp)
-            const std::vector<std::string>& names = column->second.values;
+            const Names& names = column->second.values;
             std::vector<u32> codes(names.size());
             if (i == 1) {
-                const std::vector<std::string>& before = ix.cols[0]->c.at("session").values;
+                const Names& before = ix.cols[0]->c.at("session").values;
                 for (u32 code = 0; code < before.size(); code++)
                     by_name.emplace(before[code], code);
             }

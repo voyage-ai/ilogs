@@ -385,7 +385,7 @@ inline Index::Ev Index::shard_events(const Shard& s, u64 base, const std::string
     const bool rare = g_params.tree == 1 ? one.H.direct : s.an_rare(p, q.size(), pos);
     if (rare && g_params.tree == 1)
         pos.swap(one.H.pos);
-    if (const EvRec* r = rare ? nullptr : g_params.tree == 1 ? s.record(one.z) : s.ht_events(p, q.size(), c)) {
+    if (const EvRec* r = rare ? nullptr : g_params.tree == 1 ? one.record(s) : s.ht_events(p, q.size(), c)) {
         if (g_params.tree == 1)
             c = one.occ;
         e.occ = c;

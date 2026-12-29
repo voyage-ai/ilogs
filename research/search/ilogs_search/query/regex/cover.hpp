@@ -179,6 +179,7 @@ struct RxCover {
             go(s, w, most, few, threads, limit - (now() - t0));
     }
     bool stuck = false;    // more steps left as many rows as before
+    bool steady = false;   // goes on all the same
     bool taken = false;    // `yes` was copied and cleared: what more steps would add to it would not be seen
     bool patient = false;  // there are so many events to read otherwise that this may take longer to turn out
     // goes on with the ranges that are left; the new complete ones are added to `yes`
@@ -295,7 +296,7 @@ struct RxCover {
                     was = z;
                     rest0 = rest.size();
                     nr0 = nr;
-                } else if (steps > 1000 + 4 * step0 + (patient ? p / 100 : 0)) {
+                } else if (!steady && steps > 1000 + 4 * step0 + (patient ? p / 100 : 0)) {
                     stuck = true;
                     rest.resize(rest0);
                     nr = nr0 + pend0;

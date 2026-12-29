@@ -6,8 +6,8 @@
 //   up to 16 parts: 12 bits each, the last one again when the size has room for more | 16 counts (parts per 256) and
 //   one byte per part | the bitmap without its empty bytes: 512 bits, which bytes there are, then those bytes | 512
 //   bytes: the bitmap. The size tells which: <= 24; a multiple of 4; not a multiple of 4; 512 (all are even)
-// A key's zones: dense: u32 offsets[nz + 1]; else u32 offsets[zones + 1], u16 zone numbers (padded to 4 bytes). Offsets
-// count 2 bytes from the end of this directory.
+// A key's zones: dense: u32 offsets[nz + 1]; else u32 offsets[zones + 1], u16 zone numbers (padded to 4 bytes; u32 if
+// the segment has more than 2^16 zones). Offsets count 2 bytes from the end of this directory.
 #pragma once
 #include "index/shard.hpp"
 namespace ilogs_search {
@@ -25,6 +25,9 @@ struct GrKey {
     u32 zones;
 };  // at: byte in the file; zones: listed ones, DENSE: all; df 0: no event has it
 constexpr u32 DENSE = 0xFFFFFFFF;
+#ifndef ILOGS_FEW_ZONES  // tests compile with 0, so that small segments have the wide numbers too
+#define ILOGS_FEW_ZONES 65536
+#endif
 constexpr u32 OVER = 64;
 // parts of an event with len bytes, and the bytes from one part to the next
 static inline void gparts(u64 len, u64 part, u32& n, u64& step) {
@@ -76,9 +79,23 @@ struct Grams {
         starts = (const u64*)r.held(h->start, h->nz * GW * 8);
     }
     u64 zone_of(u64 d) const { return std::upper_bound(first, first + h->nz + 1, (u32)d) - first - 1; }
+    struct Numbers {  // of zones
+        const u8* p;
+        bool wide;
+        explicit operator bool() const { return p; }
+        static u64 bytes(u64 n, bool wide) { return wide ? 4 * n : (n + 1) / 2 * 4; }
+        u32 operator[](u32 i) const { return wide ? ((const u32*)p)[i] : ((const u16*)p)[i]; }
+        const void* at(u64 i) const { return p + (i << (1 + wide)); }
+        // the first of the numbers [0, n) above z
+        u32 after(u32 n, u64 z) const {
+            return (u32)(wide ? std::upper_bound((const u32*)p, (const u32*)p + n, (u32)z) - (const u32*)p
+                              : std::upper_bound((const u16*)p, (const u16*)p + n, (u16)z) - (const u16*)p);
+        }
+    };
+    static bool wide(u64 nz) { return nz > ILOGS_FEW_ZONES; }
     struct Cur {
         const u32* o;
-        const u16* z;
+        Numbers z;
         const u8* d;
         u32 n, i, df;
     };  // one key, read from the last zone to the first: i zones are left (sparse)
@@ -88,13 +105,13 @@ struct Grams {
         c.o = (const u32*)(r.p + x.at);
         c.df = x.df;
         if (x.zones == DENSE) {
-            c.z = nullptr;
+            c.z = {nullptr, false};
             c.n = c.i = 0;
             c.d = (const u8*)(c.o + h->nz + 1);
         } else {
             c.n = c.i = x.zones;
-            c.z = (const u16*)(c.o + c.n + 1);
-            c.d = (const u8*)(c.z + (c.n + 1) / 2 * 2);
+            c.z = {(const u8*)(c.o + c.n + 1), wide(h->nz)};
+            c.d = c.z.p + Numbers::bytes(c.n, c.z.wide);
         }
         return c;
     }
@@ -109,7 +126,7 @@ struct Grams {
             u32 t = 0;
             while (c.i && c.z[c.i - 1] > z) {
                 if (++t > 8) {
-                    c.i = (u32)(std::upper_bound(c.z, c.z + c.i, (u16)z) - c.z);
+                    c.i = c.z.after(c.i, z);
                     break;
                 }
                 c.i--;
@@ -128,7 +145,7 @@ struct Grams {
         const u64 i = c.z ? z * c.n / h->nz : z;
         hint(c.o + i);
         if (c.z)
-            hint(c.z + i);
+            hint(c.z.at(i));
     }
     // then the container that `at` gives (c: a copy, as `at` moves it)
     static void ask_data(Cur c, u64 z) {
@@ -347,7 +364,7 @@ struct Grams {
         u32 b[5];
         for (u32 i = 0; i < k; i++) {
             c[i] = G.cur(v[i].second);
-            hint(c[i].z ? (const void*)(c[i].z + c[i].n / 2) : (const void*)(c[i].o + zone));
+            hint(c[i].z ? c[i].z.at(c[i].n / 2) : (const void*)(c[i].o + zone));
         }
         for (u32 i = 0; i < k; i++) {
             p[i] = at(c[i], zone, b[i]);

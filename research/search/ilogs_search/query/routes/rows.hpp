@@ -25,6 +25,23 @@ inline void Runner::look_up(const Strs& x) const {
     for (auto& y : x)
         if (!y.empty() && !q.rows->count(y))
             v.push_back(&y);
+    if (s.listed) {  // on a disk: one page for each of the common ones
+        const auto listed = [&](const std::string* y) {
+            return Listing::fits((const u8*)y->data(), y->size());
+        };
+        for (auto* y : v)
+            if (listed(y))
+                s.listed.page_of((const u8*)y->data(), y->size());
+        const auto known = [&](const std::string* y) {
+            if (!listed(y))
+                return false;
+            const Listing::Hit x = s.listed.find((const u8*)y->data(), y->size());
+            if (x.found || x.lo >= x.hi)
+                q.rows->emplace(*y, x.found ? std::make_pair(x.lo, x.hi) : std::pair<u64, u64>(0, 0));
+            return x.found || x.lo >= x.hi;
+        };
+        v.erase(std::remove_if(v.begin(), v.end(), known), v.end());
+    }
     size_t i = 0;
     run_tasks(
         16, false,
@@ -47,6 +64,15 @@ inline bool Runner::rows(int i, u64& lo, u64& hi) const {
         return lo < hi;
     }
     return rows(D()[i], lo, hi);
+}
+
+// its slot in ht.bin, or null: a rare one
+inline const HtSlot* Runner::slot(int i) const {
+    if (!got[i].listed)
+        return got[i].z;
+    const std::string& x = D()[i];
+    u64 n, at;
+    return s.ht_find((const u8*)x.data(), x.size(), n, at);
 }
 
 // documents of the driving clause, all of them, sorted from the newest

@@ -15,7 +15,7 @@ namespace ilogs_search {
 
 struct Shelf {
     enum Kind { ROWS, FIELDS, KINDS };
-    static constexpr u64 MAGIC = 0x316E65706F6C6969ULL;
+    static constexpr u64 MAGIC = 0x326E65706F6C6969ULL;
     struct Part {
         u64 at, bytes;
     };

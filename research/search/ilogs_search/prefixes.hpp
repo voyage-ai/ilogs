@@ -13,6 +13,7 @@
 // each is put in once and not for every place in the text.
 #pragma once
 #include "builders.hpp"
+#include "index/listed.hpp"
 #include "index/typos.hpp"
 #include <array>
 
@@ -33,6 +34,19 @@ struct HeavyNode {
     u64 lo, hi, pos;
     uint32_t d, pd;
 };
+
+// a node with fewer rows, FEW to MANY - 1 of listed.hpp: first row 36 | rows 8 | depth up to SHORT 6 | place 36
+struct __attribute__((packed)) SmallNode {
+    u64 a;
+    u32 b;
+    SmallNode() = default;
+    SmallNode(u64 lo, u64 rows, u32 d, u64 pos) : a(lo | rows << 36 | (u64)d << 44 | pos << 50), b((u32)(pos >> 14)) {}
+    u64 lo() const { return a & Starts::M36; }
+    u64 rows() const { return a >> 36 & 255; }
+    u32 depth() const { return a >> 44 & 63; }
+    u64 pos() const { return a >> 50 | (u64)b << 14; }
+};
+static_assert(sizeof(SmallNode) == 12);
 
 // Lists that one builder leaves for another in memory (ILOGS_DA_DIR), next to the events of the rows
 struct ListHeader {
@@ -175,8 +189,7 @@ template <class F> static std::vector<u64> typo_splits(u64 n, int threads, F tex
 
 // The rows are read block by block by many threads; what crosses the border of a block is put together at the end.
 struct Prefixes {
-    static constexpr u64 GAP = NODE_ROWS / 2, CAP = NODE_DEPTH + 1, LEFT = 2 * GAP, RIGHT = GAP + 1;
-    static constexpr u64 FEW = START_ROWS / 2;
+    static constexpr u64 GAP = NODE_ROWS / 2, CAP = NODE_DEPTH + 1;
     static constexpr u32 K = sizeof START_LENS / sizeof *START_LENS, ROOM = (K + 7) / 8 * 8;
     // a list per thread; far apart in memory, as threads that write to one line of it wait for each other
     template <class X> struct alignas(128) List {
@@ -209,8 +222,9 @@ struct Prefixes {
         }
         u64 first[K];            // per length: the first row where a string starts; ~0: none
         u64 lo[ROOM], at[ROOM];  // the last string that starts: its first row (~0: none) and the place of that
-        std::vector<Low> low;
-        std::vector<Open> open;
+        std::vector<Low> low, low_few;
+        std::vector<Open> open, open_few;  // few: of the nodes with fewer rows, from the rows that share less than
+        u64 last_few = ~0ULL;              // SHORT bytes with the one before; the last of these rows
     };
     const u8* T;  // readable for 64 + 32 bytes past its end
     const u64 n;
@@ -218,6 +232,7 @@ struct Prefixes {
     Memory memory;
     std::vector<List<Entry>> entries;    // per thread
     std::vector<List<HeavyNode>> nodes;  // per thread
+    std::vector<List<SmallNode>> few;    // per thread
     const u64 words;                     // of the filter
     std::vector<u64> filter;             // of typos.bin, and then its table of splits
     struct Bit {
@@ -229,9 +244,9 @@ struct Prefixes {
         u32 i = 0;
     };
 
-    Prefixes(const u8* T, u64 n, u64 blocks, int threads)
-        : T(T), n(n), blocks(blocks, std::vector<Block>(1)), entries(threads, List<Entry>(memory)),
-          nodes(threads, List<HeavyNode>(memory)), words(Typos::filter_words(n)), filter(words, 0) {
+    Prefixes(const u8* T, u64 n, int threads)
+        : T(T), n(n), entries(threads, List<Entry>(memory)), nodes(threads, List<HeavyNode>(memory)),
+          few(threads, List<SmallNode>(memory)), words(Typos::filter_words(n)), filter(words, 0) {
         const auto split = typo_splits(n, threads, [&](u64 a, u64, std::string&) { return T + a; });
         filter.insert(filter.end(), split.begin(), split.end());
     }
@@ -266,18 +281,27 @@ struct Prefixes {
         }
         return cap;
     }
-    void emit(u32 k, u64 lo, u64 at, u64 hi, List<Entry>& o) const {
+    void emit(u32 k, u64 lo, u64 at, u64 hi, int thread) {
         const u64 m = hi - lo;
         if (m >= START_ROWS && m < Starts::MOST)
-            o.push_back({Starts::hash(T + at, START_LENS[k]), m << 36 | lo, at});
+            entries[thread].push_back({Starts::hash(T + at, START_LENS[k]), m << 36 | lo, at});
+        static_assert(START_LENS[K - 1] == Listing::SHORT);
+        if (k == K - 1)
+            emit({lo, at, Listing::SHORT}, hi, few[thread]);  // a node as deep or deeper
+    }
+    static void emit(const Open& x, u64 hi, List<SmallNode>& o) {
+        static_assert(Listing::FEW >= START_ROWS && Listing::MANY == NODE_ROWS);
+        if (hi - x.lo >= Listing::FEW && hi - x.lo < Listing::MANY && x.v)
+            o.push_back({x.lo, hi - x.lo, x.v, x.at});
     }
     static void emit(const Open& x, u64 hi, List<HeavyNode>& o) {
         if (hi - x.lo >= NODE_ROWS && x.v && x.v < CAP)
             o.push_back({x.lo, hi, x.at, x.v, 0});
     }
-    // row i shares v bytes with the row before it, which is at `at`: ends the open ranges that share more
-    static void lower(std::vector<Open>& st, u64 i, u64 at, u32 v, List<HeavyNode>& o) {
-        Open x{i - 1, at, v};
+    // row i shares v bytes with the row before it: ends the open ranges that share more. The rows from `from` to i - 1
+    // share more than any range that is stored here, or are one; at: a place whose first v bytes are the shared ones
+    template <class X> static void lower(std::vector<Open>& st, u64 from, u64 i, u64 at, u32 v, List<X>& o) {
+        Open x{from, at, v};
         while (!st.empty() && st.back().v > v) {
             emit(st.back(), i, o);
             x.lo = st.back().lo;
@@ -291,7 +315,7 @@ struct Prefixes {
     // Row `row` (place at) shares l < 32 bytes with the row before it: the strings longer than that
     // end, and others start
     void start(Block& B, u64 row, u64 at, u32 l, int thread) {
-        List<Entry>& o = entries[thread];
+        range_of_few(B, row, at, l, thread);
         const auto longer = [&] {  // the lengths above every l, one bit each
             std::array<u32, 32> m{};
             for (u32 x = 0; x < 32; x++)
@@ -313,7 +337,7 @@ struct Prefixes {
                 if (B.lo[k] == ~0ULL)
                     B.first[k] = row;
                 else
-                    emit(k, B.lo[k], B.at[k], row, o);
+                    emit(k, B.lo[k], B.at[k], row, thread);
             }
             // whole vectors: the next call reads them at once, and would wait for parts of them
             _mm512_storeu_si512(B.lo + j, _mm512_mask_mov_epi64(lo, w, r));
@@ -322,97 +346,22 @@ struct Prefixes {
     }
     // the same for the ranges of the nodes: row `row` shares v bytes with the one before, whose place is `before`
     void range(Block& B, u64 row, u64 before, u32 v, int thread) {
-        List<HeavyNode>& o = nodes[thread];
-        const u32 least = B.low.empty() ? ~0u : B.low.back().v;
-        if (v > least)
-            return lower(B.open, row, before, v, o);
-        for (; !B.open.empty(); B.open.pop_back())
-            emit(B.open.back(), row, o);
-        if (v < least)
-            B.low.push_back({row, before, v});
+        range(B.low, B.open, row - 1, row, before, v, nodes[thread]);
     }
-
-    // rows [a, a + m) = block b; o[x - a]: the place of row x, from LEFT rows before a to RIGHT rows past the end
-    // (where there are such rows)
-    void read(u64 b, u64 a, u64 m, const u64* o, int thread) {
-        typedef long long i64;
-        Block& B = blocks[b][0];
-        B.clear();
-        Bits late;
-        const auto there = [&](i64 i) {
-            return (i >= 0 || a >= (u64)-i) && (i < 0 || a + i < n) && i < (i64)(m + RIGHT);
-        };
-        // [g]: what rows a + GAP * (g - 2) and GAP later share, and so all rows of the gap between them
-        const i64 gaps = m / GAP + 4;
-        static thread_local std::vector<u32> all, some;
-        all.assign(gaps + 1, 0);
-        for (i64 g = 0; g < gaps; g++) {
-            const i64 x = (g - 2) * (i64)GAP;
-            if (there(x) && there(x + GAP))
-                all[g] = common(o[x], o[x + GAP], 0, CAP);
-        }
-        // the most bytes that matter for the nodes in gap g
-        const auto most = [&](i64 g) {
-            return std::max(all[g], std::max(all[g - 1], all[g + 1]));
-        };
-        // the same in steps of FEW rows, which is half of the fewest rows of a string: [h]: rows a + FEW * (h - 1) and
-        // FEW later, up to the bytes that matter
-        const i64 fews = m / FEW + 3;
-        some.assign(fews + 1, 0);
-        for (i64 h = 0; h < fews; h++) {
-            const i64 x = (h - 1) * (i64)FEW, g = (x + 2 * (i64)GAP) / (i64)GAP;
-            if (there(x + 8 * (i64)FEW))
-                __builtin_prefetch(T + o[x + 8 * (i64)FEW]);
-            if (there(x) && there(x + FEW) && g < gaps)
-                some[h] = common(o[x], o[x + FEW], all[g], std::max(32u, most(g)));
-        }
-        const auto same_strings = [&](i64 h) {  // no string of enough rows starts or ends among the rows of step h
-            const u32 v = std::min(some[h], 32u);
-            return (!h || std::min(some[h - 1], 32u) <= v) && std::min(some[h + 1], 32u) <= v;
-        };
-        // rows a + x + 1 .. a + x + FEW, for x = FEW * (h - 1), are step h; row a is the last of step 0
-        for (i64 h = 0; h < fews; h++) {
-            const i64 x = (h - 1) * (i64)FEW, from = std::max<i64>(0, x + 1), to = std::min<i64>(m, x + FEW + 1);
-            if (from >= to)
-                continue;
-            const i64 g = (x + 2 * (i64)GAP) / (i64)GAP;
-            const u32 cap = most(g);
-            const bool one = some[h] >= std::max(cap, 8u) && h && same_strings(h);
-            if (const i64 q = h + 3;
-                q < fews &&
-                !(some[q] >= std::max(8u, most((x + 3 * (i64)FEW + 2 * (i64)GAP) / (i64)GAP)) && same_strings(q)))
-                for (i64 i = x + 3 * (i64)FEW + 1; i <= x + 4 * (i64)FEW && i < (i64)m; i++) {
-                    __builtin_prefetch(T + o[i]);
-                    __builtin_prefetch(T + o[i] + 31);
-                    if (some[q] > 64)
-                        __builtin_prefetch(T + std::min(n, o[i] + some[q]));
-                }
-            if (one) {  // the rows need no look at the text
-                if (some[h] < 32)
-                    start(B, a + from, o[from], some[h], thread);
-                range(B, a + from, o[from - 1], cap, thread);
-                continue;
-            }
-            __m256i before = _mm256_setzero_si256();
-            if (there(from - 1))
-                before = _mm256_loadu_si256((const __m256i*)(T + o[from - 1]));
-            for (i64 i = from; i < to; i++) {
-                const __m256i text = _mm256_loadu_si256((const __m256i*)(T + o[i]));
-                u32 l = (u32)_tzcnt_u32(~(u32)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text, before)));
-                before = text;
-                if (!(a + i))
-                    l = 0;
-                if (l < 32)
-                    start(B, a + i, o[i], l, thread);
-                if (l < 8 && o[i] + 8 < n)  // not those with the end of the text
-                    put_bytes((u64)_mm256_extract_epi64(text, 0), late);
-                if (a + i)
-                    range(B, a + i, o[i - 1],
-                          l < 32 || cap <= 32 ? std::min(l, cap) : common(o[i - 1], o[i], std::max(32u, some[h]), cap),
-                          thread);
-            }
-        }
-        finish(late);
+    // and of those with fewer rows, where v < SHORT; at: as for lower()
+    void range_of_few(Block& B, u64 row, u64 at, u32 v, int thread) {
+        range(B.low_few, B.open_few, B.last_few, row, at, v, few[thread]);
+        B.last_few = row;
+    }
+    template <class X>
+    static void range(std::vector<Low>& low, std::vector<Open>& open, u64 from, u64 row, u64 at, u32 v, List<X>& o) {
+        const u32 least = low.empty() ? ~0u : low.back().v;
+        if (v > least)
+            return lower(open, from, row, at, v, o);
+        for (; !open.empty(); open.pop_back())
+            emit(open.back(), row, o);
+        if (v < least)
+            low.push_back({row, at, v});
     }
 
     // what crosses borders; then the lists are complete
@@ -426,14 +375,14 @@ struct Prefixes {
             if (all[i]->row != ~0ULL)
                 all[i]->v = common(all[i - 1]->last, all[i]->at_first, 0, CAP);
         u64 lo[K], at[K];
-        std::vector<Open> st;
+        std::vector<Open> st, st_few;
         const auto from = [&](u32 k, u64 row, u64 p) {
             if (row)
-                emit(k, lo[k], at[k], row, entries[0]);
+                emit(k, lo[k], at[k], row, 0);
             lo[k] = row;
             at[k] = p;
         };
-        u64 before = 0;
+        u64 before = 0, last = 0;  // last: as last_few, of all blocks so far
         for (const Block* x : all) {
             const Block& B = *x;
             if (B.row != ~0ULL) {
@@ -441,24 +390,35 @@ struct Prefixes {
                     if (START_LENS[k] > B.v)
                         from(k, B.row, B.at_first);
                 if (B.row)
-                    lower(st, B.row, before, B.v, nodes[0]);
+                    lower(st, B.row - 1, B.row, before, B.v, nodes[0]);
+                if (B.row && B.v < Listing::SHORT) {
+                    lower(st_few, last, B.row, before, B.v, few[0]);
+                    last = B.row;
+                }
                 before = B.last;
             }
             for (u32 k = 0; k < K; k++)
                 if (B.first[k] != ~0ULL) {
                     if (B.first[k])
-                        emit(k, lo[k], at[k], B.first[k], entries[0]);
+                        emit(k, lo[k], at[k], B.first[k], 0);
                     lo[k] = B.lo[k];
                     at[k] = B.at[k];
                 }
             for (const Low& y : B.low)
-                lower(st, y.row, y.at, y.v, nodes[0]);
+                lower(st, y.row - 1, y.row, y.at, y.v, nodes[0]);
             st.insert(st.end(), B.open.begin(), B.open.end());
+            for (const Low& y : B.low_few)
+                lower(st_few, last, y.row, y.at, y.v, few[0]);
+            st_few.insert(st_few.end(), B.open_few.begin(), B.open_few.end());
+            if (B.last_few != ~0ULL)
+                last = B.last_few;
         }
         for (u32 k = 0; k < K; k++)
-            emit(k, lo[k], at[k], n, entries[0]);
+            emit(k, lo[k], at[k], n, 0);
         for (const Open& x : st)
             emit(x, n, nodes[0]);
+        for (const Open& x : st_few)
+            emit(x, n, few[0]);
     }
 
     void leave(const std::string& index, int threads) {
@@ -476,6 +436,7 @@ struct Prefixes {
         leave_list(list_name(index, "filter"), {n, k, 8, k}, {{filter.data(), k * 8}}, 1);
         list("starts", entries, START_ROWS, start_lens());
         list("nodes", nodes, NODE_ROWS, NODE_DEPTH);
+        list("few", few, Listing::FEW, Listing::SHORT);
     }
 };
 

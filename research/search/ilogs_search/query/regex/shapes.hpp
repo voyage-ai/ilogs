@@ -6,7 +6,7 @@
 namespace ilogs_search {
 struct RxShapes {
     enum : u32 { YES = 0, DEAD = 1 };
-    static constexpr size_t MOST = 4096;
+    static constexpr size_t MOST = 4096, WAYS = 20000;
     const RxNfa& N;
     RxDfa D;  // states of the expression on bytes: the places it has reached and the kind of the byte before. YES: a
               // match has ended, DEAD: none has begun, and none may begin any more
@@ -192,7 +192,12 @@ struct RxShapes {
         std::vector<Way> w;
         std::vector<u32> at;
         bool still = false;
+        size_t work = 0;
     };
+    // rough: of words with limits (W) only the classes and the longest run of digits and a-f are looked at, so that
+    // most of them are the same; limit: steps for one kind of word, after which it is a "perhaps"
+    bool rough = false;
+    size_t limit = ~0ULL;
     std::unordered_map<u64, Walk>
         walks;  // in, need: bits of the classes; has: those seen; at: the states after so many bytes
     static Word word(u8 t, u8 l1, u8 l2) {
@@ -230,9 +235,19 @@ struct RxShapes {
             w.need |= 64;
         return w;
     }  // need: 1: a capital, 128: a small letter
+    void roughly(bool yes) {
+        rough = yes;
+        limit = yes ? WAYS : ~0ULL;
+    }
     u32 through(u32 a, u8 t, u32 n, u8 l1, u8 l2, bool begin) {
-        const Word R = word(t, l1, l2);
-        Walk& W = walks[(u64)a << 32 | (u32)t << 24 | (u32)l1 << 16 | (u32)l2 << 8 | (u32)begin];
+        Word R = word(t, l1, l2);
+        u32 key = (u32)t << 24 | (u32)l1 << 16 | (u32)l2 << 8;
+        if (rough && t == 'W') {
+            R.d = R.u = R.us = ~0u;
+            R.need = 0;
+            key = (u32)t << 24 | (u32)R.in << 16 | (l1 == Shape::ANY ? 7u : l1 & 7u) << 8;
+        }
+        Walk& W = walks[(u64)a << 32 | key | (u32)begin];
         if (W.at.empty()) {
             for (u32 s : sets[a])
                 W.w.push_back({s, 0, 0, 0, 0, 0});
@@ -242,6 +257,12 @@ struct RxShapes {
         const auto one = [&] {
             if (W.still)
                 return;
+            if ((W.work += W.w.size()) > limit) {
+                W.still = true;
+                Set y{YES, DEAD};
+                W.at.assign(1, id(y));
+                return;
+            }
             std::vector<Way> o;
             for (const Way& w : W.w)
                 for (int c = 1; c < 7; c++) {
@@ -515,7 +536,7 @@ struct RxShapes {
     // false: the shapes do not help: a match without a word, or too many states
     // most, secs: false when more events than that may match, or it takes longer
     static bool find(const RxNfa& N, const Shapes& S, int T, Shapes::Ids& sure, Shapes::Ids& may, u64 most = ~0ULL,
-                     double secs = 1e9) {
+                     double secs = 1e9, bool rough = false) {
         if (!S.h || N.behind)
             return false;
         const double end = now() + secs;
@@ -528,6 +549,7 @@ struct RxShapes {
             own[0].reset(new RxShapes(N));
             if (!own[0]->start())
                 return false;
+            own[0]->roughly(rough);
         } catch (const std::length_error&) {
             return false;
         }
@@ -539,6 +561,7 @@ struct RxShapes {
                 if (!x || x->sets.size() > MOST) {
                     x.reset(new RxShapes(N));
                     x->start();
+                    x->roughly(rough);
                 }
                 x->sure.clear();
                 x->may.clear();

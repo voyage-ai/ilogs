@@ -62,8 +62,8 @@ struct Filt {
     void ask(u64 d) const {
         if (k == RANGE)
             hint(len ? (const void*)(D + d) : (const void*)(col->p + d * col->w));
-        else if (k == SET && !one)
-            hint(col->p + d * col->w);
+        else if (k == SET)
+            hint(one ? (const void*)(one + d / 64) : (const void*)(col->p + d * col->w));
         for (auto& s : sub)
             s.ask(d);
     }

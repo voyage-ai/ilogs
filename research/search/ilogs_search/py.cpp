@@ -222,6 +222,25 @@ static void bind_helpers(py::module_& m) {
         u64 c, p;
         return x.shards.at(0)->ht_count((const u8*)s.data(), s.size(), c, p) ? (long long)c : -1LL;
     });
+    // a string in listed.bin: (listed?, its rows or those that it can only be in, events, the newest events that are
+    // stored or None); None: not a string that is looked up there. Tests
+    m.def("listed", [](const Index& x, py::bytes q) -> py::object {
+        const std::string b = q;
+        const Shard& s = *x.shards.at(0);
+        if (!s.listed || !Listing::fits((const u8*)b.data(), b.size()))
+            return py::none();
+        const Listing::Hit h = s.listed.find((const u8*)b.data(), b.size());
+        py::object top = py::none();
+        if (h.record != Listing::NO_RECORD) {
+            const EvRec& r = s.tree.records[h.record];
+            top = py::cast(std::vector<u32>(r.top, std::find(r.top, r.top + 10, ~0u)));
+        }
+        return py::make_tuple(h.found, h.lo, h.hi, h.docs, top);
+    });
+    m.def("find_rows", [](const Index& x, py::bytes q) {
+        const std::string b = q;
+        return x.shards.at(0)->find((const u8*)b.data(), b.size());
+    });
     // the last lookup in the anchor table: (0 none, 1 answered, 2 too many candidates; candidates). Tests
     m.def("last_lookup", []() {
         auto r = py::make_tuple(g_params.last_state, g_params.last_candidates);

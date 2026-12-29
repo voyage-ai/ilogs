@@ -91,15 +91,20 @@ struct SetBuilder {
     }
 
     // The sets that set i may refer to, to o: those of the shorter strings inside its string, the nearest first, that
-    // `ok` lets pass; no more are looked for once there are `most`. q: the strings seen
-    template <class F> void nearest_sets(int i, size_t most, F ok, std::vector<int>& q, std::vector<int>& o) const {
+    // `ok` lets pass; no more are looked for once there are `most`. q: the strings seen; seen: per string, for which i
+    // last (a long run of one byte has thousands of strings in each other)
+    template <class F>
+    void nearest_sets(int i, size_t most, F ok, std::vector<int>& seen, std::vector<int>& q,
+                      std::vector<int>& o) const {
         const std::vector<int>& up = nesting.up;
         const std::vector<int>& suf = nesting.suf;
         q.assign(1, i);
+        seen[i] = i;
         o.clear();
         for (size_t k = 0; k < q.size() && o.size() < most; k++)
             for (int y : {up[q[k]], suf[q[k]]})
-                if (y >= 0 && std::find(q.begin(), q.end(), y) == q.end()) {
+                if (y >= 0 && seen[y] != i) {
+                    seen[y] = i;
                     q.push_back(y);
                     if (const int t = to[y];
                         t != i && ok(t) && raw[t]->docs > raw[i]->docs && std::find(o.begin(), o.end(), t) == o.end())
@@ -118,18 +123,18 @@ struct SetBuilder {
         std::vector<std::vector<std::pair<int, double>>> counted(m);
 #pragma omp parallel
         {
-            std::vector<int> q, o;
+            std::vector<int> seen(m, -1), q, o;
 #pragma omp for schedule(dynamic, 64)
             for (size_t j = 0; j < ord.size(); j++) {
                 const int i = ord[j];
-                nearest_sets(i, 32, [](int) { return true; }, q, o);
+                nearest_sets(i, 32, [](int) { return true; }, seen, q, o);
                 for (int t : o)
                     counted[i].push_back({t, bytes_against(i, t)});
             }
         }
-        std::vector<int> q, o;  // q: strings seen; o: the sets that may be referred to
+        std::vector<int> seen(m, -1), q, o;  // o: the sets that may be referred to
         for (int i : ord) {
-            nearest_sets(i, 24, [&](int t) { return deep[t] < (int)Sets::DEPTH; }, q, o);
+            nearest_sets(i, 24, [&](int t) { return deep[t] < (int)Sets::DEPTH; }, seen, q, o);
             double best = (double)raw[i]->size;
             for (size_t k = 0; k < o.size(); k++) {
                 const auto c = std::find_if(counted[i].begin(), counted[i].end(),

@@ -25,6 +25,9 @@ static inline const RowsOrSteps& rows_or_steps() {
         disk{95000, 360000, 5000, 5000};
     return g_on_disk ? disk : memory;
 }
+// on a disk, a string that listed.bin does not have: the rows that are few enough at once, the most whose events are
+// read, and the most pages of their texts
+constexpr u64 LISTED_FEW_ROWS = 8, LISTED_MOST_ROWS = 256, LISTED_MOST_PAGES = 64;
 constexpr u64 FEW_ROWS = 256;      // more rows than this are never turned into events during a search
 constexpr u64 FEW_ROWS_LONG = 32;  // the same when the anchor table finds long strings first
 constexpr u64 LONG_PATTERN = 44;   // from this length on a string is looked up by its rarest part
@@ -120,6 +123,9 @@ constexpr int RX_COUNT_STEPS = 3000;          // steps of the cover per thread f
 constexpr int RX_COUNT_FOLLOW = 1500;         // for following its strings
 constexpr double ROW_FOLLOW_S = 7e-8;         // per open row that is followed in the index,
 constexpr double EVENT_READ_S = 1e-7;         // per event that is read instead
+constexpr double EVENT_LEFT_S = 4e-7;         // per event that may match and is read
+constexpr double ROW_OPEN_S = 1.2e-7;         // per row that is followed until it is known to be of a match
+constexpr double RX_LARGEST_LEAST_S = .11;    // the strings with the most rows first: when reading would take longer
 constexpr u64 MANY_ROWS = 1500000;            // more rows of one piece than this are no short list of events
 constexpr int RX_NEWEST_STEPS = 1000;         // the same for the newest,
 constexpr int RX_NEWEST_FOLLOW = 600;

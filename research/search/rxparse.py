@@ -105,6 +105,9 @@ POSIX = {
     "xdigit": "0-9a-fA-F",
     "blank": r" \t",
     "punct": r"!-/:-@\[-`{-~",
+    "cntrl": r"\x00-\x1f\x7f",
+    "print": " -~",
+    "graph": "!-~",
 }
 
 

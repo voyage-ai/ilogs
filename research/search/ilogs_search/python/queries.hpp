@@ -1015,7 +1015,10 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
         const size_t left = k - std::min(k, top.size());
         find_one(s, (const u8*)q.data(), q.size(), true, o);
         const char* how;
-        if (const EvRec* r = s.record(o.z)) {
+        if (!left && o.docs >= 0) {
+            docs += o.docs;
+            how = "stored";
+        } else if (const EvRec* r = o.record(s)) {
             if (left > 10 && r->docs > 10)
                 return false;
             for (size_t j = 0; j < std::min<size_t>(left, 10) && r->top[j] != ~0u; j++)

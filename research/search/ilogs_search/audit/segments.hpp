@@ -49,10 +49,7 @@ inline const Col* column(const Cols& cols, const char* name) {
 }
 
 inline u32 code_of(const Col* col, const char* value) {
-    if (!col)
-        return ~0u;
-    const auto it = col->code.find(value);
-    return it == col->code.end() ? ~0u : it->second;
+    return col ? col->values.find(value) : Names::NONE;
 }
 
 inline Segment make_segment(const Shard& shard, const Cols& cols, const Dead* dead, u64 base) {

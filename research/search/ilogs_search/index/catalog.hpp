@@ -98,7 +98,7 @@ struct Pieces {
 // Keys: values of fields and what else a segment has
 struct Key {
     static constexpr int ROWS = 12;
-    static u64 hash(const std::string& s, u64 seed) {
+    static u64 hash(std::string_view s, u64 seed) {
         u64 h = Pieces::mix(s.size() + (seed << 32) + 1);
         for (size_t i = 0; i < s.size(); i += 8) {
             u64 x = 0;
@@ -107,7 +107,7 @@ struct Key {
         }
         return h;
     }
-    static u64 value(const std::string& field, const std::string& v) { return hash(v, hash(field, 1)); }
+    static u64 value(const std::string& field, std::string_view v) { return hash(v, hash(field, 1)); }
     static u64 hour(u64 t) { return Pieces::mix(t / 3600 + (2ULL << 40)); }
     static u64 day(u64 t) { return Pieces::mix(t / 86400 + (3ULL << 40)); }
     // the best score of the events with a value: it has the levels up to there

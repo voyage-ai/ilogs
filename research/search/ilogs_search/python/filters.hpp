@@ -83,10 +83,9 @@ inline Filt Index::filter(size_t i, const py::handle& h) const {
             f.d1 = 0;
         }
         for (auto& x : vs) {
-            auto it = c->code.find(x);
-            if (it == c->code.end() || f.lut[it->second])
+            const u32 k = c->values.find(x);
+            if (k == Names::NONE || f.lut[k])
                 continue;
-            const u32 k = it->second;
             f.lut[k] = 1;
             f.codes.push_back(k);
             f.zmask |= 1ULL << (k & 63);
@@ -153,7 +152,7 @@ inline const std::vector<PyObject*>& Index::names(const Col& c) {
     typedef std::vector<PyObject*> V;
     if (!c.names) {
         auto v = std::make_unique<V>();
-        for (auto& x : c.values) {
+        for (const std::string_view x : c.values) {
             PyObject* o = PyUnicode_DecodeUTF8(x.data(), (Py_ssize_t)x.size(), "replace");
             if (!o)
                 throw py::error_already_set();

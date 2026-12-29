@@ -197,10 +197,15 @@ template <class Nodes> struct RowPass {
             const Frequent& counted, const Frequent& with_set, int threads)
         : s(s), v(v), parent(parent), facts(facts), counted(counted), with_set(with_set), n(s.h.n), N(s.h.ndocs),
           zones((N + 4095) / 4096),
-          K((int)std::max<u64>(std::min<u64>(on_own_cores(threads), n / GROUP + 1), (n >> 31) + 1)), rec(v.size()),
-          lists(K + 1), sets(with_set.size()), groups(facts.values * ((n + GROUP - 1) / GROUP), NearGroup{}),
-          numbers(K), docs(K), seen(K), part(K), twice(K) {}
+          K((int)std::max<u64>(std::min<u64>({(u64)on_own_cores(threads), n / GROUP + 1, tables(n, N)}),
+                               (n >> 31) + 1)),
+          rec(v.size()), lists(K + 1), sets(with_set.size()),
+          groups(facts.values * ((n + GROUP - 1) / GROUP), NearGroup{}), numbers(K), docs(K), seen(K), part(K),
+          twice(K) {}
 
+    // Every stretch has a table of all events: no more stretches than have tables of 2 bytes per byte of text, else
+    // 100 M short events took 100 GB; a few in any case
+    static u64 tables(u64 n, u64 N) { return std::max<u64>(16, 2 * n / (N * sizeof(Doc<u64>))); }
     u64 from(int c) const { return c >= K ? n : n / GROUP * c / K * GROUP; }
 
     void run(int threads) { facts.narrow() ? run_as<u32>(threads) : run_as<u64>(threads); }

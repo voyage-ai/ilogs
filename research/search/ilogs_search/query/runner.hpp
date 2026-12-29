@@ -105,6 +105,7 @@ struct Runner {
     bool rows(const std::string& x, u64& lo, u64& hi) const;
     void look_up(const Strs& x) const;
     bool rows(int i, u64& lo, u64& hi) const;
+    const HtSlot* slot(int i) const;
     std::vector<u64> locate_docs() const;
     bool back(u64& from, std::vector<u64>& out, int most, double budget) const;
     void newest_fields(u64 from, std::vector<u64>& out, const size_t most) const;
@@ -382,6 +383,8 @@ struct Runner {
         struct Need {
             std::vector<std::pair<double, int>> c;
             int seg = -1, whole = -1;
+            EvSet::P may;         // events that may match and are not in `got`: those in the rows of
+            std::vector<int> by;  // these covers
             u32 sure = 0;
         };
         std::vector<Need> need;
@@ -392,6 +395,8 @@ struct Runner {
         double cost = 0;                     // seconds for all sets
         u64 ny = 0;
         std::vector<Work> work;
+        double event_s = 0;  // to read one of the events that are left; 0: not measured
+        EvSet::P got;        // for counts: events of rows of matches that were looked up already (rx_largest)
         // for counts. Y: events that match, M and chains: that may
         EvSet::P Y, M;
         struct Chain {
@@ -408,8 +413,13 @@ struct Runner {
     static u64 rx_few();
     bool rx_plan(u64 steps, u64 follow, double limit = 1e9) const;
     int rx_cover(int root, u64 most, double limit, bool again = false) const;
-    int rx_whole(const RxAlts::Alt& a, u64 steps, double limit, double end) const;
-    void rx_grow(int i, double steps, u64 few) const;
+    int rx_whole(const RxAlts::Alt& a, u64 steps, double limit, double end, RxPlan::Need& m) const;
+    void rx_grow(int i, double steps, u64 few, double most = 2e6) const;
+    bool rx_largest(int i, u64 few, const RxAlts::Alt& a, RxPlan::Need& m) const;
+    bool rx_many(const RxAlts::Alt& a) const;
+    double rx_threads() const;
+    double rx_taste(const EvSet& a) const;
+    std::vector<u8> filter_zones() const;
     u64 size(EvSet& a) const;
     void join(EvSet& a, EvSet& b) const;
     void both(EvSet& a, const EvSet& b) const;
@@ -419,6 +429,8 @@ struct Runner {
     static int shape_off();
     double to_read(double events) const;
     bool shape_first() const;
+    mutable bool quick = false;       // a plan without rx_largest, only to see whether there is much to read
+    mutable EvSet* shaped = nullptr;  // while a plan is made: the events that the shapes of words leave
     bool rx_shapes(EvSet::P& Y, EvSet::P& M, double left, double most, double secs) const;
     void shape_sets(EvSet& Y, EvSet* M) const;
     bool shape_plan() const;
@@ -642,6 +654,9 @@ inline void Runner::pick() {
             for (auto& x : c)
                 if (!x.empty())
                     v.push_back(&x);
+        for (auto* x : v)
+            if (s.listed && Listing::fits((const u8*)x->data(), x->size()))
+                s.listed.page_of((const u8*)x->data(), x->size());
         par((int)std::min<size_t>(v.size(), 16), v.size(), [&](size_t i, int) {
             One y;
             find_one(s, (const u8*)v[i]->data(), v[i]->size(), true, y);
@@ -658,7 +673,8 @@ inline void Runner::pick() {
             One& y = g[i++];
             if (x.empty())
                 y.occ = y.H.hi = s.h.n;
-            else if (const auto at = q.rows ? q.rows->find(x) : RowsOf::iterator(); q.rows && at != q.rows->end()) {
+            else if (const auto at = q.rows ? q.rows->find(x) : RowsOf::iterator();
+                     q.rows && !s.listed && at != q.rows->end()) {
                 std::tie(y.H.lo, y.H.hi) = at->second;
                 y.occ = y.H.count();
                 u64 n, p;

@@ -16,6 +16,7 @@
 #include "index/anchors.hpp"
 #include "index/bwt.hpp"
 #include "index/header.hpp"
+#include "index/listed.hpp"
 #include "index/marks.hpp"
 #include "index/rows.hpp"
 #include "index/shelf.hpp"
@@ -49,6 +50,7 @@ struct Shard {
     PrefixTables tables;
     Starts starts;
     HeavyTree tree;
+    Listing listed;
     BlockNewest newest;
     Anchors anchors;
     RowTab row_events;
@@ -112,6 +114,10 @@ struct Shard {
             row_events.open(d + "/rows.bin", ram, h.n, h.ndocs);
         if (!switches().no_starts)
             starts.open(d + "/starts.bin", ram, h.n);
+        if (tree.record_of)
+            listed.open(d + "/listed.bin", ram, h.n);
+        if (listed && listed.h->records != ((const EvHeader*)tree.events_file.p)->pad[0])
+            throw std::runtime_error("listed.bin does not belong to ev.bin " + d);
     }
 
     // the files that open.bin has the arrays of
@@ -251,6 +257,9 @@ struct Shard {
     inline std::pair<u64, u64> find(const u8* q, size_t m) const {
         if (m == 0)
             return {0, h.n};
+        if (listed && Listing::fits(q, m))
+            if (const Listing::Hit x = listed.find(q, m); x.found || x.lo >= x.hi)
+                return x.found ? std::make_pair(x.lo, x.hi) : std::pair<u64, u64>(0, 0);
         u64 lo, hi;
         const size_t k0 = start(q, m, lo, hi);
         if (lo >= hi)
@@ -480,6 +489,63 @@ struct Shard {
                     }
                 }
         }
+    }
+    // On a disk: q by listed.bin. Not listed: its events are among those of the rows that it and its ends can only be
+    // in, and few events are in several such ranges of rows; q is looked for in the texts of these. false: nothing
+    // known
+    bool by_list(const u8* q, size_t m, Listing::Hit& x, std::vector<u64>& pos) const {
+        if (!listed || !Listing::fits(q, m))
+            return false;
+        x = listed.find(q, m);
+        if (x.found || x.lo >= x.hi)
+            return true;
+        if (!row_events || text.z)
+            return false;
+        constexpr size_t ENDS = 3;
+        std::vector<Span> v{{x.lo, x.hi}};
+        if (x.hi - x.lo > cost::LISTED_FEW_ROWS && m >= 8) {
+            const size_t step = m / (ENDS + 1);
+            for (size_t i = 1; i <= ENDS; i++)
+                listed.page_of(q + i * step, m - i * step);
+            for (size_t i = 1; i <= ENDS; i++) {
+                const Listing::Hit y = listed.find(q + i * step, m - i * step);
+                v.push_back({y.lo, y.hi});
+                if (y.lo >= y.hi) {
+                    x.lo = x.hi;
+                    return true;
+                }
+            }
+        }
+        const auto rows = [](const Span& x) {
+            return x.second - x.first;
+        };
+        std::sort(v.begin(), v.end(), [&](const Span& a, const Span& b) { return rows(a) < rows(b); });
+        while (!v.empty() && rows(v.back()) > cost::LISTED_MOST_ROWS)
+            v.pop_back();
+        if (v.empty())
+            return false;
+        std::vector<uint32_t> d, all, both;
+        docs_of(v.data(), v.size(), all);
+        const uint32_t* from = all.data();
+        for (size_t i = 0; i < v.size(); i++) {
+            std::vector<uint32_t> e(from, from + rows(v[i]));
+            from += e.size();
+            std::sort(e.begin(), e.end());
+            e.erase(std::unique(e.begin(), e.end()), e.end());
+            both.clear();
+            std::set_intersection(d.begin(), d.end(), e.begin(), e.end(), std::back_inserter(both));
+            d.swap(i ? both : e);
+        }
+        for (u32 e : d)
+            hint_pages(doc_start + e, 16);
+        u64 pages = 0;
+        for (u32 e : d)
+            pages += 1 + ((e + 1 < h.ndocs ? doc_start[e + 1] : h.n - 1) - doc_start[e]) / 4096;
+        if (pages > cost::LISTED_MOST_PAGES)
+            return false;
+        pos.clear();
+        in_events(q, m, d.data(), d.size(), pos);
+        return true;
     }
     // a long string: of some parts of it the one with the fewest rows is looked up, and q in the events of these rows.
     // false: too many, pos empty

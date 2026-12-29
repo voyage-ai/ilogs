@@ -1,0 +1,208 @@
+{
+ "from": "tests of single changes of v13, 29 Dec 2026; one run each unless noted",
+ "short": {
+  "from": "other agent logs, v12 and v13 before its last changes, one build each on one node",
+  "text": 50599585659,
+  "events": 152608033,
+  "v12": {
+   "all": 477.61,
+   "cpu_seconds": 25464,
+   "peak_gb": 316,
+   "size": 244951001969
+  },
+  "v13": {
+   "all": 475.3,
+   "cpu_seconds": 25724,
+   "peak_gb": 315,
+   "size": 252886566828
+  }
+ },
+ "cold": {
+  "from": "scripts/bench_cold.py: 300 searches of agents a kind, no page in memory, v12 and v13 in turns; [median ms, median pages read]",
+  "count": {
+   "v12": [
+    0.41,
+    14.0
+   ],
+   "v13": [
+    0.125,
+    1.0
+   ]
+  },
+  "newest": {
+   "v12": [
+    0.377,
+    14.0
+   ],
+   "v13": [
+    0.204,
+    2.0
+   ]
+  },
+  "newest, tool": {
+   "v12": [
+    1.722,
+    232.0
+   ],
+   "v13": [
+    1.31,
+    113.0
+   ]
+  },
+  "newest, error": {
+   "v12": [
+    1.802,
+    254.5
+   ],
+   "v13": [
+    1.382,
+    116.5
+   ]
+  },
+  "newest, days": {
+   "v12": [
+    0.752,
+    30.0
+   ],
+   "v13": [
+    0.588,
+    24.0
+   ]
+  },
+  "count, tool": {
+   "v12": [
+    0.883,
+    24.0
+   ],
+   "v13": [
+    0.716,
+    15.0
+   ]
+  },
+  "newest, session": {
+   "v12": [
+    0.883,
+    41.5
+   ],
+   "v13": [
+    0.751,
+    46.5
+   ]
+  },
+  "absent count": {
+   "v12": [
+    0.586,
+    21.0
+   ],
+   "v13": [
+    0.534,
+    15.0
+   ]
+  },
+  "two": {
+   "v12": [
+    1.953,
+    145.5
+   ],
+   "v13": [
+    1.695,
+    119.0
+   ]
+  },
+  "two count": {
+   "v12": [
+    1.674,
+    112.5
+   ],
+   "v13": [
+    1.6,
+    102.5
+   ]
+  },
+  "any": {
+   "v12": [
+    0.858,
+    44.0
+   ],
+   "v13": [
+    0.453,
+    10.0
+   ]
+  },
+  "any count": {
+   "v12": [
+    4.139,
+    551.5
+   ],
+   "v13": [
+    4.411,
+    509.0
+   ]
+  }
+ },
+ "delay30": {
+  "from": "simulated: a page is there 30 ms after it was asked for; mean ms, v12 and v13, 100 searches a kind",
+  "count": [
+   183,
+   85
+  ],
+  "newest": [
+   183,
+   119
+  ],
+  "newest, tool": [
+   1453,
+   387
+  ],
+  "any": [
+   301,
+   178
+  ]
+ },
+ "regex": {
+  "from": "scripts/bench_rx.py: 1,041 expressions of agents, 3 rounds in turns, 16 processes; mean ms",
+  "v12": 21.9,
+  "v13": 17.6
+ },
+ "run": {
+  "from": "50 GB of the usual logs and one event with 40 MB of one character",
+  "v12": {
+   "all": 651,
+   "peak_gb": 718
+  },
+  "v13": {
+   "all": 354,
+   "peak_gb": 315
+  }
+ },
+ "listed_mb": 22,
+ "tiny": {
+  "from": "19 GB of logs with 175 million events, 128 threads; peak GB before and after the change that shares the memory",
+  "v12": 357,
+  "v13": 163
+ },
+ "node": {
+  "from": "v12, whole node, 176 threads, four segments, two builds at a time; seconds, bytes per segment, peak GB",
+  "usual": [
+   1057,
+   49740741245,
+   585
+  ],
+  "short": [
+   1270,
+   50599585659,
+   619
+  ]
+ },
+ "taken": {
+  "from": "tests/test_taken.py on two small indexes",
+  "answers": 6300,
+  "v11": 16,
+  "v12": 33,
+  "v13": 0,
+  "worst": [
+   82,
+   2110
+  ]
+ }
+}

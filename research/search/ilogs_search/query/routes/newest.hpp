@@ -261,8 +261,8 @@ struct Direct {
         alignas(64) u32 o[16];
         const __m512i F = _mm512_set1_epi32((int)from);
         for (size_t i = 0; i < n; i += 16) {
-            if (g_on_disk && i % 256 == 0 && !bm)
-                for (size_t j = i; j < std::min(n, i + 256); j++)
+            if (g_on_disk && i % 1024 == 0)
+                for (size_t j = i; j < std::min(n, i + 1024); j++)
                     if (d[j] >= t.lo && d[j] < from)
                         f.ask(d[j]);
             const __mmask16 in = n - i >= 16 ? 0xFFFF : (1u << (n - i)) - 1;
@@ -512,12 +512,14 @@ struct Direct {
                 x = std::max(x, p.top[i]);
             return x;
         };
+        // the tables are of the very values that the filter asks for: their events need no test
+        const bool sure = f.k == Filt::SET && !f.dead;
         const auto offer = [&](u32 x) {
             if (x <= from && x > t.lo) {
                 u32& g = gone[(x - 1) & 255];
                 if (g != x - 1) {
                     g = x - 1;
-                    if (f.test(x - 1))
+                    if (sure || f.test(x - 1))
                         t.add(x - 1);
                 }
             }

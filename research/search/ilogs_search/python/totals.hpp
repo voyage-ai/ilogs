@@ -394,7 +394,7 @@ inline void Index::find_gone(Covered& c) {
             for (u32 d : l)
                 if (dead.has(d)) {
                     auto& v = more[d];
-                    const u32 x = code[4].at(tool.values[k]);
+                    const u32 x = code[4].at(std::string(tool.values[k]));
                     if (std::find(v.begin(), v.end(), x) == v.end())
                         v.push_back(x);
                 }
@@ -402,7 +402,7 @@ inline void Index::find_gone(Covered& c) {
             std::vector<u32> key;
             for (int f = 0; f < 5; f++) {
                 const Col& x = C.c.at(Counts::FIELDS[f]);
-                key.push_back(code[f].at(x.values[x.at(d)]));
+                key.push_back(code[f].at(std::string(x.values[x.at(d)])));
             }
             if (const auto x = more.find(d); x != more.end())
                 key.insert(key.end(), x->second.begin(), x->second.end());

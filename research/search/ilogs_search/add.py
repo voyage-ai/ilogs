@@ -15,10 +15,25 @@ SHM = dict(ILOGS_DA_DIR="/dev/shm")  # ilogs_build2 leaves lists of the frequent
 # by 256 MB at once and keeps what is freed
 MALLOC = dict(MALLOC_TOP_PAD_=str(1 << 28), MALLOC_TRIM_THRESHOLD_=str(1 << 36), MALLOC_MMAP_THRESHOLD_=str(1 << 25))
 MOST = 1 << 36  # bytes of text of a segment: several files hold places in the text in 36 bits
+# Memory that a build needs at its peak, about: bytes per byte of text and per event (measured from 0.5 to 54 GB of text
+# and up to 240 M events, with 48 and 128 threads)
+PER_BYTE, PER_EVENT = 6, 350
 
 
 # a builder ends when this process ends, however it ends: one that is left behind would run on for hours
 WITH_PARENT = ["setpriv", "--pdeathsig", "KILL"] if shutil.which("setpriv") else []
+
+
+def memory():
+    """Bytes of memory that this process may use: all of the machine, or less if its control group has a limit"""
+    most = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    with contextlib.suppress(OSError, IndexError):
+        group = [x[3:].strip() for x in open("/proc/self/cgroup") if x.startswith("0::")][0]
+        while group.strip("/"):
+            with contextlib.suppress(OSError, ValueError):  # no file, or "max"
+                most = min(most, int(open(f"/sys/fs/cgroup{group}/memory.max").read()))
+            group = os.path.dirname(group)
+    return most
 
 
 def environment(env):
@@ -129,6 +144,9 @@ def run(*a, on_line=None, live=None, **env):
                 live.discard(p)
             if p.poll() is None:
                 p.kill()
+        err.seek(0)
+        if p.returncode == -9 and not err.read(1):
+            raise RuntimeError(f"{a[0]}: ended by the system, most likely as there was no more memory")
         err.seek(0)
         if p.returncode:
             raise RuntimeError(f"{a[0]}: {err.read()[-500:]}")
@@ -271,12 +289,21 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     with open(out + ".plan", "w") as f:
         f.write(" ".join([out] + parts) + "\n")
     size = sum(os.path.getsize(p + ".text") for p in parts)
-    if not any(os.path.getsize(p + ".doff") for p in parts) or size >= MOST:
+    events = sum(os.path.getsize(p + ".doff") for p in parts) // 8
+    need, there = PER_BYTE * size + PER_EVENT * events, memory()
+    if not events or size >= MOST or need > there:
         shutil.rmtree(out)
         shutil.rmtree(out + ".prep", ignore_errors=True)
+        os.remove(out + ".plan")
         if size >= MOST:
             raise ValueError(
                 f"{size / 1e9:.0f} GB of text are too much for one segment (about 50 GB are best): split them"
+            )
+        if events:
+            raise ValueError(
+                f"a segment of {size / 1e9:.1f} GB of text and {events / 1e6:.1f} M events takes about "
+                f"{need / 1e9:.0f} GB of memory to build, "
+                f"and here are {there / 1e9:.0f} GB: split the logs, or build on a larger machine"
             )
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
     small = size < 5e8
@@ -363,7 +390,7 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     try:
         steps.wait()
     finally:
-        for f in (da + ".starts", da + ".nodes", da + ".filter", out + ".plan"):
+        for f in (da + ".starts", da + ".nodes", da + ".few", da + ".filter", out + ".plan"):
             forget(f)
     os.remove(out + "/parts.txt")  # the text is in text.bin, the metadata in meta.zix: a search reads no part any more
     took["all"] = round(time.time() - t0, 2)

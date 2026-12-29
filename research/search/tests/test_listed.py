@@ -1,0 +1,45 @@
+"""listed.bin (the strings that an index on a disk looks up first) against the same index in memory, which does not
+use it: rows, events, newest events; and the rows that a string which is not listed can only be in.
+  ILOGS_BUILD=... python tests/test_listed.py INDEX [n]
+Of an index with several segments only the answers are compared; give one segment for the rest"""
+
+import glob, os, random, sys
+
+import common  # noqa: F401 (the paths)
+import ilogs_search
+
+d, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5000
+disk, memory = ilogs_search.Index(d, False), ilogs_search.Index(d, True)
+N = memory.shard_n(0) - 1
+one = len(glob.glob(d + "/shard_*")) < 2
+r = random.Random(int(os.environ.get("SEED", 1)))
+assert ilogs_search.listed(memory, b"a") is None and ilogs_search.listed(disk, b"a")
+listed = few = none = 0
+for _ in range(n):
+    m = r.randrange(1, 48)
+    p = r.randrange(max(1, N - m))
+    q = memory.text_slice(0, p, m)
+    if r.random() < 0.3:  # mostly strings that do not occur, or seldom
+        i = r.randrange(m)
+        q = q[:i] + bytes([r.choice(q) if r.random() < 0.5 else r.randrange(1, 250)]) + q[i + 1 :]
+    assert tuple(disk.events(q, 10**9, 10)[:3]) == tuple(memory.events(q, 10**9, 10)[:3])
+    if not one:
+        continue
+    x = ilogs_search.listed(disk, q)
+    if b"\xff" in q or b"\xfa" in q:
+        assert x is None
+        continue
+    lo, hi = ilogs_search.find_rows(memory, q)
+    found, a, b, docs, top = x
+    if found:
+        listed += 1
+        e = memory.events(q, 10**9, 10)
+        assert (a, b, docs) == (lo, hi, e[1]), (m, a, b, docs, lo, hi, e[1])
+        assert (top is not None) == (hi - lo >= 256) and (top is None or top == list(e[2]))
+    else:
+        assert hi - lo < (32 if m <= 32 else 256), (m, hi - lo)
+        assert lo == hi or a <= lo < hi <= b, (m, a, b, lo, hi)
+        few += hi > lo
+        none += a == b
+    assert ilogs_search.find_rows(disk, q) == (lo, hi)
+print(f"ok {listed} strings listed, {few} with fewer rows, {none} known to be nowhere")

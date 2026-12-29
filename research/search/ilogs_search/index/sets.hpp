@@ -1,11 +1,11 @@
 // The exact events of frequent strings (sets.bin, optional; needs ht.bin), one zone of 4096 events at a time: every
-// string of the tree with at least 1 / 200000 of all rows has the set of its events. Equal sets are stored once. In a
-// zone a set is a list of places (of its events or of the others: up to 64 with 12 bits each; more with a byte each
-// after how many there are in each 256 events, 16 bytes) or 4096 bits. The events of a string also hold
-// every shorter string inside it, so a set may refer to one that holds it (its string without the last or the first
-// bytes) and give less: nothing (the same events), the places that go, or one bit per event of the other; at most DEPTH
-// such steps. Directory of a set: per 14 zones 32 bytes, where their data starts and per zone the number of events and
-// the kind. So numbers of events need no data. Less frequent strings: the events of all their rows.
+// string of the tree with at least 1 / 200000 of all rows, and a row for every 2048 events, has the set of its events.
+// In a zone a set is a list of places (of its events or of the others: up to 64 with 12 bits each; more with a byte
+// each after how many there are in each 256 events, 16 bytes) or 4096 bits. The events of a string also hold every
+// shorter string inside it, so a set may refer to one that holds it (its string without the last or the first bytes)
+// and give less: nothing (the same events), the places that go, or one bit per event of the other; at most DEPTH such
+// steps. Directory of a set: per 14 zones 32 bytes, where their data starts and per zone the number of events and the
+// kind. So numbers of events need no data. Less frequent strings: the events of all their rows.
 #pragma once
 #include "index/shard.hpp"
 namespace ilogs_search {
@@ -475,32 +475,35 @@ struct Sets {
                 [&](u64 lo, u64 hi) { rest.push_back({lo, hi}); });
         std::sort(sets.begin(), sets.end());
         sets.erase(std::unique(sets.begin(), sets.end()), sets.end());
+        std::vector<View> v;
+        u64 docs = 0;
         for (const u32 y : sets) {
             if (st[y].ref != NOREF && std::binary_search(sets.begin(), sets.end(), st[y].ref))
                 continue;  // its events are among those of the other
-            const View v = view(y);
-            v.ask_counts(0, nz);
-            v.ask(0, nz, [&](u64 z) { return !may || may[z]; });
-            par(v.docs < 50000 ? 1 : T, (nz + 63) / 64, [&](size_t i, int) {
-                u64 m[64];
-                View::At a[64];
-                const u64 z0 = i * 64;
+            v.push_back(view(y));
+            v.back().ask_counts(0, nz);
+            docs += v.back().docs;
+        }
+        for (auto& x : v)
+            x.ask(0, nz, [&](u64 z) { return !may || may[z]; });
+        // 64 zones of all sets, then the next ones: so the part of o that is written stays in the cache of the core
+        par(docs < 50000 ? 1 : T, v.empty() ? 0 : (nz + 63) / 64, [&](size_t i, int) {
+            View::At a[64];
+            const u64 z0 = i * 64;
+            for (auto& x : v) {
                 u64 use = 0;  // the reads of 64 zones overlap
                 for (u64 z = z0; z < std::min(nz, z0 + 64); z++)
-                    if ((!may || may[z]) && v.count(z)) {
-                        v.find(z, a[z - z0]);
+                    if ((!may || may[z]) && x.count(z)) {
+                        x.find(z, a[z - z0]);
                         use |= 1ULL << (z - z0);
                     }
                 for (; use; use &= use - 1) {
                     const u32 k = (u32)__builtin_ctzll(use);
-                    v.get(a[k], z0 + k, m);
-                    u64* w = &o.w[(z0 + k) * 64];
-                    for (int j = 0; j < 64; j++)
-                        w[j] |= m[j];
+                    x.add(a[k], z0 + k, &o.w[(z0 + k) * 64]);
                     o.z[z0 + k] = 1;
                 }
-            });
-        }
+            }
+        });
         if (!rest.empty())
             fill(s, rest, o, T);
     }

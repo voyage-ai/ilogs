@@ -8,6 +8,7 @@
 #include <mutex>
 #include <parallel/algorithm>
 #include "core/crew.hpp"
+#include "index/names.hpp"
 #include "index/near.hpp"
 #include "index/shelf.hpp"
 #include "index/strings.hpp"
@@ -19,8 +20,7 @@ namespace ilogs_search {
 struct Col {
     std::string type;
     const u8* p = nullptr;
-    std::vector<std::string> values;
-    std::unordered_map<std::string, u32> code;
+    Names values;
     Array<u64> count;
     int w = 0;
     Nested<u64> bm;
@@ -38,9 +38,9 @@ struct Runs;
 struct SessionFiles;
 struct Peaks;
 struct Cols {
-    std::vector<std::string> scored; /* fields of scores.bin */
-    Region r, r2, r3;
-    Shelf shelf;  // not open: make() and Runs::open make what it would hold
+    std::vector<std::string> scored;       /* fields of scores.bin */
+    Region r, r2, r3, names, swarm_names;  // the last two: the names of the values
+    Shelf shelf;                           // not open: make() and Runs::open make what it would hold
     std::vector<std::shared_ptr<SwarmColumn>> swarm;
     const NearHeader* nh = nullptr;
     std::map<std::string, Col> c;
@@ -72,13 +72,19 @@ struct Cols {
     std::shared_ptr<SessionFiles> session_files;
     std::map<std::string, Array<u32>>
         best;  // the most() events with the highest score of each classifier, newest first among equals
-    u64 most() const { return std::max<u64>(65536, n / 512); }
-    void find_best() {
-        const u64 BEST = most();
+    // (of few and long events, a sixteenth: most of them, for every classifier, were more than the text)
+    u64 most() const { return std::min(std::max<u64>(65536, n / 512), std::max<u64>(1024, n / 16)); }
+    void find_best(const std::string& dir) {
         std::vector<std::pair<const Col*, Array<u32>*>> v;
         for (auto& [nm, k] : c)
             if (k.w == 1 && k.values.empty())
                 v.push_back({&k, &best[nm]});
+        // as many as best.bin has lists of, if it is there: the rule may have been another one (its second number:
+        // the events of all classifiers, see GrHeader)
+        u64 BEST = most(), head[2] = {};
+        std::ifstream lists(dir + "/best.bin", std::ios::binary);
+        if (!v.empty() && lists.read((char*)head, sizeof head) && head[1])
+            BEST = head[1] / v.size();
 #pragma omp parallel for schedule(dynamic, 1) num_threads(16)
         for (size_t i = 0; i < v.size(); i++) {
             const u8* p = v[i].first->p;
@@ -105,20 +111,28 @@ struct Cols {
         if (shelf)
             return;
         const double t = now();
-        find_best();
+        find_best(dir);
         if (getenv("ILOGS_OPEN_TIMES"))
             fprintf(stderr, "  fields best: %.3f s\n", now() - t);
     }
+    // the names of nv values from place `a` of the file on; with open.bin made() says where each starts
+    u64 name_values(Col& k, const Region& file, u64 a, u64 nv) const {
+        if (!shelf)
+            return k.values.read(file.p, file.n, a, nv);
+        k.values.p = file.p;
+        return 0;
+    }
     // columns run, agent, .. (swarm.hpp), absent if the logs name none
-    void read_swarm(const std::string& dir, u64 ndocs) {
-        std::ifstream f(dir + "/swarm.txt"), v(dir + "/swarm.vals", std::ios::binary);
+    void read_swarm(const std::string& dir, bool ram, u64 ndocs) {
+        std::ifstream f(dir + "/swarm.txt");
         if (!f)
             return;
+        swarm_names.open_file(dir + "/swarm.vals", ram);
         Region file;  // needed only while the columns are made
         if (!shelf)
             file.open_file(dir + "/swarm.bin", false);
         std::string name, type;
-        u64 off, cnt, nv;
+        u64 off, cnt, nv, to = 0;
         while (f >> name >> type >> off >> cnt >> nv) {
             Col k;
             k.type = "uint" + type.substr(std::min<size_t>(6, type.size()));  // as if it came from cols.bin
@@ -132,14 +146,7 @@ struct Cols {
             } else
                 swarm.push_back(std::make_shared<SwarmColumn>(file.p + off, file.p + file.n, ndocs, k.w));
             k.p = swarm.back()->p;
-            for (u64 i = 0; i < nv; i++) {
-                u32 l = 0;
-                v.read((char*)&l, 4);
-                std::string s(l, 0);
-                v.read(&s[0], l);
-                k.code.emplace(s, (u32)i);
-                k.values.push_back(std::move(s));
-            }
+            to = name_values(k, swarm_names, to, nv);
             c.emplace(name, std::move(k));
         }
     }
@@ -178,9 +185,10 @@ struct Cols {
         if (!shelf)
             hint_pages(r.p, r.n);
         n = ndocs;
-        std::ifstream v(dir + "/cols.vals", std::ios::binary);
+        if (f)
+            names.open_file(dir + "/cols.vals", ram);
         std::string name, type;
-        u64 off, cnt, nv;
+        u64 off, cnt, nv, to = 0;
         const u32 *xt = nullptr, *xo = nullptr, *xd = nullptr;
         u64 nx = 0;
         while (f >> name >> type >> off >> cnt >> nv) {
@@ -188,14 +196,7 @@ struct Cols {
             k.type = type;
             k.p = r.p + off;
             k.w = type == "uint8" ? 1 : type == "uint16" ? 2 : 4;
-            for (u64 i = 0; i < nv; i++) {
-                u32 l;
-                v.read((char*)&l, 4);
-                std::string s(l, 0);
-                v.read(&s[0], l);
-                k.code.emplace(s, (u32)k.values.size());
-                k.values.push_back(s);
-            }
+            to = name_values(k, names, to, nv);
             if (name == "extra_tool") {
                 xt = (const u32*)k.p;
                 nx = cnt;
@@ -214,7 +215,7 @@ struct Cols {
             c.emplace(name, std::move(k));
         }
         ILOGS_TOOK("values");
-        read_swarm(dir, ndocs);
+        read_swarm(dir, ram, ndocs);
         for (u64 i = 0; i < nx; i++)
             extra[xt[i]] = std::vector<u32>(xd + xo[i], xd + xo[i + 1]);
         ILOGS_TOOK("swarm");
@@ -226,12 +227,13 @@ struct Cols {
     }
     // the files that open.bin has the arrays of
     static std::vector<const char*> files() {
-        return {"/hdr.bin",   "/doff.bin",  "/cols.txt",   "/cols.vals", "/cols.bin",
-                "/swarm.txt", "/swarm.bin", "/scores.txt", "/scores.bin"};
+        return {"/hdr.bin",   "/doff.bin",  "/cols.txt",   "/cols.vals",  "/cols.bin",
+                "/swarm.txt", "/swarm.bin", "/swarm.vals", "/scores.txt", "/scores.bin"};
     }
     // reads from open.bin (index/shelf.hpp) or writes to it what make() and find_best() make
     template <class S> void made(S& s) {
         for (auto& [nm, k] : c) {
+            k.values.take(s);
             s.take(k.count);
             s.take(zone[nm]);
             if (k.values.empty()) {

@@ -120,8 +120,8 @@ struct Segment {
     void classes(ClassNames& all) {
         std::vector<u32> to[5];
         for (int f = 0; f < 5; f++)
-            for (auto& x : C->c.at(Counts::FIELDS[f]).values)
-                to[f].push_back(all.value(f, x));
+            for (const std::string_view x : C->c.at(Counts::FIELDS[f]).values)
+                to[f].push_back(all.value(f, std::string(x)));
         const auto number = [&](const CtClass& c, const u32* extra) {
             std::vector<u32> key;
             for (int f = 0; f < 5; f++)

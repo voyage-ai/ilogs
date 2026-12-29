@@ -196,13 +196,16 @@ template <class S> struct StringSort {
                     for (u32 j = 0; j < std::min(b.h[i + 8].n, 16u); j++)
                         fetch(w[b.h[i + 8].at + j] >> BITS, b.h[i + 8].depth);
                 Group& x = b.h[i];
-                if (x.n <= 8) {  // what they all share is passed at once
+                if (x.n <= 8 || (x.depth >= depth + 64 && x.depth % 512 < 8)) {  // pass what they all share at once
                     const u64 *const ww = w + x.at, first = ww[0] >> BITS;
                     u64 l = std::min<u64>(x.depth + 4096, S::MOST);
-                    for (u32 j = 1; j < x.n; j++)
+                    for (u32 j = 1; j < x.n; j++) {
+                        if (j + 12 < x.n)
+                            fetch(ww[j + 12] >> BITS, x.depth);
                         for (u64 d = x.depth; d < l; d += 8)
                             if (const u64 y = load(first, d) ^ load(ww[j] >> BITS, d))
                                 l = std::min<u64>(l, d + __builtin_clzll(y) / 8);
+                    }
                     x.depth = std::max(l, x.depth);
                 }
                 keys(x);
@@ -310,26 +313,38 @@ template <class S> struct StringSort {
         }
     }
 
-    // bytes that the strings at x and y share, if the first `depth` are equal; at most MOST
-    u64 common(u64 x, u64 y, u64 depth) const {
-        for (; depth < S::MOST; depth += 8)
+    // bytes that the strings at x and y share, if the first `depth` are equal; at most `most`
+    u64 common(u64 x, u64 y, u64 depth, u64 most) const {
+        for (; x != y && depth < most; depth += 8)
             if (const u64 z = load(x, depth) ^ load(y, depth))
-                return std::min<u64>(S::MOST, depth + __builtin_clzll(z) / 8);
-        return S::MOST;
+                return std::min<u64>(most, depth + __builtin_clzll(z) / 8);
+        return most;
     }
-    // A run of one byte (or of a few) in a long string: its suffixes share up to MOST bytes and differ one after the
-    // other, so that 8 bytes at a time all of them are moved again and again. If most of the n strings share much with
-    // one of them, they are put in order by how much that is, in one pass, and which of the two is smaller. False: not
-    // so
+    // Strings that share much (long phrases with the same start, runs of one byte) would all be moved for every 8 bytes
+    // of it. If most of the n strings share much with one of them, they are put in order by how much that is, up to
+    // MUCH bytes, in one pass, and which of the two is smaller. That one is, of a few, the one that shares most with a
+    // sample: one whose run ends soon would bring the others hardly further. False: not so
+    static constexpr u64 MUCH = 1024;
     bool by_one(u64* a, u64 n, u64 depth) const {
-        const u64 one = s.at(a[n / 2]);
-        u32 much = 0;
-        for (u64 i = 0; i < 64; i++)
-            much += common(s.at(a[n * i / 64]), one, depth) >= depth + 64;
-        if (much < 32)
+        const u64 most = std::min(S::MOST, depth + MUCH);
+        u64 one = 0, best = 0;
+        for (u64 j = 4; j < 64; j += 8) {
+            const u64 x = s.at(a[n * j / 64]);
+            u64 all = 0, much = 0;
+            for (u64 i = 0; i < 64; i++) {
+                const u64 l = common(s.at(a[n * i / 64]), x, depth, most) - depth;
+                all += l;
+                much += l >= 64;
+            }
+            if (much >= 32 && all > best) {
+                best = all;
+                one = x;
+            }
+        }
+        if (!best)
             return false;
-        // smaller strings by what they share, those that share MOST, greater ones from the most shared to the least
-        constexpr u64 K = 2 * S::MOST + 1;
+        // smaller strings by what they share, those that share the most, greater ones from the most shared to the least
+        const u64 K = 2 * (most - depth) + 1;
         const u64 P = std::min<u64>(256, n >> 16) + 1;
         std::vector<std::vector<u64>> f(P, std::vector<u64>(K, 0));
         std::vector<u64> at(K + 1, n);
@@ -341,8 +356,8 @@ template <class S> struct StringSort {
                         s.fetch(a[i + 24]);
                     if (i + 12 < e)
                         fetch(s.at(a[i + 12]), depth);
-                    const u64 p = s.at(a[i]), l = common(p, one, depth);
-                    k[i] = (uint16_t)(l < S::MOST && T[p + l] > T[one + l] ? K - 1 - l : l);
+                    const u64 p = s.at(a[i]), l = common(p, one, depth, most);
+                    k[i] = (uint16_t)(l < most && load(p, l) > load(one, l) ? K - 1 - (l - depth) : l - depth);
                     f[x][k[i]]++;
                 }
             });
@@ -354,7 +369,7 @@ template <class S> struct StringSort {
                 const u64 l = std::min(b, K - 1 - b);
                 if (z > at[b]) {
                     if (at[b])
-                        shares(a + at[b], std::min(before, l));
+                        shares(a + at[b], depth + std::min(before, l));
                     before = l;
                 }
             }
@@ -375,7 +390,7 @@ template <class S> struct StringSort {
             });
         }
         for (u64 b = 0; b < K; b++) {
-            const u64 i = at[b], m = at[b + 1] - i, l = std::min(b, K - 1 - b);
+            const u64 i = at[b], m = at[b + 1] - i, l = depth + std::min(b, K - 1 - b);
 #pragma omp task firstprivate(i, m, l) if (m > TASK)
             if (m > 1)
                 sort(a + i, m, l);
@@ -388,9 +403,8 @@ template <class S> struct StringSort {
     void sort(u64* a, u64 n, u64 depth) const {
         if (n <= PART)
             return part(a, n, depth, nullptr);
-        if constexpr (S::MOST < 32768)
-            if (depth < S::MOST && by_one(a, n, depth))
-                return;
+        if (depth < S::MOST && by_one(a, n, depth))
+            return;
         const Numbers k(n);
         parts(n, std::min<u64>(256, n >> 16) + 1, [&](u64, u64 i, u64 e) {
             for (; i < e; i++) {

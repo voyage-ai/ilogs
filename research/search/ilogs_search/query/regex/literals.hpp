@@ -119,13 +119,17 @@ struct RxLit {
         return _mm512_mask_testn_epi8_mask(in, _mm512_or_si512(_mm512_or_si512(f(0), f(1)), f(2)),
                                            _mm512_set1_epi8(-1));
     }
-    // the first / last start of a match inside [a, e), or ~0
+    // the first / last start of a match inside [a, e), or ~0. The text comes from memory: it is asked for this far
+    // ahead
+    static constexpr u64 FAR = 1024;
     u64 first(const u8* p, u64 a, u64 e, u64 len) const {
         if (e < a + n)
             return ~0ULL;
         const u64 z = e - n + 1;
         for (u64 i = a; i < z; i += 64) {
             const u64 l = z - i;
+            if (l > FAR)
+                __builtin_prefetch(p + i + FAR);
             for (u64 k = near(p + i, l >= 64 ? ~0ULL : (1ULL << l) - 1); k; k &= k - 1)
                 if (good(p, i + __builtin_ctzll(k), len))
                     return i + __builtin_ctzll(k);
@@ -138,6 +142,8 @@ struct RxLit {
         for (u64 z = e - n + 1; z > a;) {
             const u64 l = std::min<u64>(64, z - a);
             z -= l;
+            if (z > a + FAR)
+                __builtin_prefetch(p + z - FAR);
             for (u64 k = near(p + z, l >= 64 ? ~0ULL : (1ULL << l) - 1); k;) {
                 const int b = 63 - __builtin_clzll(k);
                 if (good(p, z + b, len))

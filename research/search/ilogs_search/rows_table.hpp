@@ -381,6 +381,8 @@ struct RowsBuilder {
         per = (chunks + 255) / 256;
         found.resize((chunks + per - 1) / per);
         std::mutex mu;
+        // stretches that a thread takes at a time: few, if there are few, as each may lead to many pieces (long runs)
+        const u64 TAKE = std::clamp<u64>(noff / (64 * omp_get_max_threads()), 1, 65536);
 #pragma omp parallel
         {
             constexpr size_t LIST = 1024, G = 48;
@@ -411,8 +413,8 @@ struct RowsBuilder {
             Piece now[G];
             u64 i[G];
 #pragma omp for schedule(dynamic, 1)
-            for (u64 b = 0; b < (noff + 65535) / 65536; b++) {
-                for (u64 j = b * 65536; j < std::min(noff, (b + 1) * 65536); j++) {
+            for (u64 b = 0; b < (noff + TAKE - 1) / TAKE; b++) {
+                for (u64 j = b * TAKE, e = std::min(noff, j + TAKE); j < e; j++) {
                     const Off& x = off[j];
                     const u64 to = x.to();
                     stretches(X, to, to + rows_of(x), [&](u64 a, u64 e, bool on) {
@@ -420,7 +422,7 @@ struct RowsBuilder {
                             put(x.row() + (a - to), e - a, a, 1);
                     });
                     // the pieces that lead to those found: many in turns, as each look waits for memory twice
-                    while (todo.size() >= G || (!todo.empty() && j + 1 == std::min(noff, (b + 1) * 65536))) {
+                    while (todo.size() >= G || (!todo.empty() && j + 1 == e)) {
                         const size_t m = std::min(G, todo.size());
                         for (size_t q = 0; q < m; q++) {
                             now[q] = todo[todo.size() - m + q];

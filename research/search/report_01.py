@@ -112,12 +112,13 @@ VERSIONS = [
     ("v9/report", "../v9/agents", "f3_1", "v9: smaller tables, faster build", "steps side by side"),
     ("v10/report", "../v10/agents", "f3_1", "v10: made for many segments", "less work per segment"),
     ("v11/report", "../v11/agents", "f3_1", "v11: a third of the work to build", "only distinct phrases sorted"),
-    ("v12/report", "../v12/agents", "f3_1", "v12: faster build, many segments", "newest version; Table 2"),
+    ("v12/report", "../v12/agents", "f3_1", "v12: faster build, many segments", "servers, rankings"),
+    ("v13/report", "../v13/agents", "f3_1", "v13: fewer reads from a disk", "newest version; Table 2"),
     ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads"),
 ]
 
 
-NEW = "v12/report"
+NEW = "v13/report"
 
 
 def q(v, p):
@@ -197,7 +198,7 @@ def load():
     added = jl(f"{AG}/v7/fit_added.json")
     fits["v7/report"] = seg("f3_1") + sum(added.values())
     fits["v8/report"] = jl(f"{AG}/v8/fit.json")["all"]
-    for v in ("v9", "v10", "v11", "v12"):
+    for v in ("v9", "v10", "v11", "v12", "v13"):
         fits[v + "/report"] = jl(f"{AG}/{v}/fit.json")["all"]
     for c, e, f, name, note in VERSIONS:
         d, b = jl(f"{AG}/{c}.json"), jl(f"{B}/{e}.json") if e else None
@@ -210,7 +211,7 @@ def load():
             name=name,
             note=note,
         )
-    for v in ("v7", "v8", "v9", "v10", "v11", "v12"):
+    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13"):
         rows[v + "/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/{v}/files.txt")) / tb
     return rows
 
@@ -323,7 +324,24 @@ def render():
         )
         for p in (0.5, 0.99)
     ]
-    one = sum(int(l.split()[1]) for l in open(f"{AG}/v12/files.txt"))  # bytes of an index of 50 GB
+    size_of = lambda v: sum(int(l.split()[1]) for l in open(f"{AG}/{v}/files.txt"))  # bytes of an index of 50 GB
+    one = size_of("v13")
+    s13, p13 = jl(f"{AG}/v13/singles.json"), jl(f"{AG}/v13/pair.json")  # "from" says how each was measured
+    m13 = lambda v, k: sum(x[k] for x in p13[v]) / len(p13[v])
+    disk = lambda k, i=0: [s13["cold"][k][v][i] for v in ("v12", "v13")]
+    node = {k: 4 * s13["node"][k][1] / 1e9 / s13["node"][k][0] * 3600 for k in ("usual", "short")}  # GB per hour
+    ev13 = [
+        q(
+            [
+                x["events_s"]
+                for x, y in zip(jl(f"{AG}/v13/{f}.json")["rows"], jl(f"{AG}/base/sets.json"))
+                if y == "agent searches"
+            ],
+            p,
+        )
+        for f in ("v12_again_agents", "agents")
+        for p in (0.5, 0.99)
+    ]
     r8 = jl(f"{AG}/v12/round8.json")  # tests of single changes of v12; "from" says which
     p12, sh = jl(f"{AG}/v12/pair.json"), jl(f"{AG}/v12/short_events.json")
     m12 = lambda v, k: sum(x[k] for x in p12[v]) / len(p12[v])
@@ -455,8 +473,12 @@ The files stay the same: 34 of 40 are identical to those of v10, and the other s
 <li><b>v12, a faster build, and servers with many segments.</b> Building the index took {m12("v12", "all") / 60:.1f} minutes instead of {m12("v11", "all") / 60:.1f}, {m12("v12", "cpu_seconds"):,.0f} CPU seconds instead of {m12("v11", "cpu_seconds"):,.0f}, and {m12("v12", "peak_gb"):.0f} GB of memory at the peak instead of {m12("v11", "peak_gb"):.0f} (means of {len(p12["v12"])} builds each, in turns on one node).
 Other agent logs with {sh["events"] / 1e6:.0f} million short events in {sh["text"] / 1e9:.0f} GB gain more: {sh["v12"]["all"] / 60:.1f} minutes instead of {sh["v11"]["all"] / 60:.1f} (one build each). Sorting now reads each group of rows while it is still in the cache of the processor, and finds the order of a repeated passage only once.
 Counting an expression that agents typed takes {rx8["new_ms"]:.0f} ms of CPU instead of {rx8["old_ms"]:.0f} (mean of {rx8["n"]:,}); the slowest 1% take {rx8["p99_new_s"]} s on average instead of {rx8["p99_old_s"]} s. Expressions that refer to their own match had 2 seconds of effort before, so the number of events depended on the load of the node. Now steps are counted instead of time: <code>(\\w+).*\\1</code> finds all {r8["back"]["events"]:,} events in {r8["back"]["new_s"]} s instead of about 95% of them in {r8["back"]["old_s"]} s.
-The index is {one / 1e9:.0f} GB instead of {sum(int(l.split()[1]) for l in open(f"{AG}/v11/files.txt")) / 1e9:.0f} GB, for opening segments quickly and for searches over many of them. Plain searches take about as long as before: on one node, finding events took {t(v12[0])} with v11 and {t(v12[2])} with v12 (median), and {t(v12[1])} and {t(v12[3])} for the slowest 1%. Counts were 2 to 5% slower in this test and equally fast in another one. <a href="#sec-5">Sec. 5</a> has the effects on many segments.</li>
+The index is {size_of("v12") / 1e9:.0f} GB instead of {size_of("v11") / 1e9:.0f} GB, for opening segments quickly and for searches over many of them. Plain searches take about as long as before: on one node, finding events took {t(v12[0])} with v11 and {t(v12[2])} with v12 (median), and {t(v12[1])} and {t(v12[3])} for the slowest 1%. Counts were 2 to 5% slower in this test and equally fast in another one. <a href="#sec-5">Sec. 5</a> has the effects on many segments.</li>
 <li><b>Faults found while making v12.</b> v11 could hang when a Python program forked while other threads were searching (in {r8["forks"]["runs"]} of {r8["forks"]["runs"]} tests, after {r8["forks"]["hung_after"][0]} to {r8["forks"]["hung_after"][1]} forks). A ranking by words with a filter and an expression could omit events of one or two bytes or with line breaks. Files over 25 GB could be added out of order, and a full disk could lose segments added before. All of these are fixed and have tests.</li>
+<li><b>v13, fewer reads from a disk, and builds that cope with unusual logs.</b> A new file holds the frequent strings in alphabetical order, so one page of it has the count of a string and where its newest events are. With nothing in memory, counting a string that agents searched for takes {disk("count")[1]:.2f} ms instead of {disk("count")[0]:.2f} and reads {disk("count", 1)[1]:.0f} page instead of {disk("count", 1)[0]:.0f}; the newest 10 events take {disk("newest")[1]:.2f} ms instead of {disk("newest")[0]:.2f}, and those of one of several strings {disk("any")[1]:.2f} ms instead of {disk("any")[0]:.2f} (medians of 300 on a local disk).
+Rare strings, two strings together and filters gain less: the newest events of a tool take {disk("newest, tool")[1]:.1f} ms instead of {disk("newest, tool")[0]:.1f}, and the test strings of <a href="#tab-1">Table 1</a>, which are mostly rare, about 5% less. The index is {one / 1e9:.0f} GB instead of {size_of("v12") / 1e9:.0f} GB, and building it takes {m13("v13", "cpu_seconds") / m13("v12", "cpu_seconds") - 1:.0%} more CPU time, {m13("v13", "all") / 60:.1f} minutes as before (means of {len(p13["v13"])} builds each, in turns on one node). In memory nothing changes: finding events took {t(ev13[0])} with v12 and {t(ev13[2])} with v13 (median), and {t(ev13[1])} and {t(ev13[3])} for the slowest 1%.
+One event with 40 MB of the same character made the build of 50 GB need {s13["run"]["v12"]["peak_gb"]} GB of memory; now it needs {s13["run"]["v13"]["peak_gb"]} GB. {s13["tiny"]["from"].split(",")[0]} take {s13["tiny"]["v13"]} GB instead of {s13["tiny"]["v12"]} GB, and a segment can hold more than 268 million events. Counting an expression that agents typed takes {s13["regex"]["v13"]} ms instead of {s13["regex"]["v12"]} (mean, one thread).</li>
+<li><b>Wrong counts in v11 and v12.</b> Counts of some regular expressions with a filter were too low, such as a line that holds only a hash: {s13["taken"]["worst"][0]} instead of {s13["taken"]["worst"][1]:,} in the worst case found. A test made for such expressions got {s13["taken"]["v12"]} of {s13["taken"]["answers"]:,} answers wrong with v12 and {s13["taken"]["v11"]} with v11. The searches of agents that we test with contain no such expression, so the tests had not shown it. It is fixed, and the test now runs with the others.</li>
 <li><b>Six segments</b> (measured with v6) are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
@@ -480,7 +502,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 <h2 id=sec-5>5. Towards a petabyte</h2>
 <p>1 PB of logs would be about 20,000 segments of 50 GB. We only test on a few segments, so a change counts when its cost does not grow with their number.</p>
 <ul>
-<li><b>Build rate.</b> One build at a time on 128 threads turns {per_h("v12")[0]:.0f} GB of the usual logs into an index per hour, or {per_h("v12")[1]:.0f} GB of logs with many short events; v11 reached {per_h("v11")[0]:.0f} and {per_h("v11")[1]:.0f} GB. Two builds fit on a node, one per socket: with v11, four segments of the usual logs took {r7["node"]["seconds"] / 60:.0f} minutes that way on 176 threads, or {rate:.0f} GB per hour. This is not measured with v12 yet. A script builds a list of segments and goes on after a stop.</li>
+<li><b>Build rate.</b> One build at a time on 128 threads turns {per_h("v12")[0]:.0f} GB of the usual logs into an index per hour, or {per_h("v12")[1]:.0f} GB of logs with many short events; v11 reached {per_h("v11")[0]:.0f} and {per_h("v11")[1]:.0f} GB. Two builds fit on a node, one per socket: four segments took {s13["node"]["usual"][0] / 60:.0f} minutes that way on 176 threads, or {node["usual"]:.0f} GB per hour ({rate:.0f} with v11), and {s13["node"]["short"][0] / 60:.0f} minutes or {node["short"]:.0f} GB per hour with many short events. Memory reached {s13["node"]["short"][2]} GB. These are single runs of v12; v13 needs {m13("v13", "cpu_seconds") / m13("v12", "cpu_seconds") - 1:.0%} more CPU time. A script builds a list of segments and goes on after a stop.</li>
 <li><b>Many segments on one server.</b> The segments of a server now share its worker threads, and what a segment needs in memory is read from a file when it is used. With {srv["segments"]} small segments on {srv["cpus"]} CPUs, a server answers {srv["text_new"][0]},000 to {srv["text_new"][1]},000 searches for a string per second instead of {srv["text_old"] * 1000:.0f}, and {srv["count_new"][0]},000 to {srv["count_new"][1]},000 counts instead of {srv["count_old"] * 1000:.0f} ({srv["disk_count_new"][0]},000 to {srv["disk_count_new"][1]},000 from disk). Each further segment of 50 GB takes {srv["mb_new"]} MB of memory instead of {srv["mb_old"]} MB.
 In ten minutes with 22 million searches, 1,360 workers were stopped on purpose, and no result was missing. This was one machine without a real network. In a simulation of 256 servers, counts were 5 to 8% slower than with v11, and with 1% slow servers the slowest 1% took 1 to 2 ms instead of 0.7 ms.</li>
 <li><b>Rankings over many segments.</b> A table with the best score that a word can reach in each segment lets a ranking open only a few of them. Ranking by three words takes {rk["seg200"][1]:.2f} ms instead of {rk["seg200"][0]:.2f} ms with 200 small segments and {rk["seg1000"][1]:.2f} ms instead of {rk["seg1000"][0]:.1f} ms with 1,000; events like one event take {rk["like200"][1]} ms instead of {rk["like200"][0]} ms with 200. This is not measured on many segments of 50 GB.</li>
@@ -496,9 +518,9 @@ Each server passes on up to about 4,000 searches per second; beyond that, one pr
 <table id=tab-3 class=q><caption><b>Table 3.</b> What 1 PB of logs would take: calculated from tests on one to three segments, not measured. It assumes 20,000 segments that all behave like the tested ones, one copy of each, and searches that ask every segment unless noted.</caption>
 <tr><th class=l>part</th><th class=l>estimate</th><th class=l>from</th></tr>
 <tr><td class=l>Index on disk</td><td class=l>{one * 2e4 / 1e15:.1f} PB</td><td class=l>{one / 1e9:.0f} GB per segment; logs with shorter events take about 10% more (<a href="#sec-4">Sec. 4</a>)</td></tr>
-<tr><td class=l>Build</td><td class=l>{days["v12"][0]:.0f} to {days["v12"][1]:.0f} days on one node</td><td class=l>the usual logs, and logs with many short events; one build at a time ({days["v11"][0]:.0f} to {days["v11"][1]:.0f} days with v11). Two at a time should take less. Nodes work independently. An earlier version of this report said 80 days for v11: two builds at a time, the usual logs alone</td></tr>
+<tr><td class=l>Build</td><td class=l>{1e6 / node["usual"] / 24:.0f} to {1e6 / node["short"] / 24:.0f} days on one node</td><td class=l>the usual logs, and logs with many short events; two builds at a time, measured with v12 (80 days with v11 for the usual logs; one build at a time takes {days["v12"][0]:.0f} to {days["v12"][1]:.0f} days). Nodes work independently</td></tr>
 <tr><td class=l>Copying the segments to servers, two copies</td><td class=l>{2e4 * 2 * sv["copy_s"] / 86400:.0f} server days</td><td class=l>{sv["copy_s"]} s per segment, limited by the disk; hardly any CPU</td></tr>
-<tr><td class=l>Memory with the files on disk</td><td class=l>{2e4 * srv["mb_new"] / 1e6:.0f} TB</td><td class=l>{srv["mb_new"]} MB per further segment on a server; 24 TB with v11</td></tr>
+<tr><td class=l>Memory with the files on disk</td><td class=l>{2e4 * (srv["mb_new"] + s13["listed_mb"]) / 1e6:.1f} TB</td><td class=l>{srv["mb_new"]} MB per further segment on a server (measured with v12) and {s13["listed_mb"]} MB for the new file of v13; 24 TB with v11</td></tr>
 <tr><td class=l>Bits for skipping segments</td><td class=l>22 to 43 TB</td><td class=l>1.1 to 2.2 GB per segment</td></tr>
 <tr><td class=l>Table of counts</td><td class=l>up to 48 TB</td><td class=l>if it keeps growing by 2.4 GB per segment; with small segments the growth slowed down</td></tr>
 <tr><td class=l>Newest 10 events of a string, last 30 days</td><td class=l>0.6 CPU seconds</td><td class=l>if every segment is asked, in memory</td></tr>
@@ -507,7 +529,7 @@ Each server passes on up to about 4,000 searches per second; beyond that, one pr
 <p>The hard cases at this size are regular expressions without a fixed string of 8 bytes, common words, and rankings, because no segment can be skipped for them.</p>
 
 <h2 id=sec-6>6. Next steps</h2>
-<ul><li>Many different segments of 50 GB on real machines with a real network, also under load.</li><li>Fewer reads per search from disk: at 1 PB nearly the whole index lies on disk.</li><li>Slow regular expressions: with searches for one of several strings, they take almost all CPU time of the counts that agents ask for.</li><li>The table of counts built in steps: for three segments it needed 651 GB of memory.</li><li>Known faults that are left: an index file that was cut short can crash a search, and a build with a full disk only warns when the classifier scores are missing.</li><li>A smaller index at the same speed. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
+<ul><li>Many different segments of 50 GB on real machines with a real network, also under load.</li><li>Fewer reads from disk for searches with a filter, two strings or a rare string: at 1 PB nearly the whole index lies on disk. In a simulation where every read takes 30 ms, a count takes {s13["delay30"]["count"][1]} ms instead of {s13["delay30"]["count"][0]}, but the newest events of a tool still {s13["delay30"]["newest, tool"][1]} ms instead of {s13["delay30"]["newest, tool"][0]:,} (means). Real object storage is untested.</li><li>Slow regular expressions: with searches for one of several strings, they take almost all CPU time of the counts that agents ask for.</li><li>Memory of builds: logs that consist mostly of long runs of one character can need more than a node has.</li><li>The table of counts built in steps: for three segments it needed 651 GB of memory.</li><li>Known faults that are left: an index file that was cut short can crash a search, and a build with a full disk only warns when the classifier scores are missing.</li><li>A smaller index at the same speed. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
 
 <details id=sec-cost><summary>Computational cost</summary>
 <p>{len(jobs)} Slurm jobs for the agent logs, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU.</p></details>
@@ -529,9 +551,10 @@ v9: scripts/run_v9.sbatch does the same, then times v8 on the same node.
 v10: scripts/run_v10.sbatch, the same with v9. The build (KEEP=.., TIMES=0) and the times (INDEX=..) ran as two jobs. Several segments (Sec. 5): ilogs_route, ilogs_grams, ilogs_peaks and ilogs_totals add the new files to segments of v9; scripts/bench_types.py times them, scripts/bench_serve.py the servers.
 v11: scripts/run_v11.sbatch with OLD_CODE= a checkout of v10 (commit 222a6157) for the times. pair.json and fit.json: ilogs_search/add.py of both versions in turns on 128 threads, after a fault was removed that made builds slow (the builders asked for pages that were in memory). round7.json: several segments on one node (ilogs_search/segments.py), servers (serve.py) and regular expressions.
 v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/run_v12.sbatch: builds and all searches of both versions in turns (first round in the tables). round8.json: tests of single changes. short_events.json: a second segment of other logs.
+v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.
 v6 and v7 in turns: scripts/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.
-Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_text_index.py, test_events.py, test_anchor.py, test_batch.py, test_ranked.py, test_routes.py, test_totals.py, test_together.py, test_serve.py, test_segments.py, test_rare.py, test_ranks.py, test_forks.py, test_exact.py, test_gaps.py."""
+Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_text_index.py, test_events.py, test_anchor.py, test_batch.py, test_ranked.py, test_routes.py, test_totals.py, test_together.py, test_serve.py, test_segments.py, test_rare.py, test_ranks.py, test_forks.py, test_exact.py, test_gaps.py, test_taken.py, test_listed.py, test_long.py."""
 
 
 def main():

@@ -26,6 +26,42 @@ for x in Q[: int(sys.argv[3]) if len(sys.argv) > 3 else 300]:
     else:
         bad += 1
         print("DIFFERENT", a["events"], len(m), repr(p[:80]), literals(p, ix, x["ic"])[1:])
+# with a filter, typed: what it leaves and what it leaves out are all matches together (the plan depends on the filter)
+for x in Q[: int(sys.argv[3]) if len(sys.argv) > 3 else 300]:
+    n = [
+        S.raw(regex=x["q"], ignore_case=x["ic"], typed=True, threads=1, limit=0, count=True, where=w)["events"]
+        for w in (None, ["bytes", "Gt", 300], ["bytes", "Lte", 300])
+    ]
+    ok += n[0] == n[1] + n[2]
+    if n[0] != n[1] + n[2]:
+        bad += 1
+        print("DIFFERENT with a filter", n)
+# classes with a name
+for name, c in (("cntrl", rb"\x00-\x1f\x7f"), ("print", rb" -~"), ("graph", rb"!-~"), ("alpha", rb"a-zA-Z")):
+    for u, v in ((b"[", b"]e"), (b"[^", b"]th"), (b"a[_", b"]+b"), (b"^[^", b"]*er"), (b"x[^y", b"]{2}")):
+        m = [i for i, d in enumerate(docs) if re.search(u + c + v, d, re.M)]
+        a = S.raw(regex=(u + b"[:" + name.encode() + b":]" + v).decode(), limit=5, count=True)
+        if a["events"] == len(m) and list(a["top"]) == m[::-1][:5]:
+            ok += 1
+        else:
+            bad += 1
+            print("DIFFERENT class", name, u, v, a["events"], len(m))
+# words between the borders of a line, typed: the shapes of words find where they can be
+LINES = [
+    x.replace("X", c + k)
+    for c in ("[0-9a-f]", "[a-f0-9_-]", "[0-9A-Fa-f]", "[A-Z]", r"\d", r"\w", "[a-z0-9.]", "[^ ]")
+    for k in ("+", "{1,3}", "{4}", "{8}", "{12}", "{40}", "{64}", "{8}-")
+    for x in ("^X$", "^X", "X$", "^X ", "error|^X", r"^\s*X:", "^(X|[A-Z]{2}:)")
+]
+for q in random.Random(int(os.environ.get("SEED", 1))).sample(LINES, int(os.environ.get("LINES", 40))):
+    R = re.compile(typed_regex(q).encode(), re.M)
+    m = [i for i, d in enumerate(docs) if R.search(d)]
+    a = S.raw(regex=q, typed=True, limit=5, count=True)
+    if a["events"] == len(m) and list(a["top"]) == m[::-1][:5]:
+        ok += 1
+    else:
+        bad += 1
+        print("DIFFERENT line", q, a["events"], len(m))
 import numpy as np
 
 SC = {}  # classifier scores, when the index has them

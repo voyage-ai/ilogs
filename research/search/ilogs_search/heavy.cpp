@@ -10,6 +10,7 @@
 #include "query.hpp"
 #include "events.hpp"
 #include "counts_file.hpp"
+#include "listed_file.hpp"
 #include "near_file.hpp"
 #include "sets_file.hpp"
 #include "prefixes.hpp"
@@ -20,7 +21,7 @@ using namespace ilogs_search;
 
 // Options: ILOGS_NO_EVENTS (ht.bin only), ILOGS_GROUP (the field whose values the events of a node are counted by,
 // session), COUNT_ROWS (strings with at least so many rows get their numbers per class stored, 4096), SET_TOP (strings
-// with at least 1 / SET_TOP of the rows get a set, 200000)
+// with at least 1 / SET_TOP of the rows, and one for 2048 events, get a set, 200000)
 struct Options {
     bool events = !getenv("ILOGS_NO_EVENTS");
     u64 min_rows = option("COUNT_ROWS", 4096), top = option("SET_TOP", 200000);
@@ -361,10 +362,15 @@ struct Fields {
 static void write_events_of_rows(const std::string& dir, const Shard& s, const Nodes& v,
                                  const std::vector<uint32_t>& par, const HtSlot* slots, std::vector<uint32_t>& node_of,
                                  const Fields& fields, int threads, const Options& opt) {
+    // left by ilogs_build2; without them listed.bin is not made
+    unlink((dir + "/listed.bin").c_str());
+    const bool list = list_left(dir, "few");
     const EventFacts& facts = fields.facts;
     Frequent counted, with_set;
     counted.find(v, opt.min_rows, threads);
-    with_set.find(v, std::max<u64>(s.h.n / opt.top, 1024), threads);
+    // and 2 rows for every zone of events, as a set has 2 bytes per zone. (With 8, counts of two strings together
+    // took 1.5 times as long on 175 M short events)
+    with_set.find(v, std::max<u64>({s.h.n / opt.top, 1024, s.h.ndocs / 2048}), threads);
     const double t0 = now();
     RowPass<Nodes> pass(s, v, par, facts, counted, with_set, threads);
     pass.run(threads);
@@ -387,13 +393,31 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
                packed.lists, packed.bytes);
     }
     const u64 before = pass.rec.size();
+    std::vector<u32> record;  // of every node, by way of one of its slots
+    if (list) {
+        record.assign(v.size(), Listing::NO_RECORD);
+#pragma omp parallel for schedule(static) num_threads(threads)
+        for (u64 y = 0; y < node_of.size(); y++)
+            if (slots[y].a)
+                __atomic_store_n(&record[node_of[y]], (u32)y, __ATOMIC_RELAXED);
+    }
     unique_records(pass.rec, node_of, threads);
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u64 i = 0; i < record.size(); i++)
+        if (record[i] != Listing::NO_RECORD)
+            record[i] = node_of[record[i]];
     if (!write_events(dir + "/ev.bin", v.size(), pass.rec, node_of))
         throw std::runtime_error("write ev.bin failed");
     const double t2 = now();
+    if (list) {
+        auto few = take_list<SmallNode>(list_name(dir, "few"), s.h.n, Listing::FEW, Listing::SHORT, threads);
+        write_listed(dir + "/listed.bin", s, v, par, record, pass.rec, std::move(few), threads);
+    }
+    const double t3 = now();
     sets.get();
-    printf("{\"records\": %lu, \"different\": %lu, \"near_counts_events_s\": %.1f, \"then_sets_s\": %.1f}\n", before,
-           pass.rec.size(), t2 - t1, now() - t2);
+    printf("{\"records\": %lu, \"different\": %lu, \"near_counts_events_s\": %.1f, \"listed_s\": %.1f, ", before,
+           pass.rec.size(), t2 - t1, t3 - t2);
+    printf("\"then_sets_s\": %.1f}\n", now() - t3);
 }
 
 // the nodes of all threads in one list

@@ -4,7 +4,8 @@ same files, and nothing else is left. python tests/test_segments.py CHUNK.jsonl 
 import glob, hashlib, os, shutil, signal, subprocess, sys, time
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FREE = ("counts.bin", "ev.bin", "ht.bin", "q8.bin", "starts.bin")  # tables whose order depends on the threads: sizes
+# tables whose order depends on the threads: sizes
+FREE = ("counts.bin", "ev.bin", "ht.bin", "listed.bin", "q8.bin", "starts.bin")
 
 
 def start(d, out):

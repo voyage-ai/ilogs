@@ -578,6 +578,7 @@ OPT = [
     "scores.txt",
     "cols.txt",
     "open.bin",
+    "listed.bin",
 ]
 OLD = "a typos.bin of the old format"  # is ignored
 tmp = tempfile.mkdtemp()

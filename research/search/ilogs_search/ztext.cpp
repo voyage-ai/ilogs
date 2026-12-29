@@ -14,9 +14,6 @@ using namespace ilogs_search;
 static void store(const std::string& dir, const char* kind, const TextStore& src, int level, u64 B, u64 dict_kb,
                   int threads) {
     const u64 n = src.end(), nb = (n + B - 1) / B;
-    std::string raw;
-    raw.reserve(n);
-    src.copy(0, n, raw);
     double t0 = now();
     std::string dict;
     if (dict_kb) {  // train on up to 4000 blocks spread over the shard (zstd caps a sample at 128 KiB)
@@ -26,7 +23,7 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
         u64 take = std::min<u64>(nb, 4000), sb = std::min<u64>(B, 128 << 10);
         for (u64 i = 0; i < take; i++) {
             u64 b = nb <= take ? i : rng() % nb, a = b * B, len = std::min(sb, n - a);
-            samples.append(raw, a, len);
+            src.copy(a, len, samples);
             sizes.push_back(len);
         }
         dict.resize(dict_kb << 10);
@@ -40,19 +37,33 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
     }
     double t1 = now();
     ZSTD_CDict* cd = dict.empty() ? nullptr : ZSTD_createCDict(dict.data(), dict.size(), level);
-    std::vector<std::string> out(nb);
+    // RUN blocks at a time are read and compressed: with short events the metadata are longer than the text, and all
+    // of them at once took twice their size in memory
+    constexpr u64 RUN = 256;
+    std::vector<std::string> out((nb + RUN - 1) / RUN);
+    std::vector<uint32_t> size(nb);
 #pragma omp parallel num_threads(threads)
     {
         ZSTD_CCtx* cc = ZSTD_createCCtx();
-#pragma omp for schedule(dynamic, 64)
-        for (u64 b = 0; b < nb; b++) {
-            u64 a = b * B, len = std::min(B, n - a);
-            out[b].resize(ZSTD_compressBound(len));
-            size_t r = cd ? ZSTD_compress_usingCDict(cc, out[b].data(), out[b].size(), raw.data() + a, len, cd)
-                          : ZSTD_compressCCtx(cc, out[b].data(), out[b].size(), raw.data() + a, len, level);
-            if (ZSTD_isError(r))
-                abort();
-            out[b].resize(r);
+        std::string raw, all;
+#pragma omp for schedule(dynamic, 1)
+        for (u64 r = 0; r < out.size(); r++) {
+            const u64 first = r * RUN * B;
+            raw.clear();
+            all.clear();
+            src.copy(first, std::min(RUN * B, n - first), raw);
+            for (u64 b = r * RUN; b < std::min(nb, (r + 1) * RUN); b++) {
+                const u64 a = b * B - first, len = std::min<u64>(B, raw.size() - a), at = all.size();
+                all.resize(at + ZSTD_compressBound(len));
+                const size_t z =
+                    cd ? ZSTD_compress_usingCDict(cc, all.data() + at, all.size() - at, raw.data() + a, len, cd)
+                       : ZSTD_compressCCtx(cc, all.data() + at, all.size() - at, raw.data() + a, len, level);
+                if (ZSTD_isError(z))
+                    abort();
+                size[b] = (uint32_t)z;
+                all.resize(at + z);
+            }
+            out[r].assign(all.data(), all.size());
         }
         ZSTD_freeCCtx(cc);
     }
@@ -64,7 +75,7 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
     u64 o = 0;
     for (u64 b = 0; b < nb; b++) {
         ix.push_back(o);
-        o += out[b].size();
+        o += size[b];
     }
     ix.push_back(o);
     FILE* f = fopen((base + ".zst").c_str(), "wb");

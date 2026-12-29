@@ -34,7 +34,7 @@ namespace ilogs_search {
 struct Phrases {
     static constexpr u32 W = 16, CUT = 32;
     static constexpr u64 FEW = 1 << 25;  // a sequence of fewer phrases is sorted by libsais
-    static constexpr u64 LONG = 1024;    // the suffixes of phrases from this length on are also sorted by libsais
+    static constexpr u64 LONG = 1024;    // the suffixes of phrases from this length on are put in order once: long_ones
     static_assert(LONG >= 255);          // (what suffixes of these share is not known better than 255: see share)
     static constexpr u64 PLACE = (1ULL << 56) - 1;
     static constexpr u64 PAIRS = 65536;
@@ -70,16 +70,15 @@ struct Phrases {
     struct Ref {
         enum Kind { ONE, SOME, MANY, MIXED };  // one row; up to 254, or more, all of one phrase; of several phrases
         static constexpr u8 WHOLE = 0xFE;      // instead of the byte before it, if it is the phrase; not in the text
-        static constexpr u32 LENGTH = 25;
-        u64 a;  // its place in the text (one of them): 43 | the byte before it: 8 | kind: 2
+        u64 a;  // its place in the text (one of them): 43 | the byte before it: 8 | kind: 2 | length >> 25: 6
         u64 b;  // ONE: event. SOME: first occurrence: 31 | length: 25 | rows: 8. Else: phrase: 31 | length: 25
         static u64 place(u64 a) { return a & Occurrence::END; }
         u64 place() const { return place(a); }
         u8 before() const { return a >> 43; }
-        Kind kind() const { return (Kind)(a >> 51); }
+        Kind kind() const { return (Kind)(a >> 51 & 3); }
         u32 event() const { return (u32)b; }
         u32 number() const { return b & 0x7FFFFFFF; }
-        u32 length() const { return b >> 31 & ((1u << LENGTH) - 1); }
+        u32 length() const { return (b >> 31 & 0x1FFFFFF) | (u32)(a >> 53) << 25; }
         u32 some() const { return b >> 56; }
     };
 
@@ -99,9 +98,11 @@ struct Phrases {
     // The suffixes are listed in a few ranges of pairs, one after the other in the same memory
     std::vector<u32> from, range;
     std::vector<u64> split;
-    // the phrases that are LONG, one after the other, and the order of the suffixes of that
-    std::vector<std::pair<u64, u32>> long_at;  // where it ends in the text, and there
-    std::vector<int32_t> long_order;
+    // The phrases that are LONG; by place, where each ends in the text and k: its suffix of l units is number k + l;
+    // and the order of the suffixes with these numbers
+    std::vector<u32> longs;
+    std::vector<std::pair<u64, int64_t>> long_at;
+    Big<u32> long_order;
 
     Phrases(const u8* T, u64 n, int threads, u32 unit = 1) : T(T), n(n), threads(threads), unit(unit) {}
 
@@ -134,8 +135,8 @@ struct Phrases {
         u64 order(u64 r) const {
             // the first long phrase that ends after it (the one before may go on for W bytes there)
             const u64 at = Ref::place(r);
-            const auto x = std::upper_bound(p.long_at.begin(), p.long_at.end(), std::make_pair(at + W, ~0u));
-            return (u32)p.long_order[x->second - (x->first - at)];
+            const auto x = std::upper_bound(p.long_at.begin(), p.long_at.end(), std::make_pair(at + W, INT64_MAX));
+            return p.long_order[x->second + (int64_t)((x->first - at) / p.unit)];
         }
     };
     template <class S> void sort_all(const S& s, u64* a, u64 k) const {
@@ -150,8 +151,19 @@ struct Phrases {
         return h ^ h >> 32;
     }
 
-    // 1. the phrases, and their hashes to `hash`
-    void cut(Big<u64>& hash) {
+    // whether the W bytes at p repeat after 8 or fewer (of any unit). No phrase starts there: a long run of one byte
+    // would be cut at every byte
+    bool repeats(const u8* p) const {
+        const __m128i x = _mm_loadu_si128((const __m128i*)p);
+        for (u32 s = unit; s <= 8; s += unit)
+            if (const u32 all = (1u << (W - s)) - 1;
+                (_mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_loadu_si128((const __m128i*)(p + s)))) & all) == all)
+                return true;
+        return false;
+    }
+
+    // 1. the phrases, about `every` units long, and their hashes to `hash`
+    void cut(Big<u64>& hash, u64 every) {
         u32 G[256];
         u64 x = 88172645463325252ULL;
         for (u32& g : G) {
@@ -160,7 +172,7 @@ struct Phrases {
             x ^= x << 17;
             g = x >> 16;
         }
-        const u32 every = std::max<u64>(CUT, n / 1900000000), least = ~0u / every * unit;
+        const u32 least = ~0u / every * unit;
         constexpr u64 C = 1 << 24;
         const u64 nc = (n + C - 1) / C;
         struct Part {
@@ -188,7 +200,7 @@ struct Phrases {
                     g = mix(1, symbol) >> 32;
                 } else if (i < n)
                     g = (g << 2) + G[T[i + W - 1]];
-                if (i >= n || g < least || T[i] == 0xFF) {
+                if (i >= n || T[i] == 0xFF || (g < least && !repeats(T + i))) {
                     if (!o.start.empty()) {
                         u64 w[2];
                         memcpy(w, T + i, W);
@@ -354,7 +366,7 @@ struct Phrases {
             if (i + AHEAD < d)
                 __builtin_prefetch(many + id[a[i + AHEAD]]);
             const u64 x = begin(a[i]), l = begin(a[i] + 1) + W - x;
-            if (l >> Ref::LENGTH)
+            if (l >> 31)
                 ok = false;
             const u32 k = many[id[a[i]]];
             phrase[i] = {{x + l, 0, 0}, (u32)l, k > 1 ? k : 0};
@@ -624,10 +636,10 @@ struct Phrases {
             const Ref::Kind kind = next >= i ? Ref::MIXED : k == 1 ? Ref::ONE : k < 255 ? Ref::SOME : Ref::MANY;
             const u8 before = o ? s[o - 1] : kind == Ref::ONE ? p.only.before() : Ref::WHOLE;
             f((u32)s[o] << 8 | s[o + 1], __builtin_bswap64(key),
-              Ref{(p.only.end() - i) | (u64)before << 43 | (u64)kind << 51, kind == Ref::ONE ? p.only.event
-                                                                            : kind == Ref::SOME
-                                                                                ? p.at | (u64)i << 31 | (u64)k << 56
-                                                                                : q | (u64)i << 31});
+              Ref{(p.only.end() - i) | (u64)before << 43 | (u64)kind << 51 | (u64)(i >> 25) << 53,
+                  kind == Ref::ONE    ? p.only.event
+                  : kind == Ref::SOME ? p.at | (u64)(i & 0x1FFFFFF) << 31 | (u64)k << 56
+                                      : q | (u64)(i & 0x1FFFFFF) << 31});
         };
         if (l < i0)
             return;
@@ -663,8 +675,18 @@ struct Phrases {
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
         for (int t = 0; t < threads; t++)
             for (u64 i = d / every * t / threads; i < d / every * (t + 1) / threads; i++)
-                each_suffix(i * every + mix(1, i) % every, 0, PAIRS - 1,
-                            [&](u32 pair, u64 key, Ref) { part[t].push_back({key, pair}); });
+                if (const u64 q = i * every + mix(1, i) % every; phrase[q].length < LONG)
+                    each_suffix(q, 0, PAIRS - 1, [&](u32 pair, u64 key, Ref) { part[t].push_back({key, pair}); });
+        // of the long ones some suffixes of each, as one may have many
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (u32 q : longs) {
+            const u8 *const e = T + phrase[q].only.end(), *s = e - phrase[q].length + mix(1, q) % every * unit;
+            for (; s + std::max(common[q], W) < e; s += every * unit) {
+                u64 key;
+                memcpy(&key, s + 2, 8);
+                part[omp_get_thread_num()].push_back({__builtin_bswap64(key), (u32)s[0] << 8 | s[1]});
+            }
+        }
         std::vector<Some> some;
         for (auto& p : part)
             some.insert(some.end(), p.begin(), p.end());
@@ -773,31 +795,171 @@ struct Phrases {
             by_few(all.size(), PAGE_THREADS / 2, [&](u64 i) { big_free(all[i], TAKE); });
         }
     };
-    // the long phrases: their suffixes share much with each other (runs of one byte), so they are sorted once; false:
-    // too many
+    // The suffixes of the long phrases share much with each other (runs of one byte, short periods), so they are put in
+    // order once: by their first 8 bytes, then by 24, 72 and so on, as what follows the first k bytes of one is another
+    // of them, and so is what follows 2 k (prefix doubling). A phrase adds only the suffixes that the long one before
+    // it in back order does not have: many runs with the same end take as much as the longest. False: too many
     bool long_ones() {
-        u64 z = 0;
-        for (u64 q = 0; q < d; q++)
-            if (phrase[q].length >= LONG) {
-                z += phrase[q].length;
-                if (z >> 30)
-                    return false;
-                long_at.push_back({phrase[q].only.end(), (u32)phrase[q].length});
-            }
-        std::sort(long_at.begin(), long_at.end());
-        std::vector<u8> text(z);
-        std::vector<int32_t> sa(z);
-        u32 to = 0;
-        for (auto& x : long_at) {
-            memcpy(text.data() + to, T + x.first - x.second, x.second);
-            x.second = to += x.second;
+#pragma omp parallel num_threads(threads)
+        {
+            std::vector<u32> own;
+#pragma omp for schedule(static) nowait
+            for (u64 q = 0; q < d; q++)
+                if (phrase[q].length >= LONG)
+                    own.push_back((u32)q);
+#pragma omp critical
+            longs.insert(longs.end(), own.begin(), own.end());
         }
-        if (z && libsais_omp(text.data(), sa.data(), (int32_t)z, 0, nullptr, threads))
-            throw std::runtime_error("libsais");
-        long_order.resize(z);
-        for (u64 i = 0; i < z; i++)
-            long_order[sa[i]] = (int32_t)i;
-        return true;
+        std::sort(longs.begin(), longs.end());
+        const u64 L = longs.size();
+        std::vector<u32> same(L, 0);  // units at the end that it has in common with the one before
+#pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
+        for (u64 j = 1; j < L; j++)
+            same[j] = *std::min_element(common + longs[j - 1] + 1, common + longs[j] + 1) / unit;
+        // numbers from 1 on; 0 is the end of a phrase
+        u64 z = 0;
+        std::vector<int64_t> base(L);
+        std::vector<u32> first(L), on;  // what follows the first unit of its first own suffix; phrases that go on
+        for (u64 j = 0; j < L; j++) {
+            while (!on.empty() && same[on.back()] >= same[j])
+                on.pop_back();
+            first[j] = on.empty() ? 0 : (u32)(base[on.back()] + same[j]);
+            on.push_back((u32)j);
+            base[j] = (int64_t)z - same[j];
+            z += phrase[longs[j]].length / unit - same[j];
+            long_at.push_back({phrase[longs[j]].only.end(), base[j]});
+        }
+        std::sort(long_at.begin(), long_at.end());
+        if (z >> 32)
+            return false;
+        if (!z)
+            return true;
+        struct Part {
+            u64 at, n;
+        };
+        constexpr u64 FEW = 1 << 20;  // are sorted by one thread
+        Big<u32>& rank = long_order;  // 1 + how many are smaller
+        Big<u32> next, then;          // what follows the first k units of each
+        Big<u64> key, id, k1, i1;
+        for (auto* x : {&rank, &next, &then})
+            x->make(z + 1);
+        for (auto* x : {&key, &id, &k1, &i1})
+            x->make(z + 16);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (u64 j = 0; j < L; j++) {
+            const Phrase& p = phrase[longs[j]];
+            for (u64 i = same[j] + 1, x = base[j] + i; i <= p.length / unit; i++, x++) {
+                next[x] = i == same[j] + 1 ? first[j] : (u32)(x - 1);
+                memcpy(&key[x - 1], T + p.only.end() - i * unit, 8);
+                key[x - 1] = __builtin_bswap64(key[x - 1]);
+                id[x - 1] = x;
+            }
+        }
+        const auto follow = [&](Big<u32>& to, const Big<u32>& a, const Big<u32>& b) {
+#pragma omp parallel for schedule(static) num_threads(threads)
+            for (u64 x = 1; x <= z; x++)
+                to[x] = a[b[x]];
+        };
+        for (u32 k = unit; k < 8; k *= 2) {
+            follow(then, next, next);
+            std::swap(next.p, then.p);
+        }
+        std::vector<Part> open{{0, z}}, large, small;  // those that share all bytes so far
+        for (bool ends = false;; ends = true) {
+            // equal ones still differ, except those whose phrases have ended (key 0): one of these is the start of the
+            // other, and such suffixes are never compared
+            const auto again = [&](u64 i, u64 e) {
+                return e - i > 1 && !(ends && !key[i]);
+            };
+            for (const Part& x : open)
+                (x.n > FEW ? large : small).push_back(x);
+            open.clear();
+            // by a middle key into smaller, equal and greater ones: most of a run are equal
+            while (!large.empty()) {
+                const Part x = large.back();
+                large.pop_back();
+                std::array<u64, 9> some;
+                for (u64 i = 0; i < 9; i++)
+                    some[i] = key[x.at + x.n * (2 * i + 1) / 18];
+                std::sort(some.begin(), some.end());
+                const u64 P = threads * 4;
+                std::vector<std::vector<u64>> count(P, std::vector<u64>(3, 0));
+                const auto which = [&](u64 i) {
+                    return (key[i] >= some[4]) + (key[i] > some[4]);
+                };
+#pragma omp parallel for schedule(static) num_threads(threads)
+                for (u64 p = 0; p < P; p++)
+                    for (u64 i = x.at + x.n * p / P; i < x.at + x.n * (p + 1) / P; i++)
+                        count[p][which(i)]++;
+                const std::vector<u64> to = places(count, 3);
+#pragma omp parallel for schedule(static) num_threads(threads)
+                for (u64 p = 0; p < P; p++)
+                    for (u64 i = x.at + x.n * p / P; i < x.at + x.n * (p + 1) / P; i++) {
+                        const u64 o = x.at + count[p][which(i)]++;
+                        k1[o] = key[i];
+                        i1[o] = id[i];
+                    }
+#pragma omp parallel for schedule(static) num_threads(threads)
+                for (u64 i = x.at; i < x.at + x.n; i++) {
+                    key[i] = k1[i];
+                    id[i] = i1[i];
+                    if (i - x.at >= to[1] && i - x.at < to[2])
+                        rank[id[i]] = (u32)(x.at + to[1] + 1);
+                }
+                for (int w = 0; w < 3; w++)
+                    if (const Part y{x.at + to[w], to[w + 1] - to[w]}; w == 1) {
+                        if (again(y.at, y.at + y.n))
+                            open.push_back(y);
+                    } else if (y.n)
+                        (y.n > FEW ? large : small).push_back(y);
+            }
+            // the largest first
+            std::sort(small.begin(), std::partition(small.begin(), small.end(), [](auto& x) { return x.n > FEW / 64; }),
+                      [](const Part& x, const Part& y) { return x.n > y.n; });
+#pragma omp parallel num_threads(threads)
+            {
+                std::vector<Part> own;
+                std::vector<u64> k, v;
+#pragma omp for schedule(dynamic, 1) nowait
+                for (size_t s = 0; s < small.size(); s++) {
+                    const Part& x = small[s];
+                    if (k.size() < x.n + 16) {
+                        k.resize(x.n + 16);
+                        v.resize(x.n + 16);
+                    }
+                    PairSort::sort(key + x.at, id + x.at, x.n, k.data(), v.data());
+                    for (u64 i = x.at, e; i < x.at + x.n; i = e) {
+                        for (e = i; e < x.at + x.n && key[e] == key[i]; e++)
+                            rank[id[e]] = (u32)i + 1;
+                        if (again(i, e))
+                            own.push_back({i, e - i});
+                    }
+                }
+#pragma omp critical
+                open.insert(open.end(), own.begin(), own.end());
+            }
+            small.clear();
+            if (open.empty())
+                return true;
+            follow(then, next, next);
+            const auto mid = std::partition(open.begin(), open.end(), [](const Part& x) { return x.n > FEW; });
+            const auto set = [&](u64 i) {
+                key[i] = (u64)rank[next[id[i]]] << 32 | rank[then[id[i]]];
+            };
+#pragma omp parallel num_threads(threads)
+            {
+                for (auto x = open.begin(); x < mid; x++)
+#pragma omp for schedule(static) nowait
+                    for (u64 i = x->at; i < x->at + x->n; i++)
+                        set(i);
+#pragma omp for schedule(dynamic, 64)
+                for (auto x = mid; x < open.end(); x++)
+                    for (u64 i = x->at; i < x->at + x->n; i++)
+                        set(i);
+            }
+            follow(then, next, then);
+            std::swap(next.p, then.p);
+        }
     }
 
     bool has_mark() const {  // whether the text has the byte that says WHOLE
@@ -809,22 +971,30 @@ struct Phrases {
         return yes;
     }
 
-    // all but the suffixes of the phrases and the rows; false: not a text for this
+    // all but the suffixes of the phrases and the rows; false (only for a sequence of phrases): it repeats too much
     bool sort() {
-        if (n < 1000 || T[0] != 0xFF || n >> 43 || (unit == 1 && (T[n - 1] != 0xFA || has_mark())))
-            return false;
+        if (unit == 1 && has_mark())
+            throw std::runtime_error("the text is not UTF-8: it has a byte 0xFE");
         Timer tm;
         Big<u64> hash, one;
         Big<u32> many;
         Big<int32_t> sequence;
-        cut(hash);
-        if (m + ROOM >= 1ULL << 31)
+        for (u64 every = std::max<u64>(CUT, n / 1900000000);; every *= 2) {  // numbers of phrases have 31 and 30 bits
+            cut(hash, every);
+            tm.step("cut into phrases");
+            if (m + ROOM >= 1ULL << 31)
+                continue;
+            distinct(hash, one, many);
+            tm.step("distinct phrases");
+            if (!(d >> 30))
+                break;
+        }
+        const bool ok = order(one, many, sequence) && long_ones();
+        if (!ok && unit > 1)
             return false;
-        tm.step("cut into phrases");
-        distinct(hash, one, many);
-        tm.step("distinct phrases");
-        if (d >> 30 || !order(one, many, sequence) || !long_ones())
-            return false;
+        if (!ok)
+            throw std::runtime_error("over 4 GB of long runs of one byte, or of bytes that repeat, which all differ: "
+                                     "too much for one segment, split the logs");
         one.drop();
         many.drop();
         malloc_trim(0);
@@ -1152,8 +1322,11 @@ struct Phrases {
                             strings->start(*B, row + at + j, o[j].end() - l, s, thread);
                         strings->range(*B, row + at + j, j ? o[j - 1].end() - l : before, s, thread);
                     }
-                } else if (k > 1)
+                } else if (k > 1) {
                     strings->range(*B, row + 1, before, std::min(CAP, l), thread);
+                    if (l < Listing::SHORT)
+                        strings->range_of_few(*B, row + 1, before, l, thread);
+                }
                 before = o[h - 1].end() - l;
             }
             row += k;
@@ -1310,18 +1483,19 @@ struct Phrases {
         const Suffix s{T, *this};
         const StringSort<Suffix> sorter(s, ref.data(), more.data(), share.data());
         sorter.keyed(ref.data(), key.data(), k, 2, 0);
-        const u64 steps = (k + STEP - 1) / STEP;
+        // (more than 64 tasks per thread would all be done by this one: a rule of libgomp)
+        const u64 steps = (k + STEP - 1) / STEP, tasks = std::min<u64>(steps, 16 * threads);
         std::vector<u64> at(steps + 1, 0);
         if (blocks)
             blocks->resize(steps);
-#pragma omp taskloop grainsize(4) default(shared)
+#pragma omp taskloop num_tasks(tasks) default(shared)
         for (u64 x = 0; x < steps; x++)
             for (u64 i = x * STEP; i < std::min(k, (x + 1) * STEP); i++)
                 at[x + 1] += rows_of(Ref{ref[i], more[i]});
         at[0] = row;
         for (u64 x = 0; x < steps; x++)
             at[x + 1] += at[x];
-#pragma omp taskloop grainsize(8) default(shared)
+#pragma omp taskloop num_tasks(tasks) default(shared)
         for (u64 x = 0; x < steps; x++) {
             const u64 a = x * STEP;
             auto rows = make(at[x]);

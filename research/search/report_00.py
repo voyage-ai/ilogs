@@ -81,7 +81,14 @@ def concept():
 AUDITS = [
     ("invented, 8 MB", "21 planted cases in 3 runs", "21", "21", "76 s", "58 s"),
     ("invented, 1.3 GB", "116 planted cases in 1,200 runs", "116", "116", "378 s", "93 s"),
-    ("invented, 1.5 GB, three log formats", "222 planted cases in 600 runs", "222, 222", "222, 222", "240 s, 227 s", "232 s, 184 s"),
+    (
+        "invented, 1.5 GB, three log formats",
+        "222 planted cases in 600 runs",
+        "222, 222",
+        "222, 222",
+        "240 s, 227 s",
+        "232 s, 184 s",
+    ),
     ("invented, 18 GB, 4 cores", "52 questions", "52", "52", "362 s", "162 s"),
     ("real, 54 GB", "10 questions", "10, 10", "10, 10", "173 s, 133 s", "131 s, 161 s"),
 ]
@@ -94,7 +101,7 @@ NEXT = [
     ),
     (
         "Smaller at the same speed",
-        "the index takes 4.9x the logs; in the last tests every cut saved 2 to 6% and slowed some searches",
+        "the index takes 5.1x the logs; in the last tests every cut saved 2 to 6% and slowed some searches",
         "a cheaper form of the event of every row, the largest part",
         "3",
     ),
@@ -162,7 +169,7 @@ def blind():
 
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("v12/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v13/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
@@ -188,19 +195,75 @@ def render():
         ["query", "example", "state", "time", "how", "limit"],
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
-    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v12", "files.txt")))}
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v13", "files.txt")))}
     parts = [
-        ("Event of every row", "for each place in the sorted text, the event it is in", fs["rows.bin"], "every query with a string: no search for places"),
-        ("Pieces of 3 bytes", "for each piece, the 4 KB blocks of events that hold it", fs["grams.bin"], "regular expressions, common strings that must occur together"),
-        ("Event sets", "the exact events of each very common string, compressed", fs["sets.bin"], "counts, filters, combinations"),
-        ("First steps", "where the search for each short string begins", fs["starts.bin"], "expressions and typos, which look up many strings"),
-        ("Newest per value", "for 64 common values of the fields, the newest event in every 1,024 rows", fs["near.bin"], "string and filter"),
-        ("Best scores", "the same lists of pieces, over the best events of each classifier", fs["best.bin"], "strings ordered by score"),
-        ("Counts per class", "for common strings, events per tool, role, source, result and day", fs["counts.bin"], "groups"),
+        (
+            "Event of every row",
+            "for each place in the sorted text, the event it is in",
+            fs["rows.bin"],
+            "every query with a string: no search for places",
+        ),
+        (
+            "Frequent strings in order",
+            "strings with 32 or more matches, with their counts and where their newest events are",
+            fs["listed.bin"],
+            "counts and newest events from a disk: one or two reads",
+        ),
+        (
+            "Pieces of 3 bytes",
+            "for each piece, the 4 KB blocks of events that hold it",
+            fs["grams.bin"],
+            "regular expressions, common strings that must occur together",
+        ),
+        (
+            "Event sets",
+            "the exact events of each very common string, compressed",
+            fs["sets.bin"],
+            "counts, filters, combinations",
+        ),
+        (
+            "First steps",
+            "where the search for each short string begins",
+            fs["starts.bin"],
+            "expressions and typos, which look up many strings",
+        ),
+        (
+            "Newest per value",
+            "for 64 common values of the fields, the newest event in every 1,024 rows",
+            fs["near.bin"],
+            "string and filter",
+        ),
+        (
+            "Best scores",
+            "the same lists of pieces, over the best events of each classifier",
+            fs["best.bin"],
+            "strings ordered by score",
+        ),
+        (
+            "Counts per class",
+            "for common strings, events per tool, role, source, result and day",
+            fs["counts.bin"],
+            "groups",
+        ),
         ("Typo tables", "helper tables for looking up misspellings", fs["typos.bin"], "typos"),
-        ("Word shapes", "events of each shape, such as digits-digits-digits", fs["shapes.bin"], "expressions for dates, ids and addresses"),
-        ("Sessions and calls", "calls with their results, sessions, runs, agents and messages", sum(fs[x] for x in ("calls.bin", "sess.bin", "swarm.bin", "swarm.vals", "swarm.txt")), "tools for auditing"),
-        ("Message patterns and copies", "which message pattern each event has; which events a session copied from another", fs["patterns.bin"] + fs["forks.bin"], "tools for auditing"),
+        (
+            "Word shapes",
+            "events of each shape, such as digits-digits-digits",
+            fs["shapes.bin"],
+            "expressions for dates, ids and addresses",
+        ),
+        (
+            "Sessions and calls",
+            "calls with their results, sessions, runs, agents and messages",
+            sum(fs[x] for x in ("calls.bin", "sess.bin", "swarm.bin", "swarm.vals", "swarm.txt")),
+            "tools for auditing",
+        ),
+        (
+            "Message patterns and copies",
+            "which message pattern each event has; which events a session copied from another",
+            fs["patterns.bin"] + fs["forks.bin"],
+            "tools for auditing",
+        ),
         ("Columns of fields", f"source, session, role, tool, error, model, time, size", fl["bytes"], "filters, groups"),
         (
             "Word lists",
@@ -214,11 +277,7 @@ def render():
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now, all on one index. '
         f"With a filter on the tool, the newest 10 events with a string take {us(p('text, tool = Bash', 'new1'))} (median); a regular expression that agents typed takes {us(p('regular expression as typed', 'new1'))}, and the best matches for three words {us(p('ranking by 3 words', 'new1'))}. "
         f"The parts added for this take {sum(x[2] for x in parts) / gb:.1f}x the text. Instead of vectors, ilogs ranks by classifier scores, or by the words of a description or of example events"
-        + (
-            '. The classifier scores are not accurate on these logs (<a href="#sec-2">Sec. 2</a>)'
-            if ex
-            else ""
-        )
+        + ('. The classifier scores are not accurate on these logs (<a href="#sec-2">Sec. 2</a>)' if ex else "")
         + f". Generated {now} ET."
     )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
@@ -270,7 +329,7 @@ We expect the index to pay off for single questions, which take microseconds to 
 <h2 id=sec-4>4. Size</h2>
 <ul>
 <li><b>Newest events of common strings.</b> Of 199 million records, 87 million are different, because many strings always occur together. Storing each once saves 5.4 GB (0.11x the text) and changes no search.</li>
-<li><b>Table for long strings</b> ({fs['an.bin'] / 1e9:.0f} GB, {fs['an.bin'] / gb:.2f}x). Without it, counting a string of the benchmark takes 15 &micro;s instead of 3 (median). Tables with fewer entries take 4.5 to 6.3 &micro;s. The searches of agents hardly use it. It stays, since speed comes first.</li>
+<li><b>Table for long strings</b> ({fs["an.bin"] / 1e9:.0f} GB, {fs["an.bin"] / gb:.2f}x). Without it, counting a string of the benchmark takes 15 &micro;s instead of 3 (median). Tables with fewer entries take 4.5 to 6.3 &micro;s. The searches of agents hardly use it. It stays, since speed comes first.</li>
 <li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. Storing repeated blocks once would save 8 to 18 GB, but looking up where each block is made plain searches 7 to 9% slower. Both are options for old segments.</li>
 </ul>
 

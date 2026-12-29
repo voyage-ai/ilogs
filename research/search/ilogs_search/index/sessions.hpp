@@ -399,7 +399,7 @@ struct AllSessions {
         if (!fields.session_files || !fields.session_files->sessions)
             return false;
         const SessionTable& table = fields.session_files->sessions;
-        const std::vector<std::string>& here = fields.c.at("session").values;
+        const Names& here = fields.c.at("session").values;
         const bool alone = names.empty();  // names are looked up only from the second segment on
         if (!alone && number.empty())
             for (u32 k = 0; k < names.size(); k++)
@@ -426,7 +426,7 @@ struct AllSessions {
 
 private:
     // the first segment: a row per code, nothing to join
-    void fill(const std::vector<std::string>& here, const SessionTable& table, u64 base, std::vector<u32>& place) {
+    void fill(const Names& here, const SessionTable& table, u64 base, std::vector<u32>& place) {
         const size_t n = here.size();
         names.resize(n);
         rows.resize(n);
@@ -443,7 +443,7 @@ private:
         const auto c = fields.c.find(WHO[f]);
         if (c == fields.c.end())
             return;
-        const std::vector<std::string>& values = c->second.values;
+        const Names& values = c->second.values;
         std::vector<u32> number_of(values.size());  // of a code of this segment, 0: not looked up yet
         for (u32 i = 0; i < place.size(); i++) {
             const u32 code = table.code_of(f, i);
@@ -453,7 +453,7 @@ private:
             if (!k) {
                 const auto [at, fresh] = value_number[f].emplace(values[code], (u32)who_values[f].size());
                 if (fresh)
-                    who_values[f].push_back(values[code]);
+                    who_values[f].emplace_back(values[code]);
                 k = at->second;
             }
             who[f][place[i]] = k;

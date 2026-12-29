@@ -537,7 +537,7 @@ static void read_fields(const Cols& c, u64 nd, Facts& f, std::string& names, std
     }
     for (auto& [name, col] : c.c) {
         const size_t n = col.values.size();
-        for (auto& v : col.values)
+        for (const std::string_view v : col.values)
             keys.push_back(Key::value(name, v));
         if (!n || n > 65536 || name == "session")
             continue;

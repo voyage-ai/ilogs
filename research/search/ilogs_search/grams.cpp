@@ -177,8 +177,6 @@ struct GramsBuilder {
         if (best)
             of.back().z1 = nz;
         first.push_back((u32)N);
-        if (nz > 65535)
-            throw std::runtime_error("too many events for one segment");
     }
 
     // 128 zones of the file `name` against the text; returns how many entries are wrong
@@ -287,7 +285,8 @@ struct GramsBuilder {
     // bytes of the directory of key k: where its list starts in every zone (a key in most zones), or in each of its
     // zones with their numbers
     u64 dir_bytes(u32 k) const {
-        return K[k].zones == DENSE ? 4 * (nz + 1) : 4 * ((u64)K[k].zones + 1) + 4 * ((K[k].zones + 1) / 2);
+        return K[k].zones == DENSE ? 4 * (nz + 1)
+                                   : 4 * ((u64)K[k].zones + 1) + Grams::Numbers::bytes(K[k].zones, Grams::wide(nz));
     }
 
     // where every key and every other part of the file starts
@@ -339,7 +338,11 @@ struct GramsBuilder {
                         f[last[j]++] = pos[j];
                 } else {
                     f[n[j]] = pos[j];
-                    ((u16*)(f + K[k].zones + 1))[n[j]] = (u16)z;
+                    u32* const numbers = f + K[k].zones + 1;
+                    if (Grams::wide(nz))
+                        numbers[n[j]] = (u32)z;
+                    else
+                        ((u16*)numbers)[n[j]] = (u16)z;
                 }
                 memcpy(q + dir_bytes(k) + 2 * (u64)pos[j], &x.d[2 * (u64)x.off[i]], 2 * len);
                 n[j]++;

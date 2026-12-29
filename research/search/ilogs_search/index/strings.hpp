@@ -166,8 +166,11 @@ template <class V> static inline void newest_first(V& d) {
 struct One {
     u64 occ = 0;
     const HtSlot* z = nullptr;
-    Shard::Hits H;
-};  // H: not set when only the tree answered
+    Shard::Hits H;                  // not set when only the tree answered
+    long long docs = -1;            // on a disk, if listed.bin tells: its events,
+    const EvRec* listed = nullptr;  // and the record of a common string
+    const EvRec* record(const Shard& s) const { return listed ? listed : s.record(z); }
+};
 static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One& o) {
     u64 pos;
     o.occ = 0;
@@ -175,6 +178,20 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One
     o.H.lo = o.H.hi = 0;
     o.H.direct = false;
     o.H.pos.clear();
+    o.docs = -1;
+    o.listed = nullptr;
+    if (Listing::Hit x; s.listed && g_params.tree == 1 && m && s.by_list(q, m, x, o.H.pos)) {
+        if (x.found) {
+            o.H.lo = x.lo;
+            o.H.hi = x.hi;
+            o.docs = x.docs;
+            if (x.record != Listing::NO_RECORD)
+                o.listed = s.tree.records + x.record;
+        } else
+            o.H.direct = !o.H.pos.empty();
+        o.occ = o.H.count();
+        return;
+    }
     if (g_params.tree != 1 || !m) {
         o.H = search2(s, q, m);
         o.occ = o.H.count();

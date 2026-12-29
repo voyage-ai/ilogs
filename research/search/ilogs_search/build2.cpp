@@ -1,7 +1,6 @@
 // ilogs_build2 cpu THREADS S 1 PLAN [TEXTREF]
 // Builds the text index of the segments listed in PLAN (one line per segment: OUT_DIR PREFIX...): the suffix array of
-// the text (phrases.hpp: only its distinct phrases are sorted; suffixes.hpp, in pieces that are merged, for a text with
-// too many or too long phrases; libsais at once for a tiny one), from it the BWT in runs with
+// the text (phrases.hpp: only its distinct phrases are sorted), from it the BWT in runs with
 // the marks of the rows whose text position k * S is stored (wt.bin), these positions (samp.bin) and the starts of the
 // events (doff.bin, moff.bin). With ILOGS_DA_DIR also what other files need of the order of the suffixes: rows.bin, and
 // the frequent strings for ilogs_starts and ilogs_heavy, as lists in that directory (use one in memory, such as
@@ -12,11 +11,9 @@
 // as the text is read, and "[early] OUT_DIR" is printed: from then on the builders that read only the events can run
 // (ILOGS_TEXT_ONLY), while the suffixes are sorted.
 #include "builders.hpp"
-#include "libsais64.h"
 #include "phrases.hpp"
 #include "prefixes.hpp"
 #include "rows_table.hpp"
-#include "suffixes.hpp"
 #include <fstream>
 #include <future>
 #include <map>
@@ -242,41 +239,6 @@ struct RowBlocks {
     }
 };
 
-// The event that a place in the text belongs to: one look at 16 bytes per 1024 bytes of text, and only where more than
-// 6 events start among these a search
-struct EventAt {
-    struct Cell {
-        uint32_t before;    // events that start before these bytes
-        uint16_t start[6];  // where events start in them, in order; 0xFFFF: no more
-    };
-    static_assert(sizeof(Cell) == 16);
-    const u64* D;
-    std::vector<Cell> cells;
-    EventAt(const u64* D, u64 nd, u64 n, int threads) : D(D), cells((n >> 10) + 2) {
-#pragma omp parallel for schedule(static) num_threads(threads)
-        for (u64 b = 0; b < cells.size(); b++) {
-            Cell& c = cells[b];
-            u64 d = std::lower_bound(D, D + nd, b << 10) - D;
-            c.before = (uint32_t)d;
-            for (int i = 0; i < 6; i++)
-                c.start[i] = d + i < nd && D[d + i] >> 10 == b ? D[d + i] & 1023 : 0xFFFF;
-            if (d + 6 < nd && D[d + 6] >> 10 == b)
-                c.start[0] = 0xFFFE;  // too many
-        }
-    }
-    void fetch(u64 p) const { __builtin_prefetch(&cells[p >> 10]); }
-    uint32_t operator()(u64 p) const {
-        const u64 b = p >> 10;
-        const Cell& c = cells[b];
-        if (__builtin_expect(c.start[0] == 0xFFFE, 0))
-            return (uint32_t)(std::upper_bound(D + c.before, D + cells[b + 1].before, p) - D) - 1;
-        const __m128i x = _mm_loadu_si128((const __m128i*)&c);
-        // the first two numbers are `before`; no start is above the place, as unsigned numbers
-        const __mmask8 m = _mm_cmple_epu16_mask(x, _mm_set1_epi16((short)(p & 1023))) & 0xFC;
-        return c.before + __builtin_popcount(m) - 1;
-    }
-};
-
 static bool g_textref = false;
 
 // readers never see half of it
@@ -383,61 +345,19 @@ static void mark(Stage1& st, u64 row) {  // (two threads may share a word)
     __atomic_fetch_or(&st.MK[row / LB].w[(row % LB) >> 6], 1ULL << (row % LB & 63), __ATOMIC_RELAXED);
 }
 
-// All files from the places of the rows in the text: places(a, left, m, o) writes those of rows [a - left, a + m) to
-// o - left .., a a multiple of BLOCK
-template <class F> static void from_places(Stage1& st, const F& places, u64 S, int threads) {
-    constexpr u64 BLOCK = Suffixes::BLOCK;
-    const u64 n = st.n, nb = (n + BLOCK - 1) / BLOCK;
-    const bool more = getenv("ILOGS_DA_DIR");
+// All files from the order that phrases.hpp gives
+static void sort_text(Stage1& st, u64 S, int threads) {
+    const u64 n = st.n;
     if ((n - 1) / S >> 32)
         throw std::runtime_error("over 2^32 stored positions");
-    new_marks(st);
-    const EventAt event(st.D, st.ndocs, n, threads);
-    std::unique_ptr<Prefixes> strings;
-    if (more)
-        strings = std::make_unique<Prefixes>(st.T, n, nb, threads);
-    RowBlocks rows(n, st.ndocs, st.MK);
-    std::vector<std::vector<uint32_t>> part(nb);
-#pragma omp parallel num_threads(threads)
-    {
-        std::vector<u64> buffer(Prefixes::LEFT + BLOCK + Prefixes::RIGHT + 32, 0);
-        u64* const o = buffer.data() + Prefixes::LEFT;
-        RowBlocks::Thread t(rows);
-#pragma omp for schedule(dynamic, 1)
-        for (u64 b = 0; b < nb; b++) {
-            const u64 a = b * BLOCK, m = std::min(n - a, BLOCK);
-            places(a, std::min(a, Prefixes::LEFT), std::min(n - a, m + Prefixes::RIGHT), o);
-            for (u64 i = 0; i < m; i++)
-                if (o[i] % S == 0) {
-                    mark(st, a + i);
-                    part[b].push_back((uint32_t)(o[i] / S));
-                }
-            RowBlocks::Writer to(rows, t, a);
-            to.put(m, true, [&](u8* bwt, u32* e, u64 i, u64 k) {
-                for (u64 j = 0; j < k; j++) {
-                    const u64 p = o[i + j];
-                    event.fetch(o[i + j + 24]);
-                    __builtin_prefetch(st.T + o[i + j + 24] - 1);
-                    bwt[j] = st.T[p ? p - 1 : n - 1];
-                    e[j] = event(std::min<u64>(p, n - 2));
-                }
-            });
-            if (more)
-                strings->read(b, a, m, o, omp_get_thread_num());
-        }
-    }
-    finish(st, part, rows, strings.get(), S, threads);
-}
-
-// All files from the order that phrases.hpp gives
-static void from_phrases(Stage1& st, Phrases& ph, u64 S, int threads) {
-    const u64 n = st.n;
+    Phrases ph(st.T, n, threads);
+    ph.sort();
     const bool more = getenv("ILOGS_DA_DIR");
     Timer tm;
     new_marks(st);
     std::unique_ptr<Prefixes> strings;
     if (more)
-        strings = std::make_unique<Prefixes>(st.T, n, 0, threads);
+        strings = std::make_unique<Prefixes>(st.T, n, threads);
     RowBlocks rows(n, st.ndocs, st.MK);
     typedef std::pair<u64, std::vector<uint32_t>> Places;  // the stored places of some rows, with the first row
     std::vector<std::vector<Places>> of(threads);
@@ -478,40 +398,6 @@ static void from_phrases(Stage1& st, Phrases& ph, u64 S, int threads) {
         part[i] = std::move(all[i]->second);
     room.clear();
     finish(st, part, rows, strings.get(), S, threads);
-}
-
-static void sa_stage(Stage1& st, u64 S, int threads) {
-    // a piece per thread, of 64 MB to 1.9 GB
-    const u64 n = st.n, want = std::max<u64>(std::min<u64>(threads, n >> 26), n / 1900000000 + 1),
-              pieces = option("ILOGS_PIECES", std::min<u64>(want, 250));
-    if (!(S & (S - 1)) && (n - 1) / S >> 32 == 0) {
-        Phrases ph(st.T, n, threads);
-        if (ph.sort())
-            return from_phrases(st, ph, S, threads);
-    }
-    if (pieces > 1 && Suffixes::fits(st.T, n, st.D, st.ndocs, threads)) {
-        Suffixes s(st.T, n, st.D, st.ndocs, threads);
-        if (s.sort(pieces)) {
-            from_places(st, [&](u64 a, u64 left, u64 m, u64* o) { s.places(a, left, m, o); }, S, threads);
-            return s.release();
-        }
-    }
-    const auto from_array = [&](const auto* SA) {
-        from_places(
-            st, [&](u64 a, u64 left, u64 m, u64* o) { std::copy(SA + a - left, SA + a + m, o - left); }, S, threads);
-        big_drop((void*)SA, n * sizeof *SA);
-    };
-    if (n < (1ULL << 31) - 16) {
-        int32_t* SA = (int32_t*)big_alloc(n * 4);
-        if (libsais_omp(st.T, SA, (int32_t)n, 0, nullptr, threads) != 0)
-            abort();
-        from_array(SA);
-    } else {
-        int64_t* SA = (int64_t*)big_alloc(n * 8);
-        if (libsais64_omp(st.T, SA, (int64_t)n, 0, nullptr, threads) != 0)
-            abort();
-        from_array(SA);
-    }
 }
 
 // The BWT with its marks (returned, `bytes` long), the stored positions and the header, which goes last; without
@@ -563,6 +449,10 @@ int main(int argc, char** argv) {
         fprintf(stderr, "ilogs_build2: only \"cpu\" and MODE 1\n");
         return 1;
     }
+    if (const u64 S = strtoull(argv[3], nullptr, 10); !S || S & (S - 1)) {
+        fprintf(stderr, "ilogs_build2: S must be a power of two\n");
+        return 1;
+    }
     g_textref = argc > 6 && atoi(argv[6]) == 1;
     int threads = atoi(argv[2]);
     u64 S = strtoull(argv[3], nullptr, 10);
@@ -592,7 +482,7 @@ int main(int argc, char** argv) {
         tm.step("read chunks");
         printf("shard %s text_bytes %llu docs %llu\n", j.out.c_str(), (unsigned long long)st.n,
                (unsigned long long)st.ndocs);
-        sa_stage(st, S, threads);
+        sort_text(st, S, threads);
         tm.step("suffix array and what follows from it");
         big_drop(st.T, st.n + PAD);
         big_drop(st.D, st.ndocs * 8);

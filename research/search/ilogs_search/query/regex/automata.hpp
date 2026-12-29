@@ -2274,6 +2274,42 @@ struct Rx {
                 fw.reset();
         }
     }
+    // The same without what a match reads before the line it begins in, as (^|[^\\]\\n|") does: it matches in every
+    // event that the expression matches in, and in others. Only what stands before the shapes of words needs it, as a
+    // match that begins in the word before may be anywhere. nullptr: there is no such thing in it
+    std::unique_ptr<RxNfa> without_line_start(const u64* C) const {
+        RxTree X = T;
+        bool some = false;
+        const std::function<int(int)> cut = [&](int n) {
+            const RxTree::Node x = X.t[n];
+            std::vector<int> v = x.v;
+            if (x.k == RxTree::ALT) {
+                for (int& c : v)
+                    c = cut(c);
+                return X.alt(v);
+            }
+            if (x.k != RxTree::CAT || v.empty() || X.t[v[0]].k != RxTree::ALT || !X.longest(v[0]))
+                return n;
+            bool line = false;
+            for (int c : X.t[v[0]].v)
+                line |= X.t[c].k == RxTree::AT && (X.t[c].at == 'A' || X.t[c].at == '^');
+            if (!line)
+                return n;
+            some = true;
+            v.erase(v.begin());
+            return X.cat(v);
+        };
+        X.root = cut(X.root);
+        if (!some || X.nullable(X.root))
+            return nullptr;
+        std::unique_ptr<RxNfa> o(new RxNfa());
+        try {
+            o->open(X, false, C);
+        } catch (const std::length_error&) {
+            return nullptr;
+        }
+        return o;
+    }
     // some alternatives of the same expression: only the automaton that reads events
     Rx(const Rx& o, const RxTree& X, int root, const u64* C) {
         T = X;

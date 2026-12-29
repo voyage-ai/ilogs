@@ -24,7 +24,7 @@ def mod(name, path):
 
 # id in report_01 -> name here, note in the table, key, link, hover text; label place in Fig. 1 (dx, dy, anchor)
 M = {
-    "v12/report": (
+    "v13/report": (
         "ilogs-search",
         "1 thread",
         "ilogs",
@@ -100,7 +100,7 @@ M = {
         (0, 22, "middle"),
     ),
 }
-ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", "v12/report"]
+ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", "v13/report"]
 DARK = ("infini-gram mini", "ripgrep", "grep", "tantivy")
 
 
@@ -155,7 +155,7 @@ def fig(P, R, small=False):
         f'<text transform="translate({10 if small else 14} {(Tp + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" fill="var(--text-2)">Size relative to the logs</text>'
     )
     for n, y, t, k in P:
-        mine, cx, cy, r = k == "v12/report", X(t), Y(y), 5 if small else 6
+        mine, cx, cy, r = k == "v13/report", X(t), Y(y), 5 if small else 6
         num = f"{n} \u00b7 {T(R[k]['events'][0])} per search \u00b7 {y:.2f}x the size of the logs"
         c = "#495057" if n in DARK else "#b4b9be"
         mk = (
@@ -215,8 +215,10 @@ def table(R):
 
     rows = []
     for k in ORDER:
-        r, mine = R[k], k == "v12/report"
-        lim = lambda c, i: ("over 20 s" if k in ("igm", "infinigram") else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
+        r, mine = R[k], k == "v13/report"
+        lim = lambda c, i: (
+            ("over 20 s" if k in ("igm", "infinigram") else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
+        )
         fit = "none" if not r["fit"] else f"{r['fit'] / 60:.0f} min"
         rows.append(
             f"<tr{' class=ref' if k == 'grep' else ''}><td>{'<strong>ilogs</strong>' if mine else E(M[k][0])}<span class=pick>{M[k][1]}</span></td><td class=num>{size(R, k):.2f}x</td><td class=num>{fit}</td>"
@@ -235,7 +237,7 @@ def cards(tmpl):  # compress's hover cards with this post's text
     return (
         m[:i]
         + json.dumps(
-            {v[2]: [v[0] + (" (ours)" if k == "v12/report" else ""), v[3], v[4]] for k, v in M.items()},
+            {v[2]: [v[0] + (" (ours)" if k == "v13/report" else ""), v[3], v[4]] for k, v in M.items()},
             ensure_ascii=False,
         )
         + m[i + end :]
@@ -245,11 +247,13 @@ def cards(tmpl):  # compress's hover cards with this post's text
 def main():
     R, jl, AG = r01.load(), r01.jl, r01.AG
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
-    me, P = R["v12/report"], points(R)
-    fr = jl(f"{AG}/v12/agents.json")["rows"]
+    me, P = R["v13/report"], points(R)
+    fr = jl(f"{AG}/v13/agents.json")["rows"]
     IG2 = [
         (a, b)
-        for a, b, s in zip(jl(f"{AG}/base/infinigram.json")["rows"], jl(f"{AG}/base/fsx.json")["rows"], jl(f"{AG}/base/sets.json"))
+        for a, b, s in zip(
+            jl(f"{AG}/base/infinigram.json")["rows"], jl(f"{AG}/base/fsx.json")["rows"], jl(f"{AG}/base/sets.json")
+        )
         if b["occ"] and s == "test strings"
     ]
     ig = [(a, b) for a, b in zip(jl(f"{AG}/base/igm.json")["rows"], fr) if a["events"] is not None and a["events"] >= 0]
@@ -279,7 +283,7 @@ def main():
         igd0=sum(a["events"] != b["events"] for a, b in ig),
         igd1=len(ig),
     )
-    ty = jl(f"{AG}/v12/types.json")
+    ty = jl(f"{AG}/v13/types.json")
     m1 = lambda k, x="new1", p=0.5: T(r01.q([y[x] for y in ty[k] if x in y], p))
     rg = jl(f"{AG}/v8/regex_rg.json")
     con = jl(f"{AG}/types/concept.json")
