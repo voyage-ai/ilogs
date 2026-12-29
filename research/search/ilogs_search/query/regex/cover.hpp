@@ -179,6 +179,7 @@ struct RxCover {
             go(s, w, most, few, threads, limit - (now() - t0));
     }
     bool stuck = false;    // more steps left as many rows as before
+    bool taken = false;    // `yes` was copied and cleared: what more steps would add to it would not be seen
     bool patient = false;  // there are so many events to read otherwise that this may take longer to turn out
     // goes on with the ranges that are left; the new complete ones are added to `yes`
     void more(const Shard& s, u64 most, u64 few, int threads, double limit) {

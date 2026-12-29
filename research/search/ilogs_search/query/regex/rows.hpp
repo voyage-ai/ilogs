@@ -50,6 +50,7 @@ inline bool Runner::rx_plan(u64 steps, u64 follow, double limit) const {
                 if (c->rest.empty())
                     continue;
                 c->yes.clear();
+                c->taken = true;
                 m.c.push_back({c->cost(*E, rt), m.whole});
             }
         }
@@ -137,7 +138,7 @@ inline int Runner::rx_whole(const RxAlts::Alt& a, u64 steps, double limit, doubl
 inline void Runner::rx_grow(int i, double steps, u64 few) const {
     RxCover* c = P.cov[i].get();
     const double some = 50000, most = 2e6, threads = q.T > 1 ? .6 * std::min(q.T, 16) : 1;
-    if (!c || c->steps < steps / 2)
+    if (!c || c->taken || c->steps < steps / 2)
         return;  // there was no time for more, or nothing is left
     if (drv >= 0 && drv != q.own)
         few = std::min(few, total);
