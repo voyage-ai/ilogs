@@ -3,7 +3,7 @@ results/agent/, the query list from query_types.py; guesses are marked. Rebuilds
   .venv/bin/python report_00.py
 """
 
-import html, json, os, subprocess, sys
+import html, json, os, re, subprocess, sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -231,7 +231,7 @@ def ideas(kept, first):
         rows = [x for x in jl("plan/ideas.json") if x["area"] == key and x["status"].startswith("in use") == kept]
         if not rows:
             continue
-        rows.sort(key=lambda x: (x["status"] == "open", int(x["status"].split(" v")[-1]) if kept else 0))
+        rows.sort(key=lambda x: (x["status"] == "open", int(re.search(r"v(\d+)", x["status"]).group(1)) if kept else 0))
         if kept:
             rows = [(x["idea"], x["how"], x["result"], x["status"].replace("in use since ", "")) for x in rows]
             t = table(
@@ -294,7 +294,9 @@ def render():
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
     tested = jl("plan/ideas.json")
-    n_kept, n_drop, n_open = (sum(x["status"].startswith(k) for x in tested) for k in ("in use", "dropped", "open"))
+    n_kept, n_drop, n_open, n_old = (
+        sum(bool(re.match(k, x["status"])) for x in tested) for k in ("in use(?!.*until)", "dropped", "open", ".*until")
+    )
     fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v13", "files.txt")))}
     parts = [
         (
@@ -402,7 +404,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
 
 <h2 id=sec-2>2. What worked</h2>
-<p>{n_kept} of {len(tested)} tested ideas are in use. All numbers are for 50 GB of agent logs unless noted. These brought the most:</p>
+<p>{n_kept} of {len(tested)} tested ideas are in use, and {n_old} were used until a better one replaced them. All numbers are for 50 GB of agent logs unless noted. These brought the most:</p>
 <ul>
 <li><b>Storing answers for frequent strings.</b> Every string with 256 or more matches has its number of events and its newest 10 events stored. Finding the events of a search went from 30 ms to 2.4 &micro;s (median, v5).</li>
 <li><b>Storing the event of every row.</b> The largest file (58 GB), but without it counts take 75 to 166 times as long (v8).</li>
