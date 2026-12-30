@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 10:13",
+ "as_of": "2026-12-30 10:18",
  "running": [
   {
    "id": "v15",
@@ -21,20 +21,6 @@
    "about": "parts of files are read and compared when they are first touched. For 50 GB of logs with the files in memory, opening takes 0.024 s instead of 0.19 in v14 and 0.39 in the v15 candidate, with 55 MB of memory instead of 335 and 2,936",
    "files": "core/touched.hpp (new), core/files.hpp, core/disk.hpp, core/sums.hpp, index/shard.hpp, python/",
    "state": "works in 148 tests, but one test with damaged copies failed once in 18 runs. v15 takes it only if the cause is found"
-  },
-  {
-   "id": "rank_limit",
-   "work": "Ranking by words",
-   "about": "a phrase with more than 5 million places in a segment is left out without a message; with a lower limit for the score, the first event can be missing",
-   "files": "query/rank.hpp",
-   "state": "being repaired for v15"
-  },
-  {
-   "id": "near",
-   "work": "Sessions that take turns in a log",
-   "about": "near(), events before and after a hit, calls without ids and copied events treated an event of another session as the end of a session",
-   "files": "audit/near.hpp, audit/show.hpp, audit/python.hpp, sessions.py, audit.py",
-   "state": "repaired in the v15 candidate, also for many sessions at once: an overview of 1 million events in 10,000 mixed sessions takes 0.5 s"
   },
   {
    "id": "referee",

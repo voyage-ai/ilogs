@@ -133,6 +133,16 @@ READY = [
     ),
     ("Expressions with \\K, as in grep -P", "0.2 instead of 400 ms on 100 MB", "measured"),
     (
+        "Ranking by very frequent phrases",
+        "a phrase with 20 million places counts in the ranking and takes 22 ms with 16 threads; v14 left out phrases with more than 5 million places in a segment",
+        "measured on 0.9 GB of made-up logs",
+    ),
+    (
+        "Sessions that take turns in a log",
+        "near() and the events before and after a hit are right for them; an overview of 1 million events in 10,000 mixed sessions takes 0.5 s",
+        "compared with a walk over all events",
+    ),
+    (
         "Strings that occur only in long repeated passages",
         "counts in 24 instead of 900 &micro;s, for 0.02 to 0.4% more index",
         "measured on 23.8 GB",
