@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 10:10",
+ "as_of": "2026-12-30 10:11",
  "running": [
   {
    "id": "v15",
@@ -18,9 +18,9 @@
   {
    "id": "opening",
    "work": "Opening an index",
-   "about": "0.39 s instead of 0.18 s in the v15 candidate, with the files in memory",
-   "files": "index/shard.hpp, core/disk.hpp",
-   "state": "looking for the cause; it also prepares the release and the measurement of v15"
+   "about": "parts of files are read and compared when they are first touched. For 50 GB of logs with the files in memory, opening takes 0.024 s instead of 0.19 in v14 and 0.39 in the v15 candidate, with 55 MB of memory instead of 335 and 2,936",
+   "files": "core/touched.hpp (new), core/files.hpp, core/disk.hpp, core/sums.hpp, index/shard.hpp, python/",
+   "state": "works in 148 tests, but one test with damaged copies failed once in 18 runs. v15 takes it only if the cause is found"
   },
   {
    "id": "rank_limit",
