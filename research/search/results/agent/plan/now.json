@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:39",
+ "as_of": "2026-12-30 13:42",
  "running": [
   {
    "id": "v15",
@@ -118,6 +118,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 13:43",
+   "finding": "<b>The 12 counts that showed the fault, with the repair.</b> 11 are faster than v14 and one takes the same time (163 ms each). The 9 that were slower than v14 before the repair took 1.04 to 5.2 times as long as v14, now 0.73 to 0.96 times. The worst one took 86 ms in v14 and 450 in v15, now 69. The counts are the same. The repair is 0 to 18% behind the better way when that is forced.",
+   "then": "Medians, one node. The check with newly drawn searches is running."
+  },
   {
    "when": "Dec 30, 13:42",
    "finding": "<b>Hard cases, made up: 56 counts on 8 MB, 1 and 8 threads.</b> Taking turns is too slow (over twice the best forced way and 20 ms) in 2, 1 and 0 cases in three runs, the smaller repair in 16, v15 before the repair in 16. The worst one, \\w[^x]{0,300}x(?!7), takes 0.39 s, 2.1 s with the smaller repair and 6.7 s before. The best way takes 0.27 s. No count differs.",
