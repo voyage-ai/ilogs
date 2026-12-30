@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 10:11",
+ "as_of": "2026-12-30 10:12",
  "running": [
   {
    "id": "v15",
@@ -47,8 +47,8 @@
    "id": "rev3",
    "work": "Expressions while a log grows",
    "about": "searches beside threads that add, delete and merge; merged segments; memory of an expression on one very long event. The review of the code for expressions is done: 0 different in 4.4 million searches with all repairs in",
-   "files": "query/regex/, tests/",
-   "state": "started"
+   "files": "query/regex/automata.hpp, tests/",
+   "state": "found: (?:ab|ba)[^x]{300}(?=.{200}bq1) on one made-up event of 10 MB takes 10.8 GB of memory and 28 s. With a limit 0.1 GB and 14 s, same answers; more tests before it joins v15"
   },
   {
    "id": "maps",
