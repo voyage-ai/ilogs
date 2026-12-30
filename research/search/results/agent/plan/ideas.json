@@ -1897,5 +1897,32 @@
   "status": "dropped",
   "why": "At 1 PB it saves 4 ms of CPU per count, so about 4e10 counts would have to come before it pays. A merge cannot be exact without asking the segments for strings below the limit.",
   "source": "keep_notes/r8/rev4/TABLE_OF_COUNTS.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Check the order of two strings for many events at once",
+  "how": "Handle 8 to 64 events in stages: fetch the offsets of all, then the texts, then compare.",
+  "result": "5 to 6% slower on two logs.",
+  "status": "dropped",
+  "why": "The code fetches 24 events ahead already. The time goes into reading about 1,900 bytes per event. Even with all of it in the cache a count would be 1.5 times faster.",
+  "source": "keep_notes/r8/rev4/EXPRESSIONS_AT_1PB.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Count texts with a match in the trial that chooses a way",
+  "how": "Count the bytes up to the end of the match.",
+  "result": "On logs that nobody had used 2 of 5,453 searches faster, 5 slower, one 206 to 1,041 ms.",
+  "status": "dropped",
+  "why": "It cures one blind spot and makes other choices worse. Taking turns replaces the trial.",
+  "source": "exp/r8/main/hitfix.patch"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Read back in the text only late",
+  "how": "On a cold disk, go from a row to its event only when few rows are left.",
+  "result": "6.4 and 6.3 against 6.2 and 6.3 ms on 2,029 expressions with nothing in memory.",
+  "status": "dropped",
+  "why": "No gain beyond the noise on a fast local disk and one segment. A slow disk was not tested.",
+  "source": "exp/STATE3.md"
  }
 ]

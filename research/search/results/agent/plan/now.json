@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:12",
+ "as_of": "2026-12-30 13:15",
  "running": [
   {
    "id": "v15",
@@ -117,6 +117,68 @@
   {
    "work": "Better labels for the classifiers",
    "start": "people or an LLM judge 1,000 results"
+  }
+ ],
+ "findings": [
+  {
+   "when": "Dec 30, 13:14",
+   "finding": "<b>v15 lost speed on some counts of expressions in long logs.</b> Three counts take 386, 316 and 251 ms, in v14 128, 139 and 207 ms. The faster of two ways is never tried on texts over 16 KB.",
+   "then": "Both ways take turns after the first milliseconds: 139, 192 and 146 ms on the version after v15. The same is being built for v15."
+  },
+  {
+   "when": "Dec 30, 13:11",
+   "finding": "<b>The first repair of that choice failed.</b> Counting the texts that match in the trial made 2 of 5,453 timed searches faster (57 to 18 ms) and 5 slower (206 to 1,041 ms).",
+   "then": "Dropped. Single limits only move the fault."
+  },
+  {
+   "when": "Dec 30, 13:11",
+   "finding": "<b>Events without a time are common.</b> 3.9 of 35.5 million events have none although others of their session do. In one large source this is so for all tool results, 1 s from their neighbors in the median.",
+   "then": "Where the order of events matters, such an event gets a place between its neighbors. The rule is being built for the survey."
+  },
+  {
+   "when": "Dec 30, 13:08",
+   "finding": "<b>5,000 small segments.</b> Each keeps its calls and results without a partner, 0.11% of the index. First question after opening: sessions() 0.4 instead of 7.7 s, storms() 5 instead of 85 s, the outline of a run 1.7 instead of 24.5 s. Logs are made up, 100 KB per segment.",
+   "then": "In the version after v15. storms() still takes 5 s at every question."
+  },
+  {
+   "when": "Dec 30, 13:05",
+   "finding": "<b>62 places choose a way by a clock, a sample or an estimate.</b> 10 look as if they could choose wrongly. This is from reading the code, nothing is measured.",
+   "then": "Made-up logs now test each of the 10."
+  },
+  {
+   "when": "Dec 30, 12:58",
+   "finding": "<b>50 GB build, 128 threads, two builds each.</b> v15 300 and 309 s, v14 422 and 367 s. CPU time 24.9 and 24.4 against 29.8 and 27.6 thousand s. Peak memory 316 and 305 against 314 and 301 GB. Index per byte of text 4.64 against 5.10 bytes.",
+   "then": "The two builds of v14 are 15% apart, so the gain in seconds is not exact. The repair does not touch the builders."
+  },
+  {
+   "when": "Dec 30, 12:52",
+   "finding": "<b>Logs that nobody had used, 19 GB in total.</b> Mean time per search, v14 to v15: usual logs 18.1 to 9.6 ms, short events 11.8 to 6.2, long events 16.4 to 5.5, 60 small files 12.9 to 11.3. The geometric mean gains 6 to 17%: a few slow expressions gain most. Builds of the first three take 11 to 17% less time, the index is 9 to 11% smaller.",
+   "then": "Five counts were 3 to 5 times slower, with nearly only matching texts. That is why v15 is held."
+  },
+  {
+   "when": "Dec 30, 12:52",
+   "finding": "<b>Answers on those logs.</b> 953 of 953 checked with Python over the raw text were right. In 9 answers v15 differs from v14, all in searches with none and ignore_case. Of these 10 searches v15 has 10 right, v14 2.",
+   "then": "v14 minds the case of words in none. v15 does not."
+  },
+  {
+   "when": "Dec 30, 12:50",
+   "finding": "<b>Checking the order of two strings, as in A.*B, is limited by reading memory.</b> It takes half the time of an expression count. The code fetches ahead already, and batches of 8 to 64 events are 5 to 6% slower. With all text in the cache a count would be 1.5 times faster.",
+   "then": "No change."
+  },
+  {
+   "when": "Dec 30, 12:45",
+   "finding": "<b>A counted gap could take 26 s on one event of 10 MB,</b> as in a[^x]{900}bq1. With a loop of its own it takes 4 ms, and showing where the match lies 13 ms instead of 31 s. Usual expressions do not gain.",
+   "then": "In the version after v15. In v15 such an expression takes 0.2 to 5 s per MB."
+  },
+  {
+   "when": "Dec 30, 12:38",
+   "finding": "<b>The survey can say that one session alone states an id although a second one does.</b> It reads the first 400 bytes of what an agent says.",
+   "then": "v15 documents the limit. The version after it asks the index first, and the deep survey of 1.72 million events takes 18 instead of 33 to 37 s."
+  },
+  {
+   "when": "Dec 30, 12:27",
+   "finding": "<b>Where the time of 2,029 expression counts goes.</b> Order of two strings 50 to 54%, looking up strings and sets of events 29 to 30%, running the expression 13 to 14%, the rest 4 to 6%. 5% of the expressions take 76 to 79% of the time. At 1 PB a count would take about 360 CPU seconds (calculated).",
+   "then": "Next: yes/no and the newest ten are never slower than the count."
   }
  ]
 }

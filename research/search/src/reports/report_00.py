@@ -488,6 +488,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 {table("tab-23", "<b>Table 23.</b> Tested, waiting for the version after v15.", ["step", "why it waits", "files"], [(x["work"], x["why"], x["files"]) for x in plan["waiting"]])}
 {table("tab-24", "<b>Table 24.</b> Free: nobody works on these.", ["step", "where it stands"], [(x["work"], x["start"]) for x in plan["free"]])}
 {table("tab-22", "<b>Table 22.</b> Finished for v15, compared with v14. Not published yet. The first three rows are of v15 as a whole, the others of single changes.", ["change", "gain", "how sure"], READY)}
+{table("tab-26", "<b>Table 26.</b> Findings, newest first. Entered as they are measured, before the results of a version are published.", ["when (ET)", "finding", "what follows"], [(x["when"], x["finding"], x["then"]) for x in plan.get("findings", [])])}
 {handoff_v13()}
 {object_rx_section(jl, table)}
 {table("tab-5", "<b>Table 5.</b> Other ideas for later, also free.", ["step", "expected gain", "how sure", "first step"], NEXT)}
