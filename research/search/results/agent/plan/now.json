@@ -152,7 +152,7 @@
   },
   {
    "when": "Dec 30, 12:52",
-   "finding": "<b>Logs that nobody had used, 19 GB in total.</b> Mean time per search, v14 to v15: usual logs 18.1 to 9.6 ms, short events 11.8 to 6.2, long events 16.4 to 5.5, 60 small files 12.9 to 11.3. The geometric mean gains 6 to 17%: a few slow expressions gain most. Builds of the first three take 11 to 17% less time, the index is 9 to 11% smaller.",
+   "finding": "<b>Logs that nobody had used, 17 GB in total.</b> Mean time per search, v14 to v15: usual logs 18.1 to 9.6 ms, short events 11.8 to 6.2, long events 16.4 to 5.5, 60 small files 12.9 to 11.3. The geometric mean gains 6 to 17%: a few slow expressions gain most. Builds of the first three take 11 to 18% less time, the index is 9 to 11% smaller.",
    "then": "Five counts were 3 to 5 times slower, with nearly only matching texts. That is why v15 is held."
   },
   {
