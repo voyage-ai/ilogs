@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 09:56",
+ "as_of": "2026-12-30 09:57",
  "running": [
   {
    "id": "v14_7",
@@ -52,10 +52,10 @@
   },
   {
    "id": "rev3",
-   "work": "Review of the code for expressions",
-   "about": "made-up logs against PCRE2, with several segments and deleted events",
-   "files": "none (tests only)",
-   "state": "0 different in 2.3 million searches on the v15 candidate, also with the same event numbers in neighbouring segments; goes on"
+   "work": "Expressions while a log grows",
+   "about": "searches beside threads that add, delete and merge; merged segments; memory of an expression on one very long event. The review of the code for expressions is done: 0 different in 4.4 million searches with all repairs in",
+   "files": "query/regex/, tests/",
+   "state": "started"
   },
   {
    "id": "maps",
@@ -77,6 +77,13 @@
    "about": "one file takes 4.2 MB even for 3 events, 21 GB for 5,000 segments",
    "files": "builders/grams.cpp, index/grams.hpp",
    "state": "being measured; for the version after v15"
+  },
+  {
+   "id": "object_rx",
+   "work": "Fewer reads for expressions on object storage (Codex)",
+   "about": "compare exact range grouping and local placement on real query traces, counting requests and bytes",
+   "files": "separate worktree, src/scripts/object_rx*, results/agent/object_rx/",
+   "state": "claimed, CPU prototype only. No changes to v15 or the live store"
   }
  ],
  "waiting": [
@@ -94,7 +101,7 @@
  "free": [
   {
    "work": "Segments on object storage",
-   "start": "a prototype that reads parts of files over HTTP gives the right answers. Calculated for a count over 1 PB: 1.7 million requests for one string, 171 million for an expression, and 15% of the index has to stay on local disks. What is missing: a real store and fewer requests for expressions"
+   "start": "Real store validation is open. Codex is testing fewer requests for expressions separately."
   },
   {
    "work": "Test over several machines with segments of 50 GB",
