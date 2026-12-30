@@ -1,12 +1,12 @@
 {
- "as_of": "2026-12-30 11:38",
+ "as_of": "2026-12-30 11:45",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "nearly every file of src/ilogs_search, and a new index format",
-   "state": "frozen at 11:18 ET. 110 of its tests have passed so far, the comparison with other programs is at 363,307 searches with 0 different. The 50 GB measurement and one check on logs that nobody has used follow"
+   "state": "code final at 11:40 ET. 110 tests passed so far, 427,869 searches compared, 0 different. The 50 GB measurement waits for a node; then one check on logs that nobody has used"
   },
   {
    "id": "rx_limit",
@@ -30,13 +30,6 @@
    "state": "audit tools: 14.5 million comparisons on the state before the freeze, 0 wrong. Searches: running on the frozen v15"
   },
   {
-   "id": "rev3",
-   "work": "Expressions while a log grows",
-   "about": "searches beside threads that add, delete and merge; merged segments; memory of an expression on one very long event. The review of the code for expressions is done: 0 different in 4.4 million searches with all repairs in",
-   "files": "query/regex/automata.hpp, tests/",
-   "state": "finished: 52,599 searches while a log grew, 0 wrong; the limit on memory is in v15"
-  },
-  {
    "id": "maps",
    "work": "More than 5,000 open segments in one process",
    "about": "each segment uses 26 to 30 memory maps, so the system stops a process at about 2,200 segments. Reading small files instead leaves 4 to 6",
@@ -58,18 +51,25 @@
    "state": "being measured; for the version after v15"
   },
   {
-   "id": "counts",
-   "work": "Table of counts built in steps",
-   "about": "a table per segment with bounded memory, then a merge in levels; one table needed 651 GB of memory for three segments",
-   "files": "tabulate and the table of counts",
-   "state": "started 11:20 ET; for the version after v15"
-  },
-  {
    "id": "audit",
    "work": "Repairs of the audit tools",
    "about": "forks and calls in logs with several sessions or calls at once, rare patterns, links between agents",
    "files": "audit.py, events.py, forks.py, audit/near.hpp",
-   "state": "checked by a reader of its own; for v15"
+   "state": "finished: final since 11:40 ET, in v15; the last comparison runs"
+  },
+  {
+   "id": "gaps",
+   "work": "Expressions with counted gaps",
+   "about": "A.{0,300}B and a[^x]{900}b in a time that does not grow with the count: positions of both parts instead of an automaton, or counters",
+   "files": "a file of its own in query/regex",
+   "state": "started 11:40 ET; for the version after v15"
+  },
+  {
+   "id": "rx_cost",
+   "work": "Where the time of an expression goes at 1 PB",
+   "about": "one expression takes about 570 CPU seconds at 1 PB (calculated): which part, and how much could be saved at best",
+   "files": "none, only measured",
+   "state": "started 11:45 ET"
   }
  ],
  "waiting": [

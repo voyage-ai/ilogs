@@ -1888,5 +1888,14 @@
   "status": "dropped",
   "why": "Does not shorten the chain of reads. See <a href=\"#sec-1-2\">Sec. 1.2</a>.",
   "source": "results/agent/object_rx/pilot.json"
+ },
+ {
+  "area": "filters and counts",
+  "idea": "Table of counts over thousands of segments",
+  "how": "A table per segment, merged in levels.",
+  "result": "One segment of 4.8 GB: 20% of the text, 841 CPU seconds, about a third of the build. It answers 36% of the counts of one string; in memory a count over 8 segments takes 1.7 instead of 3.3 µs.",
+  "status": "dropped",
+  "why": "At 1 PB it saves 4 ms of CPU per count, so about 4e10 counts would have to come before it pays. A merge cannot be exact without asking the segments for strings below the limit.",
+  "source": "keep_notes/r8/rev4/TABLE_OF_COUNTS.md"
  }
 ]
