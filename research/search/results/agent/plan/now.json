@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:17",
+ "as_of": "2026-12-30 13:20",
  "running": [
   {
    "id": "v15",
@@ -48,7 +48,7 @@
    "work": "Logs that grow all the time, thousands of segments",
    "about": "link calls and results over segments for the new events alone; find the audit tools that slow down with the number of segments",
    "files": "audit.py, audit/, index/sessions.hpp, new arrays in calls.bin. No change to rows, q3, wt or best, which the work on build time and size of full segments changes",
-   "state": "each segment now keeps its calls and results without a partner (0.11% of the index): with 5,000 segments the first sessions() takes 0.4 instead of 7.7 s, storms() 5 instead of 85 s. Being joined and tested. Next: storms() after an add, single events without a time"
+   "state": "events without a time and older segments are done, being joined. Left as a plan for whoever goes on: storms() and outline() over thousands of segments"
   },
   {
    "id": "values",
@@ -128,6 +128,11 @@
  ],
  "findings": [
   {
+   "when": "Dec 30, 13:24",
+   "finding": "<b>An index of v15 beside segments of the version after it.</b> It opens and answers, and the tools say in a note that calls are not linked over its segments. merge() leaves the first segment as it is, so the note stays. A new command, ilogs_search/ends.py SEGMENT, adds what is missing from the texts, after which seven answers were those of one segment (made-up log of 6,000 events).",
+   "then": "Time and memory of the command on a large index are not measured."
+  },
+  {
    "when": "Dec 30, 13:21",
    "finding": "<b>Why v15 is slow on some counts.</b> Of the 8 texts on which the faster way is tried only one is timed. It is the first one, which finds nothing in the caches: 10,400 cycles for 170 bytes. After that the way is ruled out for the whole search. In 7 searches this way, when forced, was the fastest or equal: 172 instead of 798 ms, 50 instead of 240, 63 instead of 274. A search in which nearly all texts match does not even reach the trial. Texts over 16 KB, which we took for the cause at first, are not it.",
    "then": "Two repairs are compared on 12 such searches: a small one that times all 32 texts of a longer trial and never rules a way out, and one where both ways take turns. Made-up logs with one text of many MB decide too."
@@ -145,7 +150,7 @@
   {
    "when": "Dec 30, 13:11",
    "finding": "<b>Events without a time are common.</b> 3.9 of 35.5 million events have none although others of their session do. In one large source this is so for all tool results, 1 s from their neighbors in the median.",
-   "then": "Where the order of events matters, such an event gets a place between its neighbors. The rule is being built for the survey."
+   "then": "Where the order matters, the survey now places such an event between its neighbors: 322 made-up logs, no difference from a second program. The section on overwritten files still leaves them out and says so."
   },
   {
    "when": "Dec 30, 13:08",
