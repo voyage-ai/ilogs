@@ -85,7 +85,12 @@ next to it. Commands are run in `src/`.
     ILOGS_BUILD=build ILOGS_BIN=build python tests/test_query.py INDEX 150
 
 An index is opened by the version that built it: after an update that changes the files (v14 does), build the index again from
-the logs with `builders/add.py`; a wrong version is refused with a message. Segments that are built apart need the same mean of
+the logs with `builders/add.py`; a wrong version is refused with a message.
+An index of v14 that was built before 30 December 2026 from logs with forks of forks needs its file about copied history again:
+`python ilogs_search/builders/forks.py SEGMENT` for every folder with a `hdr.bin`, in the index and in its folder of
+new segments.
+
+Segments that are built apart need the same mean of
 bytes per event (`--mean` of `segments.py`), as rankings only compare segments with the same value. Servers and their clients
 (`serve.py`) must be updated together. Make a plan with `serve.with_states`, and a new one after `add` or `merge` in one of its
 folders: servers and clients with different plans do not answer each other. `serve.with_ranks` and `serve.with_routes` make

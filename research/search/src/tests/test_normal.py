@@ -6,10 +6,12 @@ with the steps. Some sessions are forks, made the way the real programs make the
 known, and find, group, rule, sessions and outline with own=True must agree with plain loops over the steps.
 """
 
+import glob
 import json
 import os
 import random
 import shutil
+import subprocess
 import sys
 
 import common  # noqa: F401  (sets the paths)
@@ -425,6 +427,37 @@ def check_torn(work, r):
     return len(torn)
 
 
+def check_forked_twice(work, r):
+    """Forks of forks, whose copies name the id that the event had in the fork: every session keeps its own events. And
+    forks.py finds the same in a finished index, from which the prepared parts are gone"""
+    sessions = []
+    for k in range(40):
+        family = [Writer("claude", f"root_{k:02d}.jsonl", 20000 * k, r)]
+        family[0].add(steps_of(r, r.randrange(6, 20), f"r{k}"))
+        for i in range(r.randrange(2, 5)):
+            parent = r.choice(family[-2:])
+            family.append(fork(r, parent, f"fork_{k:02d}_{i}.jsonl", r.randrange(7, len(parent.lines) + 1), "marked"))
+            family[-1].add(steps_of(r, r.randrange(3, 9), f"f{k}_{i}"))
+        r.shuffle(family)
+        sessions += family
+    write(sessions, f"{work}/twice.jsonl")
+    from add import build
+
+    index = f"{work}/index_twice"
+    build([f"{work}/twice.jsonl"], index, threads=8)
+    copied = [lo <= i < hi for w in sessions for lo, hi in [getattr(w, "copied", (0, 0))] for i in range(len(w.lines))]
+    found = Audit(Search(index, threads=4, new_dir=f"{work}/new_twice"), threads=4).inherited(np.arange(len(copied)))
+    wrong = np.flatnonzero(found != np.array(copied))
+    assert not len(wrong), (len(wrong), wrong[:10], int(found.sum()), sum(copied))
+    for path in glob.glob(f"{index}/**/forks.bin", recursive=True):
+        was = open(path, "rb").read()
+        os.remove(path)
+        script = os.path.join(os.path.dirname(sys.modules["add"].__file__), "forks.py")
+        subprocess.run([sys.executable, script, os.path.dirname(path)], check=True, stdout=subprocess.DEVNULL)
+        assert open(path, "rb").read() == was, path
+    print(f"forks of forks: {sum(copied)} inherited events of {len(sessions)} sessions; forks.py finds them again")
+
+
 def main():
     work, seed = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
     r = random.Random(seed)
@@ -466,6 +499,22 @@ def main():
     assert all(x["errors"] == errors_of(x["session"], True) for x in most)
     whole = next(x for x in a.outline(budget=None, own=False)["sections"] if x["title"] == "most errors")["rows"]
     assert all(x["errors"] == errors_of(x["session"], False) for x in whole)
+    # the totals of the survey and its kinds of failures, of the whole index and of some sessions
+    some = [w.name for w in forks_[:3]] + [sessions[0].name]
+    for where in (None, ["session", "In", some]):
+        query = {"where": where} if where else f"e0..e{n - 1}"
+        failed = ["error", "Eq", "error"] if where is None else ["And", [where, ["error", "Eq", "error"]]]
+        for own in (True, False):
+            survey = a.outline(where=where, budget=10**6, own=own)
+            events = [x["event"] for x in a.each(query, text=None, own=own)]
+            errors = sum(1 for _ in a.each({"where": failed}, text=None, own=own))
+            assert (survey["scope"]["events"], survey["scope"]["errors"]) == (len(events), errors), (where, own)
+            copies = sum(1 for _ in a.each(query, text=None, own=False)) - len(events)
+            assert int(survey.get("copied_history", "0").split()[0]) == copies, (where, own, survey["copied_history"])
+            for x in (x for s in survey["sections"] if s["title"].startswith("kinds of failures") for x in s["rows"]):
+                assert not own or not copied[int(x["ref"][1:])], (where, x)
+                group = a.group(query, by="pattern", level=2, failed=True, limit=None, budget=None, own=own)["rows"]
+                assert x["events"] == next(g["events"] for g in group if g["pattern"] == x["pattern"]), (where, own, x)
     print(f"forks: {len(forks_)} forks with {int(copied.sum())} inherited events found, none elsewhere")
 
     check_own(a, sessions, copied, n)
@@ -484,6 +533,7 @@ def main():
     assert storm["total"] == loop, (storm["total"], loop)
     print("storms: six tries with changing waits and numbers are one row; a.storms() agrees with the loop")
     print(f"torn: {check_torn(work, r)} records cut over several lines come as one event each")
+    check_forked_twice(work, r)
     print("ok")
 
 

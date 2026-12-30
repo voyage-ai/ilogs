@@ -1697,6 +1697,9 @@ class Audit:
             "events": int(t["events"][picked].sum()),
             "errors": int(t["errors"][picked].sum()),
         }
+        copies, errors = self._copies_in(t, picked) if self._own else (0, 0)
+        scope["events"] -= copies
+        scope["errors"] -= errors
         started = t["time_from"][picked]
         if started.any():
             scope["from"], scope["to"] = when(started[started > 0].min()), when(t["time_to"][picked].max())
@@ -1723,7 +1726,29 @@ class Audit:
             scope["note"] = "; ".join(left_out)
         sections = [section for section in sections if section and section["rows"]]
         self._fit_sections(sections, budget, (size(scope) + 3) // 4 + 30)
+        self._left = copies  # once per event, however many sections left it out
         return {"scope": scope, "sections": sections}
+
+    def _copies_in(self, t, picked):
+        """(events, errors): what the sessions `picked` inherited, counted as the table t counts them"""
+        copied = self.copied()[0]
+        if len(copied) and len(picked) < len(t["first"]):
+            chosen = np.zeros(len(t["first"]), bool)
+            chosen[picked] = True
+            copied = copied[chosen[self._places(t, copied)]]
+        if not len(copied):
+            return 0, 0
+        errors = 0
+        if "error" in self._tools.fields(self.ix):  # as in the table, also those that were deleted
+            errors = self._tools.values_at(self.ix, "error", np.ascontiguousarray(copied)).count("error")
+        dead = np.fromiter(self.search.dead, np.uint64, len(self.search.dead))
+        return int(len(copied) - np.isin(copied, dead).sum()), errors
+
+    @staticmethod
+    def _places(t, events):
+        """per event the place of its session in the table: the events of a session follow each other"""
+        order = np.argsort(t["first"], kind="stable")
+        return order[np.searchsorted(t["first"][order], events, side="right") - 1]
 
     def _cap(self, limit):
         """a limit of the survey; none with deep=True"""
@@ -1732,7 +1757,7 @@ class Audit:
     def _pattern_sections(self, where, scope, narrowed):
         """What the patterns of the events say first: the kinds of failures, one kind of event that is much of
         everything, and for one run the frames that a session lacks or alone has among its siblings."""
-        found = None if where is None else self.events({"where": where})
+        found = self._scope(None if where is None else {"where": where})
         line = PATTERN_LEVELS - 2  # frame and first line: the kind of an event as one would name it
         sections = []
         failed = self._tools.pattern_counts(self.ix, found, line, True, self.threads)
@@ -1808,8 +1833,10 @@ class Audit:
             return None
         at = t["failed_event" if field == "failed_repeat" else "repeat_event"] if "repeat_event" in t else None
         stuck = picked[t[field][picked] >= least]
+        hidden = 0
         if at is not None and self._own:  # a row inside copied history is the work of another session
-            stuck = stuck[~self.inherited(at[stuck])]
+            copied = self.inherited(at[stuck])
+            hidden, stuck = int(copied.sum()), stuck[~copied]
         stuck = stuck[np.argsort(-t[field][stuck].astype(np.int64), kind="stable")]
         rows = []
         for i in stuck[:5]:
@@ -1817,6 +1844,8 @@ class Audit:
             row["at"] = ref(at[i]) if at is not None and at[i] != NO_EVENT else ref(t["first"][i])
             rows.append(row)
         title = "the same call failed again and again" if field == "failed_repeat" else "the same call again and again"
+        if hidden and rows:  # the table knows only the longest row of a session
+            title += f" ({hidden} forks whose longest such row is copied history are not in this list)"
         return {"title": title, "total": len(stuck), "rows": rows}
 
     def _open_errors(self, t, picked):
@@ -2462,9 +2491,7 @@ class Audit:
         copied = self.copied()[0]
         t["inherited"] = np.zeros(len(t["first"]), np.int64)
         if len(copied):  # the events of a session follow each other: the inherited ones lie from its first event on
-            order = np.argsort(t["first"], kind="stable")
-            at = order[np.searchsorted(t["first"][order], copied, side="right") - 1]
-            t["inherited"] = np.bincount(at, minlength=len(order)).astype(np.int64)
+            t["inherited"] = np.bincount(self._places(t, copied), minlength=len(t["first"])).astype(np.int64)
         return t
 
     def _session_column(self, t, field):

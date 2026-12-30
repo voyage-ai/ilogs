@@ -7,7 +7,8 @@ then counts the work of one agent twice. Two general signs are used, and never t
                            session names the session it was forked from (Codex: forked_from_id)
   the same event twice     two sessions hold an event with the same id and time, or with the same content apart from
                            the time of the line (Codex stamps copied events anew). Only events that have a time or
-                           an id count. One session made the event: the one that is no fork by its markers, then
+                           an id count. One session made the event: one that does not hold it as a copy by its
+                           marker, then the one that is no fork by its markers, then
                            the one that began first, then the one that went on alone first. In the others it is
                            inherited.
 
@@ -17,7 +18,8 @@ a stretch counts only if MIN_COPIED of its events follow each other as they do i
 made one of them (words, a call or a result): two sessions that begin with the same prompt share no history, and
 neither do sessions that hold the same common event here and there.
 
-  python ilogs_search/builders/forks.py SEGMENT [--out DIR] [--procs N]     forks.bin for a segment that has cols.bin
+  python ilogs_search/builders/forks.py SEGMENT [--out DIR] [--procs N]     forks.bin for a segment that has cols.bin,
+                                                 also for a finished one, without the prepared parts it was built from
 """
 
 import argparse
@@ -38,6 +40,7 @@ OWN_END = 3  # so many events of its own in a row end the inherited start of a s
 MIN_COPIED = 4  # fewer equal events in a row are chance, unless a marker says fork
 HEAD = 50  # the first copied event lies among the first so many events with a key
 FAR = np.iinfo(np.int64).max
+STRETCH = 100_000  # events of a finished segment that a process reads at a time
 
 
 def made(d, calls, results):
@@ -94,7 +97,9 @@ def find(session, seconds, event, keys, marks, names):
         first_shared = np.full(names, FAR)
         s_shared = np.unique(ses[shared], return_index=True)
         first_shared[s_shared[0]] = e[shared][s_shared[1]]
-        alone = ~shared & (e > first_shared[ses])  # its own events after the first shared one
+        # its own events after the first shared one; a copy that no other session holds under the same id (a fork of a
+        # fork names the id that its parent gave the event) is not its own and has the time of the original
+        alone = ~shared & (e > first_shared[ses]) & ~candidate[e]
         went_on = np.full(names, FAR)
         s_alone = np.unique(ses[alone], return_index=True)
         went_on[s_alone[0]] = seconds[e[alone][s_alone[1]]]
@@ -106,7 +111,9 @@ def find(session, seconds, event, keys, marks, names):
         # the maker of a key: the best rank among its sessions; the first event of the key there is the original
         i = np.flatnonzero(shared)
         if len(i):
-            by = i[np.lexsort((e[i], rank[ses[i]], k[i]))]
+            # one that says that it is a copy is not the original while there is another: a fork from which everything was
+            # copied has no event alone that could show that it went on first
+            by = i[np.lexsort((e[i], rank[ses[i]], candidate[e[i]], k[i]))]
             kb = k[by]
             head = np.concatenate([[True], kb[1:] != kb[:-1]])
             maker = by[np.flatnonzero(head)][np.cumsum(head) - 1]
@@ -195,26 +202,25 @@ def read(folder, ndocs=None):
 
 
 def _part(task):
-    prefix, seconds = task
-    text = np.memmap(prefix + ".text", np.uint8, "r")
-    off = np.fromfile(prefix + ".doff", np.uint64).astype(np.int64)
-    end = np.append(off[1:], len(text))
+    """the keys of the events first .. first + len(seconds) of a file of texts"""
+    text, offsets, first, seconds = task
+    text, off = np.memmap(text, np.uint8, "r"), np.memmap(offsets, np.uint64, "r")
+    off = np.append(off[first : first + len(seconds) + 1], np.uint64(len(text))).astype(np.int64)
     buf, out = memoryview(text), []
-    with open(prefix + ".meta", "rb") as meta:
-        for j, line in enumerate(meta):
-            raw = buf[off[j] + 1 : end[j]]
-            try:
-                d = orjson.loads(raw) if len(raw) and raw[0] == 123 else None
-            except orjson.JSONDecodeError:
-                d = None
-            if isinstance(d, dict):
-                facts = agents.swarm(d, orjson.loads(line)["metadata"])
-                by_agent = made(d, agents.calls(d, int(seconds[j]), raw), agents.results(d))
-                k, mark = key(d, raw, facts.ident if facts else None, int(seconds[j]), by_agent)
-                if k or mark & (COPIED | FORK_HEAD):
-                    out.append((j, k, mark))
+    for j in range(len(seconds)):
+        raw = buf[off[j] + 1 : off[j + 1]]
+        try:
+            d = orjson.loads(raw) if len(raw) and raw[0] == 123 else None
+        except orjson.JSONDecodeError:
+            d = None
+        if isinstance(d, dict):
+            facts = agents.swarm(d, {})  # the metadata of the line name no id of the event
+            by_agent = made(d, agents.calls(d, int(seconds[j]), raw), agents.results(d))
+            k, mark = key(d, raw, facts.ident if facts else None, int(seconds[j]), by_agent)
+            if k or mark & (COPIED | FORK_HEAD):
+                out.append((j, k, mark))
     cols = list(zip(*out)) if out else [[], [], []]
-    return np.array(cols[0], np.int64), np.array(cols[1], np.uint64), np.array(cols[2], np.uint8), len(off)
+    return np.array(cols[0], np.int64), np.array(cols[1], np.uint64), np.array(cols[2], np.uint8), len(seconds)
 
 
 def main():
@@ -228,13 +234,17 @@ def main():
     column = lambda k: np.memmap(  # noqa: E731
         a.index + "/cols.bin", cols[k]["type"], "r", cols[k]["offset"], (cols[k]["n"],)
     )
-    prefixes = [line.split(None, 2)[2].strip() for line in open(a.index + "/parts.txt")]
     seconds, session, tasks, at = np.array(column("time")), np.array(column("session")), [], 0
-    for prefix in prefixes:
-        n = os.path.getsize(prefix + ".doff") // 8
-        tasks.append((prefix, seconds[at : at + n]))
-        at += n
-    with mp.Pool(min(a.procs, len(prefixes))) as pool:
+    if os.path.exists(a.index + "/parts.txt"):
+        for line in open(a.index + "/parts.txt"):
+            prefix = line.split(None, 2)[2].strip()
+            n = os.path.getsize(prefix + ".doff") // 8
+            tasks.append((prefix + ".text", prefix + ".doff", 0, seconds[at : at + n]))
+            at += n
+    else:  # a finished segment has the texts itself
+        for at in range(0, len(session), STRETCH):
+            tasks.append((a.index + "/text.bin", a.index + "/doff.bin", at, seconds[at : at + STRETCH]))
+    with mp.Pool(max(1, min(a.procs, len(tasks)))) as pool:
         got = pool.map(_part, tasks, chunksize=1)
     base = np.cumsum([0] + [g[3] for g in got])[:-1]
     event = np.concatenate([g[0] + b for g, b in zip(got, base)])
