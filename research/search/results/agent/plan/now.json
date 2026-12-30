@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:20",
+ "as_of": "2026-12-30 13:25",
  "running": [
   {
    "id": "v15",
@@ -42,13 +42,6 @@
    "about": "5 or 6 expressions of a log answer yes/no slower than the count",
    "files": "query/regex, query/routes",
    "state": "started 12:50 ET. Closed before: checking the order of two strings for many events at once. The code fetches ahead already, batches are 5 to 6% slower"
-  },
-  {
-   "id": "many",
-   "work": "Logs that grow all the time, thousands of segments",
-   "about": "link calls and results over segments for the new events alone; find the audit tools that slow down with the number of segments",
-   "files": "audit.py, audit/, index/sessions.hpp, new arrays in calls.bin. No change to rows, q3, wt or best, which the work on build time and size of full segments changes",
-   "state": "events without a time and older segments are done, being joined. Left as a plan for whoever goes on: storms() and outline() over thousands of segments"
   },
   {
    "id": "values",
@@ -102,8 +95,12 @@
  ],
  "free": [
   {
+   "work": "storms() and outline() over thousands of segments",
+   "start": "At 5,000 segments storms() takes 5 s at every question. Most of outline() is the section on values, which reads all statements again and searches all segments for up to 40 values. What to keep per segment, the first step and the files stand in exp/keep_notes/r8/rev5/PLAN_sessions.md"
+  },
+  {
    "work": "A time for events that have none",
-   "start": "In the test logs 3.9 of 35.5 million events have no time although others of their session have one, among them nearly all tool results of one large source. order=\"time\" leaves them out. Nearly all of them lie between two events with times, for the tool results 1 s apart in the median"
+   "start": "In the test logs 3.9 of 35.5 million events have no time although others of their session have one, among them nearly all tool results of one large source. order=\"time\" leaves them out. Nearly all of them lie between two events with times, for the tool results 1 s apart in the median. The survey has a rule for it now. Proposal for the index: keep the last time before and the first one after beside the event, as an option that is off, about 1 byte per event (calculated)"
   },
   {
    "work": "Segments on object storage",
@@ -127,6 +124,16 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 13:25",
+   "finding": "<b>The version after v15 passed 537 of 537 tests</b> in its state of 12:54.",
+   "then": "The patches joined since then passed their own tests. The full set runs again before the hand-over."
+  },
+  {
+   "when": "Dec 30, 13:27",
+   "finding": "<b>The survey over 1,000 small segments became slower.</b> Asked again it takes 5.4 s, with the shorter expression of v15 for whole ids 2.9 s. The new expression finds the right ids, but takes 80 instead of 20 ms per search. The gain on one large segment (18 instead of 33 to 37 s) stays.",
+   "then": "Open in the version after v15: search with the short expression and test the long one on the events found (_whole in audit.py). Not built."
+  },
   {
    "when": "Dec 30, 13:24",
    "finding": "<b>An index of v15 beside segments of the version after it.</b> It opens and answers, and the tools say in a note that calls are not linked over its segments. merge() leaves the first segment as it is, so the note stays. A new command, ilogs_search/ends.py SEGMENT, adds what is missing from the texts, after which seven answers were those of one segment (made-up log of 6,000 events).",
