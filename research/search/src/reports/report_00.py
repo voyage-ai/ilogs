@@ -91,101 +91,55 @@ AUDITS = [
     ("invented, 18 GB, 4 cores", "52 questions", "52", "52", "362 s", "162 s"),
     ("real, 54 GB", "10 questions", "10, 10", "10, 10", "173 s, 133 s", "131 s, 161 s"),
 ]
-# what runs now: step, why, goal
-NOW = [
-    (
-        "Expressions, in four parts",
-        "in 6,128 real searches of agents they take over 90% of the time of counts, in memory and from disk",
-        "3 times faster each: counts of A.*B, the newest matches, matches in the order of a score, and few matches in other logs",
-    ),
-    (
-        "Expressions from a disk",
-        "on a network drive the slowest 5% took 2.8 s or more; a first version takes 1.1 s",
-        "the same gain without the loss of 15% that it has with the files in memory",
-    ),
-    (
-        "Smaller tables for finding strings",
-        "one table instead of four makes the index 8% smaller, but strings that occur 1 to 31 times take about 24% longer to find",
-        "the smaller index with no kind of search more than 3% slower",
-    ),
+# finished for v15: change, gain, how sure
+READY = [
     (
         "Faster build",
-        "two sets of changes each make it faster: 374 to 324 s for the usual 50 GB, 445 to 350 s for 50 GB of short events",
-        "both together, for 2 to 4% more CPU time at most",
+        "50 GB in 261 instead of 326 s, with 25,328 instead of 28,607 CPU seconds",
+        "measured, two builds each in turns on one node",
     ),
     (
-        "Half the memory for a build",
-        "a build needs about 300 GB, so a node with 944 GB runs two or three at a time",
-        "160 GB, and more logs per hour and node with four builds side by side",
-    ),
-    (
-        "Logs that keep arriving",
-        "new logs now cost 0.70 CPU seconds per MB until they are in a full segment, about half of before (calculated), but searches meanwhile are slower",
-        "searches as fast as before while logs arrive",
-    ),
-    (
-        "Damaged files and servers that fail",
-        "in 462 tests with damaged files, 43 gave wrong answers before and none with checksums. One damaged segment still makes a search over many fail",
-        "another copy answers, and checksums cost less than 2% of the time from a disk (now 7 to 10%)",
-    ),
-    (
-        "Short searches behind long ones",
-        "with 3 to 12 segments on a server, long expressions still make short searches up to 5 times slower",
-        "p99 of short searches halved",
-    ),
-    (
-        "Faults that depend on time",
-        "several ways of searching take turns with time limits. One fault of that kind was found in 1 of 800 repeats",
-        "a test that ends every step at any place, for all kinds of searches",
-    ),
-    (
-        "Which files earn their space",
-        "25 files make an index of 5 times the logs",
-        "for each file: what gets slower without it",
-    ),
-]
-READY = [
-    ("Denser lists of events", "index 3 to 9% smaller", "measured on five mixes of logs"),
-    (
-        "Logs read by a program in C++, checked by the Python version",
-        "builds of short events take 14% less time",
+        "Smaller index",
+        "230.7 instead of 253.6 GB for 50 GB of logs, from denser lists of events and one ordered list of frequent strings",
         "measured",
+    ),
+    ("Fewer waits for a disk", "agents' searches take 564 instead of 674 &micro;s on average", "measured"),
+    (
+        "Slowest expressions",
+        "slowest of 5,729 real searches 1.9 s instead of 20.3 s; ordered by a score or time, the slowest took 108 s and now 1.9 s",
+        "measured on an earlier state",
     ),
     ("Server written in C++", "2 to 4 times as many searches per second", "measured with many segments"),
-    ("Sorting", "7 to 10% less CPU time for a build", "measured"),
     (
-        "Slowest counts of expressions",
-        "slowest of 5,729 real searches 1.9 s instead of 20.3 s; the usual ones stay the same",
-        "measured",
+        "Short searches behind long ones",
+        "slowest 1% of short searches 41 to 53 ms instead of 126 to 133 ms on our logs",
+        "measured at a fixed rate of searches; no gain when 256 searches are always waiting",
+    ),
+    (
+        "Checksums for every page, and other copies",
+        "damaged files give an error or the answer of another copy",
+        "no wrong answer in 778,000 searches on damaged copies, 53 without the last part; from a disk, searches with a filter take about 3% longer for the last part of it",
     ),
     ("Newest events over 1,000 small segments", "1.5 times less CPU time", "measured"),
+    (
+        "One string and one of 1,000 others",
+        "newest ten events in 2.3 instead of 15.6 ms",
+        "measured on 2.3 GB of made-up logs, in memory",
+    ),
+    (
+        "Counts of lists of numbers",
+        "0.1 ms instead of 1.26 s in the slowest case",
+        "measured",
+    ),
+    ("Expressions with \\K, as in grep -P", "0.2 instead of 400 ms on 100 MB", "measured"),
+    (
+        "Strings that occur only in long repeated passages",
+        "counts in 24 instead of 900 &micro;s, for 0.02 to 0.4% more index",
+        "measured on 23.8 GB",
+    ),
 ]
 # most useful first: step, expected gain, how sure, first step
 NEXT = [
-    (
-        "Segments on object storage",
-        "1 PB needs about 5 PB of index, which is cheaper there than on disks",
-        "calculated; the reads per search are measured",
-        "read parts of files over HTTP from a local server with a delay of 30 ms, after the changes for expressions from a disk",
-    ),
-    (
-        "Cheaper counts over 1 PB",
-        "a count over 20,000 segments costs about 118 CPU seconds, nearly all in segments with matches",
-        "calculated",
-        "one plan for an expression instead of one per segment; see how much of the time that is",
-    ),
-    (
-        "Test on real machines and real storage",
-        "shows what 1 PB would really take. Servers were tested with small segments on one node or four, and slow storage only in a simulation",
-        "untested",
-        "many different segments of 50 GB on several nodes, with files on network or object storage, under load",
-    ),
-    (
-        "Run an expression once on repeated text",
-        "61% of the text in pieces of 256 bytes is different, so at most 1.6 times less text to read",
-        "calculated from a measured share",
-        "after the running test on expressions, if reading text is still the largest part",
-    ),
     (
         "Large memory pages",
         "searches 1.15 times faster; ilogs uses them where the system allows them",
@@ -194,33 +148,9 @@ NEXT = [
     ),
     (
         "Search by example events",
-        "it finds twice as many right events as a description (33% against 17% of the first 10)",
-        "measured on a sample",
-        "one call in the tools for agents; time it with long examples on the full index",
-    ),
-    (
-        "Smaller index for old segments",
-        "text stored 3 times smaller makes counts 37% slower, which may be fine for logs that are rarely read",
-        "measured on an early version",
-        "a second form of a segment only for storage, turned back when it is needed; the fast form stays the only one that is searched",
-    ),
-    (
-        "Table of counts built in steps",
-        "it answers 25% of the counts that agents ask for without opening a segment, but needed 651 GB of memory for three segments",
-        "measured",
-        "build it per segment and merge the results",
-    ),
-    (
-        "Deleting for privacy",
-        "merging added segments can drop deleted events, but in the first segment their text stays in the files",
-        "known limit",
-        "build that segment again without them, in the background",
-    ),
-    (
-        "Better labels for the classifiers",
-        'the reference labels of <a href="#sec-5">Sec. 5</a> come from a model',
-        "guess",
-        "people or an LLM judge 1,000 results; compare with vectors on the same events",
+        "it finds twice as many right events as a description (33% against 17% of the first 10), but agents did not do better with it in an audit",
+        "measured on a sample; one agent each in the audit",
+        "repeat the audit with several agents for each way",
     ),
 ]
 NOT = [
@@ -311,9 +241,10 @@ def handoff_v13():
 <p><b>What came out.</b> The trials below were planned on the results of v13 and are done.</p>
 <ul>
 <li><b>Guessing the next page:</b> missed its goal and was dropped. Reading long events in pieces helped more on a network drive: the slowest 5% of searches took 1,115 ms instead of 2,751.</li>
-<li><b>Short searches behind long ones:</b> the new server does 2 to 4 times as many searches per second. With 3 to 12 segments, short ones still wait too long, so this goes on.</li>
+<li><b>Short searches behind long ones:</b> the new server does 2 to 4 times as many searches per second. At a fixed rate of searches, the slowest 1% of short ones now wait 41 to 53 ms instead of 126 to 133 on our logs.</li>
 <li><b>Many small data sets in one index:</b> missed its goal. The slowest 5% of searches took up to 1.64 times as long, but the first search was much faster (3.5 to 10 ms instead of 43 to 86).</li>
 </ul>
+<details><summary>How these trials were planned (all are done, nothing here is left to do)</summary>
 <p><b>First measure what a remote query waits for.</b> On one warm 50 GB index, v13 returns the newest ten literal matches in
 1.7 µs at the median. The real four-node serving test used twelve 4 GB segments and disks. The 387 ms filtered lookup assumes
 30 ms reads. These answer different questions. Before buying another 4–15 GB of tables per 50 GB, test the number of dependent
@@ -403,6 +334,7 @@ cross-session investigation and exhaustive audit as distinct tasks. Compare raw-
 retrieval. Rotate tasks between agents to avoid recall. Score verified answers, evidence IDs, wall time, CPU and tokens, including
 setup in a cold arm. Existing tools cut output tokens, but both sides solved all ten real questions; that result leaves little room
 to measure a quality gain. Promote on the workload where an advantage repeats.</p>
+</details>
 """
 
 
@@ -434,6 +366,7 @@ def render():
         ["query", "example", "state", "time", "how", "limit"],
         [(f"{a}<div class=op>{b}</div>", ex_, st(s), times(r, us), how, lim) for a, b, ex_, s, r, how, lim in QUERIES],
     )
+    plan = jl("plan/now.json")
     tested = jl("plan/ideas.json")
     n_kept, n_drop, n_open, n_old = (
         sum(bool(re.match(k, x["status"])) for x in tested) for k in ("in use(?!.*until)", "dropped", "open", ".*until")
@@ -519,8 +452,7 @@ def render():
     summary = (
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength, up to 1 PB of logs. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now. '
         f'Of {len(tested)} ideas that we tested, {n_kept} are in use (<a href="#sec-2">Sec. 2</a>) and {n_drop} were dropped (<a href="#sec-3">Sec. 3</a>). '
-        "Many tests are running, among them regular expressions with many matches, real network storage and short searches behind long ones, as most numbers for 1 PB are calculated or simulated "
-        f'(<a href="#sec-1">Sec. 1</a>). Three trials after v13 are done (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
+        f'{len(plan["running"])} steps are running, {len(plan["waiting"])} wait for the version after v15 and {len(plan["free"])} are free (<a href="#sec-1">Sec. 1</a>). Most numbers for 1 PB are calculated or simulated. Three trials after v13 are done (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
     )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
@@ -538,11 +470,14 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 </ul>
 
 <h2 id=sec-1>1. Plan</h2>
-<p>The aim is 1 PB of logs, about 20,000 segments of 50 GB. We test on a few segments, so we report how CPU work, requests and bytes grow with segment count as well as how long the client waits. The current runs and the proposed trials below are separate.</p>
-{table("tab-20", "<b>Table 20.</b> Running now.", ["step", "why", "goal"], NOW)}
-{table("tab-22", "<b>Table 22.</b> Finished and tested, for the version after v14. Gains are of single changes, not of all together.", ["change", "gain", "how sure"], READY)}
+<p>The aim is 1 PB of logs, about 20,000 segments of 50 GB. We test on a few segments, so we report how CPU work, requests and bytes grow with segment count as well as how long the client waits. A count over 20,000 segments costs about 118 CPU seconds (calculated), nearly all of it in segments with matches.</p>
+<p><b>If you work here too:</b> the steps in <a href="#tab-20">Table 20</a> and <a href="#tab-23">Table 23</a> are taken. Those in <a href="#tab-24">Table 24</a> are free, and <a href="#tab-6">Table 6</a> and <a href="#sec-3">Sec. 3</a> list what was tried and dropped. v15 changes nearly every file of <code>src/ilogs_search</code>, as well as <code>search.py</code>, <code>audit.py</code>, <code>rxparse.py</code> and the tests, and an index of v14 has to be built again for it. Changes made to these files before v15 is on main will have to be moved to the new code. Until then, new work is best kept in files of its own. Take a step by changing its line in <code>results/agent/plan/now.json</code> and running <code>report_00.py</code>.</p>
+{table("tab-20", f"<b>Table 20.</b> Running, as of {plan['as_of']} ET. Paths are below <code>src/ilogs_search</code> or <code>src</code>.", ["step", "what", "files", "state"], [(x["work"], x["about"], E(x["files"]), x["state"]) for x in plan["running"]])}
+{table("tab-23", "<b>Table 23.</b> Tested, waiting for the version after v15.", ["step", "why it waits", "files"], [(x["work"], x["why"], x["files"]) for x in plan["waiting"]])}
+{table("tab-24", "<b>Table 24.</b> Free: nobody works on these.", ["step", "where it stands"], [(x["work"], x["start"]) for x in plan["free"]])}
+{table("tab-22", "<b>Table 22.</b> Finished for v15, compared with v14. Not published yet. The first three rows are of v15 as a whole, the others of single changes.", ["change", "gain", "how sure"], READY)}
 {handoff_v13()}
-{table("tab-5", "<b>Table 5.</b> Next steps, most useful first.", ["step", "expected gain", "how sure", "first step"], NEXT)}
+{table("tab-5", "<b>Table 5.</b> Other ideas for later, also free.", ["step", "expected gain", "how sure", "first step"], NEXT)}
 <details><summary>Smaller ideas ({len(jl("plan/smaller.json"))})</summary>{table("tab-21", "<b>Table 21.</b> Smaller ideas, in no order.", ["idea", "expected gain", "first step"], [(x["idea"], x["why"], x["first"]) for x in jl("plan/smaller.json")])}</details>
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
 

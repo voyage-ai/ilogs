@@ -1780,5 +1780,86 @@
   "status": "in use since v14",
   "why": "",
   "source": "exp/keep_notes/r8/fresh"
+ },
+ {
+  "area": "build",
+  "idea": "Half the CPU time of a build by saving work",
+  "how": "All steps were profiled and the best case of every idea to save work was calculated.",
+  "result": "At most 1.15 times less CPU time on the usual logs and 1.17 times on short events (calculated).",
+  "status": "dropped",
+  "why": "The limit to go on was 1.3 times.",
+  "source": "exp/keep_notes/r8/buildcpu"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Check equal passages only once",
+  "how": "A passage that occurs many times would be checked once for all its events.",
+  "result": "Counts of the agents' expressions would take 1.37 times less CPU time if equal passages were known for free, and at most 1.13 times less with the cost of finding them (calculated from measured shares).",
+  "status": "dropped",
+  "why": "62% of the passages that are left are different, and most of the time goes into waiting for memory.",
+  "source": "exp/keep_notes/r8/checkonce"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "One plan for an expression instead of one per segment",
+  "how": "Parsing, automata and plan would be shared by all segments of a server.",
+  "result": "At most 1.02 times less CPU time for counts with segments of 50 GB (measured by splitting the same text into 1 to 476 segments).",
+  "status": "dropped",
+  "why": "79% of the time goes into checking events and 17% into reading lists, which differ in every segment.",
+  "source": "exp/keep_notes/r8/oneplan"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Where frequent words stand in their events",
+  "how": "A file says in which quarter of an event a frequent word occurs first and last, so many matches of A.*B need no text.",
+  "result": "Counts of A.*B take 38.3 instead of 58.3 ms on the usual logs, for 0.72% more index, but 0.97 to 1.08 times the speed on three other logs (measured).",
+  "status": "dropped",
+  "why": "It did not hold on other logs.",
+  "source": "exp/keep_notes/r8/order"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "Merge small segments in levels",
+  "how": "Added segments are merged with others of their size, in the background.",
+  "result": "Searches took 3% longer for 4% less CPU time (measured).",
+  "status": "dropped",
+  "why": "Speed comes first.",
+  "source": "exp/keep_notes/r8/ingest"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "A lighter form for new segments",
+  "how": "New logs would get only the most needed files until they are merged.",
+  "result": "New logs cost up to 1.7 times less CPU time, but the newest ten events took 20% longer and the median count 0.46 instead of 0.27 ms (measured).",
+  "status": "dropped",
+  "why": "Without a loss for searches, only 1.06 times less CPU time was left.",
+  "source": "exp/keep_notes/r8/ingest"
+ },
+ {
+  "area": "index size",
+  "idea": "Leave out files that few searches need",
+  "how": "For every file, the searches were timed without it.",
+  "result": "Only 0.6% of the index can go without a measurable loss (measured on 53 kinds of searches and the agents' own).",
+  "status": "dropped",
+  "why": "Nearly every file is what makes some kind of search fast.",
+  "source": "exp/keep_notes/r8/worth"
+ },
+ {
+  "area": "index size",
+  "idea": "Fewer strings with stored answers",
+  "how": "The limits for stored answers were raised from 32 and 256 matches.",
+  "result": "The index is 4.6% smaller, but counts of strings between the limits take 1.6 to 6 times as long (measured).",
+  "status": "dropped",
+  "why": "Speed comes first.",
+  "source": "exp/keep_notes/r8/worth"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Search by examples in audits",
+  "how": "Agents could rank events by the words of three examples they made up.",
+  "result": "In an open audit, agents with this tool found 61% of the clear cases, with the other tools 86% and with raw files 72% (measured, one agent each).",
+  "status": "open",
+  "why": "One run per way, so the order may be chance; no gain is shown.",
+  "source": "exp/keep_notes/r8/crossover"
  }
 ]

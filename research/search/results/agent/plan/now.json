@@ -1,0 +1,124 @@
+{
+ "as_of": "2026-12-30 09:53",
+ "running": [
+  {
+   "id": "v14_7",
+   "work": "Seventh correction of v14",
+   "about": "filters by a field that some added logs lack, searches with two typos at the end of a segment, back references, two logs that look the same, builds on a full disk, a merge on a network drive",
+   "files": "search.py, query/fuzzy.hpp, query/regex/exact.hpp and shapes.hpp, python/, audit/, tests/",
+   "state": "full tests running, then a comparison with brute force, then published"
+  },
+  {
+   "id": "v15",
+   "work": "Version v15",
+   "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
+   "files": "nearly every file of src/ilogs_search, and a new index format",
+   "state": "511 of 511 tests passed for the state of 9:15 ET; later changes are being tested. Then the 50 GB measurement and one check on logs that nobody has used"
+  },
+  {
+   "id": "rx_limit",
+   "work": "Slow expressions",
+   "about": "a joint time limit for the ways of reading, and the right choice between them: \\w[^x]{0,300}x(?!7) takes 62.5 instead of 4.7 CPU seconds in the v15 candidate on made-up logs",
+   "files": "query/regex/, query/runner.hpp",
+   "state": "being repaired; v15 waits for it"
+  },
+  {
+   "id": "opening",
+   "work": "Opening an index",
+   "about": "0.39 s instead of 0.18 s in the v15 candidate, with the files in memory",
+   "files": "index/shard.hpp, core/disk.hpp",
+   "state": "looking for the cause; it also prepares the release and the measurement of v15"
+  },
+  {
+   "id": "rank_limit",
+   "work": "Ranking by words",
+   "about": "a phrase with more than 5 million places in a segment is left out without a message; with a lower limit for the score, the first event can be missing",
+   "files": "query/rank.hpp",
+   "state": "being repaired for v15"
+  },
+  {
+   "id": "near",
+   "work": "near() when sessions take turns in a log",
+   "about": "a pair is missed when an event of another session stands between its two events",
+   "files": "audit/near.hpp",
+   "state": "being repaired for v15"
+  },
+  {
+   "id": "referee",
+   "work": "Comparison of all answers with other programs",
+   "about": "every kind of search, with every way of searching forced, damaged files, and time limits that end at random",
+   "files": "none (tests only)",
+   "state": "on the v15 candidate: two of four parts done, 0 different"
+  },
+  {
+   "id": "rev3",
+   "work": "Review of the code for expressions",
+   "about": "made-up logs against PCRE2, with several segments and deleted events",
+   "files": "none (tests only)",
+   "state": "0 different in 1.4 million searches on the v15 candidate; goes on"
+  },
+  {
+   "id": "maps",
+   "work": "More than 5,000 open segments in one process",
+   "about": "each segment uses 26 to 30 memory maps, so the system stops a process at about 2,200 segments. Reading small files instead leaves 4 to 6",
+   "files": "core/files.hpp",
+   "state": "prototype opens 5,000 in 7.2 s from memory; for the version after v15"
+  },
+  {
+   "id": "sessions",
+   "work": "Sessions that go on in a later segment",
+   "about": "near(), read, find with events before and after, and counts per session work across segments",
+   "files": "audit/",
+   "state": "prototype, in tests; for the version after v15"
+  },
+  {
+   "id": "small",
+   "work": "Smaller index for small segments",
+   "about": "one file takes 4.2 MB even for 3 events, 21 GB for 5,000 segments",
+   "files": "builders/grams.cpp, index/grams.hpp",
+   "state": "being measured; for the version after v15"
+  }
+ ],
+ "waiting": [
+  {
+   "work": "Builds with 188 instead of 319 GB of memory",
+   "why": "tested on an older state, with the same seconds. It is moved to the final code of v15 and joins the version after it",
+   "files": "builders/, add.py"
+  },
+  {
+   "work": "Searches that go on while a merged segment is opened",
+   "why": "tested, but it changes much of how an index is opened",
+   "files": "search.py, python/"
+  }
+ ],
+ "free": [
+  {
+   "work": "Segments on object storage",
+   "start": "a prototype that reads parts of files over HTTP gives the right answers. Calculated for a count over 1 PB: 1.7 million requests for one string, 171 million for an expression, and 15% of the index has to stay on local disks. What is missing: a real store and fewer requests for expressions"
+  },
+  {
+   "work": "Test over several machines with segments of 50 GB",
+   "start": "servers were tested with small segments on one node or four"
+  },
+  {
+   "work": "Deleting for privacy in the first segment",
+   "start": "merges drop deleted events only from added segments"
+  },
+  {
+   "work": "Table of counts built in steps",
+   "start": "build it per segment and merge the results; it needed 651 GB of memory for three segments"
+  },
+  {
+   "work": "Compact form for old segments",
+   "start": "text stored 3 times smaller makes counts 37% slower"
+  },
+  {
+   "work": "Better labels for the classifiers",
+   "start": "people or an LLM judge 1,000 results"
+  },
+  {
+   "work": "Calls whose result came in a later segment",
+   "start": "after the work on sessions across segments"
+  }
+ ]
+}
