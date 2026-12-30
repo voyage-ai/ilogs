@@ -68,6 +68,29 @@ def trials16(d, table):
         ["Input", "Build s", "Index MB", "RAM total", "Warm disk total"],
         stress,
     )
+    thresholds = []
+    for i, name in enumerate(("Event sets, 1 in 140k", "Event sets, 1 in 80k", "Class counts, 8,192 rows")):
+        x = d["cache_thresholds"][str(i)]
+        ordinary, band = x["regular"], x["boundary"]
+        focus = band["modes"]["ram"]["focus"]
+        thresholds.append(
+            [
+                name,
+                f"{1 - ordinary['size'][1] / ordinary['size'][0]:.1%}",
+                f"{ordinary['modes']['ram']['ratio']:.2f}×",
+                f"{band['modes']['ram']['ratio']:.2f}×",
+                f"{focus['p50'][0]:.0f} → {focus['p50'][1]:.0f}",
+                f"{focus['p99'][0]:.0f} → {focus['p99'][1]:.0f}",
+            ]
+        )
+    cache = table(
+        "tab-101",
+        "<b>Table 101.</b> Raising the minimum frequency for cached answers. "
+        "Time ratios are geometric means relative to the same engine with the original thresholds. "
+        "The last two columns show 120 queries per row that depend on the affected cache.",
+        ["Threshold", "Index saved", "Usual RAM", "Targeted RAM", "Median µs", "p99 µs"],
+        thresholds,
+    )
     cost = sum(j[1] for j in d["jobs"].values()) / 3600
     return f"""
 <p><b>Which changes work together?</b> In the first full comparison against the released v15, reusing suffix order, copying fewer event IDs and starting independent builders earlier saved 16 seconds and 18 GB. We paid for some of the overlap with memory. Peak use rose from 311 to 348 GB, and on one mix of short events it rose by 31%. Releasing inputs sooner brought peak memory back down on a smaller development sample.</p>
@@ -80,6 +103,11 @@ def trials16(d, table):
 <p>A window that slides by one character creates thousands of distinct prefixes. Two successive prefixes may differ by a single matching event. For a large tree we now keep fewer full lists and store a chain of matching lengths under one 65-byte prefix. Storing relative lengths lets neighboring chains reuse the same page. We check the query bytes against the source text and use ordinary suffix search if it leaves the chain.</p>
 {overlap}
 <p>The largest gain comes from excerpts of a single 10 KB text. Repeating eight fixed passages did not trigger the same pathology. We have no evidence that ordinary logs will see the stress-test speedup.</p></details>
+<details><summary>Why small changes to cache thresholds can hide large regressions</summary>
+<p>Removing some cached answers saved 0.4–1.7% of the index and barely changed typical times on the development workload. To test the requests most likely to suffer, we sampled substrings from a separate 7 GB slice and grouped them by occurrence count. On each side of the thresholds we timed intersections, alternatives, exclusions and filters. All answers agreed.</p>
+{cache}
+<p>The current engine stores event sets for strings with at least one occurrence per 200,000 text bytes, subject to minimums for segment size and event count. The first two rows show what happens to the newest ten matches for a pair of strings when one loses its set. For the last row we doubled the minimum for class counts from 4,096. The affected queries count events matching a string and a role. We kept both original thresholds.</p>
+<p>The usual workload used 1,680 requests on 9.6 GB of text. The targeted workload used 3,840 requests on 7 GB, including four frequency bands and both counts and newest results. We timed four rounds per request on one CPU. Jobs 2727829–31 and 2727920–22 used development data. These deliberately selected cases measure how much a cache miss costs. Its prevalence depends on the workload.</p></details>
 <details><summary>Controls, correctness and cost of these trials</summary>
 <p>Each build row averages two runs per version, v15 first and last. The jobs in order were 2727609, 2727604, 2727603, 2727637, 2727638, 2727641, 2727683, 2727684, 2727725, 2727727 and 2727738. They used 128, 72, 72, 88, 88, 88, 128, 128, 72, 72 and 72 CPU threads. The four development mixes ran in job 2727739. Peak memory samples count anonymous process memory and shared temporary files, excluding the disk cache. Fingerprints cover decoded text, event identity, requested counts, rankings and IDs. Every requested answer agreed.</p>
 <p>For each mode the first candidate and control alternate the same 1,680 requests, with one warm-up and four timed rounds pinned to the same CPU. Total time gives long searches more weight. The geometric mean gives each search the same weight. The windows use 600 requests per mode including filters, exclusions and intersections, plus 300 count checks per build against the text. These are development measurements. Cold reads and fresh sessions are separate tests.</p>
