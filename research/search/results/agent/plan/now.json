@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:25",
+ "as_of": "2026-12-30 13:28",
  "running": [
   {
    "id": "v15",
@@ -124,6 +124,16 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 13:32",
+   "finding": "<b>50 GB, v15 before the repair against v14.</b> All answers of 8,000 searches and 950 expression counts are the same. Searches of the report: mean 4.7 to 4.1 &micro;s in memory, 686 to 452 &micro;s with nothing in memory. Expressions of agents: mean 490 to 20.5 ms, median 0.92 to 0.84. Nearly all of that comes from the 10 slowest, without them 13.1 to 11.7 ms. The index is 230.7 instead of 253.6 GB. Ranking by 3 words does not gain (173.5 to 175.6 &micro;s).",
+   "then": "Measured again with the repair before v15 is published. 2 of 41,651 times were over 3 times and 50 ms slower. One is the choice described below: the same count took 58, 216 and 252 ms in three rounds."
+  },
+  {
+   "when": "Dec 30, 13:32",
+   "finding": "<b>Opening a 50 GB index costs more in v15.</b> 0.41 instead of 0.18 s from memory, 4.9 instead of 0.73 CPU seconds, and 3.37 instead of 0.35 GB of memory. With nothing in memory 0.94 instead of 1.21 s, but 11.4 instead of 1.8 CPU seconds.",
+   "then": "A known cost of v15. A form that reads this memory only when it is needed is built, but not measured on 50 GB."
+  },
   {
    "when": "Dec 30, 13:25",
    "finding": "<b>The version after v15 passed 537 of 537 tests</b> in its state of 12:54.",
