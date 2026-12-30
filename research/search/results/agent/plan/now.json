@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 09:57",
+ "as_of": "2026-12-30 09:58",
  "running": [
   {
    "id": "v14_7",
@@ -20,7 +20,7 @@
    "work": "Slow expressions",
    "about": "a joint time limit for the ways of reading, and the right choice between them: \\w[^x]{0,300}x(?!7) takes 62.5 instead of 4.7 CPU seconds in the v15 candidate on made-up logs",
    "files": "query/regex/, query/runner.hpp",
-   "state": "being repaired; v15 waits for it"
+   "state": "the time limit works: 61 of the slowest searches take 388 s in all instead of 456, in v14 660; its tests are next. The choice between the ways is not stable yet. If that is not solved by 11:00 ET, v15 takes the rule of v14 for it"
   },
   {
    "id": "opening",
