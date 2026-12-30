@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 14:43",
+ "as_of": "2026-12-30 15:01",
  "running": [
   {
    "id": "build12",
@@ -322,6 +322,10 @@
   {
    "what": "Patches not joined yet",
    "how": "Builds with 188 instead of 319 GB of memory (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/halfmem</code>). Measured on a version before v15, which itself needs 305 to 316 GB. Of its ten patches 1, 2, 4 and 5 apply to v15, the others clash in places; nothing is compiled. An index that opens without reading its files (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/wall/open</code>, only one small log so far)."
+  },
+  {
+   "what": "What was deleted",
+   "how": "On Dec 30, after v15: all older code copies and the folders of finished steps (their reports and patches stay in <code>exp/keep_notes</code>), and the 50 GB index of v10 but for its <code>text.bin</code>, which other scripts read. <code>exp/r8/v15</code> is the code of v15 in the layout of <code>next</code>, to compare with. No index of v15 is kept: build it from <code>data/alog/chunks</code>, 5 minutes on 128 threads. The agents of v15 have stopped, so nothing in this plan is taken by them."
   }
  ]
 }
