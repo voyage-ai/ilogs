@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 14:07",
+ "as_of": "2026-12-30 14:15",
  "running": [
   {
    "id": "v15",
@@ -123,6 +123,21 @@
  ],
  "findings": [
   {
+   "when": "Dec 30, 14:16",
+   "finding": "<b>The jumps on 50 GB do not belong to single searches.</b> Seven counts that had jumped, repeated 640 times each by 16 processes: v15 takes as long as v14 on all (51 against 56 ms on the one that had taken 197), and 3 of 640 calls take about twice as long. They only jump when 950 different expressions run at the same time. A variant without the 5 ms limit is not different, so that suspicion was wrong.",
+   "then": "Cause open. Over the medians of three rounds 1 of 41,651 times is over 3 times and 50 ms slower than v14. v15 is published with this limit written down."
+  },
+  {
+   "when": "Dec 30, 14:12",
+   "finding": "<b>50 GB, v15 with the repair against v14.</b> All answers are the same. 950 expressions of agents: mean 490 to 20 ms, median 0.93 to 0.88. Index 230.7 instead of 253.6 GB, builds 304 instead of 395 s.",
+   "then": "These are the numbers of report 01."
+  },
+  {
+   "when": "Dec 30, 14:12",
+   "finding": "<b>The 6 slower searches, timed 32 times each.</b> 5 were chance or are at the level of v14. One takes 16 ms instead of 6 for the newest ten. Three counts take 1 to 4 ms longer.",
+   "then": "The price of taking turns."
+  },
+  {
    "when": "Dec 30, 14:07",
    "finding": "<b>The build is far too slow when many events are pieces of the same text, cut at different places.</b> Made-up events of 1 to 5 KB cut from the same 10 KB of text: 2, 4, 8 and 12 MB take 0.6, 0.9, 6.0 and 109 s with 8 threads, in v14 0.4, 1.0, 5.9 and 109 s. 51 MB were not done after 24 minutes. The same with 5 MB of text to cut from: 32 MB in 1.7 s.",
    "then": "Not new in v15. No log that we built did this, but agents do read parts of one file many times. Cause not known. Free, see Table 24."
@@ -140,7 +155,7 @@
   {
    "when": "Dec 30, 13:52",
    "finding": "<b>50 GB: a few counts of v15 still jump between rounds, also with the repair.</b> All 950 counts are right. Over 3 times and 50 ms slower than v14 are 1, 3 and 2 expressions in the rounds before the repair, 4 and 1 in the two rounds after it, not always the same ones: 56 and 225 ms, 560 and 149, 156 and 45, where v14 takes 52 to 73, 152 to 163 and 32 to 39. Medians of three rounds hide most of them.",
-   "then": "v15 is held for this. Suspected, not shown: a count follows rows for 5 ms by the clock and then reads events instead (rx_plan in rows.hpp). v14 had no such limit."
+   "then": "Looked into, see 14:16."
   },
   {
    "when": "Dec 30, 13:57",
