@@ -26,7 +26,7 @@ struct Meeting {
     };
     const Runner& R;
     std::vector<u32> among;  // the only events that matter, if not empty
-    std::vector<Clause> v;  // the rarest one that must hold first, those that must not at the end
+    std::vector<Clause> v;   // the rarest one that must hold first, those that must not at the end
     explicit Meeting(const Runner& R) : R(R) {}
 
     // false: no event can meet the clause
@@ -287,9 +287,11 @@ struct Meeting {
         return (d + 1 < R.n ? R.s.doc_start[d + 1] : R.s.h.n) - R.s.doc_start[d];
     }
     static void ahead(const Runner& R, u64 d) {
+        if (R.s.text.z)
+            return;  // compressed: nothing to ask for ahead
         const u64 a = R.s.doc_start[d] + 1;
         const auto& B = R.s.text.base;
-        const size_t b = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
+        const size_t b = R.s.text.part_of(a);
         if (a + 640 <= B[b + 1])
             for (int l = 0; l < 10; l++)
                 hint(R.s.text.addr(a) + 64 * l);
@@ -537,7 +539,7 @@ inline void Runner::meet_newest(Out& o, u64 from) const {
             if (o.top.size() >= q.k)
                 return;
             if (stop != ~0ULL) {  // all threads from here
-                exact(o, std::min(from, stop * 4096));
+                exact(o, std::min(from, std::max(stop * 4096, cut)));  // the last zone was read down to cut only
                 return;
             }
             from = cut;

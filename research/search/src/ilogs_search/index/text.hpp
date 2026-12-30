@@ -124,6 +124,10 @@ struct TextStore {
         delete z;
     }
     u64 end() const { return z ? z->n : base.empty() ? 0 : base.back(); }
+    // The part with byte pos; the last one also for the end of the text, where an empty last event is
+    size_t part_of(u64 pos) const {
+        return parts.size() < 2 ? 0 : std::upper_bound(base.begin() + 1, base.end() - 1, pos) - (base.begin() + 1);
+    }
     // bytes [pos, pos + len) clipped to the stored range, across parts
     void copy(u64 pos, u64 len, std::string& out) const {
         if (z) {
@@ -132,7 +136,7 @@ struct TextStore {
         }
         u64 e = std::min(end(), pos + len);
         while (pos < e) {
-            size_t j = std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
+            size_t j = part_of(pos);
             u64 take = std::min(e, base[j + 1]) - pos;
             out.append((const char*)parts[j]->p + (pos - base[j]), take);
             pos += take;
@@ -142,14 +146,19 @@ struct TextStore {
     const u8* addr(u64 pos) const {
         if (parts.size() == 1)
             return parts[0]->p + (pos - base[0]);
-        size_t j = std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
+        size_t j = part_of(pos);
         return parts[j]->p + (pos - base[j]);
     }
-    // fetch ahead what a comparison at pos reads first (not for zstd text)
-    inline void fetch(u64 pos) const { hint(addr(pos)); }
+    // fetch ahead what a comparison at pos reads first
+    inline void fetch(u64 pos) const {
+        if (!z)
+            hint(addr(pos));
+    }
     // on a disk: asks for the pages of [pos, pos + len) in the part that has pos
     void ask(u64 pos, u64 len) const {
-        const size_t j = parts.size() == 1 ? 0 : std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
+        if (z)
+            return;
+        const size_t j = part_of(pos);
         hint_pages(parts[j]->p + (pos - base[j]), std::min(len, base[j + 1] - pos));
     }
     bool eq(u64 pos, const u8* q, u64 k) const {
@@ -162,7 +171,7 @@ struct TextStore {
         }
         if (parts.size() == 1)
             return memcmp(parts[0]->p + (pos - base[0]), q, k) == 0;
-        size_t j = std::upper_bound(base.begin(), base.end(), pos) - base.begin() - 1;
+        size_t j = part_of(pos);
         if (pos + k <= base[j + 1])
             return memcmp(parts[j]->p + (pos - base[j]), q, k) == 0;
         std::string t;

@@ -256,7 +256,7 @@ inline bool Index::read_back(const Shard& s, const std::string& q, u64& d0, size
             std::string own;
             const u8* t;
             const auto& B = s.text.base;
-            const size_t j = B.empty() ? 0 : std::upper_bound(B.begin(), B.end(), pa) - B.begin() - 1;
+            const size_t j = B.empty() ? 0 : s.text.part_of(pa);
             if (!s.text.z && pb <= B[j + 1])
                 t = s.text.addr(pa);
             else {

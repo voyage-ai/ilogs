@@ -66,7 +66,7 @@ inline size_t Runner::check(const Gate& g, const std::vector<Cand>& v, int skip,
         if (g_on_disk && s.text.parts.size() == 1 && v[i].d + 1 < n)
             hint_pages(s.text.addr(a), std::min<u64>(s.doc_start[v[i].d + 1] - a, 1 << 16));
         const auto& B = s.text.base;
-        const size_t j = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
+        const size_t j = s.text.part_of(a);
         if (a + 640 <= B[j + 1]) {
             const u8* p = s.text.addr(a);
             for (int l = 0; l < 10; l++)
@@ -385,7 +385,7 @@ inline void Runner::pf(const Gate& g, const std::vector<Cand>& v, size_t i, size
         if (a + 640 >= s.text.end())
             continue;
         const auto& B = s.text.base;
-        const size_t b = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
+        const size_t b = s.text.part_of(a);
         if (a + 640 <= B[b + 1]) {
             const u8* p = s.text.addr(a);
             for (int l = 0; l < 10; l++)

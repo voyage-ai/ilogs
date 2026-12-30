@@ -513,7 +513,7 @@ struct RxTree {
         return alt(v);
     }
     // the first (left) or last piece of the whole expression: only its shortest forms matter
-    int trim(int n, bool left) {
+    int trim(int n, bool left, bool edge = true) {
         Node x = t[n];
         BSet N;
         N.add('\n');
@@ -522,20 +522,20 @@ struct RxTree {
             if (!x.lo)
                 return empty();
             if (x.lo == 1)
-                return trim(x.v[0], left);
+                return trim(x.v[0], left, edge);
             x.hi = x.lo;
             return add(x);
         case ALT:
             for (int& c : x.v) {
-                c = trim(c, left);
+                c = trim(c, left, edge);
                 if (is_empty(c))
                     return c;
             }
             return add(x);
         case BEHIND:
-            return !left ? n : x.lo ? beside(n) : trim(x.v[0], left);
+            return !left ? n : x.lo ? beside(n) : trim(x.v[0], left, edge);
         case AHEAD:
-            return left || x.lo == UNSURE ? n : x.lo ? beside(n) : trim(x.v[0], left);
+            return left || x.lo == UNSURE ? n : x.lo ? beside(n) : trim(x.v[0], left, edge);
         case CAT: {
             std::vector<int> v = x.v;
             if (!left)
@@ -551,14 +551,14 @@ struct RxTree {
                 if (a.k == ALT)
                     for (int c : a.v)
                         any |= line(t[c]);
-                if (i + 1 < v.size() && any) {
+                if (edge && i + 1 < v.size() && any) {
                     const Node& b = t[v[i + 1]];
                     if (b.k == REP && !b.lo && b.hi == 0xFFFF && t[b.v[0]].k == SET && (P & ~N).in(t[b.v[0]].s)) {
                         i += 2;
                         continue;
                     }
                 }  // ^.*, (^|x).*
-                const int y = trim(v[i], left);
+                const int y = trim(v[i], left, edge);
                 if (is_empty(y)) {
                     i++;
                     continue;
@@ -2381,8 +2381,8 @@ struct Rx {
                 bool a = false;
                 for (int y : x.v)
                     a |= T.t[y].k == RxTree::AT && T.t[y].at == 'A';
-                if (a)
-                    continue;
+                if (a && !zero)
+                    continue;  // behind \A not: in \A(\A|x)(?!B)C the x moves B and C on
             }
             break;
         }  // ^ or something else

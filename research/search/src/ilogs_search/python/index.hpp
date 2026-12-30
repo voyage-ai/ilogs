@@ -220,8 +220,17 @@ struct Index {
     std::vector<u64> doc_base;
     std::vector<std::shared_ptr<Shard>> own;
     std::vector<std::shared_ptr<Shapes>> shapes;
-    std::vector<std::shared_ptr<Dead>> dead;     // null: nothing deleted
-    mutable std::shared_ptr<void> pattern_view;  // audit/patterns.hpp: patterns.bin of all segments, made on first use
+    std::vector<std::shared_ptr<Dead>> dead;  // null: nothing deleted
+    // What searches make on first use while another thread copies the index for a delete(), add() or merge()
+    struct View {
+        std::shared_ptr<void> p;
+        View() {}
+        View(const View& x) : p(x.get()) {}
+        View& operator=(const View& x) { return set(x.get()), *this; }
+        std::shared_ptr<void> get() const { return std::atomic_load(&p); }
+        void set(std::shared_ptr<void> x) { std::atomic_store(&p, std::move(x)); }
+    };
+    mutable View pattern_view;  // audit/patterns.hpp: patterns.bin of all segments, made on first use
     // The few events with line breaks (as a rule none): regular expressions run on the other events, where ^ and $ are
     // the ends of the event, and on these one by one. d: deleted events and these. tiny: also the events of one or two
     // bytes, for expressions with pieces that short
@@ -237,11 +246,20 @@ struct Index {
         std::vector<u32> ev;
         std::shared_ptr<Dead> d;
     };
-    mutable std::vector<std::shared_ptr<Odd>> odd, tiny;
     static Lock& odd_lock() {
         static Lock m;
         return m;
     }
+    struct Odds : std::vector<std::shared_ptr<Odd>> {  // copied under the lock too: a search may put one in meanwhile
+        Odds() {}
+        Odds(const Odds& x) : Odds() { *this = x; }
+        Odds& operator=(const Odds& x) {
+            std::lock_guard<Lock> l(odd_lock());
+            assign(x.begin(), x.end());
+            return *this;
+        }
+    };
+    mutable Odds odd, tiny;
     std::shared_ptr<Odd> odd_of(size_t i, bool small) const {
         auto& v = small ? tiny : odd;
         std::lock_guard<Lock> l(odd_lock());
@@ -473,7 +491,7 @@ struct Index {
     static std::shared_ptr<Index> joined(const std::vector<std::shared_ptr<Index>>& all) {
         auto o = std::make_shared<Index>(*all.at(0));
         o->tables.clear();
-        o->pattern_view = nullptr;
+        o->pattern_view.set(nullptr);
         o->odd.resize(o->shards.size());
         o->tiny.resize(o->shards.size());
         for (size_t j = 1; j < all.size(); j++) {
@@ -492,8 +510,8 @@ struct Index {
             add(o->grams, x.grams);
             add(o->sets, x.sets);
             add(o->marks, x.marks);
-            add(o->odd, x.odd);
-            add(o->tiny, x.tiny);
+            add(o->odd, Odds(x.odd));
+            add(o->tiny, Odds(x.tiny));
             o->odd.resize(o->shards.size());
             o->tiny.resize(o->shards.size());
             for (u64 b : x.doc_base)

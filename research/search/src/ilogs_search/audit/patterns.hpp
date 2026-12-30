@@ -117,13 +117,13 @@ public:
     static std::shared_ptr<PatternView> of(const Index& ix) {
         static Lock lock;
         std::lock_guard<Lock> guard(lock);
-        auto view = std::static_pointer_cast<PatternView>(ix.pattern_view);
+        auto view = std::static_pointer_cast<PatternView>(ix.pattern_view.get());
         if (view && view->made_for == ix.own)
             return view->patterns ? view : nullptr;
         view = std::make_shared<PatternView>();
         view->made_for = ix.own;
         view->make(ix);
-        ix.pattern_view = view;
+        ix.pattern_view.set(view);
         return view->patterns ? view : nullptr;
     }
 

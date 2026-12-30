@@ -40,7 +40,7 @@ struct Runner {
     std::vector<Needle> none_n;
     std::vector<u64> occ;
     std::vector<One> got;
-    u64 total = 0;  // of the driving clause: matches and stored events per string
+    u64 total = 0;            // of the driving clause: matches and stored events per string
     std::vector<u64> occ_of;  // matches of each clause
     Runner(const Shard& s, const Cols& C, const Query& q, const Grams* G = nullptr, const Sets* E = nullptr)
         : s(s), C(C), q(q), n(s.h.ndocs), G(G), E(E ? E : &NOSETS) {
@@ -596,12 +596,8 @@ inline const u8* Runner::text(u64 d, u64& len, Th& t) const {
     len = e - a;
     if (g_on_disk && len > LONG_READ && !s.text.z)
         hint_pages(s.text.addr(a), std::min<u64>(len, 64 * LONG_READ));
-    const auto& B = s.text.base;
-    if (!s.text.z) {
-        const size_t j = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
-        if (e <= B[j + 1])
-            return s.text.addr(a);
-    }
+    if (!s.text.z && e <= s.text.base[s.text.part_of(a) + 1])
+        return s.text.addr(a);
     t.own.clear();
     s.text.copy(a, len, t.own);
     return (const u8*)t.own.data();

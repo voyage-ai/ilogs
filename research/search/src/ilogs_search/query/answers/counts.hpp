@@ -773,7 +773,7 @@ inline void Runner::read(EvSet& a, const std::vector<Op*>& ops, bool parts, std:
             if (j + 6 < d.size() && !s.text.z) {
                 const u64 p = s.doc_start[d[j + 6]] + 1;
                 const auto& B = s.text.base;
-                const size_t y = std::upper_bound(B.begin(), B.end(), p) - B.begin() - 1;
+                const size_t y = s.text.part_of(p);
                 if (p + 640 <= B[y + 1])
                     for (int l = 0; l < 10; l++)
                         hint(s.text.addr(p) + 64 * l);

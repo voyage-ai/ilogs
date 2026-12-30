@@ -45,10 +45,12 @@ for i in range(21):
         S.tabulate(8)
     if i == tables[0] + 1 and r.random() < 0.5:
         S.delete(r.sample(range(S.ix.ndocs()), 60))
-last = r.choice([0, 0, 2, 5])  # merge the newest: their files and the table no longer fit
+last = r.choice([0, 0, 2, 5])  # merge the newest: their files no longer fit, nor does a table that has them
 if last:
+    stays = S.ix.tables[0][2] <= S.ix.num_shards - last  # the table has none of the segments that are merged
     S.merge(8, last=last, drop=r.random() < 0.5)
-    if r.random() < 0.5:
+    assert (S.table is not None) == stays, (S.table, stays)
+    if r.random() < 0.5 or not stays:
         S.tabulate(8)
 state = json.load(open(work + "/new/state.json"))
 assert state["table"] and state["routes"], state

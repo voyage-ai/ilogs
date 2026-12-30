@@ -108,7 +108,7 @@ static const u8* event_text(const Shard& s, u64 d, u64& len, std::string& own) {
     len = e - a;
     const auto& B = s.text.base;
     if (!s.text.z) {
-        const size_t j = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
+        const size_t j = s.text.part_of(a);
         if (e <= B[j + 1])
             return s.text.addr(a);
     }
@@ -502,7 +502,7 @@ static void show(std::vector<Shown>& v, Find* F, size_t width) {
         const Shard& s = *x.s;
         const u64 a = s.meta_start[x.d], e = s.meta_start[x.d + 1];
         const auto& B = s.meta.base;
-        if (!s.meta.z && e <= B[std::upper_bound(B.begin(), B.end(), a) - B.begin()])
+        if (!s.meta.z && e <= B[s.meta.part_of(a) + 1])
             x.m = (const char*)s.meta.addr(a);
         else {
             s.meta.copy(a, e - a, x.mb);

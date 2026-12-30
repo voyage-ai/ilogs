@@ -240,7 +240,7 @@ struct Variants {
                     while (w < j && !may(j - w - 1))
                         w++;
                 sure[e][j] = (u8)w;
-                if (w >= 4)
+                if (w >= 4 && j < m)  // all m left: the state before the first byte has no bit
                     sm[e] |= 1ULL << (m - 1 - j);
             }
         for (int x = 0; x < 0xFA; x++)

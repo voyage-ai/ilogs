@@ -7,6 +7,7 @@
 // segments without a table take the way of query().
 #pragma once
 #include "python/index.hpp"
+#include <unordered_set>
 
 namespace ilogs_search {
 
@@ -325,7 +326,7 @@ inline std::shared_ptr<Index> Index::pick(const std::vector<size_t>& keep) const
     o->tables.clear();
     o->covered.clear();
     o->rest = nullptr;
-    o->pattern_view = nullptr;
+    o->pattern_view.set(nullptr);
     const auto take = [&](auto& v) {
         std::decay_t<decltype(v)> w;
         for (size_t i : keep)
@@ -448,6 +449,24 @@ inline std::shared_ptr<Index> Index::with_tables(const std::vector<std::string>&
         o->tables.back()->open(f, ram);
     }
     o->arrange();
+    // segment_mark has only the lengths of the names: others, as of a log that was added again with another name after
+    // a merge, can have the same. Such a table is not used, as one that has no segment here
+    const auto fits = [](const Covered& c) {
+        for (int f = 0; f < 5; f++) {
+            const auto& all = c.table->names[f];
+            const std::unordered_set<std::string_view> known(all.begin(), all.end());
+            for (auto& C : c.part->cols)
+                if (const auto x = C->c.find(Counts::FIELDS[f]); x != C->c.end())
+                    for (const std::string_view name : x->second.values)
+                        if (!known.count(name))
+                            return false;
+        }
+        return true;
+    };
+    if (!std::all_of(o->covered.begin(), o->covered.end(), fits)) {
+        o->tables.clear();
+        o->arrange();
+    }
     return o;
 }
 

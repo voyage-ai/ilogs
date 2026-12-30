@@ -812,10 +812,11 @@ struct RxAlts {
         std::vector<int> run;
         u64 gap = 0;
         bool cut = false, good = true;
-        const auto end = [&] {
+        const auto end = [&](bool last) {
             if (run.empty())
                 return;
-            const int a = bare(T.cat(run));
+            // (a line that has to start or end between two pieces: A[\s\S]*^.*B is not A[\s\S]*B)
+            const int a = T.simple(T.trim(T.trim(T.cat(run), true, o.empty()), false, last));
             good &= !T.nullable(a) && !T.is_never(a);
             o.push_back({a, gap});
             run.clear();
@@ -829,13 +830,13 @@ struct RxAlts {
             const auto& z = T.t[c];
             if (z.k == RxTree::REP && z.hi == 0xFFFF && T.t[z.v[0]].k == RxTree::SET && T.P.in(T.t[z.v[0]].s)) {
                 const u64 l = z.lo;
-                end();
+                end(false);
                 gap += l;
                 cut = true;
             } else
                 run.push_back(c);
         }
-        end();
+        end(true);
         if (!good || !cut)
             o.clear();
     }

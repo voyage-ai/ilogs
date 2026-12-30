@@ -222,7 +222,7 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
             return;
         x.len = s.doc_start[d + 1] - a;
         if (a < B[b] || a >= B[b + 1])
-            b = std::upper_bound(B.begin(), B.end(), a) - B.begin() - 1;
+            b = s.text.part_of(a);
         if (a + x.len > B[b + 1])
             return;
         x.p = s.text.addr(a);
@@ -516,7 +516,7 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
                 return;
             x.len = s.doc_start[d + 1] - e;
             if (e < B[b] || e >= B[b + 1])
-                b = std::upper_bound(B.begin(), B.end(), e) - B.begin() - 1;
+                b = s.text.part_of(e);
             if (e + x.len > B[b + 1])
                 return;
             x.p = s.text.addr(e);

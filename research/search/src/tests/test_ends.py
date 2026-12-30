@@ -91,4 +91,37 @@ for x in LAST:
             print("DIFFERENT", x, how, a["plan"], a["events"], "of", len(want))
 print(f"{len(LAST)} expressions with strings and \\A or \\Z, {wrong} different")
 bad += wrong
+
+# \A and ^ next to alternatives and lookarounds, which are taken as conditions on whole events (Rx::split): \A(\A|x) is
+# not only \A, as what follows can begin behind the x
+START = [r"\A", r"^", r"(?:^|x)", r"(?:\A|x|ba)", r"(?:^)?", r"(?:^|)", r"(?:^|\b)", r"(?:\bx|^)", r"(?:$|x)"]
+START += [r"(?:(?:^|x)y|^)", r"(?:^|x)?", r"(?:^|x){2}", r"(?:^|x)+", r"(?:x\b|^)", r"(?:(?:^|b)|a)"]
+LOOK = [r"(?!.*bad)", r"(?=.*bad)", r"(?!bad)", r"(?=.*x)(?!.*bad)", r"(?!.*bad$)", r"(?<!x)", r"(?!.*(?:^|x)bad)", ""]
+BODY = [r"foo", r".*foo", r"\bfoo", r"foo$", r"foo(?!.*bad)", r"(?:(?!bad).)*$", r"(?:^|x)foo", r".*foo(?=.*x)"]
+PARTS = ["x", "x", "y", "ba", "bad", "foo", "foo", " ", "ad", "b"]
+for name, parts in (("one line", PARTS), ("lines", PARTS + ["\n", "\n"])):
+    # (without line breaks at the end: Python's ^ matches after the last one, PCRE2's does not)
+    T = ["".join(r.choice(parts) for _ in range(r.randrange(7))).rstrip("\n") for _ in range(1500)]
+    T += ["".join(map(chr, range(32, 127)))] * 3  # (.* is a gap only where more than 64 bytes occur)
+    path = f"{W}/start_{name[:3]}"
+    with open(path + ".jsonl", "w") as f:
+        f.writelines(json.dumps({"text": t, "source": "a"}) + "\n" for t in T)
+    build([path + ".jsonl"], path, 8, 0, (), several=True)
+    S = Search(path)
+    wrong, X = 0, set()
+    while len(X) < 500:
+        x = "".join(r.choice(START) for _ in range(r.choice([1, 2, 2, 3])))
+        i = r.choice([0, 1, 1])
+        X.add(r.choice(LOOK) * (1 - i) + x + r.choice(LOOK) + r.choice(START) * r.choice([0, 0, 1]) + r.choice(BODY))
+    for x in [r"^(?:^|x)(?!.*bad)foo", r"^(?:^|x)(?=.*bad)foo", *sorted(X)]:
+        c = re.compile(x, re.M)
+        want = [i for i, t in enumerate(T) if c.search(t)][::-1]
+        for how in (dict(count=True, limit=20), dict(limit=20)):
+            a = S.raw(regex=x, **how)
+            if list(map(int, a["top"])) != want[:20] or ("count" in how and a["events"] != len(want)):
+                wrong += 1
+                if wrong < 6:
+                    print("DIFFERENT", x, how, a["plan"], a["events"], "of", len(want))
+    print(f"{len(X) + 2} expressions with \\A or ^ before lookarounds, {name}, {wrong} different")
+    bad += wrong
 sys.exit(bad > 0 or not shapes)

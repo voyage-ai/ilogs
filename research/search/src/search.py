@@ -310,7 +310,13 @@ class Search:
                     self.groups[k] = v[:kept]
                     useless += [f for f, _ in v[kept:]]
                 dirs = new + [d for d, _ in later]
-                self._state(self.ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
+                ix = self.ix
+                if self.table and not any(first + n <= keep for _, first, n in ix.tables):
+                    # The table has a segment that does not stay. It must not be found again: another segment can look the
+                    # same to it (segment_mark), as a log that is added again with another name of the same length
+                    useless.append(self.table)
+                    self.table, ix = None, ix.with_tables([], self.ram)
+                self._state(ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
             # running searches keep their open files; every segment holds its own text (text.bin). What state.json names
             # stays: on a file system without locks another Search may have written it at the same moment
             named = (self._on_disk() or b"").decode()
