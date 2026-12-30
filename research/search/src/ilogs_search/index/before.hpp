@@ -1,0 +1,154 @@
+// Backward searches side by side, and the bytes before a range of rows
+#pragma once
+#include "index/shard.hpp"
+
+namespace ilogs_search {
+
+// Backward searches side by side: each step is done for all of them, so that their waits for memory overlap
+struct BackWalk {
+    u64 lo, hi;
+    const u8* q;
+    u32 k;  // bytes of q still to step over
+    u32 id;
+};
+// each(walk) after a step that left rows; done(walk) at the end: with its rows, or none (lo = hi) when q[k - 1 ..] does
+// not occur
+template <class E, class F> static inline void walk_all(const Shard& s, std::vector<BackWalk>& w, E each, F done) {
+    while (!w.empty()) {
+        size_t n = 0;
+        for (BackWalk& x : w) {
+            if (x.k && !s.occurs(x.q[x.k - 1]))
+                x.lo = x.hi = 0;
+            if (!x.k || x.lo >= x.hi) {
+                done(x);
+                continue;
+            }
+            s.bwt.fetch_counts(x.q[x.k - 1], x.lo);
+            s.bwt.fetch_counts(x.q[x.k - 1], x.hi);
+            w[n++] = x;
+        }
+        w.resize(n);
+        for (BackWalk& x : w)
+            s.fetch_step(x.q[x.k - 1], x.lo, x.hi);
+        n = 0;
+        for (BackWalk& x : w) {
+            const u8 c = x.q[x.k - 1];
+            s.count_step(c, x.lo, x.hi);
+            x.lo += s.h.C[c];
+            x.hi += s.h.C[c];
+            if (x.lo >= x.hi) {
+                x.lo = x.hi = 0;
+                done(x);
+                continue;
+            }
+            x.k--;
+            each(x);
+            w[n++] = x;
+        }
+        w.resize(n);
+    }
+}
+
+// Where walks for the whole q[0, k) start: at the rows of the longest end that starts.bin lists
+struct Begin {
+    u32 walk, len;
+    u64 hash, line;
+    Starts::Hit hit;
+};
+static inline void begin_walks(const Shard& s, std::vector<BackWalk>& walks) {
+    static thread_local std::vector<Begin> begins;
+    const Starts& S = s.starts;
+    if (!S || s.text.z) {
+        for (BackWalk& w : walks)
+            w.k = (u32)s.start(w.q, w.k, w.lo, w.hi);
+        return;
+    }
+    begins.clear();
+    for (u32 i = 0; i < walks.size(); i++)
+        for (u32 j = 0; j < S.nlen; j++)
+            if (const u32 len = S.len[j]; len <= walks[i].k) {
+                const u64 g = Starts::hash(walks[i].q + walks[i].k - len, len), line = reduce(g, S.h->lines);
+                hint(S.S + 64 * line);
+                begins.push_back({i, len, g, line, {}});
+            }
+    size_t n = 0;
+    for (Begin& b : begins) {
+        if (n && begins[n - 1].walk == b.walk)
+            continue;  // it has a longer one
+        if (Starts::probe(S.S, S.h->lines, b.hash, b.line, b.hit, [](const Starts::Hit&) { return true; })) {
+            s.text.fetch(b.hit.at);
+            begins[n++] = b;
+        }
+    }
+    size_t i = 0;
+    for (u32 x = 0; x < walks.size(); x++) {
+        BackWalk& w = walks[x];
+        const bool any = i < n && begins[i].walk == x;
+        if (any && s.text.eq(begins[i].hit.at, w.q + w.k - begins[i].len, begins[i].len)) {
+            w.lo = begins[i].hit.lo;
+            w.hi = w.lo + begins[i].hit.n;
+            w.k -= begins[i].len;
+        } else
+            w.k = (u32)s.start(w.q, w.k, w.lo, w.hi);
+        i += any;
+    }
+}
+
+// What stands before the rows [lo, hi) of a string, of the bytes `may`: how often each comes in the block of lo before
+// lo, and in the block of hi before hi. ranks() makes rows of these, with what the super table has of a byte: one more
+// wait for memory, which only the bytes need that are still wanted then
+struct Before {
+    u32 x[256], y[256];
+    u64 found[4];  // the bytes that may stand there; for rows in one block those that do
+    // which of 64 bytes are in a set of bytes
+    static u64 in_set(__m512i v, __m512i set) {
+        const __m512i bit = _mm512_shuffle_epi8(_mm512_set1_epi64((long long)0x8040201008040201ULL),
+                                                _mm512_and_si512(v, _mm512_set1_epi8(7))),
+                      at = _mm512_and_si512(_mm512_srli_epi16(v, 3), _mm512_set1_epi8(31));
+        return _mm512_test_epi8_mask(_mm512_permutexvar_epi8(at, set), bit);
+    }
+    // adds the first rows of a block, by byte, for the bytes of `may`
+    static void count(const u8* b, u32 to, const u64* may, u32* n) {
+        const u32 nr = ((const uint16_t*)b)[0];
+        const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
+        const __m512i set = _mm512_broadcast_i64x4(_mm256_loadu_si256((const __m256i*)may));
+        const bool raw = nr == 0xFFFF;
+        const u8* const l = h + nr;
+        u32 at = to, k = to;
+        if (!raw)
+            k = RunLengthBwt::find_run(l, nr, to, at);
+        for (u32 i = 0; i < k; i += 64) {
+            const u64 in = k - i >= 64 ? ~0ULL : (1ULL << (k - i)) - 1;
+            for (u64 v = in & in_set(_mm512_maskz_loadu_epi8(in, h + i), set); v; v &= v - 1) {
+                const u32 x = i + __builtin_ctzll(v);
+                n[h[x]] += raw ? 1 : l[x] + 1;
+            }
+        }
+        if (to > at)
+            n[h[k]] += to - at;
+    }
+    void read(const RunLengthBwt& V, u64 lo, u64 hi, const u64* may) {
+        const u8 *const b = V.block_runs(lo), *const b2 = V.block_runs(hi);
+        const u32 mask = (u32)V.block_rows - 1;
+        memset(x, 0, sizeof x);
+        memset(y, 0, sizeof y);
+        count(b, (u32)lo & mask, may, x);
+        count(b2, (u32)hi & mask, may, y);
+        memcpy(found, may, sizeof found);
+        if (b == b2) {
+            u64 more[4] = {};
+            for (int i = 0; i < 256; i += 16)
+                more[i / 64] |= (u64)_mm512_cmpneq_epu32_mask(_mm512_loadu_si512(x + i), _mm512_loadu_si512(y + i))
+                                << i % 64;
+            for (int i = 0; i < 4; i++)
+                found[i] &= more[i];
+        }
+    }
+    static u64 rank(const Shard& s, u64 row, u8 c, u32 n) {
+        const u64 e = s.bwt.supers[row / RSB * 256 + c];
+        return s.h.C[c] + (e >> 8) +
+               ((e & 255) == 255 ? 0 : ((const uint16_t*)s.bwt.block_runs(row))[2 + (e & 255)] + n);
+    }
+};
+
+}  // namespace ilogs_search

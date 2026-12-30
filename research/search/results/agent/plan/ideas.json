@@ -1672,5 +1672,113 @@
   "status": "in use since v8",
   "why": "",
   "source": "research/search/reports/00_plan.html"
+ },
+ {
+  "area": "index size",
+  "idea": "The event of every row in half the space",
+  "how": "The largest file is stored in a denser form.",
+  "result": "At best 5% of the index, and each access takes 2 to 3 times as long (measured).",
+  "status": "dropped",
+  "why": "Too little space for the time.",
+  "source": "exp/keep_notes/r8/docs"
+ },
+ {
+  "area": "index size",
+  "idea": "An index over different pieces of text only",
+  "how": "Repeated pieces are stored and sorted once.",
+  "result": "At best 1.24 times smaller and 1.26 times less CPU time (calculated).",
+  "status": "dropped",
+  "why": "The best case is too small for a new structure.",
+  "source": "exp/keep_notes/r8/distinct"
+ },
+ {
+  "area": "index size",
+  "idea": "Repeated passages of 1 KB or more stored once",
+  "how": "Later copies point to the first one.",
+  "result": "The index gets 6% smaller; plain searches take 11% longer and counts of expressions 13% (measured).",
+  "status": "dropped",
+  "why": "Speed comes first.",
+  "source": "exp/keep_notes/r8/store"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Faster steps in the text index",
+  "how": "The structure that finds a string is made smaller and quicker.",
+  "result": "It takes only 2.2% of the time of counts and 11.5% of that of the newest ten, in agents' own searches. A smaller form saves 1.8% of the index and is slower (measured).",
+  "status": "dropped",
+  "why": "There is almost nothing left to gain.",
+  "source": "exp/keep_notes/r8/textindex"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Stored places of line breaks",
+  "how": "Expressions that need the limits of a line look them up.",
+  "result": "1.02 times faster on average, for 0.6% more index and 4% more CPU time for the build (measured).",
+  "status": "dropped",
+  "why": "The gain is too small.",
+  "source": "exp/keep_notes/r8/lines"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Reading a likely next page early",
+  "how": "The index learns which page follows and asks for it at once.",
+  "result": "The rule set before the test was missed: at least 25% fewer dependent rounds at the slowest 5%, for at most 10% more bytes.",
+  "status": "dropped",
+  "why": "It missed the goal that was set before the test.",
+  "source": "exp/keep_notes/r8/remote"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Many small data sets in one index",
+  "how": "Data sets share the files of one index.",
+  "result": "The slowest 5% of searches took 1.33 to 1.64 times as long as with an index each in four of five tests. The first search from a cold disk was much faster, 3.5 to 10 ms instead of 43 to 86 (measured).",
+  "status": "dropped",
+  "why": "It missed the goal; a rule for filters that keep few events came out of it and is in use.",
+  "source": "exp/keep_notes/r8/tenants"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Do our tools make agents better?",
+  "how": "24 runs of agents on three harder tasks, half with our tools and half with plain search in the raw files.",
+  "result": "With our tools they found 0.4 answers more (between 0.5 fewer and 1.3 more) in the same time, with 1.21 times as many steps (measured).",
+  "status": "open",
+  "why": "No benefit was measurable; with 4 agents per case only large effects would show. The tools stay, and the faults that the runs showed are fixed.",
+  "source": "exp/keep_notes/r8/tooltest"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Typos looked up through rare pieces",
+  "how": "A cost rule picks the pieces of the string that occur least.",
+  "result": "The newest ten events of a string with one typo take 46 µs instead of 77 (median, measured).",
+  "status": "in use since v14",
+  "why": "",
+  "source": "exp/keep_notes/r8/ranktypo"
+ },
+ {
+  "area": "plain searches",
+  "idea": "Two strings from stored pairs and sets",
+  "how": "The rarer string or a stored set decides, whichever is cheaper.",
+  "result": "The newest ten events with two strings take 38 µs instead of 77 (median, measured).",
+  "status": "in use since v14",
+  "why": "",
+  "source": "exp/keep_notes/r8/pairs"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Newest events with a filter in fewer reads",
+  "how": "Reads that do not depend on each other are asked for together.",
+  "result": "With nothing in memory, the newest ten of a tool take 0.69 ms instead of 1.48, and a count of an absent string 0.30 ms instead of 0.60 (medians, measured).",
+  "status": "in use since v14",
+  "why": "",
+  "source": "exp/keep_notes/r8/newest"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "More names of fields are understood",
+  "how": "Logs of agents that nobody had looked at before were read, and their names for tool, role and result added.",
+  "result": "No wrong answer in 7,226 searches on 22 sources that were kept apart (measured).",
+  "status": "in use since v14",
+  "why": "",
+  "source": "exp/keep_notes/r8/fresh"
  }
 ]

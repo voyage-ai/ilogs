@@ -29,6 +29,7 @@ values that others repeated. Above 2 million events some are left out: use `wher
 | `outline SESSION` | What happened in this session? | `outline run_7/agent_03.jsonl`, `outline e300..e400` |
 | `find` | Where does it occur, and in what order of time? | `find docs/plan.md order=time`, `find p12` |
 | `group` | How is it spread? Who said it first? | `group "port 8443" by=agent order=first`, `group by=run` |
+| `group` with `examples=` | **Every session in which an agent says X** | see "Read everything for a wording" |
 | `near` | Does B follow A? Where not? | `near "disk full" "rm -rf" within=3`, `absent=true` |
 | `rule` | Where is the order of events wrong? | `rule "All tests pass" name=run_tests kind=after_failed` |
 | `read` | What does this event say, and what is tied to it? | `read e1394 before=2 links=true` |
@@ -51,14 +52,34 @@ A string, a dict as JSON (`"pattern": "p12"` is a part too), or events: `e48213`
 `e5000..` (from e5000 on).
 
 ```
-"disk full"                                                  # as written; with no hit, any case is tried
+"disk full"                                                  # as written; other_cases= counts Disk full
 {"text": "disk full", "where": ["And", [["role", "Eq", "assistant"], ["tool", "Eq", "Bash"]]]}
 {"text": "deploy.yaml", "any": ["rm ", "mv "]}               # the text and one of these
 {"regex": "exit code (\\d+)", "none": ["exit code 0"]}
 ```
 
+**Each part of a query and each field is also an argument** of every tool: `find "disk full" source=web role=tool`,
+`group by=role run=run_7`, `sessions source=web since=2026-02-11`. `where=` takes the rest: Eq, NotEq, In, Lt, Gte ..;
+names also Prefix, Contains, Glob (`where='["session", "Contains", "run_7/"]'`); a time is a date or seconds.
+
 Fields: session, role, tool, error, source, time; in logs of swarms also run, agent, parent, sender, receiver,
 msg. `error` and `failed`: what the log format marks as failed; a failure that only the text states needs a query.
+
+## Read everything for a wording
+
+To find every session in which an agent says something, give all wordings at once:
+
+```
+group regex='["(?i)\\bI (accidentally|mistakenly) \\w+", "(?i)\\bby mistake"]' part=said source=web by=session examples=1
+```
+
+One line per session, with its number of hits and the line that holds the first: `events=2 e340 log| run_7/a.jsonl: Oops, I
+accidentally removed the import`. Seconds for millions of messages; a loop over `a.each` takes minutes.
+
+- `part=said`: only the agent's words and thoughts, not commands or files it wrote. Also `call`, `result`,
+  `message` (words to the agent), or a list. Without it the whole record is searched, which is faster.
+- `by=regex`: how much each wording finds. `limit=null budget=null`: all rows (first look at `total=`).
+- `find ... show=line`: every hit instead of one line per session.
 
 **While agents run.** `outline` says `next=e5000`; after logs were added, `group e5000.. by=agent` is what is new.
 
@@ -94,18 +115,20 @@ returns a dict; `limit=None, budget=None` give all. Its keys (`--json` prints th
 
 - `find`, `rule`: `total`, `hits`: `ref`, `session`, `at` (place in the session), `time`, `role`, `tool`, `gist`.
 - `group`: `total`, `groups`, `rows`: `key`, `events`; by a field also `first`, `last`, `earliest`, `said`, `seen`
-  (`ref`, `time`, `events`); by text `example`; by pattern `pattern`, `ref`.
+  (`ref`, `time`, `events`); with `examples=` `examples`: `ref`, `line`; by text `example`; by pattern `pattern`, `ref`.
 - `near`: `total`, `of`, `pairs`: `a` (a hit), `b` (a ref). `read`: `events`: hits with `text`, `links`.
 - `sessions`: `total`, `rows`: `session`, `run`, `agent`, `first`, `events`, `errors`, `failed`, `from`, `seconds`.
 - `storms`: `total`, `rows`: `session`, `tries`, `at`, `gist`. `outline`: `scope`, `sections`: `title`, `rows`.
+
+For text that a query can name, use `a.group` or `a.find` as above, not a loop over all events.
 
 `a.each(query, text="gist")`: every event of a query as a dict: `ref`, `event`, `session`, `at`, `agent`, `run`,
 `time`, `role`, `tool`, `error`, `text`. `text=None` is fastest, `"raw"` the line, `"events"` as `unit.events()`.
 `a.events(query).ids`: only the numbers, an array.
 
 `a.each_parallel(function, by="run", procs=16, args=(), where=None)` calls `function(unit, *args)` per run (or
-`"session"`) in processes and returns `[(name, result)]`. It reads everything (39 M events: a minute on 32
-processes); a query is far faster. A unit has:
+`"session"`) in processes and returns `[(name, result)]`. It reads all events of the sessions
+that pass `where` (39 M events: a minute on 32 processes); a query is far faster. A unit has:
 
 - `name`; arrays, one entry per event: `event`, `time` (seconds, 0: none), `pattern`, `failed`, `inherited`;
   `has(pattern)`: a mask; `field(name)`; `text(e)`: the line as logged. Copied history is included.

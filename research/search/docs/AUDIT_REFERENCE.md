@@ -31,8 +31,19 @@ session. Deleted events still take a place in that count. Across sessions the nu
 - `group(by="pattern", against="rest")` or `"siblings"` with `order="unusual"`: frequent here, rare in the rest of
   the index or of the run. `order="lacking"`: frames that most sessions of the query have and one lacks, or that one
   alone has. With `by="capture"` and `without=`, end the group at what the value is made of (`[\w-]+`, not `\S+`).
+- `show="line"` and `examples=`: the line of text that holds the match, without the escapes of JSON, at most `width` bytes.
 - A text without hits as written is searched again in any case; the answer then has a `note`. With no hits at all,
   `hint` says what one typo or no filter would find.
+- `other_cases` of `find` and `group`: so many more events hold the text in another case. Copied history counts here.
+- `regex` may be a list: an event has to match one of them. Each is searched on its own: joined
+  with `|` they can take far longer. `by="capture"` numbers the groups through the whole list.
+- `part` (said, thought, call, result, message, system, or a list; said includes thoughts): the search finds the events
+  as always, then the record of each is parsed (`events.py`) and the text, `any` or expression has to stand in the text of
+  these parts (of a call: the strings of its arguments). `none` and filters still go by the whole event. With `where`
+  or `source=` fewer records are parsed. An index may not know the role of some formats: `part=said` finds the words
+  of the agent there too, `role=assistant` does not.
+- Expressions see the bytes of the log: in `.{0,60}` an escaped quote counts as two and a letter such as é as two or
+  more, and a letter that the log writes as `\u00e9` is not found by an expression that has é (a `text` query finds both).
 - Errors say what to do: an unknown argument lists the arguments, an unknown field lists the fields.
 
 ## The survey: what each section means
@@ -68,7 +79,7 @@ Notes on the rules:
 
 `events.py` turns a parsed line of any log format into parts: `parts(d, error)`. `unit.events()` and
 `a.each(query, text="events")` call it and add `event`, `ref`, `session`, `agent`, `time` (from the index) and
-`inherited`. The calls and results are the ones that `ilogs_search/agents.py` reads when the index is built, so counts agree
+`inherited`. The calls and results are the ones that `ilogs_search/builders/agents.py` reads when the index is built, so counts agree
 with `sessions()` and `rule`.
 
 | kind | what it is | from |
@@ -102,7 +113,7 @@ the last of them.
 
 ## Copied history (forks)
 
-`ilogs_search/forks.py` finds it when the index is built and writes `forks.bin` into the segment (`python ilogs_search/forks.py
+`ilogs_search/builders/forks.py` finds it when the index is built and writes `forks.bin` into the segment (`python ilogs_search/builders/forks.py
 SEGMENT [--out DIR]` for a segment that exists). An event is inherited if another session made it:
 
 1. Markers. Claude Code writes `forkedFrom` (session and message id) into every copied line. Codex writes
@@ -137,7 +148,7 @@ sessions with a marker have inherited events; 169 sessions have them without a m
 
 ## Fields that logs may not have
 
-Three kinds of files are optional in an index (`ilogs_search/sessions.py` writes them when logs are indexed):
+Three kinds of files are optional in an index (`ilogs_search/builders/sessions.py` writes them when logs are indexed):
 
 - **Calls** (`calls.bin`): `group(by="call")`, and `read(links=True)` gives the results of the calls an event makes,
   which of them failed, the call whose result it is, and the parent it names.
@@ -220,7 +231,7 @@ On an invented log of 4.8 M events (1,200 runs, 1.3 GB), one script that calls `
 
 - `ilogs_search/audit/*.hpp`: the tools in C++, and `python.hpp`, the module `ilogs_search.audit`.
 - `audit.py`: class `Audit`, budgets, errors, `format`. `audit_values.py`: the rules for values and ids.
-- `events.py`: events in one form, `Linker`, `retry_key`, `storms`. `ilogs_search/forks.py`: copied history.
+- `events.py`: events in one form, `Linker`, `retry_key`, `storms`. `ilogs_search/builders/forks.py`: copied history.
 - `tests/test_normal.py WORK_DIR [seed]`: six invented log formats and forks against the steps they were written from.
 - `audit_cli.py`, `audit_mcp.py`: command line (with scripts) and MCP server.
 - `tests/test_audit.py WORK_DIR [seed] [rounds] [scale]`: every tool against a loop in Python on invented logs, and
