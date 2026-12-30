@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 12:57",
+ "as_of": "2026-12-30 13:02",
  "running": [
   {
    "id": "v15",
@@ -45,13 +45,18 @@
   },
   {
    "id": "values",
-   "work": "Values and ids in the survey",
-   "about": "ids that a second session names late in a long text, and logs without times",
-   "files": "audit.py, only these two sections",
-   "state": "started 12:40 ET"
+   "work": "Choices made by a clock or a sample",
+   "about": "which of them leave cases out of their trial, never end it, or rule a way out for good after a few draws, as the choice that slowed five counts of v15",
+   "files": "a review of query/, core/, python/, search.py; changes nothing yet",
+   "state": "started 13:08 ET; a table of all such places first"
   }
  ],
  "waiting": [
+  {
+   "work": "Values and ids in the survey",
+   "why": "done, waits for the release of v15: ids are asked of the index before the survey says that one session alone states them; logs without times are judged where sessions overlap; the deep survey of 1.72 M events takes 18 instead of 33 to 37 s",
+   "files": "audit.py, audit_values.py"
+  },
   {
    "work": "Expressions with counted gaps",
    "why": "done, waits for the release of v15: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain",
