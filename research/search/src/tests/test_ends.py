@@ -78,6 +78,7 @@ LAST = [
     r"(?:a\Z)|(?:\Ab)",
     r"b(a\Z|q)",
 ]
+LAST += [r"(?<!\w)\A[abd](?<!run)", r"(?<!\w)\Aa(?!.*run)", r"\w[ \n](?!\w)\Z(?<!run)"]
 LAST += [r"\w\Z", r"a\s*\Z", r"a\Z|q", r"\Aa", r"(\Aa|b)", r"\A(?:xa)?\Z", r"(a\Z)?b", r"a$", r"(a|q)$"]
 wrong = 0
 for x in LAST:

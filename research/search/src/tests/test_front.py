@@ -5,7 +5,7 @@ import json, os, random, re, sys, warnings
 import common
 
 warnings.simplefilter("ignore")
-from search import Search, SCORES, _where, forms, program, readable, typed_regex
+from search import Search, SCORES, _where, forms, program, read_as, readable, typed_regex
 
 S = Search(sys.argv[1])
 ix = S.ix
@@ -117,6 +117,147 @@ for p in [x["q"] for x in Q] + ["".join(r.choice(P) for _ in range(r.randrange(1
     if a is not None:
         own += 1
         assert a == old(p, ty, ic), ("expression", p, ty, ic, a, old(p, ty, ic))
+# options in the middle, and what else only PCRE2 reads: the expression made of it matches what PCRE2 finds with the first
+A = [
+    "a",
+    "b",
+    "B",
+    "c",
+    "D",
+    ".",
+    "$",
+    "^",
+    "|",
+    "|",
+    "(",
+    "(",
+    ")",
+    ")",
+    "(?:",
+    "(?=",
+    "(?!",
+    "*",
+    "+",
+    "?",
+    "[^a]",
+    "[b-d]",
+]
+A += [
+    "(?i)",
+    "(?-i)",
+    "(?-m)",
+    "(?s-m)",
+    "(?m-s)",
+    "(?)",
+    "(?^)",
+    "(?^i)",
+    "(?-i:",
+    "(?^s:",
+    "(?#x)",
+    "\\n",
+    "\\)",
+    "[(]",
+    "\\z",
+]
+A += ["(?<=a|^)", "(?<=", "(?<!", "(?<!b|cd)", "(?<n>", "\\k<n>", "\\h", "[\\h]", "\\N", "\\Qa|(\\E", "(?|", "{2}"]
+T = [
+    "",
+    "a",
+    "b",
+    "A",
+    "aB",
+    "ab",
+    "Ab",
+    "abc",
+    "aBcD",
+    "c",
+    "C",
+    "a\nb",
+    "a\n",
+    "\n",
+    "b\na",
+    "A\nB\n",
+    "a|(",
+    "ad",
+    "bd",
+    "cd",
+    "CD",
+    "Bd",
+]
+T += [a + b + c for a in "aA\n" for b in "bB\n |" for c in "cdD\n"]
+known = [
+    "a|(?-i)b|c",
+    "(a(?-i)b|c)d",
+    "a(?-m)$",
+    "(?i)a(?-i)b",
+    "(?i)a|(?-i)b|c",
+    "((?i)a|b)c",
+    "(a(?i)b|c)D",
+    "(?i)(a(?-i)b|c)D",
+    "a(?-m)$|(?m)^b",
+]
+known += [
+    r"(?<=^|\s)a",
+    r"(?<=\W|\A)b",
+    "(?<!a|bc)[bd]",
+    "(?<!^|a)b",
+    "(?i)(?<=a|(?-i)bc|^)[bcd]",
+    "(?-i)a",
+    "(?)a",
+    "(?^)a$",
+    "(?s-m)a.b$",
+    "(?-s)a.b",
+    "(?i)a(?s)b.c(?-i)d",
+    "(?<n>a)\\k<n>?",
+    "(?|(a)|(b))\\1?",
+    "a\\z",
+    "\\Qa|(\\E",
+]
+PCRE = ilogs_search.audit.Expression
+options = 0
+for p in known + ["".join(r.choice(A) for _ in range(r.randrange(1, 9))) for _ in range(100 * n)]:
+    for ic in (False, True):
+        try:
+            want = [x is not None for x in PCRE(p, ic).lines(T, 9)]
+        except RuntimeError:  # PCRE2 refuses it
+            assert p not in known, p
+            continue
+        q, how = read_as(p)
+        assert how == "regex", ("not read as an expression", p, q, how)
+        assert [x is not None for x in PCRE(q, ic).lines(T, 9)] == want, ("options", p, q, ic)
+        options += q != p
+        try:
+            x = re.compile(q, re.M | re.I * ic)
+        except re.error:
+            assert p not in known or "(?|" in p, ("not for the automata", p, q)
+assert [read_as(p) for p in known[:3]] == [
+    ("a|(?-i:b)|(?-i:c)", "regex"),
+    ("(a(?-i:b)|(?-i:c))d", "regex"),
+    ("a(?-m:$)", "regex"),
+]
+# as before: what no engine reads is read as grep does, or is text; the answer says which
+for p, q in (
+    ("a\\|b", ("a\\|b", "regex")),
+    ("foo(bar", (r"foo\(bar", "grep")),
+    ("a(b[c", (r"a\(b\[c", "text")),
+    ("f(x|", (r"f\(x\|", "grep")),
+):
+    assert read_as(p) == q, (p, read_as(p))
+assert read_as("(*UTF)a")[1] != "regex" and read_as(r"\N{DASHES}")[1] != "regex"
+assert "grep" in S.raw(regex="foo(bar")["regex_as_grep"] and "grep" in S.search(regex="foo(bar")["regex_as_grep"]
+assert S.many([dict(regex="foo(bar")])[0]["regex_as_grep"] and "regex_as_text" not in S.raw(regex="foo(bar")
+for p in known + [
+    "(?-i)the",
+    "(?i)THE(?-i) [a-z]+$",
+    "(?<w>[a-z]+) \\k<w>",
+    "err(?i)OR|(?-i)fail",
+    "(?|(x)|(y))\\1",
+    "(?-s)a.b(?-m)$",
+]:
+    a = S.raw(regex=p, count=True, limit=N)
+    assert not {"regex_as_text", "regex_as_grep"} & set(a), p
+    want = [i for i, x in enumerate(PCRE(p, False).lines(docs, 9)) if x is not None][::-1]
+    assert list(map(int, a["top"])) == want and a["events"] == len(want), ("search", p, a["events"], len(want))
 real = sum(ilogs_search.front(x["q"], True, x["ic"]) is not None for x in Q if x["cls"] == "regex") / max(
     1, sum(x["cls"] == "regex" for x in Q)
 )
@@ -312,7 +453,10 @@ for i in range(n):
             )
             places += 1
         elif "regex" in kw and t.isascii() and find["regex"]:
-            R = re.compile(find["regex"].decode(), (re.I if ic else 0) | re.M | re.A)
+            try:
+                R = re.compile(find["regex"].decode(), (re.I if ic else 0) | re.M | re.A)
+            except re.error:  # only PCRE2 reads it, as \K
+                continue
             if h["match"] is None:
                 assert R.search(""), ("no place", kw)
                 continue

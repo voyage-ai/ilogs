@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from rxparse import GREP, read_as
 from search import Catalog, Search, _module, merge_ranks, merge_routes
 
 ASK = struct.Struct("<BQBBHHIIQIIIB")  # AskHead and AnswerHead of serve.hpp
@@ -168,7 +169,7 @@ class _Pieces:
             r = u.S.raw(limit=k if all else k - len(out.top), least=least, share=share, **q)
             out.add(u.hits(r["scores"] or itertools.repeat(0), r["top"]), r["events"], r.get("groups"))
             out.gave_up += r["regex_gave_up"]
-            out.as_text |= bool(r.get("regex_as_text"))
+            out.read_as |= 1 if r.get("regex_as_text") else 2 if r.get("regex_as_grep") else 0
         if share is not None and share.left:
             late = sorted({u.of[i] for i in share.left})
             out.later += [u.pieces[j] for j in late]
@@ -197,7 +198,7 @@ def _steps(v, first=16):
 class _Answer:
     def __init__(self, k):
         self.k, self.top, self.events, self.groups = k, [], 0, {}
-        self.later, self.asked, self.gave_up, self.as_text = [], 0, 0, False
+        self.later, self.asked, self.gave_up, self.read_as = [], 0, 0, 0
         self.no_field, self.has_field = None, False
         self.error, self.none = b"", False  # none: the error is that no piece so far has a field
 
@@ -215,7 +216,7 @@ class _Answer:
         for v, n in self.groups.items():
             v = b"i%d" % v if isinstance(v, int) else b"s" + v.encode()
             o.append(struct.pack("<IQ", len(v), n) + v)
-        o[0] = ANSWER.pack(2, id, self.events, self.gave_up, self.asked, 0, 0, self.as_text, self.none, len(self.later),
+        o[0] = ANSWER.pack(2, id, self.events, self.gave_up, self.asked, 0, 0, self.read_as, self.none, len(self.later),
                            len(self.top), len(self.groups), len(self.error), 0)  # fmt: skip
         return b"".join(o) + self.error
 
@@ -632,8 +633,15 @@ class Cluster:
             }
             if q.get("by"):
                 r["groups"] = groups
-            if h[7]:
+            how = h[7]
+            if q.get("regex") is not None and not how and not h[4]:  # no piece has read it
+                x = q["regex"]
+                x = x.decode("utf-8", "surrogateescape") if isinstance(x, (bytes, bytearray)) else x
+                how = {"text": 1, "grep": 2}.get(read_as(x)[1], 0)
+            if how & 1:
                 r["regex_as_text"] = True
+            if how & 2:
+                r["regex_as_grep"] = GREP
             out.append(r)
         return out
 

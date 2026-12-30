@@ -175,6 +175,8 @@ def query():
                 rb"err\w*",
                 rb"(\w+)=\1",
                 rb"((",
+                rb"e(r",
+                rb"(?i)E(?-i)r|t",
                 re.escape(re.sub(rb"[^ -~]", b"", string(5))) + rb"\w",
             ]
         )
@@ -267,6 +269,7 @@ def check(c, n, dead=(), sure=True):
         assert a["top"] == list(w["top"]), (what, a["top"][:5], w["top"][:5])
         assert a["scores"] == list(w["scores"]), what
         assert a.get("regex_as_text") == S.raw(**q).get("regex_as_text"), what
+        assert a.get("regex_as_grep") == S.raw(**q).get("regex_as_grep"), what
         if q.get("count") or q.get("by"):
             assert a["events"] == w["events"], (what, a["events"], w["events"])
         elif not a["missing"]:  # not counted, or right: the number of the pieces that were asked is neither
@@ -355,7 +358,14 @@ def workers(m):
 # searches that hang on servers that are well
 for x in (hang := [w for m in pieces[3]["on"] for w in workers(m)]):
     os.kill(x, signal.SIGSTOP)
+# the signal goes to one thread, which stops the others when it gets a CPU: until then they go on, and may answer
+stands = lambda x, t: open(f"/proc/{x}/task/{t}/stat").read().rsplit(")", 1)[1].split()[0] == "T"
+while not all(stands(x, t) for x in hang for t in os.listdir(f"/proc/{x}/task")):
+    time.sleep(0.001)
+assert hang == [w for m in pieces[3]["on"] for w in workers(m)], "a worker has come or gone"
 a = serve.Cluster(plan, seconds=1.5).raw(b"e", count=True)
+w = expect(dict(text=b"e", count=True, limit=10), list(a["missing"]))
+assert a["events"] == w["events"] and a["top"] == list(w["top"]), (a["missing"], a["events"], w["events"])
 assert a["missing"] == {3: "not done in time"}, a["missing"]
 for x in hang:
     os.kill(x, signal.SIGCONT)

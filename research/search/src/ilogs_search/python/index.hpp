@@ -75,7 +75,7 @@ struct Ask {
     bool every = false;      // all events are wanted, not the newest: see Index::every
     Share* share = nullptr;  // null: all segments
     bool has(size_t i) const { return !share || share->has(i); }
-    bool as_text = false;  // no engine accepts the expression: it is searched as plain text, and the answer says so
+    int how = 0;  // no engine accepts the expression: it is searched as plain text (1) or as grep reads it (2)
 };
 struct Answer {
     std::vector<u64> top, sc;
@@ -226,8 +226,13 @@ struct Index {
     // the ends of the event, and on these one by one. d: deleted events and these. tiny: also the events of one or two
     // bytes, for expressions with pieces that short
     struct Odd {
-        const Shard* s = nullptr;
-        const Dead* from = nullptr;
+        // Of which segment and deletions. Not by their addresses: later ones can get those of others that are gone.
+        // These do not keep them alive, but tell them apart from all later ones
+        std::weak_ptr<Shard> s;
+        std::weak_ptr<Dead> from;
+        template <class T> static bool same(const std::weak_ptr<T>& x, const std::shared_ptr<T>& y) {
+            return !x.owner_before(y) && !y.owner_before(x);
+        }
         bool many = false;
         std::vector<u32> ev;
         std::shared_ptr<Dead> d;
@@ -242,12 +247,12 @@ struct Index {
         std::lock_guard<Lock> l(odd_lock());
         v.resize(shards.size());
         const Shard& s = *shards[i];
-        const auto was = v[i] && v[i]->s == &s ? v[i] : nullptr;
-        if (was && was->from == dead[i].get())
+        const auto was = v[i] && Odd::same(v[i]->s, own[i]) ? v[i] : nullptr;
+        if (was && Odd::same(was->from, dead[i]))
             return was;
         auto o = std::make_shared<Odd>();
-        o->s = &s;
-        o->from = dead[i].get();
+        o->s = own[i];
+        o->from = dead[i];
         o->d = dead[i];
         if (was) {
             o->many = was->many;

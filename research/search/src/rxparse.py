@@ -5,7 +5,7 @@ and as the JSON of the events stores it. literals: strings that every match of a
 the index. program: the parsed expression for the automata of ilogs_search/query/regex. search.py is the only user.
 """
 
-import json, re
+import json, re, sys
 
 try:
     import re._parser as sre, re._constants as C
@@ -25,14 +25,16 @@ def readable(p):
 
 
 def read_as(p):
-    """(expression, how it was read): "regex" as it is, "grep" as grep reads it without -E, or "text": no engine
-    accepts it, so it is searched as plain text and the answer has to say so"""
+    """(expression, how it was read): "regex" as PCRE2 reads it, "grep" as grep reads it without -E, or "text": no
+    engine accepts it, so it is searched as plain text. The answer has to say so for the last two (GREP)"""
     p = re.sub(r"\[:(\w+):\]", lambda m: POSIX.get(m.group(1), m.group(0)), p)
-    try:
-        re.compile(p) if "(?<" in p else sre.parse(p)
-        return p, "regex"  # (lookbehinds: more errors than the parser finds)
-    except re.error:
-        pass
+    if _parses(p):
+        return p, "regex"
+    q = as_python(p)
+    if q != p and _parses(q) and _pcre2(p) is not False:
+        return q, "regex"
+    if _pcre2(p):  # what only PCRE2 knows, such as (?|a|b) or (?R): it reads all events
+        return p, "regex"
     o, i, cls = [], 0, False
     while i < len(p):
         c = p[i]
@@ -52,6 +54,119 @@ def read_as(p):
         return q, "grep"
     except re.error:
         return re.escape(p), "text"
+
+
+GREP = (
+    "the regular expression does not parse, so it was read as grep does without -E: ( ) { } | + ? stand for themselves, "
+    "with a backslash they are operators. If that is not what you meant, correct the expression"
+)
+
+
+def _parses(p):
+    try:
+        re.compile(p) if "(?<" in p else sre.parse(p)
+        return True  # (lookbehinds: more errors than the parser finds)
+    except (re.error, OverflowError):
+        return False
+
+
+def _pcre2(p):
+    """whether PCRE2 accepts it, but not settings of the whole search such as (*UTF); None without the compiled module"""
+    tools = getattr(sys.modules.get("ilogs_search"), "audit", None)
+    if tools is None or p.startswith("(*"):
+        return None if tools is None else False
+    try:
+        return bool(tools.Expression(p.encode("utf-8", "surrogateescape"), False))
+    except RuntimeError:
+        return False
+
+
+OPTIONS = re.compile(r"\(\?(\^?)([ims]*)(?:-([ims]*))?([:)])")
+NAMED = re.compile(r"\(\?(?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')")
+
+
+def as_python(p):
+    """What PCRE2 accepts and Python's parser does not, in a form that both read alike: options that hold from the middle
+    of a group on, (?-i) (?s-m) (?) (?^), as groups, one for each alternative that is left, as they hold across |: a(?-i)b|c
+    is a(?-i:b)|(?-i:c). Also a lookbehind for each alternative of (?<=^|x), which can differ in length, (?<name>..), \\k<name>, \\z, \\h, \\H, \\N and \\Q..\\E. Anything else stays as it is"""
+    o, i, groups = [], 0, [{}]  # the options of each open group that were set inside it: {letter: on}
+    behind = [""]  # and what it starts with, if it is a lookbehind
+    opened = lambda s: (
+        "(?" + "".join(k for k in s if s[k]) + ("-" + "".join(k for k in s if not s[k])) * (not all(s.values())) + ":"
+        if s
+        else ""
+    )
+    while i < len(p):
+        c, two = p[i], p[i : i + 2]
+        if two == "\\Q":
+            e = p.find("\\E", i)
+            e = len(p) if e < 0 else e
+            o.append(re.escape(p[i + 2 : e]))
+            i = e + 2
+        elif c == "\\" and (m := re.compile(r"\\k(?:<(\w+)>|'(\w+)'|\{(\w+)\})").match(p, i)):
+            o.append(f"(?P={m[1] or m[2] or m[3]})")
+            i = m.end()
+        elif two == "\\N" and re.compile(r"\{(?!\d)").match(p, i + 2):
+            return p  # a character by its name
+        elif c == "\\":
+            o.append(
+                {"\\z": r"(?![\s\S])", "\\h": r"[\t \xa0]", "\\H": r"[^\t \xa0]", "\\N": r"[^\n]", "\\E": ""}.get(
+                    two, two
+                )
+            )
+            i += 2
+        elif c == "[":
+            m = re.compile(r"\[\^?\]?(?:\[:\^?\w+:\]|\\.|[^\]\\])*\]", re.S).match(p, i)
+            if not m:
+                return p
+            o.append(re.sub(r"\\(.)", lambda x: r"\t \xa0" if x[1] == "h" else x[0], m[0], flags=re.S))
+            i = m.end()
+        elif p.startswith("(?#", i):
+            i = p.find(")", i) + 1 or len(p)
+        elif m := OPTIONS.match(p, i):
+            now = dict.fromkeys("ims", False) if m[1] else {}
+            now |= {**dict.fromkeys(m[2], True), **dict.fromkeys(m[3] or "", False)}
+            if m[4] == ":":
+                o.append(opened(now) or "(?:")
+                groups.append({})
+                behind.append("")
+            else:
+                o.append(")" if groups[-1] else "")
+                groups[-1] = groups[-1] | now
+                o.append(opened(groups[-1]))
+            i = m.end()
+        elif p.startswith("(?(", i):  # the condition is no group
+            e = p.find(")", i) + 1
+            if p.startswith("(?(?", i) or not e:
+                return p
+            o.append(p[i:e])
+            groups.append({})
+            behind.append("")
+            i = e
+        elif c == "(":
+            m = NAMED.match(p, i)
+            m = m or re.compile(r"\((?:\?(?:[:=!>]|<[=!]|P<\w+>)|(?![?*]))").match(p, i)
+            if not m:
+                return p  # what this does not know, also (?x)
+            behind.append(m[0] if m[0] in ("(?<=", "(?<!") else "")
+            o.append(f"(?P<{m[1] or m[2]}>" if m.re is NAMED else "(?:" * bool(behind[-1]) + m[0])
+            groups.append({})
+            i = m.end()
+        elif c == ")":
+            if len(groups) == 1:
+                return p
+            o.append(")" * (1 + bool(groups.pop()) + bool(behind.pop())))
+            i += 1
+        elif c == "|":
+            x = {"": "|", "(?<=": ")|(?<=", "(?<!": ")(?<!"}[behind[-1]]
+            o.append((")" if groups[-1] else "") + x + opened(groups[-1]))
+            i += 1
+        else:
+            o.append(c)
+            i += 1
+    if len(groups) > 1:
+        return p
+    return "".join(o) + (")" if groups[0] else "")
 
 
 def forms(q):
@@ -264,7 +379,10 @@ def literals(pattern, ix=None, icase=False):
     """(clauses, plain, icase): strings a match must contain, as clauses (lists of alternatives), without those that say
     nothing; plain: the clause is the whole expression.
     With an index, . and classes inside a piece are replaced by the bytes that occur there"""
-    p = sre.parse(pattern.encode("utf-8", "surrogateescape"))
+    try:
+        p = sre.parse(pattern.encode("utf-8", "surrogateescape"))
+    except re.error:  # only PCRE2 reads it
+        return [], False, False
     fl = p.state.flags
     c, e = _lits(p, bool(fl & re.S), icase or bool(fl & re.I))
     clauses = {x for x in c if min(map(_plain, x)) >= 1}
@@ -489,7 +607,10 @@ def program(p, icase, wide=ONE_BYTE):
     "?": then the whole expression follows, for exact.hpp, which decides on the events that are left"""
     if re.search(rb"(?<!\\)(?:\\\\)*\\v|\{\s*,|\{[\d,]* [\d, ]*\}|\[:(?s:.)*:\]", p):
         return b""  # ([:=] is a set of two bytes, only [:..:] may be a class)
-    t = sre.parse(p)
+    try:
+        t = sre.parse(p)
+    except re.error:  # only PCRE2 reads it
+        return b""
     fl = t.state.flags
     if fl & ~(re.I | re.S | re.M):
         return b""

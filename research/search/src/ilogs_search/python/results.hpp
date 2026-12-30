@@ -68,9 +68,18 @@ static PyObject* hits_result(const Answer& x, const std::vector<Shown>& v, bool 
     }
     return r;
 }
-// an answer (a dict) with "regex_as_text": True when the expression of the query was searched as plain text
+// an answer (a dict) with "regex_as_text": True when the expression of the query was searched as plain text, or with
+// "regex_as_grep": GREP of rxparse.py
 static PyObject* marked(PyObject* r, const Ask& a) {
-    if (r && a.as_text && PyDict_SetItemString(r, "regex_as_text", Py_True)) {
+    if (!r || !a.how)
+        return r;
+    static PyObject* grep = [] {
+        PyObject *m = PyImport_ImportModule("rxparse"), *s = m ? PyObject_GetAttrString(m, "GREP") : nullptr;
+        Py_XDECREF(m);
+        return s;
+    }();
+    PyObject* said = a.how == 1 ? Py_True : grep;
+    if (!said || PyDict_SetItemString(r, a.how == 1 ? "regex_as_text" : "regex_as_grep", said)) {
         Py_DECREF(r);
         return nullptr;
     }

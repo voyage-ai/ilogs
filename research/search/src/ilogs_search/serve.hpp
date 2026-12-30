@@ -72,7 +72,7 @@ struct AnswerHead {
     long long events = 0;                             // -1: not known
     u64 gave_up = 0;                                  // events that an expression could not decide
     u32 asked = 0, sent = 0, rivals = 0;              // searches of a piece, messages between machines, second requests
-    u8 as_text = 0;                                   // the expression was searched as plain text
+    u8 as_text = 0;                                   // the expression was searched: 1 as plain text, 2 as grep reads it
     u8 no_field = 0;                                  // no piece has the field to rank or group by; the error says so
     u32 missing = 0, top = 0, groups = 0, error = 0;  // how many follow: Gones, Hits, groups, bytes
     u8 waited = 0;                                    // only from a worker: it mostly waited for the disk

@@ -158,7 +158,7 @@ static bool read_args(const Index& ix, PyObject* const* v, Args& r, bool& py) {
         return false;
     }  // refused there
     if (v[3] != Py_None) {
-        if (switches().rx == 4 || !str_arg(v[3], a.re, py) || !Front::regex(a.re, typed, a.icase, a.prog, &a.as_text)) {
+        if (switches().rx == 4 || !str_arg(v[3], a.re, py) || !Front::regex(a.re, typed, a.icase, a.prog, &a.how)) {
             py = true;
             return false;
         }

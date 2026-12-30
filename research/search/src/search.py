@@ -38,9 +38,10 @@ found as typed and as the JSON of the events stores it (a quote as \\", a line b
 as given.
 """
 
-import bisect, collections, contextlib, copy, functools, json, math, os, re, subprocess, sys, threading, time, warnings
+import bisect, collections, contextlib, copy, fcntl, functools, json, math, os, re, subprocess, sys, threading, time
+import warnings
 
-from rxparse import MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
+from rxparse import GREP, MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
 from rxparse import ONE_BYTE, ONE_BYTE_NEWEST
 
 # the words of a ranking query: two letters or more, in lower case, each once
@@ -129,6 +130,10 @@ class Catalog:
         return self.c.route(every, regex is not None, ignore_case, False, _where(where), rank, enc(fuzzy), typos, prog)
 
 
+class Changed(RuntimeError):
+    """Another Search has added, deleted or merged since this one opened the index: what it wrote would be lost"""
+
+
 class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
@@ -145,8 +150,9 @@ class Search:
         )  # merge and tabulate, which take long: one at a time, while add and delete go on
         self.table = None  # file of the table of counts (tabulate)
         p = os.path.join(self.new_dir, "state.json")
-        if os.path.exists(p):
-            x = json.load(open(p))
+        self.known = self._on_disk()  # the state that this Search opened or wrote last
+        if self.known is not None:
+            x = json.loads(self.known)
             self.new, self.dead = [(d, y) for d, y in x["segments"]], set(x["deleted"])
             self.ix = self.ix.with_segments(self.ix.num_shards, [d for d, _ in self.new], ram)
             for k in GROUPS:
@@ -157,6 +163,36 @@ class Search:
             self.table = x.get("table")
             if self.table:
                 self.ix = self.ix.with_tables([self.table], ram)
+
+    def _on_disk(self):
+        """state.json as it is now, None: there is none"""
+        try:
+            with open(os.path.join(self.new_dir, "state.json"), "rb") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def _unchanged(self):
+        """An error if another Search, here or in another process, has changed the index since this one opened it"""
+        if self._on_disk() != self.known:
+            raise Changed(
+                f"another Search has changed this index ({self.new_dir}/state.json) since this one opened it, so nothing "
+                "was changed now: open it again and repeat the call"
+            )
+
+    @contextlib.contextmanager
+    def _alone(self):
+        """No other Search can write the state meanwhile, and none has since this one opened the index"""
+        os.makedirs(self.new_dir, exist_ok=True)
+        with open(os.path.join(self.new_dir, "state.lock"), "a") as lock:
+            with contextlib.suppress(OSError):  # a file system without locks
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                self._unchanged()
+                yield
+            finally:  # not only by closing it: a process that was forked meanwhile has it open too
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock, fcntl.LOCK_UN)
 
     @contextlib.contextmanager
     def _change(self):
@@ -173,17 +209,20 @@ class Search:
     def _state(self, ix):
         """makes ix the index of the searches from now on, and writes down the added segments and deleted events, which
         the next Search on this index opens again"""
-        os.makedirs(self.new_dir, exist_ok=True)
-        p = os.path.join(self.new_dir, "state.json")
         x = {"segments": self.new, "deleted": sorted(self.dead), "table": self.table, **self.groups}
-        with open(p + ".tmp", "w") as f:  # an error, as of a full disk, comes before the old state is replaced
-            json.dump(x, f)
-        os.replace(p + ".tmp", p)
+        p, state = os.path.join(self.new_dir, "state.json"), json.dumps(x).encode()
+        with self._alone():
+            with open(p + ".tmp", "wb") as f:  # an error, as of a full disk, comes before the old state is replaced
+                f.write(state)
+            os.replace(p + ".tmp", p)
+            self.known = state
         self.ix = ix
 
     def add(self, files, threads=16):
         """New log files as a new segment, searchable when this returns; searches go on meanwhile. Returns the seconds
-        of each step"""
+        of each step. If another Search has changed the index since this one opened it, this raises Changed and changes
+        nothing"""
+        self._unchanged()  # before the work; _state looks again
         from add import build, place
 
         with place(self.new_dir) as out:
@@ -232,8 +271,10 @@ class Search:
         Events keep their numbers, and deleted ones stay deleted, but their text stays in the files. drop: the text of
         the deleted events among them goes too, and the events after such an event get lower numbers (numbers noted
         before, as in an audit, then mean other events). A table of counts (tabulate) that has one of these segments is
-        not used any more"""
+        not used any more. If another Search has changed the index since this one opened it, this raises Changed and
+        changes nothing"""
         with self.merging:
+            self._unchanged()
             return self._merge(threads, last, drop)
 
     def _merge(self, threads, last, drop):
@@ -251,7 +292,9 @@ class Search:
         with place(self.new_dir) as out:
             parts, took, new = [], {"all": 0}, []
             if len(gone) < ix.ndocs() - first:
-                parts, took = build(before, out, threads, ix.mean, ix.scored, several=True, gone=[d - first for d in gone])
+                parts, took = build(
+                    before, out, threads, ix.mean, ix.scored, several=True, gone=[d - first for d in gone]
+                )
                 new = [out]
             with self._change():
                 later = self.new[at + len(old) :]  # added since the merge began
@@ -268,12 +311,17 @@ class Search:
                     useless += [f for f, _ in v[kept:]]
                 dirs = new + [d for d, _ in later]
                 self._state(self.ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
-            # running searches keep their open files; every segment holds its own text (text.bin)
+            # running searches keep their open files; every segment holds its own text (text.bin). What state.json names
+            # stays: on a file system without locks another Search may have written it at the same moment
+            named = (self._on_disk() or b"").decode()
             for d, _ in old:
-                shutil.rmtree(d)
+                if f'{os.path.basename(d)}"' not in named:
+                    shutil.rmtree(d)
             for f in useless:
                 os.remove(f)
             for p in set(before) - set(parts):  # written again without the deleted events
+                if "/".join(p.split("/")[-2:]) + '"' in named:
+                    continue
                 for x in (".text", ".meta", ".doff", ".moff", ".fields", ".scores"):
                     if os.path.exists(p + x):
                         os.remove(p + x)
@@ -287,6 +335,7 @@ class Search:
         from add import BIN, H, run
 
         with self.merging:
+            self._unchanged()
             return self._tabulate(threads, new, run, os.path.join(H, BIN, "ilogs_totals"))
 
     def _tabulate(self, threads, new, run, program):
@@ -306,7 +355,8 @@ class Search:
 
     def delete(self, events=(), **query):
         """Leaves events out of all searches and counts from now on: event ids, or everything that a search finds. Their
-        text stays in the files. Returns how many are new"""
+        text stays in the files. Returns how many are new. If another Search has changed the index since this one opened
+        it, this raises Changed and changes nothing"""
         with self._change():
             ids = set(events)
             if query:
@@ -353,7 +403,8 @@ class Search:
     ):
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them
         escaped; otherwise exactly the stored bytes. "regex_as_text": True in the answer says that no engine accepts
-        the expression (it does not parse, not even as grep reads it), so it was searched as plain text. least: with
+        the expression (it does not parse, not even as grep reads it), so it was searched as plain text. "regex_as_grep":
+        a sentence in the answer when it was read as grep does without -E, as in foo(bar. least: with
         rank, events with a lower value may be left out. share: only these segments, for some time (serve.py).
         ignore_case goes for text, any and regex; the strings of `none` always keep their case"""
         r = self.ix.ask(
@@ -441,10 +492,9 @@ class Search:
         none = [x for x in map(enc, none) if _can(x)] if none else []
         implied = False
         prog = b""
-        as_text = False
+        how = "regex"
         if regex is not None:
             regex, how = read_as(regex.decode("utf-8", "surrogateescape") if isinstance(regex, bytes) else regex)
-            as_text = how == "text"
             regex = typed_regex(regex) if typed else regex
             prog = (
                 b""
@@ -486,8 +536,10 @@ class Search:
         else:
             ids, gave_up = self.ix.query_events(*q, threads or self.threads, enc(fuzzy), typos, prog, every)
             r = {"ids": ids, "regex_gave_up": gave_up}
-        if as_text:
+        if how == "text":
             r["regex_as_text"] = True  # no engine accepts the expression: it was searched as plain text
+        elif how == "grep":
+            r["regex_as_grep"] = GREP
         return r, find
 
     def search(
@@ -510,7 +562,8 @@ class Search:
         snippet=None,
     ):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}],
-        newest first}. "regex_as_text": True: the expression does not parse and was searched as plain text (see raw).
+        newest first}. "regex_as_text": True: the expression does not parse and was searched as plain text;
+        "regex_as_grep": it was read as grep does without -E (see raw).
         ignore_case goes for text, any and regex; the strings of `none` always keep their case: name each spelling.
         With "regex_gave_up" the answer may lack so many events, which an expression with back references or atomic
         groups could not decide within a fixed number of steps (the same events on every run). An expression that takes
@@ -567,6 +620,8 @@ class Search:
             shown["regex_gave_up"] = r["regex_gave_up"]
         if r.get("regex_as_text"):
             shown["regex_as_text"] = True
+        if r.get("regex_as_grep"):
+            shown["regex_as_grep"] = GREP
         return shown
 
     def many(self, queries, threads=None, raw=False):
@@ -624,6 +679,8 @@ class Search:
             warnings.warn(
                 "no engine accepts the regular expression: it was searched as plain text", RuntimeWarning, stacklevel=3
             )
+        if r.get("regex_as_grep"):
+            warnings.warn(GREP, RuntimeWarning, stacklevel=3)
 
     def all_events(
         self,

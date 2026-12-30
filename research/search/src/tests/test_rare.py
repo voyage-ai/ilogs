@@ -451,15 +451,15 @@ p = run("busy")
 p.stdout.readline()
 now = there()
 with add.place(NEW), add.place(NEW):  # two at a time in one process, too
-    assert len(glob.glob(NEW + "/*.lock")) == 3
+    assert len(glob.glob(NEW + "/new_*.lock")) == 3
 assert now > kept and there() == now and in_memory()  # not touched while it is made
 os.killpg(p.pid, signal.SIGKILL)
 p.wait()
 assert run("late").wait() == -signal.SIGKILL
 S = Search(W + "/left")
-assert S.count("one") == 6 and glob.glob(NEW + "/*.lock")  # 3 segments with 2 events each, and a lock that is left
+assert S.count("one") == 6 and glob.glob(NEW + "/new_*.lock")  # 3 segments with 2 events each, and a lock that is left
 S.add([more], threads=2)
-assert not glob.glob(NEW + "/*.lock") and not in_memory()
+assert not glob.glob(NEW + "/new_*.lock") and not in_memory()
 assert Search(W + "/left").count("one") == S.count("one") == 8
 # What another machine began stays, with one warning: its lock may not be seen here
 other = NEW + "/new_0"

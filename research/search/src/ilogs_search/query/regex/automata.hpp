@@ -2485,6 +2485,22 @@ struct Rx {
         std::set<std::string> u;
         for (auto& I : RxChains{T, 64}.of(n, 64)) {
             std::vector<std::string> v, w;
+            // \A first and \Z last are the byte 0xFF there. Elsewhere a string would go from one event into the next, as
+            // of (\W|\A)\Aa, which trim() makes of (?<!\w)\Aa
+            bool never = false, odd = false, taken = false;
+            for (size_t j = 0; j < I.size(); j++) {
+                const auto& i = I[j];
+                const bool end = i.s.has(0xFA);
+                if (!i.gap && !i.len && i.s.has(0xFF)) {
+                    never |= !end && taken;
+                    odd |= I.size() > 1 && (end ? j + 1 < I.size() : j > 0);
+                } else
+                    taken |= !i.gap;
+            }
+            if (never)
+                continue;
+            if (odd)
+                return false;
             for (auto& i : I) {
                 if (i.gap || (!edges && i.s.has(0xFF)))
                     return false;

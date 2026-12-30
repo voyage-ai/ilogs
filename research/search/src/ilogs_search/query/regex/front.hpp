@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdint>
 #include "query/regex/automata.hpp"
+#include "query/regex/pcre.hpp"
 namespace ilogs_search {
 struct Front {
     static bool colon_class(const std::string& p) {
@@ -372,9 +373,20 @@ struct Front {
         const Res r = x.all(o);
         return r == OTHER ? OTHER : n & 1 ? WRONG : r;
     }
-    // ---- readable(): the expression itself, or, when it does not parse, read as grep does without -E, or else as
-    // plain text (then *as_text is set)
-    static Res readable(std::string& p, Seq& tree, bool* as_text = nullptr) {
+    // whether PCRE2 accepts an expression that does not parse here, as (?-i)a or \Qa\E: then rxparse.py reads it
+    static bool pcre2(const std::string& p) {
+        if (p.compare(0, 2, "(*") == 0)
+            return false;
+        try {
+            Regex x(p, false);
+            return true;
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+    }
+    // ---- read_as(): the expression itself, or, when no engine accepts it, read as grep does without -E (*how is 2), or
+    // else as plain text (1)
+    static Res readable(std::string& p, Seq& tree, int* how = nullptr) {
         for (char c : p)
             if ((u8)c >= 0x80)
                 return OTHER;
@@ -383,6 +395,8 @@ struct Front {
         const Res r = parse(p, tree);
         if (r != WRONG)
             return r;
+        if (pcre2(p))
+            return OTHER;
         std::string o;
         bool cls = false;
         const auto op = [](char c) {
@@ -409,6 +423,8 @@ struct Front {
         if (p.find("(?<") != p.npos)
             return OTHER;
         const Res r2 = parse(p, tree);
+        if (how)
+            *how = 2;
         if (r2 != WRONG)
             return r2;
         // no engine accepts it: plain text (as re.escape), and the answer says so
@@ -418,8 +434,8 @@ struct Front {
                 p += '\\';
             p += c;
         }
-        if (as_text)
-            *as_text = true;
+        if (how)
+            *how = 1;
         return parse(p, tree) == OK ? OK : OTHER;
     }
     // ---- typed_regex(); false: nothing changes
@@ -623,10 +639,10 @@ struct Front {
         return false;
     }
     // an expression as typed: the expression to search for and its program; false: search.py does it
-    static bool regex(std::string& p, bool as_typed, bool icase, std::string& prog, bool* as_text = nullptr) {
+    static bool regex(std::string& p, bool as_typed, bool icase, std::string& prog, int* how = nullptr) {
         std::string q = p;
         Seq t;
-        if (readable(q, t, as_text) != OK)
+        if (readable(q, t, how) != OK)
             return false;
         if (as_typed && typed(q) && parse(q, t) != OK)
             return false;
