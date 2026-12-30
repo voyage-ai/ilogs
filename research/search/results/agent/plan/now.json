@@ -1,12 +1,12 @@
 {
- "as_of": "2026-12-30 12:25",
+ "as_of": "2026-12-30 12:44",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "nearly every file of src/ilogs_search, and a new index format",
-   "state": "tests passed; 2,394,993 searches compared, 0 different. Running: the check on logs that nobody has used, and the 50 GB measurement until about 13:45 ET"
+   "state": "tests passed; 2,394,993 searches compared, 0 different; on logs that nobody has used 2 of 4 parts are done without a wrong answer. The 50 GB measurement runs until about 13:45 ET"
   },
   {
    "id": "rx_limit",
@@ -20,7 +20,7 @@
    "work": "Opening an index",
    "about": "parts of files are read and compared when they are first touched. For 50 GB of logs with the files in memory, opening takes 0.024 s instead of 0.19 in v14 and 0.39 in the v15 candidate, with 55 MB of memory instead of 335 and 2,936",
    "files": "core/touched.hpp (new), core/files.hpp, core/disk.hpp, core/sums.hpp, index/shard.hpp, python/",
-   "state": "opens 50 GB in 0.024 s instead of 0.39 s, but 1,000 segments of 9 GB could not be opened. It waits for the version after v15"
+   "state": "second form with one area of memory per segment works on a small log; waits for a node to be measured"
   },
   {
    "id": "referee",
@@ -28,13 +28,6 @@
    "about": "the state of 9:15 ET of v15: 2.4 million searches, 0 different, with 66 ways of searching forced. Next: the tools for audits on logs whose sessions take turns, against a program that shares no code with ours",
    "files": "none (tests only)",
    "state": "finished for v15; now the version after it"
-  },
-  {
-   "id": "gaps",
-   "work": "Expressions with counted gaps",
-   "about": "A.{0,300}B and a[^x]{900}b in a time that does not grow with the count: positions of both parts instead of an automaton, or counters",
-   "files": "a file of its own in query/regex",
-   "state": "only 12 of 2,120 expressions of agents have a count of 8 or more, so this protects against extreme cases: a[^x]{900}b in 0.46 ms per MB instead of 170 on one invented event. Tests follow"
   },
   {
    "id": "rx_cost",
@@ -48,10 +41,22 @@
    "work": "Logs that grow all the time, thousands of segments",
    "about": "link calls and results over segments for the new events alone; find the audit tools that slow down with the number of segments",
    "files": "audit.py, audit/",
-   "state": "started 12:00 ET; for the version after v15"
+   "state": "links of new events alone, one source for failed calls, many segments: in tests. sessions() after an add with 5,000 segments takes 0.11 instead of 7.8 s, find 41 instead of 278 ms. Next: the first question on a freshly opened index"
+  },
+  {
+   "id": "values",
+   "work": "Values and ids in the survey",
+   "about": "ids that a second session names late in a long text, and logs without times",
+   "files": "audit.py, only these two sections",
+   "state": "started 12:40 ET"
   }
  ],
  "waiting": [
+  {
+   "work": "Expressions with counted gaps",
+   "why": "done, waits for the release of v15: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain",
+   "files": "query/regex/gaps.hpp"
+  },
   {
    "work": "Table of counts: one segment after the other",
    "why": "done, waits for the release of v15: 2.7 instead of 9.6 GB of memory for 6 segments, 30.5 instead of 26.7 s",
