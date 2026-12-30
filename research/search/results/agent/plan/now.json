@@ -1,40 +1,40 @@
 {
- "as_of": "2026-12-30 10:19",
+ "as_of": "2026-12-30 11:38",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "nearly every file of src/ilogs_search, and a new index format",
-   "state": "518 of 518 tests passed for the state of 9:40 ET; the repairs taken in since then are being tested. Then the 50 GB measurement and one check on logs that nobody has used"
+   "state": "frozen at 11:18 ET. 110 of its tests have passed so far, the comparison with other programs is at 363,307 searches with 0 different. The 50 GB measurement and one check on logs that nobody has used follow"
   },
   {
    "id": "rx_limit",
    "work": "Slow expressions",
    "about": "a joint time limit for the ways of reading, and the right choice between them: \\w[^x]{0,300}x(?!7) takes 62.5 instead of 4.7 CPU seconds in the v15 candidate on made-up logs",
    "files": "query/regex/, query/runner.hpp",
-   "state": "the time limit has passed most of its tests, 0 different. For the choice, both ways now get turns by time: {0,300} takes 2.0 to 2.4 s in six runs, v14 2.1 s. Its tests are next. Going back to the rule of v14 did not help (41 to 47 s)"
+   "state": "the time limit is in v15. The new choice was slower on real logs (slowest 1% of searches 5 to 11% slower), so it waits for the version after v15"
   },
   {
    "id": "opening",
    "work": "Opening an index",
    "about": "parts of files are read and compared when they are first touched. For 50 GB of logs with the files in memory, opening takes 0.024 s instead of 0.19 in v14 and 0.39 in the v15 candidate, with 55 MB of memory instead of 335 and 2,936",
    "files": "core/touched.hpp (new), core/files.hpp, core/disk.hpp, core/sums.hpp, index/shard.hpp, python/",
-   "state": "works in 148 tests, but one test with damaged copies failed once in 18 runs. v15 takes it only if the cause is found"
+   "state": "opens 50 GB in 0.024 s instead of 0.39 s, but 1,000 segments of 9 GB could not be opened. It waits for the version after v15"
   },
   {
    "id": "referee",
    "work": "Comparison of all answers with other programs",
    "about": "the state of 9:15 ET of v15: 2.4 million searches, 0 different, with 66 ways of searching forced. Next: the tools for audits on logs whose sessions take turns, against a program that shares no code with ours",
    "files": "none (tests only)",
-   "state": "started; all comparisons run again on the final code of v15"
+   "state": "audit tools: 14.5 million comparisons on the state before the freeze, 0 wrong. Searches: running on the frozen v15"
   },
   {
    "id": "rev3",
    "work": "Expressions while a log grows",
    "about": "searches beside threads that add, delete and merge; merged segments; memory of an expression on one very long event. The review of the code for expressions is done: 0 different in 4.4 million searches with all repairs in",
    "files": "query/regex/automata.hpp, tests/",
-   "state": "found: (?:ab|ba)[^x]{300}(?=.{200}bq1) on one made-up event of 10 MB takes 10.8 GB of memory and 28 s. With a limit 0.1 GB and 14 s, same answers; more tests before it joins v15"
+   "state": "finished: 52,599 searches while a log grew, 0 wrong; the limit on memory is in v15"
   },
   {
    "id": "maps",
@@ -56,6 +56,20 @@
    "about": "one file takes 4.2 MB even for 3 events, 21 GB for 5,000 segments",
    "files": "builders/grams.cpp, index/grams.hpp",
    "state": "being measured; for the version after v15"
+  },
+  {
+   "id": "counts",
+   "work": "Table of counts built in steps",
+   "about": "a table per segment with bounded memory, then a merge in levels; one table needed 651 GB of memory for three segments",
+   "files": "tabulate and the table of counts",
+   "state": "started 11:20 ET; for the version after v15"
+  },
+  {
+   "id": "audit",
+   "work": "Repairs of the audit tools",
+   "about": "forks and calls in logs with several sessions or calls at once, rare patterns, links between agents",
+   "files": "audit.py, events.py, forks.py, audit/near.hpp",
+   "state": "checked by a reader of its own; for v15"
   }
  ],
  "waiting": [
@@ -82,10 +96,6 @@
   {
    "work": "Deleting for privacy in the first segment",
    "start": "merges drop deleted events only from added segments"
-  },
-  {
-   "work": "Table of counts built in steps",
-   "start": "build it per segment and merge the results; it needed 651 GB of memory for three segments"
   },
   {
    "work": "Compact form for old segments",
