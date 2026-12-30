@@ -1912,8 +1912,8 @@
   "idea": "Count texts with a match in the trial that chooses a way",
   "how": "Count the bytes up to the end of the match.",
   "result": "On logs that nobody had used 2 of 5,453 searches faster, 5 slower, one 206 to 1,041 ms.",
-  "status": "open",
-  "why": "Alone it is not enough: the trial then rules the faster way out after a single timed call. It is part of the next repair.",
+  "status": "dropped",
+  "why": "Alone it is not enough: the trial then ruled the faster way out after a single timed call. Taking turns replaces the trial.",
   "source": "exp/r8/main/hitfix.patch"
  },
  {

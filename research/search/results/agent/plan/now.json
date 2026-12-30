@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:32",
+ "as_of": "2026-12-30 13:35",
  "running": [
   {
    "id": "v15",
@@ -35,13 +35,6 @@
    "about": "Full builds against merge44. Adaptive suffix order, sparse lengths in starts.bin and packing pages of listed.bin without changing thresholds, row recovery, metadata and postings, routing and text storage. Check query tails by length and frequency.",
    "files": "Isolated build12 worktree only. No edits to the active v15 branch or small-segment or memory work.",
    "state": "Through 22:25 ET. 49.74 GB, two backward steps. Index 230.7 to 208.6 GB, build 322 to 302 s. All 6,720 candidate checks agreed. RAM search +6% overall and +50% for newest results with alternatives. Working on query costs and overlapping checksums."
-  },
-  {
-   "id": "rx_cost",
-   "work": "Expressions: yes/no and newest ten never slower than the count",
-   "about": "5 or 6 expressions of a log answer yes/no slower than the count",
-   "files": "query/regex, query/routes",
-   "state": "started 12:50 ET. Closed before: checking the order of two strings for many events at once. The code fetches ahead already, batches are 5 to 6% slower"
   }
  ],
  "waiting": [
@@ -88,6 +81,10 @@
  ],
  "free": [
   {
+   "work": "Yes/no and the newest ten never slower than the count",
+   "start": "Likely cause, from traces of two logs: the plan of the count is priced at a fixed 30 to 100 ms although it takes a few, so its turn comes late or never. First step: price it by the size of the segment. Changing the choice alone made one search faster and another slower. Numbers in exp/keep_notes/r8/rev4/EXPRESSIONS_AT_1PB.md, Sec. 7"
+  },
+  {
    "work": "Four choices between ways that go wrong",
    "start": "rows.hpp rx_read_or_follow(): assumes 0.4 ns per byte read (about 0.05 measured) and 70 ns per row (about 3,000 measured), and samples nothing when the rows look cheap. rows.hpp rx_reading(), rx_by_cost(): use the mean event length although a filter picks the long ones. run.hpp rare(): counts matches, not their bytes, and uses one thread. A plan for rows can take 10 ms however little there is to read. All places, logs and searches stand in exp/keep_notes/r8/lost/decisions/TABLE.md"
   },
@@ -121,6 +118,16 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 13:40",
+   "finding": "<b>The repair for v15 is chosen.</b> In the first 2 ms a search chooses as v15 does, but every text of the trial is timed. After that both ways take turns, and the losing one gets at most 1/16 of the time. Three slow counts take 123, 165 and 138 ms (v14 128, 139 and 207, v15 before the repair 386, 316 and 251). The smaller repair takes 213, 158 and 133 ms. On 2,029 expressions the means are within 3% of v15, about the noise of that run.",
+   "then": "Being checked: answers against other programs, new searches on the logs that found the fault, all tests."
+  },
+  {
+   "when": "Dec 30, 13:40",
+   "finding": "<b>Yes/no and the newest ten are not yet always as fast as the count.</b> One fault is repaired: strings beside an expression were looked up in long events although the index has them (one search 26.7 to 0.43 ms, all others about as before). 6 to 16 expressions per log still take over 1.25 times and 0.5 ms longer than their count, at most 230 against 67 ms on one thread and 135 against 7 ms on 8.",
+   "then": "The repair is being joined to the version after v15. The rest is free."
+  },
   {
    "when": "Dec 30, 13:36",
    "finding": "<b>Three places where a wrong choice costs 3 to 17 times or more.</b> Counts on made-up logs, one thread unless noted, default against the best forced way. A.*B in 60,000 texts of 8 KB: 180 to 190 against 17 ms. A.{1,20}B in texts of 40 KB: 55 against 18. An expression with bytes &gt; 1,000,000: 17 against 1.1. Two strings, the rarer one in 60 events of 4 MB: 33 against 0.014 ms, on one thread whatever number is asked for. v14 and v15 have all of them too.",
