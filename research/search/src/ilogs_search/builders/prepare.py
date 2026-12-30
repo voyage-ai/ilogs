@@ -40,7 +40,7 @@ def records(path):
             cols = batch.to_pydict()
             texts = cols.pop("text")
             for j, t in enumerate(texts):
-                yield t, {k: v[j] for k, v in cols.items()}
+                yield "" if t is None else t, {k: v[j] for k, v in cols.items()}  # null: as in jsonl
     else:
         with open(path, "rb") as f:
             for line in f:

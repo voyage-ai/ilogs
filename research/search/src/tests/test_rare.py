@@ -1,6 +1,6 @@
 """Rare cases that went wrong once, each on a small index: python tests/test_rare.py FOLDER"""
 
-import contextlib, glob, json, math, os, pickle, random, re, resource, shutil, signal, socket, struct, subprocess, sys, time
+import contextlib, glob, json, math, os, pickle, random, re, resource, shutil, signal, socket, struct, subprocess, sys, time, warnings
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [H, H + "/ilogs_search/builders"]
@@ -378,5 +378,113 @@ for i, (name, f) in enumerate(
     got = [h["text"] for h in f(S)["hits"]]
     assert not Merged.todo and got and all("cat" in x for x in got), (name, got)
 
-shutil.rmtree(W)
+# near() with a filter alone as its second side: an event that a fork inherited is not one of its own
+from audit import Audit
+
+line = lambda s, i, role, text: {
+    "text": json.dumps({"role": role, "content": text, "uuid": f"u{i}", "timestamp": f"2026-03-01T00:{i:02d}:00Z"}),
+    "source": "x",
+    "session": s,
+}
+old = [line("first", i, "user" if i % 5 == 4 else "assistant", f"step {i}") for i in range(10)]
+with open(W + "/forked.jsonl", "w") as f:
+    more = [line("first", i, "assistant", f"goes on {i}") for i in range(10, 14)]
+    fork = [{**x, "session": "fork"} for x in old]
+    own = [line("fork", i, "assistant", f"own work {i}") for i in range(20, 24)]
+    f.writelines(json.dumps(x) + "\n" for x in old + more + fork + own)
+build([W + "/forked.jsonl"], W + "/forked", 2, 0, (), several=True)
+A = Audit(Search(W + "/forked"))
+assert A.copied()[0].tolist() == list(range(14, 24))
+for b in ({"where": ["role", "Eq", "user"]}, {"text": "step", "where": ["role", "Eq", "user"]}):  # e23, e9 have this role
+    assert A.near("own work", b, order="before", own=True)["total"] == 0, b
+    assert A.near("own work", b, order="before", own=False)["total"] == 4, b
+    assert A.near("own work", b, order="before", absent=True, own=True)["total"] == 4, b
+# and the rest that patterns are compared with has no inherited events either
+for own, rest in ((True, 14), (False, 24)):
+    assert A.group("own work", by="pattern", against="rest", own=own)["rest"] == rest
+    assert "rest" not in A.group(None, by="pattern", against="rest", own=own)
+
+# An add() or a merge() whose process is killed leaves an unfinished segment on the disk and lists in memory: the next one
+# removes them, but not what another process is making, nor a segment that is finished and in state.json
+code = """import os, signal, sys, time; sys.path[:0] = sys.argv[1:3]
+import add
+from search import Search
+S, how, real = Search(sys.argv[3]), sys.argv[4], add.build
+def build(files, out, *a, **k):
+    r = real(files, out, *a, **k)
+    open(add.in_memory(out) + ".filter", "w").close()
+    if how == "busy":
+        print("busy", flush=True)
+        time.sleep(100)
+    if how == "error":
+        raise KeyError("test")
+    if how != "late":
+        os.kill(os.getpid(), signal.SIGKILL)
+    return r
+add.build = build
+if how == "late":
+    state = S._state
+    S._state = lambda ix: (state(ix), os.kill(os.getpid(), signal.SIGKILL))
+S.merge(threads=2) if how == "merge" else S.add([sys.argv[5]], threads=2)"""
+import add
+
+segment("left", ["zero"])
+more, NEW = logs("left_more", ["one more", "and one"]), W + "/left.new"
+S = Search(W + "/left")
+S.add([more], threads=2)
+S.add([more], threads=2)
+there = lambda: {f for f in os.listdir(NEW) if not f.startswith(".nfs")}  # (NFS: removed files that are still open)
+kept = there()
+in_memory = lambda: glob.glob(glob.escape(add.in_memory(NEW)) + "*")
+run = lambda how: subprocess.Popen([sys.executable, "-c", code, H, H + "/ilogs_search/builders", W + "/left", how, more],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+for how in ("killed", "merge"):
+    assert run(how).wait() == -signal.SIGKILL and len(there()) > len(kept) and len(in_memory()) == 1, how
+    with add.place(NEW):
+        pass
+    assert there() == kept and not in_memory(), (how, there(), in_memory())
+assert run("error").wait() == 1 and there() == kept and not in_memory()
+p = run("busy")
+p.stdout.readline()
+now = there()
+with add.place(NEW), add.place(NEW):  # two at a time in one process, too
+    assert len(glob.glob(NEW + "/*.lock")) == 3
+assert now > kept and there() == now and in_memory()  # not touched while it is made
+os.killpg(p.pid, signal.SIGKILL)
+p.wait()
+assert run("late").wait() == -signal.SIGKILL
+S = Search(W + "/left")
+assert S.count("one") == 6 and glob.glob(NEW + "/*.lock")  # 3 segments with 2 events each, and a lock that is left
+S.add([more], threads=2)
+assert not glob.glob(NEW + "/*.lock") and not in_memory()
+assert Search(W + "/left").count("one") == S.count("one") == 8
+# What another machine began stays, with one warning: its lock may not be seen here
+other = NEW + "/new_0"
+os.makedirs(other)
+for system in ("elsewhere 0", os.uname().nodename + " 0", ""):
+    with open(other + ".lock", "w") as f:
+        f.write(system)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always", UserWarning)
+        S.add([more], threads=2)
+    w = [x for x in w if x.category is UserWarning]
+    assert len(w) == 1 and NEW in str(w[0].message) and os.path.exists(other + ".lock") and os.path.isdir(other)
+with open(other + ".lock", "w") as f:
+    f.write(add.this_system())
+S.add([more], threads=2)
+assert not os.path.exists(other + ".lock") and not os.path.exists(other)
+
+# A text that is null in a parquet file is an empty event, as in jsonl; it ended prepare.py
+with contextlib.suppress(ImportError):
+    import pyarrow, pyarrow.parquet
+
+    os.makedirs(W + "/parquet")
+    pyarrow.parquet.write_table(pyarrow.table({"text": ["one", None, "three"]}), W + "/parquet/x.parquet")
+    prepare.main(["--data_dir", W + "/parquet", "--out", W + "/parquet_parts"])
+    part = glob.glob(W + "/parquet_parts/*.text")[0][: -len(".text")]
+    build([part], W + "/from_parquet", 1, 0, (), several=True)
+    S = Search(W + "/from_parquet")
+    assert [S.ix.doc_text(i) for i in range(S.ix.ndocs())] == [b"one", b"", b"three"]
+
+shutil.rmtree(W, ignore_errors=True)  # a network drive keeps the folders of files that are still open
 print("ok")

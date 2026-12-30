@@ -5,7 +5,7 @@ without extension), which merges them. This is the whole recipe of a segment: ev
 when the files it reads are there.
   python ilogs_search/builders/add.py OUT FILE..."""
 
-import atexit, contextlib, glob, json, os, shutil, subprocess, sys, tempfile, threading, time, warnings
+import atexit, contextlib, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time, warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 H = os.path.dirname(HERE)  # ilogs_search, with the programs in build/
@@ -248,6 +248,82 @@ def keep_text(out):
                 shutil.copyfileobj(f, to, 1 << 24)
 
 
+def in_memory(out):
+    """how the files begin that the build of the segment `out` has in memory, as da_name of builders.hpp"""
+    return SHM["ILOGS_DA_DIR"] + "/ilogs_da" + os.path.realpath(out).replace("/", "_")
+
+
+def forget_lists(out):
+    for x in (".starts", ".nodes", ".few", ".filter"):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(in_memory(out) + x)
+
+
+def this_system():
+    """The running system, as it is written into the lock of a segment: the name of the machine and the number that Linux
+    draws at every start, which also differs between machines of the same name. Empty when it is not known"""
+    with contextlib.suppress(OSError), open("/proc/sys/kernel/random/boot_id") as f:
+        return f"{os.uname().nodename} {f.read().strip()}"
+    return ""
+
+
+@contextlib.contextmanager
+def place(folder):
+    """A new folder in `folder` for a segment. Its lock tells other processes that it is being made: the system gives it
+    back when this process ends, however it does, and the next call then removes what is left of the segment, on the disk
+    and in memory. One that was not finished because of an error is removed at once. What state.json names is never
+    removed: such a segment was finished, and only its lock is left. Nor is what another machine began, or this one
+    before it was started again: on some network drives a lock is only seen on the machine that has it"""
+    os.makedirs(folder, exist_ok=True)
+
+    def remove(out):
+        state = ""
+        with contextlib.suppress(FileNotFoundError), open(os.path.join(folder, "state.json")) as f:
+            state = f.read()
+        if os.path.basename(out) not in state:
+            for d in (out, out + ".prep"):
+                shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(in_memory(out) + ".texts", ignore_errors=True)
+        forget_lists(out)
+        for f in (out + ".plan", out + ".lock"):  # the lock last
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(f)
+
+    here, others = this_system(), False
+    for f in glob.glob(glob.escape(folder) + "/new_*.lock"):
+        with contextlib.suppress(FileNotFoundError), open(f, "r+") as lock:  # (NFS locks only what can be written)
+            if not here or lock.read() != here:
+                others = True
+                continue
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:  # it is being made
+                continue
+            remove(f[: -len(".lock")])
+    if others:
+        warnings.warn(
+            f"{folder} has segments (new_*.lock) that another machine is making, or that were left unfinished there or "
+            "before a restart of this one. They stay: if nothing is adding to this index, delete each new_N.lock, and "
+            "new_N and new_N.prep unless state.json names them"
+        )
+    out = os.path.join(folder, f"new_{time.time_ns()}")
+    with open(out + ".lock.tmp", "w") as lock:
+        lock.write(here)
+        lock.flush()
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            os.rename(out + ".lock.tmp", out + ".lock")  # locked from the moment that it has this name
+        except OSError:  # a file system without locks: what a killed process leaves stays there
+            os.remove(out + ".lock.tmp")
+        try:
+            yield out
+        except BaseException:
+            remove(out)
+            raise
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(out + ".lock")
+
+
 def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     """Returns the prepared parts of the segment (only a merge reads them again) and the seconds of each step.
 
@@ -309,7 +385,8 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
     small = size < 5e8
     threads = min(threads, max(4, int(2.5 * (size / 1e6) ** 0.5)))  # more would only wait for each other
-    da = SHM["ILOGS_DA_DIR"] + "/ilogs_da" + os.path.realpath(out).replace("/", "_")  # as da_name of builders.hpp
+    da = in_memory(out)
+    forget_lists(out)  # of an earlier build that was killed
     TEXT = dict(ILOGS_TEXT_ONLY="1")  # for the builders that open the segment before its text index is there
 
     # 1. The text index. ilogs_build2 says "[early]" when the events of the segment can be read, "[index]" when the text
@@ -391,8 +468,8 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     try:
         steps.wait()
     finally:
-        for f in (da + ".starts", da + ".nodes", da + ".few", da + ".filter", out + ".plan"):
-            forget(f)
+        forget_lists(out)
+        forget(out + ".plan")
     os.remove(out + "/parts.txt")  # the text is in text.bin, the metadata in meta.zix: a search reads no part any more
     took["all"] = round(time.time() - t0, 2)
     return parts, took

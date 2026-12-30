@@ -15,6 +15,7 @@
     a.contrast({"text": "pytest", "where": ["error", "Eq", "error"]}, "pytest")   # what failing runs say, others not
 
 A query is what Search.search() takes, as a dict: text, any, none, regex, where, ignore_case, fuzzy, typos, typed.
+ignore_case does not go for `none`: its strings always keep their case.
 A plain string is {"text": string}. A tool also takes events ("e12", 12, ["e12", "e40"], "e12..e40") or, on a server,
 the name of an earlier result ("@3") in place of a query.
 
@@ -1262,7 +1263,8 @@ class Audit:
         if seconds is not None and within == 5:
             within = NEAR_MOST  # seconds decide; the search still stops after so many events
         set_a = self.events(a)
-        filter_only = isinstance(b, dict) and set(b) == {"where"}
+        # a filter alone is tested event by event, which would also find copied history: with forks it is searched
+        filter_only = isinstance(b, dict) and set(b) == {"where"} and not (self._own and len(self.copied()[0]))
         side_b = _where(self._filter(b["where"])) if filter_only else self.events(b)
         kept, partners, of = self._guarded(
             self._tools.near, self.ix, set_a, side_b, order, int(within), int(seconds or 0), bool(absent), self.threads
@@ -1432,9 +1434,13 @@ class Audit:
         c = self._guarded(self._tools.pattern_counts, self.ix, found, level, bool(failed), self.threads)
         ids, here = c["id"], c["events"].astype(np.int64)
         result = {"total": int(here.sum()), "by": "pattern", "groups": len(ids), "level": level}
-        if against is not None and found is not None:
-            wider = None if against == "rest" else self._siblings(found)
-            w = self._pattern_totals(wider, level, bool(failed))
+        if against is not None and query is not None:
+            if against == "rest":
+                left = self._left
+                w = self._pattern_totals(self._scope(None), level, bool(failed), keep=True)
+                self._left = left  # the answer names the copies among the events of the query
+            else:
+                w = self._pattern_totals(self._siblings(found), level, bool(failed))
             rest = w[ids] - here
             n_here, n_rest = max(1, int(here.sum())), max(1, int(w.sum() - here.sum()))
             times = ((here + 0.5) / (n_here + 1.0)) / ((rest + 0.5) / (n_rest + 1.0))
@@ -1460,10 +1466,11 @@ class Audit:
             result["cut"] = f"{len(result['rows'])} of {len(ids)} rows shown; raise limit= and budget= for more"
         return result
 
-    def _pattern_totals(self, scope, level, failed):
-        """per pattern its events in a scope (None: the index), as a dense array; that of the index is kept"""
-        key = (level, failed)
-        if scope is None:
+    def _pattern_totals(self, scope, level, failed, keep=False):
+        """per pattern its events in a scope (None: the index), as a dense array. keep: the scope is the index, with or
+        without copied history, and the array is kept"""
+        key = (level, failed, scope is None)
+        if keep:
             if self._pattern_cache[0] is not self.ix:
                 self._pattern_cache = (self.ix, {})
             if key in self._pattern_cache[1]:
@@ -1471,7 +1478,7 @@ class Audit:
         c = self._guarded(self._tools.pattern_counts, self.ix, scope, level, failed, self.threads)
         dense = np.zeros(self._tools.pattern_info(self.ix)["patterns"], np.int64)
         dense[c["id"]] = c["events"]
-        if scope is None:
+        if keep:
             self._pattern_cache[1][key] = dense
         return dense
 

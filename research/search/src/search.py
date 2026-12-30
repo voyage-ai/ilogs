@@ -3,7 +3,7 @@
     s = Search("/path/to/index")
     s.search("connection refused")                                         # newest 10 events with this text
     s.search(["docker", "build"], where=["tool", "Eq", "Bash"], limit=20)   # both strings, in calls of Bash
-    s.search(any=["error", "failed"], none=["retry"], ignore_case=True)
+    s.search(any=["error", "failed"], none=["retry"], ignore_case=True)     # `none` keeps its case: "Retry" is not left out
     s.search(regex=r"File \\"[^\\"]+\\", line \\d+", count=True)                # with the exact number of events
     s.count("TimeoutError", by="tool", where=["time", "Gte", 1782864000])   # events per tool
     s.count("TimeoutError", by="time", step=86400)                          # events per day
@@ -38,7 +38,7 @@ found as typed and as the JSON of the events stores it (a quote as \\", a line b
 as given.
 """
 
-import bisect, collections, copy, functools, json, math, os, re, subprocess, sys, threading, time, warnings
+import bisect, collections, contextlib, copy, functools, json, math, os, re, subprocess, sys, threading, time, warnings
 
 from rxparse import MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
 from rxparse import ONE_BYTE, ONE_BYTE_NEWEST
@@ -158,6 +158,18 @@ class Search:
             if self.table:
                 self.ix = self.ix.with_tables([self.table], ram)
 
+    @contextlib.contextmanager
+    def _change(self):
+        """For what ends with _state(): one change at a time, and after an error everything is as it was. Otherwise the
+        next change would write down a half of this one, with segments that are not there or other numbers of events"""
+        with self.writing:
+            before = self.ix, self.new, self.dead, dict(self.groups), self.table
+            try:
+                yield
+            except BaseException:
+                self.ix, self.new, self.dead, self.groups, self.table = before
+                raise
+
     def _state(self, ix):
         """makes ix the index of the searches from now on, and writes down the added segments and deleted events, which
         the next Search on this index opens again"""
@@ -172,20 +184,18 @@ class Search:
     def add(self, files, threads=16):
         """New log files as a new segment, searchable when this returns; searches go on meanwhile. Returns the seconds
         of each step"""
-        from add import build
+        from add import build, place
 
-        os.makedirs(self.new_dir, exist_ok=True)
-        out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
+        with place(self.new_dir) as out:
+            return self._add(files, threads, out, build)
+
+    def _add(self, files, threads, out, build):
         parts, took = build(files, out, threads, self.ix.mean, self.ix.scored, several=True)
         with self.writing:
-            before = self.new, dict(self.groups)
-            self.new = self.new + [(out, parts)]
-            try:
+            with self._change():
+                self.new = self.new + [(out, parts)]
                 ix, old = self._together(self.ix.with_segments(self.ix.num_shards, [out], self.ram))
                 self._state(ix)
-            except BaseException:  # the segment is not in the index
-                self.new, self.groups = before
-                raise
             for f in old:  # only now, as the state on disk named them until here
                 os.remove(f)
         return took
@@ -228,7 +238,7 @@ class Search:
 
     def _merge(self, threads, last, drop):
         import shutil
-        from add import build
+        from add import build, place
 
         with self.writing:
             old, ix = self.new[-last:], self.ix
@@ -238,35 +248,35 @@ class Search:
             gone = sorted(d for d in self.dead if d >= first) if drop else []
         if len(old) < 2 and not gone:
             return
-        out = os.path.join(self.new_dir, f"new_{time.time_ns()}")
-        parts, took, new = [], {"all": 0}, []
-        if len(gone) < ix.ndocs() - first:
-            parts, took = build(before, out, threads, ix.mean, ix.scored, several=True, gone=[d - first for d in gone])
-            new = [out]
-        with self.writing:
-            later = self.new[at + len(old) :]  # added since the merge began
-            keep = self.ix.num_shards - len(later) - len(old)
-            self.new = self.new[:at] + [(d, parts) for d in new] + later
-            # deleted since the merge began: still there, with lower numbers behind the events that are gone
-            self.dead = {d - bisect.bisect(gone, d) for d in self.dead.difference(gone)}
-            useless = []  # files with segments that do not stay
-            for k, v in self.groups.items():
-                kept = 0
-                while kept < len(v) and sum(n for _, n in v[: kept + 1]) <= at:
-                    kept += 1
-                self.groups[k] = v[:kept]
-                useless += [f for f, _ in v[kept:]]
-            dirs = new + [d for d, _ in later]
-            self._state(self.ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
-        # running searches keep their open files; every segment holds its own text (text.bin)
-        for d, _ in old:
-            shutil.rmtree(d)
-        for f in useless:
-            os.remove(f)
-        for p in set(before) - set(parts):  # written again without the deleted events
-            for x in (".text", ".meta", ".doff", ".moff", ".fields", ".scores"):
-                if os.path.exists(p + x):
-                    os.remove(p + x)
+        with place(self.new_dir) as out:
+            parts, took, new = [], {"all": 0}, []
+            if len(gone) < ix.ndocs() - first:
+                parts, took = build(before, out, threads, ix.mean, ix.scored, several=True, gone=[d - first for d in gone])
+                new = [out]
+            with self._change():
+                later = self.new[at + len(old) :]  # added since the merge began
+                keep = self.ix.num_shards - len(later) - len(old)
+                self.new = self.new[:at] + [(d, parts) for d in new] + later
+                # deleted since the merge began: still there, with lower numbers behind the events that are gone
+                self.dead = {d - bisect.bisect(gone, d) for d in self.dead.difference(gone)}
+                useless = []  # files with segments that do not stay
+                for k, v in self.groups.items():
+                    kept = 0
+                    while kept < len(v) and sum(n for _, n in v[: kept + 1]) <= at:
+                        kept += 1
+                    self.groups[k] = v[:kept]
+                    useless += [f for f, _ in v[kept:]]
+                dirs = new + [d for d, _ in later]
+                self._state(self.ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
+            # running searches keep their open files; every segment holds its own text (text.bin)
+            for d, _ in old:
+                shutil.rmtree(d)
+            for f in useless:
+                os.remove(f)
+            for p in set(before) - set(parts):  # written again without the deleted events
+                for x in (".text", ".meta", ".doff", ".moff", ".fields", ".scores"):
+                    if os.path.exists(p + x):
+                        os.remove(p + x)
         return took
 
     def tabulate(self, threads=16, new=False):
@@ -288,7 +298,7 @@ class Search:
         out = os.path.join(self.new_dir, f"totals_{time.time_ns()}.bin")
         old = self.table
         run(program, out, threads, *(["--add", old] if done else []), *dirs[done:])
-        with self.writing:
+        with self._change():
             self.table = out
             self._state(self.ix.with_tables([out], self.ram))
         if old:
@@ -297,7 +307,7 @@ class Search:
     def delete(self, events=(), **query):
         """Leaves events out of all searches and counts from now on: event ids, or everything that a search finds. Their
         text stays in the files. Returns how many are new"""
-        with self.writing:
+        with self._change():
             ids = set(events)
             if query:
                 ids |= set(self.raw(limit=self.ix.ndocs(), **{"typed": True, **query})["top"])
@@ -344,7 +354,8 @@ class Search:
         """typed: strings and expressions as a person types them, also found where the JSON of an event has them
         escaped; otherwise exactly the stored bytes. "regex_as_text": True in the answer says that no engine accepts
         the expression (it does not parse, not even as grep reads it), so it was searched as plain text. least: with
-        rank, events with a lower value may be left out. share: only these segments, for some time (serve.py)"""
+        rank, events with a lower value may be left out. share: only these segments, for some time (serve.py).
+        ignore_case goes for text, any and regex; the strings of `none` always keep their case"""
         r = self.ix.ask(
             False,
             text,
@@ -500,6 +511,7 @@ class Search:
     ):
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}],
         newest first}. "regex_as_text": True: the expression does not parse and was searched as plain text (see raw).
+        ignore_case goes for text, any and regex; the strings of `none` always keep their case: name each spelling.
         With "regex_gave_up" the answer may lack so many events, which an expression with back references or atomic
         groups could not decide within a fixed number of steps (the same events on every run). An expression that takes
         too much work on these logs as a whole raises RuntimeError. A hit is a dict that reads "text" when it is first

@@ -14,6 +14,10 @@ namespace ilogs_search {
 inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::shared_ptr<Regex>& re, Out& o) const {
     const Shard& s = *shards[i];
     Query w = q;
+    if (w.own >= 0) {  // pieces of the expression for a text without line breaks: these events need not hold them
+        w.all.erase(w.all.begin() + w.own);
+        w.own = -1;
+    }
     std::unique_ptr<Runner> runner;
     Runner::Th t;
     const auto matches = [&](u32 d) {

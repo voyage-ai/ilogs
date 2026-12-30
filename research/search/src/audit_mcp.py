@@ -22,7 +22,7 @@ QUERY = {
     "description": "A string to find, or an object with any of: text, any (list: one of these), "
     "none (list: none of these), regex (or a list: one of these), part (said, thought, call, result, message: where "
     "in the event the text stands), where (filter such as "
-    '["role", "Eq", "assistant"] or ["And", [...]]), ignore_case, fuzzy with typos. '
+    '["role", "Eq", "assistant"] or ["And", [...]]), ignore_case (not for none, which keeps its case), fuzzy with typos. '
     'Also events ("e12", "e12..e40") or the name of an '
     'earlier answer ("@3").',
     "anyOf": [{"type": "string"}, {"type": "object"}, {"type": "array"}],
