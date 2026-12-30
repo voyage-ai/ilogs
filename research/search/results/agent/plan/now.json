@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 14:19",
+ "as_of": "2026-12-30 14:24",
  "running": [
   {
    "id": "v15",
@@ -88,6 +88,10 @@
  ],
  "free": [
   {
+   "work": "Single calls that jump",
+   "start": "About 0.7% of the calls of 950 expressions take over 3 times and 50 ms longer than v14 when 16 processes run different ones. Not the limit of 5 ms, and none of six ways that can be forced. Traces of slow and fast calls of one process are in exp/r8/wall/release/diag (they hold search strings: never into the repository), numbers in exp/keep_notes/r8/wall/REPORT.md"
+  },
+  {
    "work": "Yes/no and the newest ten never slower than the count",
    "start": "Likely cause, from traces of two logs: the plan of the count is priced at a fixed 30 to 100 ms although it takes a few, so its turn comes late or never. First step: price it by the size of the segment. Changing the choice alone made one search faster and another slower. Numbers in exp/keep_notes/r8/rev4/EXPRESSIONS_AT_1PB.md, Sec. 7"
   },
@@ -126,9 +130,14 @@
  ],
  "findings": [
   {
+   "when": "Dec 30, 14:24",
+   "finding": "<b>Single calls of v15 jump more often than the tables show.</b> The 950 expressions in 16 processes, new processes for each round, both calls kept: 28 of 3,800 calls are over 3 times and 50 ms slower than the median of v14, in most cases one of two calls in a row. With the better of two it is 1 to 6 expressions per round. Without the limit of 5 ms it is 20 of 3,800, so that limit is not the cause, or not the only one. All counts are right.",
+   "then": "Open for whoever continues, with traces of slow and fast calls of one process. First step: read such a pair side by side."
+  },
+  {
    "when": "Dec 30, 14:16",
    "finding": "<b>The jumps on 50 GB do not belong to single searches.</b> Seven counts that had jumped, repeated 640 times each by 16 processes: no slow value in 4,480 calls, for v14 or any state of v15 (51 against 56 ms on the one that had taken 197). None of six ways that can be forced is as slow either. They only jump when 950 different expressions run at the same time, 1 to 4 of them per round, none with v14.",
-   "then": "Cause open: something kept from earlier searches, or neighbors on the machine. A limit of 5 ms by the clock would fit the second. The whole list is being run 8 times per version, with and without that limit."
+   "then": "See 14:24."
   },
   {
    "when": "Dec 30, 14:12",
