@@ -221,7 +221,12 @@ for n in range(N):
     lo = (lambda b: b.lower()) if ic else (lambda b: b)
     R = (
         re.compile(
-            rx.replace("[[:digit:]]", "[0-9]").replace("[[:space:]]", r"\s").encode(), re.M | (re.I if ic else 0)
+            # Python also finds ^ behind a line break that ends the text, PCRE2 and ilogs do not
+            re.sub(r"(?<![\\\[])\^", r"(?:\\A|^(?!\\Z))", rx)
+            .replace("[[:digit:]]", "[0-9]")
+            .replace("[[:space:]]", r"\s")
+            .encode(),
+            re.M | (re.I if ic else 0),
         )
         if rx
         else None

@@ -33,6 +33,7 @@ enum Why : u8 {  // WHY of serve.py
     NO_REPLY,
     NO_TIME,
     LOADING,
+    CHANGED,  // its folder does not have the number of events that the plan says
     LATER = 9  // only from a worker: its time was over before it came to this piece
 };
 
@@ -78,7 +79,8 @@ public:
     void join(int epoll) { epolls.push_back(epoll); }
 
     // Reads what came on the control socket: 'L' age pieces.. (the workers of this age have these pieces), 'F' pieces..
-    // (they cannot be opened), 'W' id age alone with a socket and a bell, 'D' id (it died). False: nothing more
+    // (they cannot be opened), 'C' pieces.. (they are not those of the plan), 'W' id age alone with a socket and a bell,
+    // 'D' id (it died). False: nothing more
     bool control(int fd) {
         std::vector<u32> b(1 << 16);
         alignas(cmsghdr) char c[CMSG_SPACE(2 * sizeof(int))];
@@ -101,9 +103,9 @@ public:
         std::lock_guard<std::mutex> l(mu);
         if (b[0] == 'L') {
             pieces[b[1]].assign(b.begin() + 2, b.begin() + n / 4);
-        } else if (b[0] == 'F') {
+        } else if (b[0] == 'F' || b[0] == 'C') {
             for (ssize_t i = 1; i < n / 4; i++)
-                state.at(b[i]) = ENDED;
+                state.at(b[i]) = b[0] == 'F' ? ENDED : CHANGED;
         } else if (b[0] == 'W') {
             const cmsghdr* h = CMSG_FIRSTHDR(&m);
             if (!h || h->cmsg_type != SCM_RIGHTS)

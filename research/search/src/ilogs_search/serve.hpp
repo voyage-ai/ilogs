@@ -714,6 +714,8 @@ protected:
             const std::pair<int, double> y{health(m), x.took * (1 + x.open) * (group_of[m] >= 0 ? .5 : 1)};
             if (y.first == 2)
                 why = std::max(why, silence(m));
+            else if (x.fd < 0 && in(tried, m))  // its connection has ended a while ago, so it is no longer `closed`
+                why = std::max<u8>(why, NO_CONNECTION);
             if (y.first == 2 || in(tried, m))
                 continue;
             if (best >= 0)  // who is passed over is slowly forgiven, and so tried again

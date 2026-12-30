@@ -6,7 +6,7 @@ some pieces count with a table (Search.tabulate).
   SEED=1 python tests/test_serve.py FILE.jsonl WORKDIR [N]     FILE.jsonl: logs, built as 16 segments in 8 pieces;
   DISK=1: read from the disk"""
 
-import atexit, json, os, random, re, shutil, signal, socket, struct, sys, threading, time
+import atexit, json, os, random, re, shutil, signal, socket, struct, subprocess, sys, threading, time, warnings
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
 from search import Search
@@ -69,6 +69,37 @@ plan = {
     "machines": [s.getsockname() for s in listen],
     "pieces": pieces,
 }
+with warnings.catch_warnings(record=True) as said:  # replicas without states: one warning that says what to do
+    warnings.simplefilter("always")
+    serve.Cluster(plan)
+said = [x for x in said if x.category is RuntimeWarning]
+assert len(said) == 1 and "with_states" in str(said[0].message), said
+plan = serve.with_states(plan)
+with warnings.catch_warnings():
+    warnings.simplefilter("error", RuntimeWarning)
+    serve.Cluster(plan)
+# Copied folders have the same states, and a plan of them the same token; the same events in another order have not
+for name, tool in (("cp", ["cp", "-r"]), ("rsync", ["rsync", "-r"])):
+    if not shutil.which(name):
+        continue
+    os.makedirs(f"{work}/{name}")
+    subprocess.run([*tool, *(f"{work}/seg{i}" for i in range(4)), f"{work}/{name}/"], check=True)
+    copied = []
+    for p in range(2):
+        os.makedirs(f"{work}/{name}/new{p}")
+        with open(f"{work}/{name}/new{p}/state.json", "w") as f:
+            json.dump({"segments": [[f"{work}/{name}/seg{2 * p + 1}", []]], "deleted": []}, f)
+        copied.append(dict(plan["pieces"][p], index=f"{work}/{name}/seg{2 * p}", new_dir=f"{work}/{name}/new{p}"))
+        assert serve._differs(copied[-1], Search(copied[-1]["index"], ram=False, new_dir=copied[-1]["new_dir"])) is None
+    copied = serve.with_states(dict(plan, pieces=copied + plan["pieces"][2:]))
+    assert serve._token(copied) == serve._token(plan), name
+marks = []
+for k, x in enumerate((["one two", "two one", "same"], ["two one", "one two", "same"])):
+    with open(f"{work}/order{k}.jsonl", "w") as f:
+        f.writelines(json.dumps({"text": t, "source": "x", "session": "y"}) + "\n" for t in x)
+    build([f"{work}/order{k}.jsonl"], f"{work}/order{k}", 1, 0, (), several=True)
+    marks.append(serve._state(Search(f"{work}/order{k}", ram=False)))
+assert marks[0] != marks[1]
 if int(os.environ.get("SEED", 1)) % 2:  # the words of all segments of a machine in one file
     plan = serve.with_ranks(plan, work)
 routed = serve.with_routes(plan, work)
@@ -148,7 +179,9 @@ def query():
             ]
         )
     elif c < 0.9:
-        q["fuzzy"] = re.sub(rb"[^a-z]", b"e", string(9).lower()).decode() + "ation"
+        q["fuzzy"] = (
+            re.sub(rb"[^a-z]", b"e", string(9).lower()).decode() + "eation"
+        )  # of 6 bytes or more, also when the log is empty
     if r.random() < 0.15:
         q["none"] = [string(4)]
     if r.random() < 0.15 and "fuzzy" not in q:
@@ -236,6 +269,8 @@ def check(c, n, dead=(), sure=True):
         assert a.get("regex_as_text") == S.raw(**q).get("regex_as_text"), what
         if q.get("count") or q.get("by"):
             assert a["events"] == w["events"], (what, a["events"], w["events"])
+        elif not a["missing"]:  # not counted, or right: the number of the pieces that were asked is neither
+            assert a["events"] in (-1, S.raw(**{**q, "count": True})["events"]), (what, a["events"])
         if q.get("by") and not dead:
             assert a["groups"] == w["groups"], what
         seen["queries"] += 1
@@ -266,7 +301,7 @@ def all_shapes(f):
 
 def up():
     """waits until every server has loaded its pieces"""
-    t = open(token, "rb").read()
+    t = serve._token(plan)
     for m, port in enumerate(ports):
         s = socket.create_connection(port)
         s.sendall(struct.pack("<I", len(t)) + t)
@@ -331,7 +366,7 @@ for b in (b"\x05\0\0\0wrong", b"\xff\xff\xff\xff", os.urandom(300)):
     s.sendall(b)
     s.settimeout(2)
     assert s.recv(10) == b""
-t = open(token, "rb").read()
+t = serve._token(plan)
 for b in (b"\x01\0\0\0\x01", b"\x2c\0\0\0\x01" + b"\xff" * 43, b"\x09\0\0\0\x03" + b"\1" * 8, b"\x30\0\0\0\x02"):
     s = socket.create_connection(ports[0])
     s.sendall(struct.pack("<I", len(t)) + t + b)
@@ -358,6 +393,20 @@ for _ in range(3):
     time.sleep(0.3)
 all_shapes(lambda c: check(c, N // 5, dead))
 print("pieces", dead, "on no server:", seen, flush=True)
+
+# The stopped server falls silent again while a query waits for it that has already tried the ended ones: a piece that only
+# those have must not be missing for its reason
+for i in range(12):
+    os.kill(pids[4], signal.SIGCONT)
+    time.sleep(0.7)
+    d = serve.Cluster(plan, 5, fan=1 + i % 2)
+    d.raw(b"\x01nowhere", count=True)  # it is back
+    os.kill(pids[4], signal.SIGSTOP)
+    for x in d.many([dict(text=b"\x01nowhere", count=True)] * 20):  # it may still have answered some
+        assert set(x["missing"]) <= set(dead) and all(w == reason(p) for p, w in x["missing"].items()), (
+            i,
+            x["missing"],
+        )
 
 os.kill(pids[4], signal.SIGCONT)
 for m in (1, kill):  # back at their old addresses
@@ -410,5 +459,34 @@ finally:
     stop.set()
     t.join()
 print("workers killed all the time:", seen, flush=True)
+
+# A folder that changed after the plan was made: a server that opens it then must not serve that piece under the numbers of
+# the plan. The others that have it answer; without them it is named. An asker with a new plan is not answered by the old
+del c
+os.kill(pids[0], signal.SIGKILL)  # it has the pieces 0 and 5
+P = Search(pieces[0]["index"], new_dir=pieces[0]["new_dir"], threads=2)
+P.add([f"{work}/1.jsonl"], threads=2)
+new = serve.with_states(plan)
+listen[0] = socket.socket()
+listen[0].setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listen[0].bind(ports[0])
+listen[0].listen(100)
+pids[0] = start(0)
+listen[0].close()
+time.sleep(3)
+want = S.raw("e", count=True, limit=400)
+for _ in range(30):
+    a = serve.Cluster(plan).raw("e", count=True, limit=400)
+    assert (a["missing"], a["events"], a["top"]) == ({}, want["events"], list(want["top"])), a["missing"]
+os.kill(pids[pieces[0]["on"][1]], signal.SIGKILL)
+time.sleep(1)
+for _ in range(30):
+    a = serve.Cluster(plan).raw("e", count=True)["missing"]
+    assert a.get(0) == "changed since the plan was made", a
+try:
+    serve.Cluster(new, 2).raw("e", count=True)
+    raise AssertionError("answered for another plan")
+except ConnectionError:
+    pass
 shutil.rmtree(work)
 print("ok", seen)

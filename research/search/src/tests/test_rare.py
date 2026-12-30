@@ -395,7 +395,10 @@ with open(W + "/forked.jsonl", "w") as f:
 build([W + "/forked.jsonl"], W + "/forked", 2, 0, (), several=True)
 A = Audit(Search(W + "/forked"))
 assert A.copied()[0].tolist() == list(range(14, 24))
-for b in ({"where": ["role", "Eq", "user"]}, {"text": "step", "where": ["role", "Eq", "user"]}):  # e23, e9 have this role
+for b in (
+    {"where": ["role", "Eq", "user"]},
+    {"text": "step", "where": ["role", "Eq", "user"]},
+):  # e23, e9 have this role
     assert A.near("own work", b, order="before", own=True)["total"] == 0, b
     assert A.near("own work", b, order="before", own=False)["total"] == 4, b
     assert A.near("own work", b, order="before", absent=True, own=True)["total"] == 4, b
@@ -485,6 +488,39 @@ with contextlib.suppress(ImportError):
     build([part], W + "/from_parquet", 1, 0, (), several=True)
     S = Search(W + "/from_parquet")
     assert [S.ix.doc_text(i) for i in range(S.ix.ndocs())] == [b"one", b"", b"three"]
+
+# a ranking that gets a lower bound from elsewhere, as those of a server do, has every event above it: the sums that say
+# which zones and segments can reach it are rounded, each in its own way
+import math, random
+
+r = random.Random(3)
+for n in range(12):
+    shutil.rmtree(W + "/bound", ignore_errors=True)
+    for j in range(r.choice([2, 5, 12])):
+        with open(W + "/bound.jsonl", "w") as f:
+            for i in range(r.choice([3, 20, 60, 300])):
+                x = {"role": r.choice(["user", "tool", "assistant"]), "timestamp": 1782860000 + r.randrange(10**6)}
+                x["content"] = " ".join(
+                    r.choice(["ok", "file.py", "42", "done", "Error", "the"]) for _ in range(r.randrange(40))
+                )
+                f.write(json.dumps({"text": json.dumps(x), "source": "x"}) + "\n")
+        if j:
+            S.add([W + "/bound.jsonl"], threads=1)
+        else:
+            build([W + "/bound.jsonl"], W + "/bound", 1, 0, (), several=True)
+            S = Search(W + "/bound")
+    for words in (
+        ["role", "tool"],
+        ["role", "user"],
+        ["role", "content", "user"],
+        ["role", "tool", "timestamp", "content"],
+    ):
+        a = S.rank_raw(words, limit=10**6)
+        every = list(zip(a["scores"], a["top"]))
+        for x in sorted({x for x, _ in every}, reverse=True)[:12]:
+            for k in (1, 10, 1000):
+                b = S.rank_raw(words, limit=k, floor=math.nextafter(x, 0))
+                assert list(zip(b["scores"], b["top"])) == [y for y in every if y[0] >= x][:k], (n, words, x, k)
 
 shutil.rmtree(W, ignore_errors=True)  # a network drive keeps the folders of files that are still open
 print("ok")

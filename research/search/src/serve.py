@@ -8,11 +8,18 @@
     c.many([dict(text="a"), dict(text="b", count=True)])     # raw() for many queries at once
 
 PLAN.json: {"token": a file with a secret that only the user can read, "machines": [[IPv4 address, port], ..],
-"pieces": [{"index": folder, "new_dir": folder of added segments or null, "events": their number, "on": [machines]}, ..],
-"ram": false if the files stay on the disks} with the oldest piece first. with_routes(plan, folder) adds the bits that
-say which pieces a query has to ask. The number of an event is the one that a Search over all segments gives it."""
+"pieces": [{"index": folder, "new_dir": folder of added segments or null, "events": their number, "state": a mark
+(with_states), "on": [machines]}, ..], "ram": false if the files stay on the disks} with the oldest piece first. with_routes(plan, folder) adds the bits that
+say which pieces a query has to ask. The number of an event is the one that a Search over all segments gives it.
 
-import bisect, copy, gc, itertools, json, math, os, random, select, socket, struct, sys, time, traceback
+A plan stands for one state of the pieces: with_states(plan) writes it down, and with_routes() and with_ranks() check it.
+After add() or merge() in one of their folders make a new plan and start the servers again with it, one after the other. A
+server does not serve a piece whose segments are not those of its plan ("changed since the plan was made"), and servers
+and askers with different plans do not answer each other. Deletions do not count for this, as the numbers of events stay
+valid: a server leaves out the events that were deleted when it was started, so until all servers have been started again
+an answer can still show an event that was deleted since (len(Search(..).dead) is the number of deletions it knows)."""
+
+import bisect, copy, gc, hashlib, itertools, json, math, os, random, select, socket, struct, sys, time, traceback, warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -29,6 +36,7 @@ WHY = [
     f"no reply in {_module().LOST_SECONDS:g} s",
     "not done in time",
     "loading",
+    "changed since the plan was made",
 ]
 LATER = 9  # as Why of ilogs_search/workers.hpp
 LOADING = 16  # pieces that a server loads at the same time
@@ -247,8 +255,57 @@ def _work(ends, P):
     work.serve(ends, answer)
 
 
+def _state(S):
+    """a mark of the segments of a Search, the same for copies in other folders: the header of each (number of events and of
+    every byte of the text) with the sizes and ends of files that depend on the order of the events and on the metadata"""
+    h = hashlib.sha256()
+    for d in S.ix.dirs:
+        for name in ("hdr.bin", "wt.bin", "doff.bin", "moff.bin", "meta.zst"):
+            path = os.path.join(d, name)
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    n = f.seek(0, 2)
+                    f.seek(0)
+                    h.update(f"{name} {n} ".encode() + f.read(1 << 16))
+                    f.seek(max(0, n - (1 << 16)))
+                    h.update(f.read())
+    return h.hexdigest()[:32]
+
+
+def _differs(p, S):
+    """what is wrong with a Search for this piece of a plan, or None"""
+    if S.ix.ndocs() != p["events"]:
+        return f"it has {S.ix.ndocs()} events, in the plan {p['events']}"
+    return "it has other segments than in the plan" if p.get("state") not in (None, _state(S)) else None
+
+
+def _open(plan):
+    """the pieces of a plan, from the disk, if they are still those of the plan"""
+    out = [Search(p["index"], ram=False, new_dir=p.get("new_dir")) for p in plan["pieces"]]
+    for i, (p, S) in enumerate(zip(plan["pieces"], out)):
+        if why := _differs(p, S):
+            raise ValueError(f"piece {i} changed since the plan was made: {why}")
+    return out
+
+
+def with_states(plan):
+    """the plan with the number of events and the state of every piece as they are now"""
+    all = [Search(p["index"], ram=False, new_dir=p.get("new_dir")) for p in plan["pieces"]]
+    return dict(plan, pieces=[dict(p, events=S.ix.ndocs(), state=_state(S)) for p, S in zip(plan["pieces"], all)])
+
+
+def _warn(plan):
+    """a plan with replicas should say which state they are in"""
+    if any(len(p["on"]) > 1 and not p.get("state") for p in plan["pieces"]):
+        warnings.warn("this plan has pieces on several machines and no states: after a change in one of the folders answers can "
+                      "mix two states. Make it with serve.with_states(plan)", RuntimeWarning, stacklevel=3)  # fmt: skip
+
+
 def _token(plan):
-    return open(plan["token"], "rb").read()
+    """what connections begin with: the secret, and the states of the pieces, as numbers of events mean nothing in another
+    plan"""
+    pieces = [(p["events"], p.get("state")) for p in plan["pieces"]]
+    return open(plan["token"], "rb").read() + hashlib.sha256(json.dumps(pieces).encode()).digest()
 
 
 class _Nursery:
@@ -273,7 +330,11 @@ class _Nursery:
             p = plan["pieces"][i]
             try:
                 # one thread, from a disk too: several cost CPU, and turn some regular expressions to a much slower way
-                return i, Search(p["index"], ram=ram, threads=1, new_dir=p.get("new_dir"))
+                S = Search(p["index"], ram=ram, threads=1, new_dir=p.get("new_dir"))
+                if why := _differs(p, S):
+                    print(f"piece {i} changed since the plan was made: {why}", file=sys.stderr, flush=True)
+                    return i, False
+                return i, S
             except Exception:
                 traceback.print_exc()
                 return i, None
@@ -286,7 +347,9 @@ class _Nursery:
                 got = dict(pool.map(one, now))
             if bad := [i for i, S in got.items() if S is None]:
                 self.tell("F", *bad)
-            self.open |= {i: S for i, S in got.items() if S is not None}
+            if other := [i for i, S in got.items() if S is False]:
+                self.tell("C", *other)
+            self.open |= {i: S for i, S in got.items() if S}
             if self.open:
                 # the file has the words of all pieces, so it is of use once they are all open
                 self.pieces = _Pieces(self.open, None if mine or not plan.get("ranks") else plan["ranks"][me])
@@ -343,6 +406,7 @@ def run(plan, me, workers=None, ram=None, listening=None, threads=None):
     task, and most of the machine was idle. Until a piece is loaded the server says so when it is asked for it.
     ram: the files are held in memory; False: they are read from the disk. By default as the plan says ("ram")"""
     plan = json.load(open(plan)) if isinstance(plan, str) else plan
+    _warn(plan)
     ram = plan.get("ram", True) if ram is None else ram
     cpus = sorted(os.sched_getaffinity(0))
     threads = threads or max(1, len(cpus) // 6)
@@ -380,10 +444,9 @@ def run(plan, me, workers=None, ram=None, listening=None, threads=None):
 def with_ranks(plan, folder, threads=16):
     """the plan with a file in `folder` for every machine, which has the words of all its segments: rankings by words
     then read one place for all of them. They can be made where the segments are and `folder` be another one for each"""
-    ranks = []
+    ranks, opened = [], _open(plan)
     for m in range(len(plan["machines"])):
-        mine = [p for p in plan["pieces"] if m in p["on"]]
-        dirs = [d for p in mine for d in Search(p["index"], ram=False, new_dir=p.get("new_dir")).ix.dirs]
+        dirs = [d for p, S in zip(plan["pieces"], opened) if m in p["on"] for d in S.ix.dirs]
         ranks.append(os.path.join(folder, f"ranks_{m}.bin"))
         merge_ranks(ranks[-1], [d + "/ranks.bin" for d in dirs], threads)
     return dict(plan, ranks=ranks)
@@ -391,7 +454,7 @@ def with_ranks(plan, folder, threads=16):
 
 def with_routes(plan, folder, threads=16):
     """the plan with one file in `folder` that has the bits of all segments (search.Catalog)"""
-    dirs = [Search(p["index"], ram=False, new_dir=p.get("new_dir")).ix.dirs for p in plan["pieces"]]
+    dirs = [S.ix.dirs for S in _open(plan)]
     out = os.path.join(folder, "routes.bin")
     merge_routes(out, [d + "/route.bin" for v in dirs for d in v], threads)
     return dict(plan, routes=[out], pieces=[dict(p, segments=len(v)) for p, v in zip(plan["pieces"], dirs)])
@@ -402,6 +465,7 @@ class Cluster:
 
     def __init__(self, plan, seconds=5.0, fan=16, wave=1):
         plan = json.load(open(plan)) if isinstance(plan, str) else plan
+        _warn(plan)
         self.machines, self.pieces, self.token = plan["machines"], len(plan["pieces"]), _token(plan)
         self.base = list(itertools.accumulate((p["events"] for p in plan["pieces"]), initial=0))
         self.seconds, self.fan, self.wave = seconds, fan, wave
@@ -550,12 +614,16 @@ class Cluster:
             for i, x in zip(again, self._ask([(*asks[i][:5], None, None) for i in again])):
                 got[i] = x
         out = []
-        for q, (h, missing, hits, groups, error) in zip(queries, got):
+        for q, ask, (h, missing, hits, groups, error) in zip(queries, asks, got):
             if error:
                 raise RuntimeError(error)
+            # without count the newest pieces can be enough: their number of matches is not that of all
+            whole = (
+                q.get("count") or q.get("by") or h[4] + len(missing) >= (self.pieces if ask[5] is None else len(ask[5]))
+            )
             r = {
                 "scores": [s for s, _, _ in hits] if q.get("rank") else [],
-                "events": h[2],
+                "events": h[2] if whole else -1,
                 "top": [self.base[p] + d for _, p, d in hits],
                 "regex_gave_up": h[3],
                 "missing": missing,
@@ -572,7 +640,7 @@ class Cluster:
     def raw(self, text=(), **q):
         """Search.raw over all segments, or `pieces`: the numbers of those that can hold a match, when that is known.
         "missing": the pieces that could still change this answer but gave none, with the reason (WHY); empty: it is
-        exact. The first two reasons and "no reply" mean that a server may be lost, the others that it is up"""
+        exact. "events": -1 when they were not counted. The first two reasons and "no reply" mean that a server may be lost, the others that it is up"""
         return self.many([dict(q, text=text)])[0]
 
     def rank_raw(self, words, limit=10, pieces=None, **q):

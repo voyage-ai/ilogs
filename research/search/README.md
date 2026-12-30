@@ -87,7 +87,9 @@ next to it. Commands are run in `src/`.
 An index is opened by the version that built it: after an update that changes the files (v14 does), build the index again from
 the logs with `builders/add.py`; a wrong version is refused with a message. Segments that are built apart need the same mean of
 bytes per event (`--mean` of `segments.py`), as rankings only compare segments with the same value. Servers and their clients
-(`serve.py`) must be updated together. `serve.with_ranks` and `serve.with_routes` make one file for all segments of a plan.
+(`serve.py`) must be updated together. Make a plan with `serve.with_states`, and a new one after `add` or `merge` in one of its
+folders: servers and clients with different plans do not answer each other. `serve.with_ranks` and `serve.with_routes` make
+one file for all segments of a plan.
 
 The Makefile names the checkouts of libsais and zstd it needs. C++ is formatted with `src/ilogs_search/.clang-format`, Python with
 `src/ruff.toml` (both 120 columns).

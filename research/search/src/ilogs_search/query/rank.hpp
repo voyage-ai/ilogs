@@ -777,11 +777,13 @@ struct Ranker {
         tmp.clear();
         const float top = std::min(hi, mx), step = 63.99f / std::max(top - lo, 1e-30f);
         const __m512 L = _mm512_set1_ps(std::max(lo, 1e-30f)), H = _mm512_set1_ps(hi);  // never a bound of 0
+        // the sums of top16 are added in another order: a bound of a zone can be a little higher than that of its group
+        const __m512 L16 = _mm512_mul_ps(L, _mm512_set1_ps(0.99999f));
         static thread_local std::vector<u32> from;  // the first of 16 zones that may have some, the newest first
         from.clear();
         for (size_t i = at.top16.size(); i > 0;) {
             i -= 16;
-            for (u32 g = _mm512_cmp_ps_mask(_mm512_loadu_ps(&at.top16[i]), L, _CMP_GE_OQ); g;) {
+            for (u32 g = _mm512_cmp_ps_mask(_mm512_loadu_ps(&at.top16[i]), L16, _CMP_GE_OQ); g;) {
                 const int j = 31 - __builtin_clz(g);
                 g ^= 1u << j;
                 from.push_back((u32)(16 * (i + j)));
@@ -813,7 +815,8 @@ struct Ranker {
                 for (auto& x : must)
                     no |= !x.no && x.own && x.m.empty() && !x.own->z[z];
                 if (!no) {
-                    const u32 s = (u32)std::min(63.f, (top - bound[i]) * step);
+                    // rounding: a bound can be a little above `top`
+                    const u32 s = (u32)std::min(63.f, std::max(0.f, (top - bound[i]) * step));
                     n[s + 1]++;
                     tmp.push_back({bound[i], (u32)z | s << 26});
                 }
@@ -1483,7 +1486,7 @@ struct Ranker {
                 return a->mx != b->mx ? a->mx > b->mx : a->scoring_base > b->scoring_base;
             });
             size_t segments = 0;
-            for (; segments < all.size() && all[segments]->mx >= lo; segments++) {
+            for (; segments < all.size() && all[segments]->mx * 1.00001f >= lo; segments++) {
                 Ranker& r = *all[segments];
                 r.open();
                 r.next_zones(lo, r.fresh ? 2 * r.mx : hi, r.scoring->ord, tmp);
