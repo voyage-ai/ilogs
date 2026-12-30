@@ -1,7 +1,7 @@
 // hdr.bin: the sizes of a segment's text index and what backward search needs from every byte. The layout is fixed
 // (it is read as one struct); fields of earlier layouts that no index uses any more keep their place.
 #pragma once
-#include "core/types.hpp"
+#include "core/format.hpp"
 
 namespace ilogs_search {
 
@@ -24,7 +24,8 @@ struct Header {
     } unused_nodes[256];
     uint32_t arity = 2;  // 1: the BWT is stored in runs (bwt.hpp). Nothing else is read
     int32_t unused_child4[256][4] = {};
-    int32_t unused_child16[256][16] = {};
+    int32_t unused_child16[4095] = {};
+    uint32_t format = FORMAT;  // format.hpp; 0 in older indexes
     uint32_t samp_unit = 1;  // samp.bin holds position / samp_unit
     uint32_t rl_marks = 0;   // 1: every block of the BWT starts with the sampled rows among its rows
 };

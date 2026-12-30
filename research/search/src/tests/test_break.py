@@ -73,7 +73,9 @@ def has(q, low=False):
 
 def rx(p, low, typed):
     if ("rx", p, low, typed) not in memo:
-        R = re.compile((typed_regex(readable(p)) if typed else readable(p)).encode(), re.M | (re.I if low else 0))
+        rx = typed_regex(readable(p)) if typed else readable(p)
+        rx = re.sub(r"(?<![\\\[])\^", r"(?:\\A|^(?!\\Z))", rx)  # in PCRE2 no line begins after the last line break
+        R = re.compile(rx.encode(), re.M | (re.I if low else 0))
         memo["rx", p, low, typed] = np.fromiter((R.search(d) is not None for d in docs), bool, D)
     return memo["rx", p, low, typed]
 
@@ -363,7 +365,7 @@ def one(X, keep=True):
     if any_:
         m &= np.logical_or.reduce([has(y, ic) for x in any_ for y in tf(x)])
     for x in no:
-        m &= ~np.logical_or.reduce([has(y) for y in tf(x)])
+        m &= ~np.logical_or.reduce([has(y, ic) for y in tf(x)])
     if reg is not None:
         m &= rx(reg, ic, typed)
     if fz:

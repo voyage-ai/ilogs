@@ -5,7 +5,7 @@ searches must not be taken for that of another state. python tests/test_stale.py
 import json, os, random, re, shutil, sys, time
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [H, H + "/ilogs_search", H + "/ilogs_search/builders"]
+sys.path[:0] = [H, H + "/ilogs_search/builders", H + "/ilogs_search/builders"]
 from add import build
 from search import Search
 

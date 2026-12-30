@@ -5,7 +5,7 @@ and as the JSON of the events stores it. literals: strings that every match of a
 the index. program: the parsed expression for the automata of ilogs_search/query/regex. search.py is the only user.
 """
 
-import json, re, sys
+import functools, json, re, sys
 
 try:
     import re._parser as sre, re._constants as C
@@ -66,6 +66,8 @@ def _parses(p):
     try:
         re.compile(p) if "(?<" in p else sre.parse(p)
         return True  # (lookbehinds: more errors than the parser finds)
+    except RecursionError:  # nested too deeply for PCRE2 as well: its error says so
+        return True
     except (re.error, OverflowError):
         return False
 
@@ -88,7 +90,8 @@ NAMED = re.compile(r"\(\?(?:<([A-Za-z_]\w*)>|'([A-Za-z_]\w*)')")
 def as_python(p):
     """What PCRE2 accepts and Python's parser does not, in a form that both read alike: options that hold from the middle
     of a group on, (?-i) (?s-m) (?) (?^), as groups, one for each alternative that is left, as they hold across |: a(?-i)b|c
-    is a(?-i:b)|(?-i:c). Also a lookbehind for each alternative of (?<=^|x), which can differ in length, (?<name>..), \\k<name>, \\z, \\h, \\H, \\N and \\Q..\\E. Anything else stays as it is"""
+    is a(?-i:b)|(?-i:c). Also a lookbehind for each alternative of (?<=^|x), which can differ in length, (?<name>..),
+    \\k<name>, \\z, \\h, \\H, \\N, \\e, \\cA and \\Q..\\E, and \\K, which only says from where on a match is shown. Anything else stays as it is"""
     o, i, groups = [], 0, [{}]  # the options of each open group that were set inside it: {letter: on}
     behind = [""]  # and what it starts with, if it is a lookbehind
     opened = lambda s: (
@@ -108,12 +111,21 @@ def as_python(p):
             i = m.end()
         elif two == "\\N" and re.compile(r"\{(?!\d)").match(p, i + 2):
             return p  # a character by its name
+        elif two == "\\K" and p[i + 2 : i + 3] in ("*", "+", "?", "{"):
+            return p
+        elif c == "\\" and (m := re.compile(r"\\c([A-Za-z])").match(p, i)):
+            o.append(f"\\x{ord(m[1].upper()) ^ 64:02x}")
+            i = m.end()
         elif c == "\\":
-            o.append(
-                {"\\z": r"(?![\s\S])", "\\h": r"[\t \xa0]", "\\H": r"[^\t \xa0]", "\\N": r"[^\n]", "\\E": ""}.get(
-                    two, two
-                )
-            )
+            known = {
+                "\\K": "",
+                "\\E": "",
+                "\\e": r"\x1b",
+                "\\z": r"(?![\s\S])",
+                "\\h": r"[\t \xa0]",
+                "\\H": r"[^\t \xa0]",
+            }
+            o.append(r"[^\n]" if two == "\\N" else known.get(two, two))
             i += 2
         elif c == "[":
             m = re.compile(r"\[\^?\]?(?:\[:\^?\w+:\]|\\.|[^\]\\])*\]", re.S).match(p, i)
@@ -226,9 +238,9 @@ POSIX = {
 }
 
 
-def _class(node, dotall, icase):
-    """The bytes that a single . or [..] can be"""
-    op, av = node
+@functools.lru_cache(1000)
+def _class(op, av, dotall, icase):
+    """The bytes that a single . or [..] can be. av: a set as a tuple"""
     if op is C.ANY:
         b = set(range(256)) - (set() if dotall else {10})
     elif op is C.NOT_LITERAL:
@@ -292,10 +304,21 @@ def _lits(p, dotall, icase=False):
     """(clauses, exact): clauses that every match of the parsed expression p must satisfy, each a set of strings of
     which one must occur; exact: the set of all strings
     p can match, or None when there are too many"""
-    clauses, run = [], {""}
+    # tail: what follows all strings of run and exact, one character after the other, so that long ones are not copied
+    # for each. It is added to them (join) before anything else is done with them
+    clauses, run, tail = [], {""}, []
+
+    def join():
+        nonlocal run, exact
+        if tail:
+            t = "".join(tail)
+            tail.clear()
+            run = {a + t for a in run}
+            exact = {a + t for a in exact} if exact is not None else None
 
     def flush():
         nonlocal run
+        join()
         if run and min(map(len, run)) > 0:
             clauses.append(frozenset(run))
         run = {""}
@@ -308,7 +331,7 @@ def _lits(p, dotall, icase=False):
         elif op is C.IN and all(o is C.LITERAL for o, _ in av) and len(av) <= 8:
             sub = {chr(v) for _, v in av}
         elif op in (C.IN, C.ANY, C.NOT_LITERAL):
-            sub = {_class((op, av), dotall, icase)}
+            sub = {_class(op, tuple(av) if op is C.IN else av, dotall, icase)}
         elif op is C.SUBPATTERN:
             if not av[1] and not av[2]:  # (?i:..) and the like: nothing known
                 c, sub = _lits(av[3], dotall, icase)
@@ -344,8 +367,13 @@ def _lits(p, dotall, icase=False):
             elif av in (C.AT_END, C.AT_END_STRING):
                 sub = {Z}
             else:
+                join()
                 exact = None
                 continue  # a word border: says nothing about the string
+        if sub is not None and len(sub) == 1 and again is None:
+            tail.extend(sub)
+            continue
+        join()
         if sub is not None and len(sub) * len(run) <= MAX:
             run = {a + b for a in run for b in sub}
             exact = {a + b for a in exact for b in sub} if exact is not None and len(sub) * len(exact) <= MAX else None
@@ -368,11 +396,12 @@ _plain = lambda x: len(re.sub("[\ue000-\uf8ff]", "", x))  # characters that are 
 def _trim(x):
     """without large classes at the ends, which say little"""
     wide = lambda c: c >= "\ue100" and len(CLS[ord(c) - 0xE100]) > 16
-    while x and wide(x[0]):
-        x = x[1:]
-    while x and wide(x[-1]):
-        x = x[:-1]
-    return x
+    i, j = 0, len(x)
+    while i < j and wide(x[i]):
+        i += 1
+    while i < j and wide(x[j - 1]):
+        j -= 1
+    return x[i:j]
 
 
 def literals(pattern, ix=None, icase=False):
@@ -381,7 +410,7 @@ def literals(pattern, ix=None, icase=False):
     With an index, . and classes inside a piece are replaced by the bytes that occur there"""
     try:
         p = sre.parse(pattern.encode("utf-8", "surrogateescape"))
-    except re.error:  # only PCRE2 reads it
+    except (re.error, RecursionError):  # only PCRE2 reads it
         return [], False, False
     fl = p.state.flags
     c, e = _lits(p, bool(fl & re.S), icase or bool(fl & re.I))
@@ -466,7 +495,14 @@ ONE_BYTE_PLACES = 2400  # at most, in all its alternatives
 def _unroll(q, most=32, dot=False, wide=ONE_BYTE, icase=False):
     """('|")x\\1 as 'x'|"x": groups that are one of a few strings, with what refers to them. A group of one byte of a
     class ((\\w)\\1\\1 is aaa|bbb|..) may be one of `wide` bytes; dot: . is also a line break; icase: case is ignored"""
-    refers = lambda q, k: any(op is C.GROUPREF and av == k or any(refers(x, k) for x in _inner(op, av)) for op, av in q)
+
+    def refers(q, i, last):  # last: of each group the last item of the whole expression that refers to it
+        for j, (op, av) in enumerate(q):
+            if op is C.GROUPREF:
+                last[av] = j if i is None else i
+            for x in _inner(op, av):
+                refers(x, j if i is None else i, last)
+        return last
 
     def put(q, k, v):
         o = []
@@ -487,9 +523,14 @@ def _unroll(q, most=32, dot=False, wide=ONE_BYTE, icase=False):
                 o.append((op, av))
         return o
 
-    q = list(q)
+    q, last = list(q), None
     for i, (op, av) in enumerate(q):
-        if op is C.SUBPATTERN and av[0] and not av[1] and not av[2] and refers(q[i + 1 :], av[0]):
+        if op is C.SUBPATTERN and av[0] and not av[1] and not av[2]:
+            last = refers(q, None, {}) if last is None else last
+            if len(last) > 100:  # each would be one more round over the whole expression, inside of the one before
+                raise ValueError("too many groups that are referred to: PCRE2 decides")
+            if last.get(av[0], 0) <= i:
+                continue
             v = _choices(av[3], most)
             if not v and wide:  # one byte of a class, once in the expression
                 v = _choices(av[3], wide, dot, icase)
@@ -609,7 +650,7 @@ def program(p, icase, wide=ONE_BYTE):
         return b""  # ([:=] is a set of two bytes, only [:..:] may be a class)
     try:
         t = sre.parse(p)
-    except re.error:  # only PCRE2 reads it
+    except (re.error, RecursionError):  # only PCRE2 reads it
         return b""
     fl = t.state.flags
     if fl & ~(re.I | re.S | re.M):

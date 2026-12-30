@@ -1,5 +1,6 @@
 # build outputs and links into /data20
 src/ilogs_search/build*/
+!src/ilogs_search/builders/
 data_root
 .venv
 slurm_logs

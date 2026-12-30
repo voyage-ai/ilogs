@@ -484,8 +484,16 @@ struct Paired {
             const auto size = [&](u64 d) {
                 return (d + 1 < nd ? s.doc_start[d + 1] : s.h.n - 1) - s.doc_start[d];
             };
-            for (u64 d = 0; d < nd; d++)
-                bytes[col.at(d)] += size(d);
+#pragma omp parallel
+            {
+                std::vector<u64> own(bytes.size());
+#pragma omp for schedule(static)
+                for (u64 d = 0; d < nd; d++)
+                    own[col.at(d)] += size(d);
+#pragma omp critical
+                for (size_t v = 0; v < own.size(); v++)
+                    bytes[v] += own[v];
+            }
             if (name == "tool")
                 for (auto& [code, events] : c.extra)
                     for (u32 d : events)
@@ -512,8 +520,11 @@ struct Paired {
 static void read_fields(const Cols& c, u64 nd, Facts& f, std::string& names, std::vector<u64>& keys) {
     for (size_t j = 0; j < c.scored.size(); j++) {
         const Col& s = c.c.at(c.scored[j]);
+        u16 best = f.best[j];
+#pragma omp parallel for schedule(static) reduction(max : best)
         for (u64 d = 0; d < nd; d++)
-            f.best[j] = std::max<u16>(f.best[j], (u16)(s.at(d) + 1));
+            best = std::max<u16>(best, (u16)(s.at(d) + 1));
+        f.best[j] = best;
         names += c.scored[j] + '\0';
     }
     names += '\0';
@@ -521,16 +532,21 @@ static void read_fields(const Cols& c, u64 nd, Facts& f, std::string& names, std
         names += name + '\0';
     if (c.c.count("time")) {
         const Col& t = c.c.at("time");
-        std::vector<u32> v(nd);
-        for (u64 d = 0; d < nd; d++)
-            v[d] = t.at(d);
-        f.first = nd ? *std::min_element(v.begin(), v.end()) : 0;
-        f.last = nd ? *std::max_element(v.begin(), v.end()) : 0;
-        for (u32& x : v)
-            x /= 3600;
-        std::sort(v.begin(), v.end());
-        v.erase(std::unique(v.begin(), v.end()), v.end());
-        for (u32 x : v) {
+        u32 first = ~0u, last = 0;
+        std::vector<u8> hours((~0u) / 3600 + 1);  // which there are
+#pragma omp parallel for schedule(static) reduction(min : first) reduction(max : last)
+        for (u64 d = 0; d < nd; d++) {
+            const u32 x = t.at(d);
+            first = std::min(first, x);
+            last = std::max(last, x);
+            if (u8& y = hours[x / 3600]; !__atomic_load_n(&y, __ATOMIC_RELAXED))
+                __atomic_store_n(&y, 1, __ATOMIC_RELAXED);
+        }
+        f.first = nd ? first : 0;
+        f.last = last;
+        for (u32 x = 0; x < hours.size(); x++) {
+            if (!hours[x])
+                continue;
             keys.push_back(Key::hour(x * 3600ULL));
             keys.push_back(Key::day(x * 3600ULL));
         }
@@ -628,7 +644,7 @@ static void segment(const std::string& dir, int T) {
     u64 id = Pieces::mix(nd ^ s.h.n << 32);
     for (u64 i = 0; i < key.rows / 64; i++)
         id = Pieces::mix(id ^ key.w[i]);
-    for (u64 i = 0; i < rows / 64; i += rows / 64 / 1024 + 1)
+    for (u64 i = 0; i < rows / 64; i++)  // all: a file of many segments is put in the place of those with its ids
         id = Pieces::mix(id ^ text.w[i]);
     f.id = id;
     CatalogHeader h;

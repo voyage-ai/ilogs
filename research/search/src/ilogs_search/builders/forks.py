@@ -12,26 +12,29 @@ then counts the work of one agent twice. Two general signs are used, and never t
                            the one that began first, then the one that went on alone first. In the others it is
                            inherited.
 
-Only the start of a session can be inherited: the stretch from its first copied event on, until events of its own
-follow each other (OWN_END in a row). Events without id and time inside the stretch belong to it. Without a marker
+Only the start of a session can be inherited: its events from the first copied one on, until events of its own
+follow each other (OWN_END in a row). Events without id and time between these belong to them.
+Events of other sessions can lie between them in the log. Without a marker
 a stretch counts only if MIN_COPIED of its events follow each other as they do in one other session, and an agent
 made one of them (words, a call or a result): two sessions that begin with the same prompt share no history, and
 neither do sessions that hold the same common event here and there.
 
   python ilogs_search/builders/forks.py SEGMENT [--out DIR] [--procs N]     forks.bin for a segment that has cols.bin,
-                                                 also for a finished one, without the prepared parts it was built from
+                                       also for a finished one, without the prepared parts it was built from
 """
 
 import argparse
 import json
 import multiprocessing as mp
 import os
+import subprocess
 import time
 
 import agents
 import arrays
 import numpy as np
 import orjson
+import processes
 
 NONE = 0xFFFFFFFF
 # marks of an event: it is a copy by what it says; it says that its session is a fork; an agent made it
@@ -51,6 +54,10 @@ def made(d, calls, results):
     return any(r in ("assistant", "gpt", "model") for r in roles)
 
 
+def undated(d):
+    return orjson.dumps({k: v for k, v in d.items() if k != "timestamp"})
+
+
 def key(d, raw, ident, seconds, by_agent=False):
     """(key, mark) of an event: equal keys in two sessions are the same event. Key 0: the event has neither id nor
     time, so equal bytes say nothing (a prompt that every session starts with)."""
@@ -65,7 +72,7 @@ def key(d, raw, ident, seconds, by_agent=False):
     if not seconds:
         return 0, mark
     if "timestamp" in d:  # the time of the line is not part of what it says
-        return agents.number(orjson.dumps({k: v for k, v in d.items() if k != "timestamp"})), mark
+        return agents.number(undated(d)), mark
     return agents.number(bytes(raw)), mark
 
 
@@ -92,8 +99,8 @@ def find(session, seconds, event, keys, marks, names):
         fork[session[event[marks & (COPIED | FORK_HEAD) > 0]]] = 1
         begun = np.full(names, FAR)
         timed = np.flatnonzero(seconds)
-        first = np.unique(session[timed], return_index=True)
-        begun[first[0]] = seconds[timed[first[1]]]
+        first, end = arrays.spans(session[timed], names)
+        begun[end > 0] = seconds[timed[first[end > 0]]]
         first_shared = np.full(names, FAR)
         s_shared = np.unique(ses[shared], return_index=True)
         first_shared[s_shared[0]] = e[shared][s_shared[1]]
@@ -104,8 +111,8 @@ def find(session, seconds, event, keys, marks, names):
         s_alone = np.unique(ses[alone], return_index=True)
         went_on[s_alone[0]] = seconds[e[alone][s_alone[1]]]
         first_event = np.full(names, FAR)
-        s_any = np.unique(session, return_index=True)
-        first_event[s_any[0]] = s_any[1]
+        first, end = arrays.spans(session, names)
+        first_event[end > 0] = first[end > 0]
         rank = np.empty(names, np.int64)
         rank[np.lexsort((first_event, went_on, begun, fork))] = np.arange(names)
         # the maker of a key: the best rank among its sessions; the first event of the key there is the original
@@ -139,11 +146,20 @@ def _starts(session, candidate, has_key, by_agent, says, origin, inherited):
     c = np.flatnonzero(candidate)
     if not len(c):
         return
-    bounds = np.flatnonzero(np.concatenate([[True], session[1:] != session[:-1]]))
-    stretch = np.searchsorted(bounds, c, side="right") - 1
-    for b in np.unique(stretch).tolist():
-        a, z = int(bounds[b]), int(bounds[b + 1]) if b + 1 < len(bounds) else len(session)
-        mine = np.flatnonzero(has_key[a:z] & ~candidate[a:z])  # events of its own, places in the stretch
+    # The events of these sessions, each session together: in the log those of others can be between them. Events that name
+    # no session (number 0) belong together only while they follow each other
+    wanted = np.zeros(int(session.max()) + 1, bool)
+    wanted[session[c]] = True
+    events = np.flatnonzero(wanted[session])
+    events = events[np.argsort(session[events], kind="stable")]
+    of = session[events]
+    candidate, has_key, by_agent, says, origins = (x[events] for x in (candidate, has_key, by_agent, says, origin))
+    new = (of[1:] != of[:-1]) | ((of[1:] == 0) & (np.diff(events) != 1))
+    bounds = np.append(np.flatnonzero(np.concatenate([[True], new])), len(of)).tolist()
+    for a, z in zip(bounds, bounds[1:]):
+        if not candidate[a:z].any():
+            continue
+        mine = np.flatnonzero(has_key[a:z] & ~candidate[a:z])  # events of its own, places in the session
         first = int(np.argmax(candidate[a:z]))
         if np.searchsorted(mine, first) > HEAD:
             continue
@@ -159,12 +175,12 @@ def _starts(session, candidate, has_key, by_agent, says, origin, inherited):
                 tail = later[copies[later] == copies[-1]]
                 end = int(tail[0])
         last = a + int(np.flatnonzero(candidate[a : a + end])[-1])
-        if says[a:z].any() or _in_a_row(session, candidate, has_key, by_agent, origin, a + first, last + 1):
-            inherited[a + first : last + 1] = True
+        if says[a:z].any() or _in_a_row(session, candidate, has_key, by_agent, origins, a + first, last + 1):
+            inherited[events[a + first : last + 1]] = True
 
 
 def _in_a_row(session, candidate, has_key, by_agent, origin, a, z):
-    """whether MIN_COPIED copied events of a stretch follow each other in the order of one other session, one of
+    """whether MIN_COPIED copied events, of the places a to z - 1, follow each other in the order of one other session, one of
     them made by an agent"""
     run, agent, before = 0, False, -1
     for e in np.flatnonzero(has_key[a:z] | candidate[a:z]).tolist():
@@ -230,6 +246,14 @@ def main():
     p.add_argument("--procs", type=int, default=mp.cpu_count())
     a = p.parse_args()
     t0 = time.time()
+    finished = not a.out and os.path.exists(a.index + "/sums.bin")
+    if finished:  # it gets new checksums afterwards: these would make damage that is there look right
+        from add import BIN, H, finish
+
+        said = subprocess.run([os.path.join(H, BIN, "ilogs_check"), a.index], capture_output=True, text=True)
+        wrong = [x for x in (said.stdout.splitlines()[:-1] + said.stderr.splitlines()) if "/forks.bin " not in x]
+        if wrong:
+            raise SystemExit("nothing was changed, as the segment is damaged: " + "; ".join(wrong[:3]))
     cols = json.load(open(a.index + "/cols.json"))["cols"]
     column = lambda k: np.memmap(  # noqa: E731
         a.index + "/cols.bin", cols[k]["type"], "r", cols[k]["offset"], (cols[k]["n"],)
@@ -244,8 +268,8 @@ def main():
     else:  # a finished segment has the texts itself
         for at in range(0, len(session), STRETCH):
             tasks.append((a.index + "/text.bin", a.index + "/doff.bin", at, seconds[at : at + STRETCH]))
-    with mp.Pool(max(1, min(a.procs, len(tasks)))) as pool:
-        got = pool.map(_part, tasks, chunksize=1)
+    with processes.Pool(max(1, min(a.procs, len(tasks)))) as pool:
+        got = pool.map(_part, tasks)
     base = np.cumsum([0] + [g[3] for g in got])[:-1]
     event = np.concatenate([g[0] + b for g, b in zip(got, base)])
     names = len(json.load(open(a.index + "/sessions.json")))
@@ -260,6 +284,8 @@ def main():
         names,
         arrays.stamp_of(session),
     )
+    if finished:
+        finish([a.index])
     print(json.dumps({**done, "seconds": round(time.time() - t0, 1)}))
 
 

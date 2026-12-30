@@ -63,7 +63,8 @@ for i in range(21):
 state = json.load(open(work + "/new/state.json"))
 assert state["ranks"] and all(os.path.exists(f) for f, _ in state["ranks"]), state
 if r.random() < 0.5:  # a segment of an older version
-    os.remove(state["segments"][-1][0] + "/ranks.bin")
+    for f in ("ranks.bin", "sums.bin"):
+        os.remove(f"{state['segments'][-1][0]}/{f}")
 json.dump({k: state[k] for k in ("segments", "deleted")}, open(work + "/plain/state.json", "w"))
 S = Search(index, ram=False, new_dir=work + "/new")
 files = [os.path.basename(f) for f in S.ix.files() if "rank" in os.path.basename(f)]

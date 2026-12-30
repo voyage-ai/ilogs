@@ -87,7 +87,6 @@ int main(int argc, char** argv) {
         return 1;
     // the index is opened without the files that this program and the ones after it write
     setenv("ILOGS_NOROWS", "1", 1);
-    setenv("ILOGS_NOSTARTS", "1", 1);
     const std::string dir = argv[1];
     const int T = atoi(argv[2]);
     omp_set_num_threads(T);

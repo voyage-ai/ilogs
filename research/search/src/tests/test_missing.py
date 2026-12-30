@@ -10,7 +10,7 @@ import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + "/.."
-sys.path[:0] = [HERE, HERE + "/ilogs_search", HERE + "/ilogs_search/builders"]  # builders: up to v14
+sys.path[:0] = [HERE, HERE + "/ilogs_search/builders", HERE + "/ilogs_search/builders"]  # builders: up to v14
 from add import build
 from audit import Audit, AuditError
 from search import Search

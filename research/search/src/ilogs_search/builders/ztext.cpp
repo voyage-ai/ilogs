@@ -2,8 +2,9 @@
 // Re-stores the text and/or metadata of every shard of an ilogs index (INDEX = a shard dir or a dir of shard_*) as
 // independent zstd blocks of BLOCK raw bytes (NAME.zst + NAME.zix, see ZBlocks in ilogs_search.hpp), optionally with a
 // zstd dictionary of DICT_KB KiB trained on blocks of the shard (NAME.zdict). The index then reads them instead of
-// text.bin / meta.bin / the prepare parts (those are left in place; delete them to save the space). Prints one JSON
-// line per shard and kind: raw and stored bytes, compress and dictionary-training seconds.
+// text.bin / meta.bin / the prepare parts (those are left in place; delete them to save the space, then `ilogs_check
+// write SEGMENT`: sums.bin names them). Prints one JSON line per shard and kind: raw and stored bytes, compress and
+// dictionary-training seconds.
 #include "builders.hpp"
 #include "zdict.h"
 #include <dirent.h>
@@ -78,21 +79,18 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
         o += size[b];
     }
     ix.push_back(o);
-    FILE* f = fopen((base + ".zst").c_str(), "wb");
-    for (auto& x : out)
-        fwrite(x.data(), 1, x.size(), f);
-    fclose(f);
-    if (!dict.empty()) {
-        f = fopen((base + ".zdict").c_str(), "wb");
-        fwrite(dict.data(), 1, dict.size(), f);
-        fclose(f);
+    const FilePieces blocks(base + ".zst", 0);
+    u64 at = 0;
+    for (auto& x : out) {
+        blocks.put(x.data(), x.size(), at);
+        at += x.size();
     }
+    blocks.close();
+    if (!dict.empty())
+        write_whole(base + ".zdict", dict.data(), dict.size(), 1);
     // written last: its presence switches the index to the blocks. It appears whole: other builders open the segment
     // meanwhile
-    f = fopen((base + ".zix.tmp").c_str(), "wb");
-    fwrite(ix.data(), 8, ix.size(), f);
-    fclose(f);
-    rename((base + ".zix.tmp").c_str(), (base + ".zix").c_str());
+    write_whole(base + ".zix", ix.data(), ix.size() * 8, 1);
     printf("{\"shard\": \"%s\", \"kind\": \"%s\", \"raw\": %llu, \"stored\": %llu, \"blocks\": %llu, \"dict\": %zu, "
            "\"train_s\": %.3f, \"compress_s\": %.3f}\n",
            dir.c_str(), kind, (unsigned long long)n, (unsigned long long)(o + ix.size() * 8 + dict.size()),

@@ -19,9 +19,9 @@ inline bool Runner::segments(const RxAlts& A, const RxAlts::Alt& a, std::vector<
         if (!y.lit->open(y.rx->T, y.rx->T.root, s.h.C))
             y.lit = nullptr;
         if (!y.lit && !switches().no_scan)
-            y.scan = RxScan::of(y.rx->T, s.h.C, y.rx->behind);
+            y.scan = RxScan::of(y.rx->T, s.h.C, y.rx->behind, rate());
         RxGate r;
-        r.open(*G, y.rx->T, 0, y.rx->pairs);
+        r.open(*G, y.rx->T, s.h.C, 0, y.rx->pairs);
         y.g = Gate(s, *G, {}, {});
         if (r.never || (r.on && r.rest.empty())) {
             y.g.on = true;
@@ -150,7 +150,7 @@ template <class M> void Runner::ask_zones(Work::Own& o, size_t first, bool back,
                     at.assign(1, {0, len});
                     if (g[first].on) {
                         const u32 u = 64 * w + __builtin_ctzll(v);
-                        g[first].rx.spans(e, u, g[first].end(u), len, G->h->part, at);
+                        g[first].rx.spans(e, u, g[first].end(u), len, G->h->part, nullptr, at);
                     }
                     if (at.empty() || !len)
                         continue;
@@ -161,6 +161,46 @@ template <class M> void Runner::ask_zones(Work::Own& o, size_t first, bool back,
         }
     if (disk_reads() == was)
         o.skip = 15;
+}
+// Are the texts on a disk, so that they are read in rounds (texts.hpp)?
+inline bool Runner::texts_in_rounds() const {
+    return g_on_disk && !s.text.z && s.text.parts.size() == 1 && G && G->h;
+}
+// The zones 0 .. k - 1 in runs that are read together by one thread: read(from, number, who). events(i): of zone i.
+// After a run for which hardly anything came from the disk this thread goes on zone by zone, which takes less time when
+// all is in memory: one(i, who), until as much had to be read in a run
+template <class V, class F, class O>
+inline void Runner::in_runs(size_t k, int T, Work& W, V events, F read, O one) const {
+    const std::vector<Gate>& g = W.own[0].g;
+    double lists = 0;
+    for (auto& x : g)
+        lists += x.on ? x.rx.keys : 0;
+    std::vector<double> v(k);
+    double all = 0;
+    for (size_t i = 0; i < k; i++)
+        all += v[i] = lists + events(i);
+    const double each = T > 1 ? std::clamp(all / (4 * T), TOGETHER / 16., (double)TOGETHER) : TOGETHER;
+    std::vector<size_t> from;
+    double sum = each;
+    for (size_t i = 0; i < k; sum += v[i++])
+        if (sum >= each) {
+            from.push_back(i);
+            sum = 0;
+        }
+    par(T, from.size(), [&](size_t j, int who) {
+        size_t i = from[j];
+        const size_t e = j + 1 < from.size() ? from[j + 1] : k;
+        auto& skip = W.own[who].skip;
+        if (skip) {
+            const auto was = disk_reads();
+            for (; i < e && disk_reads() - was < FEW_READS; i++)
+                one(i, who);
+            if (i < e)
+                skip = 0;
+        }
+        if (i < e)
+            read(i, e - i, who);
+    });
 }
 // the same for the events d[a, e), which are read as a whole
 inline void Runner::ask_events(const std::vector<u32>& d, size_t a, size_t e) const {
@@ -201,12 +241,12 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
     if (raw)
         for (size_t i = 0; i < std::min<size_t>(k, 24); i++)
             hint(&s.doc_start[c[i].d]);
-    const auto spans = [&](size_t i, u32 y, u64 len) -> const RxGate::Spans& {
+    const auto spans = [&](size_t i, u32 y, const u8* p, u64 len) -> const RxGate::Spans& {
         auto& x = f.at[y];
         if (!o.g[y].on)
             x.assign(1, {0, len});
         else
-            o.g[y].rx.spans(c[i].d, c[i].u, o.g[y].end(c[i].u), len, G->h->part, x);
+            o.g[y].rx.spans(c[i].d, c[i].u, o.g[y].end(c[i].u), len, G->h->part, p, x);
         return x;
     };
     // the text of the events ahead: where it is, the parts to read first, and their first bytes into the cache
@@ -231,7 +271,7 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
         u64 p = 0, z = x.len;
         if (!x.one) {
             x.y = back ? K - 1 : 0;
-            spans(i, x.y, x.len);
+            spans(i, x.y, x.p, x.len);
             x.at.swap(f.at[x.y]);
             const auto& S = x.at;
             if (S.empty())
@@ -263,10 +303,10 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
         u64 len = x.len;
         const u8* p = have ? x.p : text(c[i].d, len, o.t);
         const auto where = [&](u32 y) -> const RxGate::Spans& {
-            return have && y == x.y ? x.at : spans(i, y, len);
+            return have && y == x.y ? x.at : spans(i, y, p, len);
         };
         f.choose();
-        if (have && x.one ? f.one(p, len) : f.back() ? f.backward(p, len, where) : f.forward(p, len, where))
+        if (have && x.one ? f.one(p, len) : f.back() ? f.backward(p, len, where) : f.forward(c[i].d, p, len, where))
             out(c[i].d);
     }
 }
@@ -282,32 +322,49 @@ inline std::vector<u32> Runner::in_order(const std::vector<Seg>& segs, const std
     const int U = d.size() < 16 ? 1 : q.T;
     if (W.own.size() < (size_t)U)
         W.own.resize(U);
+    const auto map = [&](size_t j, u64* m) {
+        const u64 z = zs[j].first, *st = G->starts + z * GW;
+        if (!m)
+            return z;
+        const size_t i1 = j + 1 < zs.size() ? zs[j + 1].second : d.size();
+        memset(m, 0, sizeof(Gate::Map));
+        u64 at = G->first[z];
+        u32 w = 0;
+        for (size_t i = zs[j].second; i < i1; i++) {
+            for (u32 k; d[i] >= at + (k = __builtin_popcountll(st[w])); w++)
+                at += k;
+            m[w] |= _pdep_u64(1ULL << (d[i] - at), st[w]);
+        }
+        return z;
+    };
+    const auto one = [&](size_t j, int who) {
+        Gate::Map m;
+        const u64 z = map(j, m.data());
+        walk(segs, W, who, z, m.data(), sure, [&](u64 x) { W.own[who].good.push_back((u32)x); });
+    };
+    if (texts_in_rounds()) {
+        W.own[0].open(segs, W);
+        in_runs(
+            zs.size(), U, W, [&](size_t i) { return (i + 1 < zs.size() ? zs[i + 1].second : d.size()) - zs[i].second; },
+            [&](size_t j, size_t k, int who) {
+                auto& o = W.own[who];
+                o.open(segs, W);
+                read_texts(
+                    o, &segs, sure, *this, k, [&](size_t i, u64* m) { return map(j + i, m); },
+                    [&](u32 x) { o.good.push_back(x); });
+            },
+            one);
+        return gather(W);
+    }
     par(U, zs.size(), [&](size_t j, int who) {
         auto& o = W.own[who];
-        const auto map = [&](size_t j, u64* m) {
-            const u64 z = zs[j].first, *st = G->starts + z * GW;
-            if (!m)
-                return z;
-            const size_t i1 = j + 1 < zs.size() ? zs[j + 1].second : d.size();
-            memset(m, 0, sizeof(Gate::Map));
-            u64 at = G->first[z];
-            u32 w = 0;
-            for (size_t i = zs[j].second; i < i1; i++) {
-                for (u32 k; d[i] >= at + (k = __builtin_popcountll(st[w])); w++)
-                    at += k;
-                m[w] |= _pdep_u64(1ULL << (d[i] - at), st[w]);
-            }
-            return z;
-        };
         if (g_on_disk && j % ZONES_ASKED == 0) {
             o.open(segs, W);
             const bool back = o.f->back();
             ask_zones(o, back ? segs.size() - 1 : 0, back, std::min(ZONES_ASKED, zs.size() - j),
                       [&](size_t i, u64* m) { return map(j + i, m); });
         }
-        Gate::Map m;
-        const u64 z = map(j, m.data());
-        walk(segs, W, who, z, m.data(), sure, [&](u64 x) { o.good.push_back((u32)x); });
+        one(j, who);
     });
     return gather(W);
 }
@@ -330,7 +387,9 @@ inline bool Runner::zone_map(const EvSet& a, u64 z, u64* m) const {
 
 // f(zone, thread, put) for the zones of the lists with events of a; put(event), in ascending order, adds one to o.
 // ask(zones, k, thread): on a disk, before the first of k zones
-template <class A, class F> inline void Runner::put_zones(const EvSet& a, EvSet& o, int T, A ask, F f) const {
+// In rounds: read(zones, k, thread, put) for runs of them instead, unless the files turn out to be in memory
+template <class A, class F, class R>
+inline void Runner::put_zones(const EvSet& a, EvSet& o, int T, Work& W, A ask, F f, R read) const {
     std::vector<u32> v;
     for (u64 z = 0; z < G->h->nz; z++) {
         const u64 x = G->first[z], e = G->first[z + 1];
@@ -340,14 +399,7 @@ template <class A, class F> inline void Runner::put_zones(const EvSet& a, EvSet&
         if (any)
             v.push_back((u32)z);
     }
-    if (v.size() > 256)
-        for (size_t i = 0; i < 32; i++)
-            std::swap(
-                v[i],
-                v[i * (v.size() / 32)]);  // events of all ages first: what is learned on them holds for the others
-    par(T, v.size(), [&](size_t j, int who) {
-        if (g_on_disk && j % ZONES_ASKED == 0)
-            ask(&v[j], std::min(ZONES_ASKED, v.size() - j), who);
+    const auto one = [&](size_t j, int who) {
         u64 at = ~0ULL, w = 0;
         const auto end = [&] {
             if (w) {
@@ -365,6 +417,35 @@ template <class A, class F> inline void Runner::put_zones(const EvSet& a, EvSet&
             return true;
         });
         end();
+    };
+    if (texts_in_rounds()) {
+        ask(v.data(), 0, 0);  // opens the gates
+        in_runs(
+            v.size(), T, W,
+            [&](size_t i) {
+                u64 c = 0;
+                for (u64 b = G->first[v[i]] / 64; b <= (G->first[v[i] + 1] - 1) / 64; b++)
+                    c += __builtin_popcountll(a.w[b]);
+                return c;
+            },
+            [&](size_t j, size_t k, int who) {
+                read(&v[j], k, who, [&](u64 d) {
+                    __atomic_fetch_or(&o.w[d >> 6], 1ULL << (d & 63), __ATOMIC_RELAXED);
+                    __atomic_store_n(&o.z[d >> 12], (u8)1, __ATOMIC_RELAXED);
+                });
+            },
+            one);
+        return;
+    }
+    if (v.size() > 256)
+        for (size_t i = 0; i < 32; i++)
+            std::swap(
+                v[i],
+                v[i * (v.size() / 32)]);  // events of all ages first: what is learned on them holds for the others
+    par(T, v.size(), [&](size_t j, int who) {
+        if (g_on_disk && j % ZONES_ASKED == 0)
+            ask(&v[j], std::min(ZONES_ASKED, v.size() - j), who);
+        one(j, who);
     });
 }
 
@@ -378,6 +459,8 @@ inline void Runner::in_order(const std::vector<Seg>& segs, const EvSet& a, Work&
     const auto ask = [&](const u32* z, size_t k, int who) {
         auto& o = W.own[who];
         o.open(segs, W);
+        if (!k)
+            return;
         const bool back = o.f->back();
         ask_zones(o, back ? segs.size() - 1 : 0, back, k, [&](size_t i, u64* m) {
             if (m)
@@ -385,10 +468,22 @@ inline void Runner::in_order(const std::vector<Seg>& segs, const EvSet& a, Work&
             return (u64)z[i];
         });
     };
-    put_zones(a, out, T, ask, [&](u64 z, int who, auto put) {
+    const auto one = [&](u64 z, int who, auto put) {
         Gate::Map m;
         if (zone_map(a, z, m.data()))
             walk(segs, W, who, z, m.data(), sure, put);
+    };
+    put_zones(a, out, T, W, ask, one, [&](const u32* z, size_t k, int who, auto put) {
+        auto& o = W.own[who];
+        o.open(segs, W);
+        read_texts(
+            o, &segs, sure, *this, k,
+            [&](size_t i, u64* m) {
+                if (m)
+                    zone_map(a, z[i], m);
+                return (u64)z[i];
+            },
+            put);
     });
 }
 
@@ -410,7 +505,7 @@ inline void Runner::make(Work& W) const {
         W.R.reset(new Runner(s, C, r, G));
         RxGate x;
         if (G && G->h && r.rx->fw)
-            x.open(*G, r.rx->T, r.rx->behind, r.rx->pairs);
+            x.open(*G, r.rx->T, s.h.C, r.rx->behind, r.rx->pairs);
         W.gate = Gate(s, G ? *G : NOGRAMS, {}, {});
         if (x.never || (x.on && x.rest.empty())) {
             W.gate.on = true;
@@ -427,28 +522,54 @@ inline std::vector<u32> Runner::holds(const std::vector<u32>& d, Work& W) const 
     if (W.own.size() < (size_t)U)
         W.own.resize(U);
     const Runner& R = *W.R;
-    if (W.gate.on) {
+    const Rx& X = *R.q.rx;
+    const bool rounds = texts_in_rounds() && X.fw && !X.one && !X.any && !X.never;
+    if (W.gate.on || rounds) {
         const auto zs = zones_of(d);
         EvSet::P b = EvSet::get(n);
         for (u32 x : d)
             b->add(x);
         const u64* bits = b->w.data();
-        par(U, zs.size(), [&](size_t j, int who) {
+        const auto one = [&](size_t j, int who) {
             auto& w = W.own[who];
-            if (w.g.empty())
-                w.g.push_back(W.gate);
-            if (g_on_disk && j % ZONES_ASKED == 0)
-                ask_zones(w, 0, false, std::min(ZONES_ASKED, zs.size() - j), [&](size_t i, u64* m) {
-                    if (m)
-                        zone_map(*b, zs[j + i].first, m);
-                    return (u64)zs[j + i].first;
-                });
             if (R.cands(w.g[0], zs[j].first, 0, n, w.c, bits))
                 R.check(w.g[0], w.c, -1, true, w.t, 1e300, [&](u64 x) {
                     w.good.push_back((u32)x);
                     return true;
                 });
-        });
+        };
+        if (rounds) {
+            W.own[0].g.assign(1, W.gate);
+            in_runs(
+                zs.size(), U, W,
+                [&](size_t i) { return (i + 1 < zs.size() ? zs[i + 1].second : d.size()) - zs[i].second; },
+                [&](size_t j, size_t k, int who) {
+                    auto& w = W.own[who];
+                    if (w.g.empty())
+                        w.g.push_back(W.gate);
+                    read_texts(
+                        w, nullptr, 0, R, k,
+                        [&](size_t i, u64* m) {
+                            if (m)
+                                zone_map(*b, zs[j + i].first, m);
+                            return (u64)zs[j + i].first;
+                        },
+                        [&](u32 x) { w.good.push_back(x); });
+                },
+                one);
+        } else
+            par(U, zs.size(), [&](size_t j, int who) {
+                auto& w = W.own[who];
+                if (w.g.empty())
+                    w.g.push_back(W.gate);
+                if (g_on_disk && j % ZONES_ASKED == 0)
+                    ask_zones(w, 0, false, std::min(ZONES_ASKED, zs.size() - j), [&](size_t i, u64* m) {
+                        if (m)
+                            zone_map(*b, zs[j + i].first, m);
+                        return (u64)zs[j + i].first;
+                    });
+                one(j, who);
+            });
         for (u32 x : d) {
             b->w[x >> 6] = 0;
             b->z[x >> 12] = 0;
@@ -490,13 +611,26 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
     };
     const auto ask = [&](const u32* z, size_t k, int who) {
         open(W.own[who]);
+        if (!k)
+            return;
         ask_zones(W.own[who], 0, false, k, [&](size_t i, u64* m) {
             if (m)
                 zone_map(a, z[i], m);
             return (u64)z[i];
         });
     };
-    put_zones(a, out, T, ask, [&](u64 z, int who, auto put) {
+    const auto read = [&](const u32* z, size_t k, int who, auto put) {
+        open(W.own[who]);
+        read_texts(
+            W.own[who], nullptr, 0, R, k,
+            [&](size_t i, u64* m) {
+                if (m)
+                    zone_map(a, z[i], m);
+                return (u64)z[i];
+            },
+            put);
+    };
+    const auto one = [&](u64 z, int who, auto put) {
         auto& w = W.own[who];
         open(w);
         auto& g = w.g[0];
@@ -521,7 +655,7 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
                 return;
             x.p = s.text.addr(e);
             if (g.on)
-                g.rx.spans(d, c[i].u, g.end(c[i].u), x.len, G->h->part, x.at, &x.to);
+                g.rx.spans(d, c[i].u, g.end(c[i].u), x.len, G->h->part, x.p, x.at, &x.to);
             else {
                 x.at.assign(1, {0, x.len});
                 x.to = x.len;
@@ -544,19 +678,15 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
                 ahead(i + 6);
             auto& x = w.next[i % 8];
             bool ok = false;
-            w.t.dfa->next_event();
             if (!x.p)
                 ok = R.text_ok(c[i].d, -1, w.t);
             else
-                for (auto& y : x.at)
-                    if (R.rx_run(*w.t.dfa, x.p, y.first, y.second, x.len, x.to, w.t.seen)) {
-                        ok = true;
-                        break;
-                    }
+                ok = R.rx_spans(*w.t.dfa, c[i].d, x.p, x.at, x.len, x.to, w.t.seen);
             if (ok)
                 put(c[i].d);
         }
-    });
+    };
+    put_zones(a, out, T, W, ask, one, read);
 }
 
 }  // namespace ilogs_search

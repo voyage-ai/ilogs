@@ -13,12 +13,6 @@ static inline u32 zones_with(const StDir& x) {
     const __m256i e = _mm256_maskz_loadu_epi16(0x3FFF, x.e);
     return _mm256_test_epi16_mask(e, _mm256_set1_epi16(8191));
 }
-// ORs 14 bits into a bitmap at bit i
-static inline void put14(u64* m, u64 i, u64 bits) {
-    m[i >> 6] |= bits << (i & 63);
-    if ((i & 63) > 50)
-        m[(i >> 6) + 1] |= bits >> (64 - (i & 63));
-}
 
 struct Places {
     static constexpr u32 MOST = 341;
@@ -89,40 +83,23 @@ static inline u32 ones_of_both(const u64* a, const u64* b) {
 // one set, read zone after zone
 struct ZoneAt {
     Sets::View v;
-    u64 line = ~0ULL;                              // of the directory: `at` is for it
+    u64 line = ~0ULL;  // of the directory: `entry` and `at` are for it
+    const StDir* entry[Sets::DEPTH + 1];
     alignas(32) uint16_t at[Sets::DEPTH + 1][16];  // where the data of its zones starts, from that of the first
     explicit ZoneAt(const Sets::View& x) : v(x) {}
     u32 count(u64 z) const { return v.count(z); }
 
-    // bytes of 14 zones with entries e; f: those of the sets that these refer to (Sets::bytes, 14 at a time)
-    static __m256i sizes(__m256i e, __m256i f) {
-        const __m256i M = _mm256_set1_epi16(8191), one = _mm256_set1_epi16(1), c = _mm256_and_si256(e, M),
-                      p = _mm256_and_si256(f, M), t = _mm256_srli_epi16(e, 13),
-                      few = _mm256_min_epu16(c, _mm256_sub_epi16(_mm256_set1_epi16(4096), c));
-        const auto packed = [&](__m256i x) { /* 12 bits each */
-                                             return _mm256_srli_epi16(
-                                                 _mm256_add_epi16(_mm256_add_epi16(x, x), _mm256_add_epi16(x, one)), 1);
-        };
-        __m256i l = packed(few);
-        l = _mm256_mask_add_epi16(l, _mm256_cmpgt_epu16_mask(few, _mm256_set1_epi16(Sets::SHORT)), few,
-                                  _mm256_set1_epi16(16));
-        l = _mm256_mask_mov_epi16(l, _mm256_cmpgt_epu16_mask(few, _mm256_set1_epi16(Sets::FEW)),
-                                  _mm256_set1_epi16(512));
-        l = _mm256_maskz_mov_epi16(_mm256_testn_epi16_mask(t, t), l);
-        l = _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(Sets::LESS)),
-                                  packed(_mm256_sub_epi16(p, c)));
-        return _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(Sets::BITS)),
-                                     _mm256_srli_epi16(_mm256_add_epi16(p, _mm256_set1_epi16(7)), 3));
-    }
     void read_line(u64 q) {
         line = q;
+        for (int k = 0; k < v.n; k++)
+            entry[k] = &v.entry(k, q);
         const auto load = [&](int k) {
-            return k < v.n ? _mm256_maskz_loadu_epi16(0x3FFF, v.g[k][q].e) : _mm256_setzero_si256();
+            return k < v.n ? _mm256_maskz_loadu_epi16(0x3FFF, entry[k]->e) : _mm256_setzero_si256();
         };
         __m256i e = load(0);
         for (int k = 0; k < v.n; k++) {
             const __m256i f = load(k + 1);
-            __m256i s = sizes(e, f);  // then the sums of those before
+            __m256i s = Sets::sizes(e, f);  // then the sums of those before
             s = _mm256_permutexvar_epi16(_mm256_set_epi16(14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 15),
                                          s);  // (zones 14, 15: 0)
             const auto up = [&](__m256i x, __mmask16 m, __m256i by) {
@@ -145,16 +122,18 @@ struct ZoneAt {
             read_line(q);
         a.n = 0;
         for (int k = 0; k < v.n; k++) {
-            const u32 x = v.g[k][q].e[j];
+            const u32 x = entry[k]->e[j];
             if (!(x & 8191))
                 return;
             const u32 t = x >> 13;
             if (t == Sets::SAME)
                 continue;
-            const u8* b = v.d[k] + v.g[k][q].at + at[k][j];
+            const u8* b = v.d[k] + entry[k]->at + at[k][j];
             a.p[a.n] = b;
             a.e[a.n++] = x;
             hint(b);
+            if (__builtin_expect(g_on_disk, 0))
+                hint_pages(b, Sets::bytes(x, k + 1 < v.n ? entry[k + 1]->e[j] : 0, 4096));
             if (t == Sets::RAW) {
                 const u32 y = Sets::raw_bytes(x & 8191, 4096);
                 for (u32 i = 64; i < y; i += 64)
@@ -170,8 +149,13 @@ struct ZoneSets {
     // is the zone a list of places at its first step?
     static bool is_list(const At& a, u32 all) {
         const u32 c = a.n ? a.e[a.n - 1] & 8191 : 0;
-        return c <= Sets::FEW && 2 * c <= all;
+        return c <= Places::MOST && 2 * c <= all;
     }
+    // is it better taken as a list than as bits? One that is stored alone with more places than WordPlaces hold gives
+    // its bits as fast as a list; with more steps the bits take longer
+    static bool as_list(const At& a, u32 all) { return is_list(a, all) && (a.n > 1 || (a.e[0] & 8191) <= Sets::WORDS); }
+    // its events
+    static u32 count(const At& a) { return a.n ? a.e[0] & 8191 : 0; }
     // the zone as a list. false: it has no such list
     static bool places(const At& a, Places& o) {
         int k = a.n - 1;
@@ -181,10 +165,12 @@ struct ZoneSets {
         }
         const u32 c = a.e[k] & 8191;
         const u8* p = a.p[k];
-        if (c > Sets::FEW)
+        if (c > Places::MOST)
             return false;
-        if (!raw_list(p, c, o.p))
-            return false;
+        if (c <= Sets::SHORT)
+            unpack12(p, c, o.p);
+        else
+            short_list(p, c, c <= Sets::WORDS, o.p);
         o.n = c;
         while (k-- > 0) {
             const u32 left = a.e[k] & 8191;
@@ -224,7 +210,7 @@ struct ZoneSets {
     static u32 hits(const At& a, u32 all, const u64* m, Places& room, u64* t) {
         if (!a.n)
             return 0;
-        if (is_list(a, all) && places(a, room))
+        if (as_list(a, all) && places(a, room))
             return probe(room.p, room.n, m);
         int k = a.n - 1, last = k;  // last: the last step that needs the bits of those before
         for (int i = 0; i < k; i++)
@@ -324,18 +310,22 @@ struct ZoneSets {
         } else {
             const bool no = c > few;
             const u32 m = no ? few : c;
-            if (!raw_list(a.p[i], m, list)) {
+            if (m > Sets::SHORT) {
                 alignas(64) u64 t[64];
-                bits(a, 0, all, t);
-                return keep_in(p, k, t);
+                Sets::raw(a.p[i], c, all, t);
+                if (i)
+                    ones_before((const u8*)t, 64, before);
+                in_bits((const u8*)t, i > 0);
+            } else {
+                unpack12(a.p[i], m, list);
+                list[m] = 0xFFFF;
+                keep([&](uint16_t x, uint16_t& rank) {
+                    const u32 b = below(x, m);
+                    const bool in = list[b] == x;
+                    rank = (uint16_t)(no ? x - b : b);
+                    return (u32)(in != no);
+                });
             }
-            list[m] = 0xFFFF;
-            keep([&](uint16_t x, uint16_t& rank) {
-                const u32 b = below(x, m);
-                const bool in = list[b] == x;
-                rank = (uint16_t)(no ? x - b : b);
-                return (u32)(in != no);
-            });
         }
         for (u32 have = c; i-- > 0 && k; have = a.e[i] & 8191) {
             if (a.e[i] >> 13 == Sets::BITS) {
@@ -372,23 +362,115 @@ struct ZoneSets {
             at += _mm512_reduce_add_epi64(c);
         }
     }
-    // c places as they are stored at the first step, up to FEW. false: all 256 of a stretch are left out there
-    static bool raw_list(const u8* p, u32 c, uint16_t* o) {
-        if (c <= Sets::SHORT) {
-            unpack12(p, c, o);
-            return true;
-        }
-        const u8* q = p + 16;
-        u32 at = 0;
-        for (u32 g = 0; g < 16; g++) {
-            const __m512i G = _mm512_set1_epi16((short)(g << 8));
-            for (u32 i = 0; i < p[g]; i += 32)
+    // how many of the bits up to each of the 64 are set, that bit too
+    static __m512i ranks(u64 m) {
+        const __m512i byte = _mm512_set_epi64(0x0707070707070707LL, 0x0606060606060606LL, 0x0505050505050505LL,
+                                              0x0404040404040404LL, 0x0303030303030303LL, 0x0202020202020202LL,
+                                              0x0101010101010101LL, 0),
+                      up_to = _mm512_set1_epi64((long long)0xFF7F3F1F0F070301ULL);
+        const u64 below = (u64)_mm_cvtsi128_si64(_mm_popcnt_epi8(_mm_cvtsi64_si128((long long)m))) * 0x0101010101010100;
+        return _mm512_add_epi8(
+            _mm512_popcnt_epi8(_mm512_and_si512(_mm512_shuffle_epi8(_mm512_set1_epi64((long long)m), byte), up_to)),
+            _mm512_shuffle_epi8(_mm512_set1_epi64((long long)below), byte));
+    }
+    static __m512i iota8() {
+        alignas(64) static const auto I = [] {
+            std::array<u8, 64> x;
+            for (int i = 0; i < 64; i++)
+                x[i] = (u8)i;
+            return x;
+        }();
+        return _mm512_load_si512(I.data());
+    }
+    // c places that are stored as WordPlaces or BytePlaces, 64 at a time: the words (bytes) that begin up to a place
+    // are counted, and the number tells which of those that are not empty is its own
+    static void short_list(const u8* p, u32 c, bool words, uint16_t* o) {
+        words ? word_list(p, c, o) : byte_list(p, c, o);
+    }
+    static void word_list(const u8* p, u32 c, uint16_t* o) {
+        alignas(64) static const auto SEVEN = [] {  // to each word the 7 bytes with its 8 places
+            std::array<u8, 64> a;
+            for (int i = 0; i < 64; i++)
+                a[i] = (u8)(i / 8 * 7 + std::min(i % 8, 6));
+            return a;
+        }();
+        u64 which;
+        memcpy(&which, p, 8);
+        const __m512i own = _mm512_maskz_compress_epi8(which, iota8()), low6 = _mm512_set1_epi8(63);
+        u64 ended = 1;  // the place before was the last of its word
+        u32 have = 0;   // words that began before
+        p += 8;
+        for (u32 i = 0; i < c; i += 64, p += 56, o += 64) {
+            const __m512i x = _mm512_multishift_epi64_epi8(
+                _mm512_set1_epi64(0x312A231C150E0700LL),
+                _mm512_permutexvar_epi8(_mm512_load_si512(SEVEN.data()), _mm512_loadu_si512(p)));
+            const u64 last = _mm512_test_epi8_mask(x, _mm512_set1_epi8(64)), first = last << 1 | ended;
+            ended = last >> 63;
+            const __m512i w =
+                _mm512_permutexvar_epi8(_mm512_add_epi8(ranks(first), _mm512_set1_epi8((char)(have - 1))), own);
+            have += (u32)__builtin_popcountll(first);
+            const auto put = [&](uint16_t* o, __m256i w, __m256i x) {
                 _mm512_storeu_si512(
-                    o + at + i,
-                    _mm512_or_si512(G, _mm512_cvtepu8_epi16(_mm256_loadu_si256((const __m256i*)(q + at + i)))));
-            at += p[g];
+                    o, _mm512_or_si512(_mm512_slli_epi16(_mm512_cvtepu8_epi16(w), 6), _mm512_cvtepu8_epi16(x)));
+            };
+            const __m512i l = _mm512_and_si512(x, low6);
+            put(o, _mm512_castsi512_si256(w), _mm512_castsi512_si256(l));
+            if (c - i > 32)
+                put(o + 32, _mm512_extracti64x4_epi64(w, 1), _mm512_extracti64x4_epi64(l, 1));
         }
-        return at == c;
+    }
+    static void byte_list(const u8* p, u32 c, uint16_t* o) {
+        alignas(64) static const auto THREE = [] {  // to each word the 3 bytes with its 8 places
+            std::array<u8, 64> a;
+            for (int i = 0; i < 64; i++)
+                a[i] = (u8)(i / 8 * 3 + std::min(i % 8, 2));
+            return a;
+        }();
+        // the bytes that are not empty, without the highest of their 9 bits: those from number `half` on have it
+        u8 own[1 + 512 + 64];
+        own[0] = 0;
+        u32 n = 1, half = 0;
+        for (u32 i = 0; i < 8; i++) {
+            u64 k;
+            memcpy(&k, p + 8 * i, 8);
+            if (i == 4)
+                half = n;
+            _mm512_storeu_si512(
+                own + n, _mm512_maskz_compress_epi8(k, _mm512_add_epi8(iota8(), _mm512_set1_epi8((char)(i << 6)))));
+            n += (u32)__builtin_popcountll(k);
+        }
+        p += 64;
+        const u8* low = p + BytePlaces::bytes(c) / 4;
+        u64 ended = 1;  // the place before was the last of its byte
+        u32 at = 0;     // the number of its byte
+        for (u32 i = 0; i < c; i += 64, p += 8, low += 24, o += 64) {
+            const __m512i x = _mm512_and_si512(
+                _mm512_multishift_epi64_epi8(
+                    _mm512_set1_epi64(0x15120F0C09060300LL),
+                    _mm512_permutexvar_epi8(_mm512_load_si512(THREE.data()),
+                                            _mm512_castsi256_si512(_mm256_loadu_si256((const __m256i*)low)))),
+                _mm512_set1_epi8(7));
+            u64 last;
+            memcpy(&last, p, 8);
+            const u64 first = last << 1 | ended;
+            ended = last >> 63;
+            const u32 one = first & 1;
+            const __m512i r = _mm512_sub_epi8(ranks(first), _mm512_set1_epi8((char)one)),
+                          b = _mm512_permutexvar_epi8(r, _mm512_loadu_si512(own + at + one));
+            const u64 high = half <= at + one ? ~0ULL
+                             : half - at - one > 63
+                                 ? 0
+                                 : _mm512_cmpge_epu8_mask(r, _mm512_set1_epi8((char)(half - at - one)));
+            at += (u32)__builtin_popcountll(first);
+            const auto put = [&](uint16_t* o, __m256i b, __m256i x, u32 high) {
+                const __m512i y =
+                    _mm512_or_si512(_mm512_slli_epi16(_mm512_cvtepu8_epi16(b), 3), _mm512_cvtepu8_epi16(x));
+                _mm512_storeu_si512(o, _mm512_mask_add_epi16(y, high, y, _mm512_set1_epi16(2048)));
+            };
+            put(o, _mm512_castsi512_si256(b), _mm512_castsi512_si256(x), (u32)high);
+            if (c - i > 32)
+                put(o + 32, _mm512_extracti64x4_epi64(b, 1), _mm512_extracti64x4_epi64(x, 1), (u32)(high >> 32));
+        }
     }
     // the bits of the zone after the steps down to `to`
     static void bits(const At& a, int to, u32 all, u64* m) {

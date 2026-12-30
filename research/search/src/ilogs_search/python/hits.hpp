@@ -205,13 +205,11 @@ struct Find {
                 if (rx && rx->ok && rx->fw)
                     df.reset(new RxDfa(*rx->fw));
                 if (df && !looks(rx->T, rx->T.root)) {
-                    if (!rx->bw)
-                        try {
-                            bw = Rx::backward(rx->T, s.h.C);
-                        } catch (const std::length_error&) {
-                        }
-                    if (rx->bw || bw)
-                        db.reset(new RxDfa(rx->bw ? *rx->bw : *bw));
+                    try {
+                        bw = Rx::backward(rx->T, s.h.C);
+                        db.reset(new RxDfa(*bw));
+                    } catch (const std::length_error&) {
+                    }
                 }
             }
             if (rx && !one && rx->ok && !rx->far) {
@@ -358,9 +356,13 @@ struct Find {
     size_t back(const u8* p, size_t e, size_t n) {
         RxDfa& d = *db;
         const RxNfa& N = d.N;
+        if (d.full())
+            d.clear();
         u32 s = d.first(e < n ? N.kind(p[e]) : RxNfa::EDGE) & ~RxDfa::FAST;
         size_t i = e;
         for (;;) {
+            if (d.full())
+                s = d.alone(s);
             const u32 t = d.to(s, i ? N.cls[p[i - 1]] : N.W);
             if (t == RxDfa::MATCH)
                 return i;
@@ -477,9 +479,11 @@ static void show(std::vector<Shown>& v, Find* F, size_t width) {
         hint(x.s->doc_start + x.d);
         hint(x.s->meta_start + x.d);
     }
-    for (auto& x : v)
+    for (auto& x : v) {
+        x.s->meta_of(x.d);
         if (const ZBlocks* z = x.s->meta.z)
             hint(z->off + x.s->meta_start[x.d] / z->B);
+    }
     for (auto& x : v) {
         const Shard& s = *x.s;
         if (const ZBlocks* z = s.meta.z)
@@ -500,7 +504,7 @@ static void show(std::vector<Shown>& v, Find* F, size_t width) {
     for (size_t j = 0; j < v.size(); j++) {
         Shown& x = v[j];
         const Shard& s = *x.s;
-        const u64 a = s.meta_start[x.d], e = s.meta_start[x.d + 1];
+        const auto [a, e] = s.meta_of(x.d);
         const auto& B = s.meta.base;
         if (!s.meta.z && e <= B[s.meta.part_of(a) + 1])
             x.m = (const char*)s.meta.addr(a);
@@ -543,8 +547,15 @@ static PyObject* later_text(PyObject* o) {
         std::string own;
         u64 n;
         const u8* p = event_text(*l->s, l->d, n, own);
-        hint_pages(p, std::min<u64>(n, 1 << 22));
-        return to_str(p, n);
+        hint_pages(p, n);
+        PyObject* t = to_str(p, n);
+        try {
+            g_disk.settle();
+        } catch (...) {
+            Py_XDECREF(t);
+            throw;
+        }
+        return t;
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return nullptr;
@@ -713,6 +724,14 @@ static PyObject* field_name(const char* k, u32 n) {
     }
     return o;
 }
+// after an error of Python: if the pages that were read are damaged, that is the error
+static void say_damage() {
+    try {
+        g_disk.settle();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+    }
+}
 // score: null, or a new reference; first: right after the id, as rank() has it
 static PyObject* hit_of(const Shown& x, PyObject* score, bool first, bool cut) {
     PyObject* h = PyObject_CallNoArgs((PyObject*)hit_type);
@@ -745,6 +764,8 @@ static PyObject* hit_of(const Shown& x, PyObject* score, bool first, bool cut) {
         Py_XDECREF(l);
         Py_XDECREF(j);
         Py_XDECREF(d);
+        if (!ok)
+            say_damage();
     }
     ok = ok && put(h, K_text, later_new(x.own, x.d));
     if (cut && ok) {

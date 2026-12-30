@@ -813,6 +813,7 @@ int main(int argc, char** argv) {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(b.T)
     for (int k = 0; k < b.B; k++)
         b.read_texts(b.out[k]);
+    text_read(s);
     const double t3 = now();
     b.lay_out();
     if (b.ranks)

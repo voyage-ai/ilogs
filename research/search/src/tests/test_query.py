@@ -237,7 +237,7 @@ for n in range(N):
         if i not in GONE
         and (f is None or ev(f, F[i]))
         and all(any(lo(c) in lo(d) for c in y) for y in cl)
-        and not any(q in d for q in no)
+        and not any(lo(q) in lo(d) for q in no)
         and (R is None or R.search(d))
         and (not fz or close(fz, d, ty))
     ]

@@ -7,6 +7,8 @@ The scores of a prepared part do not change when its events come into a larger s
 import argparse, contextlib, ctypes, functools, json, multiprocessing as mp, os, sys, time, zlib
 import numpy as np
 
+import processes
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", ".."))
 from ilogs import classifier as C, _ngram
 
@@ -18,11 +20,20 @@ def code(raw):
     return np.clip(np.rint((np.clip(raw, -8, 8) + 8) * 255 / 16), 0, 255).astype(np.uint8)
 
 
+def text_of(p):
+    """the file with the text of a prepared part, or of a whole segment (a folder)"""
+    return p + ("/text.bin" if os.path.isdir(p) else ".text")
+
+
+def starts_of(p):
+    return np.fromfile(p + ("/doff.bin" if os.path.isdir(p) else ".doff"), np.uint64)
+
+
 def stretches(pre, size=1 << 22):
     """the events of all parts in stretches of about `size` bytes of text: (part, first event, past the last)"""
     for p in pre:
-        off = np.fromfile(p + ".doff", np.uint64).astype(np.int64)
-        cut = np.unique(np.searchsorted(off, np.arange(0, os.path.getsize(p + ".text"), size)))
+        off = starts_of(p).astype(np.int64)
+        cut = np.unique(np.searchsorted(off, np.arange(0, os.path.getsize(text_of(p)), size)))
         for lo, hi in zip(cut, np.append(cut[1:], len(off))):
             yield p, int(lo), int(hi)
 
@@ -30,12 +41,12 @@ def stretches(pre, size=1 << 22):
 def stretch(a):
     k, (pre, lo, hi), names = a
     names_, ms = C._resolve(names)
-    off = np.fromfile(pre + ".doff", np.uint64).astype(np.int64)
-    end = np.append(off[1:], os.path.getsize(pre + ".text"))[lo:hi]
+    off = starts_of(pre).astype(np.int64)
+    end = np.append(off[1:], os.path.getsize(text_of(pre)))[lo:hi]
     off = off[lo:hi]
     out = np.zeros((len(ms), hi - lo), np.uint8)
     if hi > lo:
-        with open(pre + ".text", "rb") as f:
+        with open(text_of(pre), "rb") as f:
             f.seek(off[0])
             t = f.read(end[-1] - off[0])
         x = [t[a + 1 : b].decode("utf-8", "replace") for a, b in zip(off - off[0], end - off[0])]
@@ -109,10 +120,8 @@ def all_at_once(pre, names, threads):
     if j is None:
         return None
     lib, table, ms = j
-    text = [
-        np.memmap(p + ".text", np.uint8, "r") if os.path.getsize(p + ".text") else np.zeros(0, np.uint8) for p in pre
-    ]
-    off = [np.fromfile(p + ".doff", np.uint64) for p in pre]
+    text = [np.memmap(f, np.uint8, "r") if os.path.getsize(f) else np.zeros(0, np.uint8) for f in map(text_of, pre)]
+    off = list(map(starts_of, pre))
     out = np.zeros((len(ms), sum(map(len, off))), np.uint8)
     scale = np.concatenate([m._scale for m in ms]).astype(np.float32)
     const = np.concatenate([m._const for m in ms]).astype(np.float32)
@@ -127,8 +136,8 @@ def all_at_once(pre, names, threads):
 def one_by_one(pre, names, procs):
     """the scores by ilogs.classify itself, in many processes"""
     todo = [(k, x, names) for k, x in enumerate(stretches(pre))]
-    with mp.get_context("fork").Pool(min(procs, len(todo))) as pool:
-        res = sorted(pool.imap_unordered(stretch, todo, chunksize=1), key=lambda r: r[0])
+    with processes.Pool(min(procs, len(todo))) as pool:
+        res = pool.map(stretch, todo)
     return np.concatenate([r[2] for r in res], 1)
 
 
@@ -174,12 +183,18 @@ def main(argv=None):
     p.add_argument("index")
     p.add_argument("--classifiers", default=",".join(C.CATEGORIES))
     p.add_argument("--procs", type=int, default=mp.cpu_count())
+    p.add_argument("--keep", type=int, default=0, help="1: keep the scores of every prepared part next to it")
+    p.add_argument("--nice", type=int, default=0, help="step back for other processes that want the same CPUs")
     a = p.parse_args(argv)
+    os.nice(a.nice)
     names = a.classifiers.split(",")
     t0 = time.time()
-    pre = [l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")]
     names_ = C._resolve(names)[0]  # loaded once, shared by forked workers
-    s = scores(pre, names, a.procs)
+    if a.keep:
+        s = scores([l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")], names, a.procs)
+    else:
+        s = all_at_once([a.index], names, a.procs)
+        s = one_by_one([a.index], names, a.procs) if s is None else s
     at = 0
     with open(a.index + "/scores.bin.tmp", "wb") as f, open(a.index + "/scores.txt.tmp", "w") as g:
         for k, nm in enumerate(names_):

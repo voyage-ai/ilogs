@@ -460,6 +460,7 @@ def check_absent(folder):
     want = ask(Search(path, threads=2))
     names = ("calls.bin", "sess.bin", "swarm.txt", "swarm.bin", "swarm.vals")
     keep = {n: open(f"{path}/{n}", "rb").read() for n in names}
+    os.remove(f"{path}/sums.bin")  # with checksums such a segment is refused (test_damage.py)
     for n in ("calls.bin", "sess.bin"):
         for bad in (keep[n][:-8], keep[n][:40], b"", keep[n][:32] + b"\1" * 8 + keep[n][40:]):
             open(f"{path}/{n}", "wb").write(bad)
@@ -523,12 +524,12 @@ if __name__ == "__main__":
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     check_formats()
     for x in range(int(os.environ.get("ROUNDS", 4))):
-        with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             n = check_segments(random.Random(seed * 1000 + x), tmp)
             if not x:
                 check_absent(tmp)
                 check_metadata(tmp)
         print(f"random log {x}: {n} events, one segment and three ok")
     for shard in sys.argv[2:]:
-        with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             check_shard(shard, tmp)

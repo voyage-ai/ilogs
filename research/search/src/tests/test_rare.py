@@ -104,6 +104,76 @@ env = {**os.environ, "PYTHONPATH": f"{H}:{H}/ilogs_search", "ILOGS_RX_STEPS": "3
 got = subprocess.run([sys.executable, "-c", code, W + "/zones", x], env=env, stdout=-1, check=True).stdout.decode()
 assert got.strip() == str({tuple(want[:10])}), got
 
+# The matches of an expression with the highest scores, those with at least a score, and the newest are the same whether
+# the events are read in that order, their sets are, or all matches are found by the way of a count
+words = ["alpha", "beta", "verify your account", "password", "gamma"]
+texts = [
+    json.dumps({"role": "tool" if i % 5 == 1 else "user", "timestamp": 1782864000 + i % 400, "content": x})
+    for i in range(6 * 4096)
+    for x in [f"{words[i * 7 % 5]} {i * 7919 % 10007:05d}" + " and more" * (i % 3)]
+]
+segment("ways", texts, ["phishing"])
+S = Search(W + "/ways")
+every = S.raw(rank="phishing", limit=len(texts))
+score = dict(zip(map(int, every["top"]), map(int, every["scores"])))
+assert len(score) == len(texts) and len(set(score.values())) > 2
+tests = [
+    (x, w, rank, k, least)
+    for x in (r"[a-z]+ 0\d{4}", r"beta \d+7\b", "a{2}", r'\d{5}"', "(password|gamma) 00[0-9]+ and", "^.{9,}more")
+    for w in (None, ["role", "Eq", "tool"], ["time", "Gte", 1782864390])
+    for rank in ("phishing", "time", "")
+    for k in (1, 10, 700, 10**5)
+    for least in ((0, sorted(score.values())[len(texts) * 9 // 10]) if rank == "phishing" else (0,))
+]
+code = """import json, sys; from search import Search; S = Search(sys.argv[1])
+for x, w, rank, k, least in json.loads(sys.argv[2]):
+    a = S.raw(regex=x, where=w, rank=rank, limit=k, least=least)
+    print(*a["top"], int("count" in a["plan"]))"""
+kept = [lambda i: True, lambda i: i % 5 == 1, lambda i: i % 400 >= 390]
+for steps in ("0", "5", "300"):
+    env = {**os.environ, "PYTHONPATH": f"{H}:{H}/ilogs_search", "ILOGS_RX_STEPS": steps}
+    got = subprocess.run([sys.executable, "-c", code, W + "/ways", json.dumps(tests)], env=env, stdout=-1, check=True)
+    counted = set()  # tests of the ways of a count, by their ranks
+    for (x, w, rank, k, least), line in zip(tests, got.stdout.decode().split("\n")):
+        ok = kept[0 if not w else 1 if w[0] == "role" else 2]
+        want = [i for i, t in enumerate(texts) if ok(i) and score[i] >= least and re.search(x, t)]
+        by = {"phishing": lambda i: (-score[i], -i), "time": lambda i: (-(i % 400), -i), "": lambda i: -i}[rank]
+        *top, way = map(int, line.split())
+        if least:  # those below may be left out, but need not be
+            top = [i for i in top if score[i] >= least]
+        assert top == sorted(want, key=by)[:k], (steps, x, w, rank, k, least)
+        counted.update([rank] * way)
+    assert steps != "5" or len(counted) == 3, counted
+
+# The same in several segments, of one event, of empty ones and of others, with the first and the last events deleted
+parts = [
+    ["alpha 01234"],
+    [""] * 70,
+    ["", "beta 7", *(json.loads(x)["content"] for x in texts[:5000]), "", "gamma 1", ""],
+]
+segment("one", parts[0], ["phishing"])
+S = Search(W + "/one")
+for i, x in enumerate(parts[1:]):
+    S.add([logs(f"more{i}", x)])
+texts = sum(parts, [])
+score = {f: S.raw(rank=f, limit=len(texts)) for f in ("phishing", "time")}
+score = {f: dict(zip(map(int, a["top"]), map(int, a["scores"]))) for f, a in score.items()}
+dead = {0, 1, 70, 71, 73, len(texts) - 1}
+S.delete(sorted(dead))
+tests = [
+    (x, None, rank, k, 0)
+    for x in ("^$", "^", "$", r"\d+$", "^beta", r"[a-z]+ 0\d{4}", "more$", "nowhere")
+    for rank in ("phishing", "time", "")
+    for k in (1, 10, 10**5)
+]
+for steps in ("0", "1", "5"):
+    env = {**os.environ, "PYTHONPATH": f"{H}:{H}/ilogs_search", "ILOGS_RX_STEPS": steps}
+    got = subprocess.run([sys.executable, "-c", code, W + "/one", json.dumps(tests)], env=env, stdout=-1, check=True)
+    for (x, _, rank, k, _), line in zip(tests, got.stdout.decode().split("\n")):
+        want = [i for i, t in enumerate(texts) if i not in dead and re.search(x, t)]
+        want.sort(key=lambda i: (-score[rank][i] if rank else 0, -i))
+        assert list(map(int, line.split()))[:-1] == want[:k], (steps, x, rank, k)
+
 # A file in more than 100 parts keeps the order of its events
 os.makedirs(W + "/many")
 shutil.move(logs("a", [f"{i:04d} " + "x" * 1000 for i in range(250)]), W + "/many")
@@ -163,6 +233,7 @@ assert open(W + "/all", "rb").read() == open(W + "/z", "rb").read()
 new = [f"{W}/empty.new/new_{i}" for i in range(66)]
 for d in new:
     shutil.copytree(W + "/kept", d)
+    os.remove(d + "/sums.bin")
     with open(d + "/route.bin", "r+b") as f:
         f.write(struct.pack("<Q", 0x3147544143534C49))
 with open(W + "/empty.new/state.json", "w") as f:
@@ -198,7 +269,7 @@ def ask(plan, seconds=20, **q):
     end = time.time() + seconds
     while time.time() < end:
         with contextlib.suppress(ConnectionError):
-            a = serve.Cluster(plan, seconds=2).raw("event", count=True)
+            a = serve.Cluster(plan, seconds=2).raw("event", count=True, allow_missing=True)
             if "loading" not in a["missing"].values():
                 return a
         time.sleep(0.2)
@@ -227,6 +298,36 @@ strangers = [socket.create_connection(plan["machines"][0]) for _ in range(300)]
 a = ask(plan)
 os.kill(pid, signal.SIGKILL)
 assert a and a["events"] == 500
+
+
+# A search can end in an error and leave pages that it read to the next one of the same thread, which compares them. If they
+# are of a damaged piece that is not searched any more, that is no error of the next search
+def old_page():
+    search, times = serve._Pieces.search, iter(range(2))  # the search that finds the damage, and the next one
+
+    def f(*a):
+        if next(times, None) is not None:
+            raise RuntimeError(W + "/kept2/grams.bin is damaged: this is only a test")
+        return search(*a)
+
+    serve._Pieces.search = f
+
+
+shutil.copytree(W + "/kept", W + "/kept2")
+s = socket.create_server(("127.0.0.1", 0), backlog=4096)
+piece = {"new_dir": None, "events": 500, "on": [0]}
+plan = dict(plan, machines=[s.getsockname()], pieces=[dict(piece, index=W + x) for x in ("/kept", "/kept2")])
+if not (pid := os.fork()):
+    old_page()
+    serve.run(plan, 0, workers=1, listening=s, threads=1)
+s.close()
+assert ask(plan)["events"] == 1000
+try:
+    a = serve.Cluster(plan, seconds=20).raw(regex="even[t]", count=True, allow_missing=True)
+finally:
+    os.kill(pid, signal.SIGKILL)
+assert a["events"] == 500 and a["missing"] == {1: serve.WHY[1]}, a
+shutil.rmtree(W + "/kept2")
 
 # Long events with long runs of the bytes that an expression looks for: at most of their places a match can begin, and the
 # automaton went on to the end of the event from every one of them, so that a search took minutes or hours. ILOGS_SCAN:
@@ -266,7 +367,7 @@ T += [
 ] + [runs(rnd.randrange(70, 600), "abc7", 70, "\n .") for _ in range(1500)]
 segment("runs", T)
 subprocess.run(
-    [sys.executable, "-c", ask, H, H + "/ilogs_search", W + "/runs"],
+    [sys.executable, "-c", ask, H, H + "/ilogs_search/builders", W + "/runs"],
     check=True,
     timeout=300,
     env=dict(os.environ, ILOGS_SCAN="1"),
@@ -292,6 +393,20 @@ for p in (-1, 0, 1e-5, 2e-4, 4e-4, 0.01, 0.5, 0.99, 0.9999, 1, 2):
     for op, f in ("Gt", float.__gt__), ("Gte", float.__ge__), ("Lt", float.__lt__), ("Lte", float.__le__):
         a = S.raw(where=["jailbreak", op, p], count=True, limit=0)["events"]
         assert a == sum(f(x, float(p)) for x in shown), (op, p, a)
+
+# The last event of a segment is the only one with an ending: the separator after it is not counted, and with several
+# segments the whole one was left out
+A, B = ["ab %d" % i for i in range(40)], ["line %d x" % i for i in range(300)] + ["line 7 xyz"]
+segment("end_a", A)
+parts = segment("end_b", B)
+os.makedirs(W + "/end_new")
+with open(W + "/end_new/state.json", "w") as f:
+    json.dump({"segments": [[W + "/end_b", parts]], "deleted": []}, f)
+S = Search(W + "/end_a", new_dir=W + "/end_new")
+for x in (r"xyz$", r"\d xyz$", r"(?i)XYZ$", r"abc|yz$", r"x$", r"9$"):
+    want = [i for i, t in enumerate(A + B) if re.search(x, t)]
+    a = S.raw(regex=x, count=True, limit=1000)
+    assert (a["events"], sorted(a["top"])) == (len(want), want), (x, a["events"], len(want))
 
 # The end of the last event of a segment after 46 bytes or more: the table of long strings was asked for it, which does
 # not have the byte behind this event
@@ -378,6 +493,21 @@ for i, (name, f) in enumerate(
     got = [h["text"] for h in f(S)["hits"]]
     assert not Merged.todo and got and all("cat" in x for x in got), (name, got)
 
+# Events without a byte next to a filter that most events pass: they have only an empty span to read, which was skipped
+texts = [["", "ab", "", "x\n\ny", "\n", "7 error", "abc", "yz q"][k * k % 11 % 8] for k in range(3000)]
+segment("empty", texts)
+S = Search(W + "/empty")
+for x, f in {
+    "^$": lambda t: "" in t.split("\n")[: -1 if t.endswith("\n") else None] or not t,
+    r"^\s*$": None,
+    "^q?$": None,
+}.items():
+    a = S.raw(regex=x, count=True, limit=3000)
+    b = S.raw(regex=x, where=["bytes", "Gte", 0], count=True, limit=3000)
+    assert (a["events"], a["top"]) == (b["events"], b["top"]), (x, a["events"], b["events"], b["plan"])
+    assert {i for i, t in enumerate(texts) if not t} <= set(b["top"]), x
+    assert f is None or b["top"][::-1] == [i for i, t in enumerate(texts) if f(t)], x
+
 # near() with a filter alone as its second side: an event that a fork inherited is not one of its own
 from audit import Audit
 
@@ -407,7 +537,7 @@ for own, rest in ((True, 14), (False, 24)):
     assert A.group("own work", by="pattern", against="rest", own=own)["rest"] == rest
     assert "rest" not in A.group(None, by="pattern", against="rest", own=own)
 
-# An add() or a merge() whose process is killed leaves an unfinished segment on the disk and lists in memory: the next one
+# An add() or a merge() whose process is killed leaves an unfinished segment on the disk: the next one
 # removes them, but not what another process is making, nor a segment that is finished and in state.json
 code = """import os, signal, sys, time; sys.path[:0] = sys.argv[1:3]
 import add
@@ -415,7 +545,6 @@ from search import Search
 S, how, real = Search(sys.argv[3]), sys.argv[4], add.build
 def build(files, out, *a, **k):
     r = real(files, out, *a, **k)
-    open(add.in_memory(out) + ".filter", "w").close()
     if how == "busy":
         print("busy", flush=True)
         time.sleep(100)
@@ -438,28 +567,27 @@ S.add([more], threads=2)
 S.add([more], threads=2)
 there = lambda: {f for f in os.listdir(NEW) if not f.startswith(".nfs")}  # (NFS: removed files that are still open)
 kept = there()
-in_memory = lambda: glob.glob(glob.escape(add.in_memory(NEW)) + "*")
 run = lambda how: subprocess.Popen([sys.executable, "-c", code, H, H + "/ilogs_search/builders", W + "/left", how, more],
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
 for how in ("killed", "merge"):
-    assert run(how).wait() == -signal.SIGKILL and len(there()) > len(kept) and len(in_memory()) == 1, how
+    assert run(how).wait() == -signal.SIGKILL and len(there()) > len(kept), how
     with add.place(NEW):
         pass
-    assert there() == kept and not in_memory(), (how, there(), in_memory())
-assert run("error").wait() == 1 and there() == kept and not in_memory()
+    assert there() == kept, (how, there())
+assert run("error").wait() == 1 and there() == kept
 p = run("busy")
 p.stdout.readline()
 now = there()
 with add.place(NEW), add.place(NEW):  # two at a time in one process, too
     assert len(glob.glob(NEW + "/new_*.lock")) == 3
-assert now > kept and there() == now and in_memory()  # not touched while it is made
+assert now > kept and there() == now  # not touched while it is made
 os.killpg(p.pid, signal.SIGKILL)
 p.wait()
 assert run("late").wait() == -signal.SIGKILL
 S = Search(W + "/left")
 assert S.count("one") == 6 and glob.glob(NEW + "/new_*.lock")  # 3 segments with 2 events each, and a lock that is left
 S.add([more], threads=2)
-assert not glob.glob(NEW + "/new_*.lock") and not in_memory()
+assert not glob.glob(NEW + "/new_*.lock")
 assert Search(W + "/left").count("one") == S.count("one") == 8
 # What another machine began stays, with one warning: its lock may not be seen here
 other = NEW + "/new_0"
@@ -488,6 +616,163 @@ with contextlib.suppress(ImportError):
     build([part], W + "/from_parquet", 1, 0, (), several=True)
     S = Search(W + "/from_parquet")
     assert [S.ix.doc_text(i) for i in range(S.ix.ndocs())] == [b"one", b"", b"three"]
+
+# ignore_case goes for `none` too, in all ways of searching; (?i) in an expression only for the expression
+import re
+
+T = [
+    f"{a} {b} {i}"
+    for i, (a, b) in enumerate(
+        [(a, b) for a in ("error", "Error", "ok") for b in ("retry", "Retry", "RETRY", "again")] * 3
+    )
+]
+T += ["error\nRetry", "Error\nagain"]
+kinds = ["ab"[i % 2] for i in range(len(T))]
+for j, part in enumerate((range(0, 20), range(20, len(T)))):
+    with open(W + "/none.jsonl", "w") as f:
+        f.writelines(json.dumps({"text": T[i], "source": kinds[i]}) + "\n" for i in part)
+    if j:
+        S.add([W + "/none.jsonl"], threads=1)
+    else:
+        build([W + "/none.jsonl"], W + "/none", 1, 0, (), several=True)
+        S = Search(W + "/none")
+for gone in ((), (3, 9, 22)):
+    if gone:
+        S.delete(gone)
+    for q in (dict(text="error"), dict(any=["error", "ok"]), dict(regex="err.r"), dict(regex="(?i)err.r"), dict(regex="(?i)error"),
+              dict(regex="(?i)error|ok", text="r"), dict(regex=r"(?i)(error|ok)(?=\s)"), dict(regex=r"error$", text="e"), {}):  # fmt: skip
+        for no in (["retry"], ["Retry"], ["RETRY", "again"], ["not there"]):
+            for ic in (False, True):
+                for where in (None, ["source", "Eq", "a"]):
+                    low = str.lower if ic else str
+                    x = re.compile(q.get("regex", ""), re.M | (re.I if ic else 0))
+                    want = [i for i, t in enumerate(T) if i not in gone and x.search(t) and (not where or kinds[i] == "a")
+                            and low(q.get("text", "")) in low(t) and ("any" not in q or any(low(y) in low(t) for y in q["any"]))
+                            and not any(low(y) in low(t) for y in no)][::-1]  # fmt: skip
+                    kw = dict(q, none=no, ignore_case=ic, where=where)
+                    assert (
+                        list(S.raw(**kw, limit=100)["top"]) == list(S.raw(**kw, limit=100, rank="time")["top"]) == want
+                    ), kw
+                    assert S.raw(**kw, limit=2)["top"] == want[:2] and S.raw(**kw, count=True)["events"] == len(want), (
+                        kw
+                    )
+                    assert S.raw(**kw, by="source")["groups"] == {
+                        k: n for k in "ab" if (n := sum(kinds[i] == k for i in want))
+                    }, kw
+                    assert [int(i) for i in S.all_events(**kw)] == want[::-1], kw
+                    assert Audit(S).events(dict(kw)).ids.tolist() == want[::-1], kw
+
+# merge() when old segments cannot be deleted, as on a network drive while searches have them open: it is done, without an
+# error, and the next change removes them. The text of deleted events goes at once
+import gc
+
+for d in glob.glob(W + "/merged*"):
+    shutil.rmtree(d)
+for n in range(4):
+    with open(W + "/part.jsonl", "w") as f:
+        f.writelines(json.dumps({"text": f"one {n} secret{i}", "source": "x"}) + "\n" for i in range(5))
+    if n:
+        S.add([W + "/part.jsonl"], threads=2)
+    else:
+        build([W + "/part.jsonl"], W + "/merged", 1, 0, (), several=True)
+        S = Search(W + "/merged", ram=False)
+S.delete([6])
+real_rmdir, NEW = os.rmdir, W + "/merged.new/"
+names = lambda: {os.path.basename(x) for x in glob.glob(NEW + "new_*")}
+before, other = names(), Search(W + "/merged", ram=False)
+
+
+def rmdir(path, *a, **k):
+    raise OSError(39, "Directory not empty", path)
+
+
+os.rmdir = rmdir
+try:
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("always", UserWarning)
+        S.merge(threads=2)
+        assert not w
+        S.merge(threads=2, drop=True)
+        assert len(w) == 1 and "deleted events" in str(w[0].message) and NEW + "new_" in str(w[0].message)
+finally:
+    os.rmdir = real_rmdir
+assert S.count("one") == Search(W + "/merged").count("one") == 19 and other.count("one") == 19
+assert len([x for x in names() if x.endswith(".lock")]) == 4 and len(names() & before) >= 3
+texts = b"".join(open(x, "rb").read() for x in glob.glob(NEW + "**/*.text", recursive=True))
+assert b"secret0" in texts and b"one 1 secret1" not in texts
+del other
+gc.collect()
+S.add([W + "/part.jsonl"], threads=2)
+kept = {x for x in names() if not x.endswith(".prep")}
+assert S.count("one") == Search(W + "/merged").count("one") == 24 and len(kept) == 2, names()
+assert kept == {os.path.basename(d) for d, _ in json.load(open(NEW + "state.json"))["segments"]}
+
+
+# after merges nothing of a segment that is gone is open or in the addresses of this process, in memory or on the disk
+def opened(folder):
+    """what this process has open or mapped of the changes in a folder"""
+    x = [os.readlink(f) for f in glob.glob("/proc/self/fd/*") if os.path.lexists(f)] + open(
+        "/proc/self/maps"
+    ).read().split("\n")
+    return {y for f in x for y in re.findall(re.escape(folder) + r"\.new/([\w.]+)", f)}
+
+
+for ram in (True, False):
+    for d in glob.glob(W + "/open*"):
+        shutil.rmtree(d)
+    build([W + "/part.jsonl"], W + "/open", 1, 0, (), several=True)
+    S = Search(W + "/open", ram=ram)
+    for n in range(5):
+        for _ in range(3):
+            S.add([W + "/part.jsonl"], threads=2)
+        if n % 2:
+            S.tabulate(threads=2)
+        for q in (
+            dict(text="one"),
+            dict(text="secret1", none=["x"]),
+            dict(regex="s.*[12]"),
+            dict(text="secrey", fuzzy=True),
+        ):
+            S.raw(count=True, **({"fuzzy": "secret3"} if "fuzzy" in q else q))
+        S.rank_raw(["one", "secret2"], limit=5)
+        assert opened(W + "/open"), "the look at the process finds nothing at all"
+        if n == 2:
+            S.delete([7])
+        S.merge(threads=2, drop=n == 3)
+        gc.collect()
+        said = open(W + "/open.new/state.json").read()
+        old = {x for x in opened(W + "/open") if x.split(".")[0] not in said}
+        assert not old, (ram, n, old)
+        assert S.count("one") == Search(W + "/open").count("one") == 5 + 15 * (n + 1) - (n >= 2)
+
+# a state.json written by hand names segments of another folder: merge() leaves them as they are, and says so
+for drop in (False, True):
+    for d in glob.glob(W + "/hand*"):
+        shutil.rmtree(d)
+    build([W + "/part.jsonl"], W + "/hand", 1, 0, (), several=True)
+    os.makedirs(W + "/hand_far")
+    far = [f"{W}/hand_far/s{n}" for n in (1, 2)]
+    far = [(d, build([W + "/part.jsonl"], d, 1, 0, (), several=True)[0]) for d in far]
+    os.makedirs(W + "/hand.new")
+    with open(W + "/hand.new/state.json", "w") as f:
+        json.dump({"segments": far, "deleted": [7]}, f)
+    S = Search(W + "/hand")
+    S.add([W + "/part.jsonl"], threads=2)
+    inside = lambda: [x for x in glob.glob(W + "/hand_far/**/*", recursive=True) if os.path.isfile(x)]
+    files = lambda: {x: open(x, "rb").read() for x in inside()}
+    was = files()
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("always", UserWarning)
+        S.merge(threads=2, drop=drop)
+    said = " ".join(str(x.message) for x in w)
+    assert len(w) == 1 and "not deleted by merge()" in said and "tries again" not in said, said
+    assert all(d in said for d, _ in far) and ("deleted events" in said) == drop, said
+    assert files() == was and len(was) > 20
+    assert S.count("one") == Search(W + "/hand").count("one") == 19 and len(S.ix.dirs) == 2
+    here = [x for x in glob.glob(W + "/hand.new/new_*") if not x.endswith(".prep")]
+    assert here == [json.load(open(W + "/hand.new/state.json"))["segments"][0][0]], here
 
 # a ranking that gets a lower bound from elsewhere, as those of a server do, has every event above it: the sums that say
 # which zones and segments can reach it are rounded, each in its own way
@@ -521,6 +806,101 @@ for n in range(12):
             for k in (1, 10, 1000):
                 b = S.rank_raw(words, limit=k, floor=math.nextafter(x, 0))
                 assert list(zip(b["scores"], b["top"])) == [y for y in every if y[0] >= x][:k], (n, words, x, k)
+
+# a folder without an index, or that has lost added segments, is refused: "no matches" would be a wrong answer
+from search import NoIndex
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for d in ("void", "raw logs", "table", "good"):
+    os.makedirs(f"{W}/{d}")
+shutil.copy(W + "/part.jsonl", W + "/raw logs/a.jsonl")
+open(W + "/table/x.parquet", "w").close()
+
+
+def refused(folder, *words, **options):
+    """Search and the tools on the command line say so, with the folder"""
+    try:
+        Search(folder, **options)
+    except NoIndex as e:
+        assert all(x in str(e) for x in words), e
+    else:
+        raise AssertionError(folder + " was opened")
+    if options:
+        return
+    for command in (
+        ["audit_cli.py", folder, "find", "one"],
+        ["audit_cli.py", folder, "serve"],
+        ["audit_mcp.py", folder],
+    ):
+        x = subprocess.run(
+            [sys.executable, HERE + "/" + command[0], *command[1:]], capture_output=True, text=True, input=""
+        )
+        assert x.returncode and not x.stdout and "Traceback" not in x.stderr, (command, x)
+        assert all(y in x.stderr for y in words), x.stderr
+
+
+for ram in (True, False):
+    refused(W + "/void", "no index in " + W + "/void", ram=ram)
+refused(W + "/void", "no index in " + W + "/void")
+refused(W + "/raw logs", "raw logs", "these are logs", "add.py")
+refused(W + "/table", "these are logs")
+refused(W + "/part.jsonl", "these are logs")
+refused(W + "/not there", "no such folder")
+S = Search(build([W + "/part.jsonl"], W + "/good/i", 1, 0, (), several=True) and W + "/good/i")
+S.add([W + "/part.jsonl"], threads=2)
+S.add([W + "/part.jsonl"], threads=2)
+assert len(S) == len(Search(W + "/good/i")) == 15 and S
+S.delete(range(len(S)))  # an index without events is one
+assert len(Search(W + "/good/i")) == Search(W + "/good/i").count("one") == 0 and Search(W + "/good/i")
+piece = dict(index=W + "/good/i", new_dir=W + "/good/i.new", events=15, on=[0])
+serve.with_states(dict(pieces=[piece]))
+lost = S.new[0][0]
+os.rename(lost, lost + "_away")
+for empty in (False, True):
+    if empty:
+        os.makedirs(lost)
+    refused(W + "/good/i", "1 of the 2 added segments", lost)
+    try:
+        serve.with_states(dict(pieces=[piece]))
+    except NoIndex as e:
+        assert lost in str(e)
+    else:
+        raise AssertionError("a plan with a lost segment")
+os.rmdir(lost)
+os.rename(lost + "_away", lost)
+assert S.ix.ndocs() == Search(W + "/good/i").ix.ndocs() == 15
+
+# state.json is gone, but not the added segments: an error, as their events would be missing without a word
+state = W + "/good/i.new/state.json"
+os.rename(state, state + "_away")
+refused(W + "/good/i", "state.json is gone, but not the segments that were added", lost)
+os.rename(state + "_away", state)
+S = Search(W + "/good/i")
+assert S.ix.ndocs() == 15
+S.merge(threads=2)
+S.add([W + "/part.jsonl"], threads=2)
+shutil.copytree(S.new[0][0], other := W + "/good/i.new/new_1")  # a segment that a merge could not delete: no error
+assert Search(W + "/good/i").ix.ndocs() == 20
+shutil.rmtree(other)
+# the first add() was killed before it wrote state.json: its segment is no loss, and the next add() removes it
+segment("first", ["zero"])
+assert Search(W + "/first").count("zero") == 1
+for how in ("whole", "killed"):
+    if how == "whole":  # all was done but the state
+        late = code.replace("state(ix), ", "")
+        assert late != code
+        p = subprocess.run([sys.executable, "-c", late, H, H + "/ilogs_search/builders", W + "/first", "late", more])
+    else:
+        p = subprocess.run([sys.executable, "-c", code, H, H + "/ilogs_search/builders", W + "/first", how, more], stderr=subprocess.DEVNULL)  # fmt: skip
+    assert p.returncode == -signal.SIGKILL and not os.path.exists(W + "/first.new/state.json")
+    left = glob.glob(W + "/first.new/new_*/hdr.bin")
+    assert len(left) == 1 and os.path.exists(os.path.dirname(left[0]) + ".lock"), (how, left)
+    assert how == "killed" or os.path.exists(os.path.dirname(left[0]) + "/sums.bin")
+    S = Search(W + "/first")
+    assert S.ix.ndocs() == 1 and S.count("one") == 0, how
+S.add([more], threads=2)
+assert S.count("one") == Search(W + "/first").count("one") == 2
+assert len(glob.glob(W + "/first.new/new_*/hdr.bin")) == 1 and not glob.glob(W + "/first.new/new_*.lock")
 
 shutil.rmtree(W, ignore_errors=True)  # a network drive keeps the folders of files that are still open
 print("ok")

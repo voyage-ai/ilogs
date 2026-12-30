@@ -1,7 +1,7 @@
 """Cluster (serve.py): servers on this machine answer as one Search over the same segments does, for every shape of the
 tree and the waves; also when servers die, stop answering, lose a worker and come back. Where no server has a piece any
-more, the answer must be that of the other pieces and must name the missing one, with the right reason, whenever it
-could have changed it. Half of the queries go only to the pieces that the bits of the segments leave (search.Catalog);
+more, there must be an error, or with allow_missing the answer of the other pieces, which must name the missing one,
+with the right reason, whenever it could have changed it. Half of the queries go only to the pieces that the bits of the segments leave (search.Catalog);
 some pieces count with a table (Search.tabulate).
   SEED=1 python tests/test_serve.py FILE.jsonl WORKDIR [N]     FILE.jsonl: logs, built as 16 segments in 8 pieces;
   DISK=1: read from the disk"""
@@ -45,9 +45,12 @@ token = f"{work}/token"
 with open(os.open(token, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as f:
     f.write(os.urandom(32))
 listen = [socket.socket() for _ in range(MACHINES)]
+# An address of its own: the connections of other programs go out from 127.0.0.1, so none of them can take a port of a
+# server while that is started again
+HOST = "127.%d.%d.%d" % (64 + (os.getpid() >> 16 & 63), os.getpid() >> 8 & 255, os.getpid() & 255)
 for s in listen:
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("127.0.0.1", 0))
+    s.bind((HOST, 0))
     s.listen(100)
 pieces = []
 for p in range(PIECES):
@@ -253,7 +256,7 @@ def check(c, n, dead=(), sure=True):
                 continue
             raise AssertionError(("no error", q, e))
         try:
-            a = c.raw(**q)
+            a = c.raw(allow_missing=True, **q)
         except RuntimeError as e:
             raise AssertionError((q.get("where"), q.get("rank"), q.get("by"), q["limit"], c.fan, c.wave)) from e
         every = q.get("count") or q.get("by") or q.get("rank") or not q["limit"]
@@ -266,6 +269,13 @@ def check(c, n, dead=(), sure=True):
         else:
             assert list(a["missing"]) == (need if sure else []), (what, a["missing"], need)
         assert all(a["missing"][p] == reason(p) for p in a["missing"]), a["missing"]
+        assert a["missing_events"] == sum(pieces[p]["events"] for p in a["missing"])
+        if dead and sure and not c.catalog and r.random() < 0.2:
+            try:
+                assert c.raw(**q)["missing"] == {} == a["missing"]
+            except serve.Missing as e:
+                assert e.pieces == a["missing"] and e.events == a["missing_events"], (e, a["missing"])
+                seen["refused"] = seen.get("refused", 0) + 1
         assert a["top"] == list(w["top"]), (what, a["top"][:5], w["top"][:5])
         assert a["scores"] == list(w["scores"]), what
         assert a.get("regex_as_text") == S.raw(**q).get("regex_as_text"), what
@@ -324,7 +334,7 @@ def up():
 # only server 0 has loaded its pieces: the others are up and say so, also after the time that stands for a lost one
 named = 0
 while time.monotonic() - began < 1.4 or (named < 10 and time.monotonic() - began < 60):
-    a = serve.Cluster(plan).raw(b"e", count=True, limit=5)
+    a = serve.Cluster(plan).raw(b"e", count=True, limit=5, allow_missing=True)
     assert set(a["missing"].values()) <= {"loading"}, a["missing"]
     named += {p for p in a["missing"]} == {p for p in range(PIECES) if 0 not in pieces[p]["on"]}
     w = expect(dict(text=b"e", count=True, limit=5), list(a["missing"]))
@@ -363,7 +373,7 @@ stands = lambda x, t: open(f"/proc/{x}/task/{t}/stat").read().rsplit(")", 1)[1].
 while not all(stands(x, t) for x in hang for t in os.listdir(f"/proc/{x}/task")):
     time.sleep(0.001)
 assert hang == [w for m in pieces[3]["on"] for w in workers(m)], "a worker has come or gone"
-a = serve.Cluster(plan, seconds=1.5).raw(b"e", count=True)
+a = serve.Cluster(plan, seconds=1.5).raw(b"e", count=True, allow_missing=True)
 w = expect(dict(text=b"e", count=True, limit=10), list(a["missing"]))
 assert a["events"] == w["events"] and a["top"] == list(w["top"]), (a["missing"], a["events"], w["events"])
 assert a["missing"] == {3: "not done in time"}, a["missing"]
@@ -382,6 +392,34 @@ for b in (b"\x01\0\0\0\x01", b"\x2c\0\0\0\x01" + b"\xff" * 43, b"\x09\0\0\0\x03"
     s.sendall(struct.pack("<I", len(t)) + t + b)
     s.close()
 check(c, 30)
+# requests with odd numbers and queries: an answer, an error or the end of the connection, and the servers go on
+before = [workers(m) for m in range(MACHINES)]
+odd = [0, 1, 2, 5, 255]
+large = [0, 1, 8, 100, 1 << 31, (1 << 32) - 1]
+bodies = [b"", b"{", b"[]", b"null", b'["raw"]', b'["raw", []]', b'["raw", {"count": true}]', b'["raw", {"text": 5}]',
+          b'["raw", {"text": "\\ud800", "limit": -1}]', b'["no", {}]', b'["df", {"words": 7}]', b'["words", {}]',
+          b'["raw", {"regex": "' + b"(" * 3000 + b'"}]', b'["raw", {"where": ' + b'["And", [' * 3000 + b"]]" * 3000 + b"}]",
+          b'["raw", {"where": ["role", "Eq", [[[]]]], "by": 7}]', os.urandom(200), b"[" * 100000]  # fmt: skip
+for i in range(300):
+    n = r.choice([0, 0, 1, 3, 1 << 31])  # numbers of pieces that follow
+    q = serve.ASK.pack(1, i, r.choice([0, 1, 7]), r.choice(odd), r.choice([0, 1, 16, 65535]), r.choice([0, 1, 65535]),
+                       r.choice(large), r.choice([0, 1, 10**6, (1 << 32) - 1]), r.choice([0, 1, (1 << 64) - 1]),
+                       r.choice(large), r.choice(large), n, r.choice([0, 1, 9]))  # fmt: skip
+    q += os.urandom(r.choice([0, 4, 12, 36])) if n else b""
+    q += r.choice(bodies)
+    s = socket.create_connection(ports[i % MACHINES])
+    s.sendall(struct.pack("<I", len(t)) + t + struct.pack("<I", len(q)) + q)
+    if i % 3:  # else it does not wait for the answer
+        s.settimeout(0.3)
+        try:
+            s.recv(1 << 16)
+        except (TimeoutError, ConnectionError):
+            pass
+    s.close()
+up()
+check(c, 30)
+gone = sum(len(set(a) - set(workers(m))) for m, a in enumerate(before))
+assert not gone, f"odd requests ended {gone} workers"
 
 os.kill(pids[1], signal.SIGKILL)  # its pieces are on others too
 all_shapes(lambda c: check(c, N // 5))
@@ -399,7 +437,7 @@ dead = [p for p in range(PIECES) if set(pieces[p]["on"]) <= {1, 4, kill}]
 assert dead
 time.sleep(0.3)
 for _ in range(3):
-    c.raw(b"\x01nowhere", count=True)  # the stopped server is noticed
+    c.raw(b"\x01nowhere", count=True, allow_missing=True)  # the stopped server is noticed
     time.sleep(0.3)
 all_shapes(lambda c: check(c, N // 5, dead))
 print("pieces", dead, "on no server:", seen, flush=True)
@@ -410,9 +448,11 @@ for i in range(12):
     os.kill(pids[4], signal.SIGCONT)
     time.sleep(0.7)
     d = serve.Cluster(plan, 5, fan=1 + i % 2)
-    d.raw(b"\x01nowhere", count=True)  # it is back
+    d.raw(b"\x01nowhere", count=True, allow_missing=True)  # it is back
     os.kill(pids[4], signal.SIGSTOP)
-    for x in d.many([dict(text=b"\x01nowhere", count=True)] * 20):  # it may still have answered some
+    for x in d.many(
+        [dict(text=b"\x01nowhere", count=True, allow_missing=True)] * 20
+    ):  # it may still have answered some
         assert set(x["missing"]) <= set(dead) and all(w == reason(p) for p, w in x["missing"].items()), (
             i,
             x["missing"],
@@ -420,16 +460,13 @@ for i in range(12):
 
 os.kill(pids[4], signal.SIGCONT)
 for m in (1, kill):  # back at their old addresses
-    listen[m] = socket.socket()
-    listen[m].setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listen[m].bind(ports[m])
-    listen[m].listen(100)
+    listen[m] = serve._listen(ports[m])  # (another program can have the port for a while)
     pids[m] = start(m)
     listen[m].close()
 up()
 time.sleep(1)  # refused connections are tried again after half a second
 for m in range(MACHINES):  # every server has to find the others again
-    c.raw(b"\x01nowhere", count=True)
+    c.raw(b"\x01nowhere", count=True, allow_missing=True)
 time.sleep(1)
 all_shapes(lambda c: check(c, N // 5))
 print("all back:", seen, flush=True)
@@ -439,7 +476,7 @@ for m in range(MACHINES):  # all workers of every server die
 all_shapes(lambda c: check(c, N // 5))
 # a search that ends its workers loses only the piece that does it, and no other search
 for _ in range(5):
-    a = serve.Cluster(plan).raw(DEADLY, count=True, typed=True)  # typed: python/work.hpp leaves it to serve.py
+    a = serve.Cluster(plan).raw(DEADLY, count=True, typed=True, allow_missing=True)  # typed: work.hpp does not do it
     assert a["missing"] == {5: "its process has ended"}, a["missing"]
     check(c, 20)
 # a query that is larger than what a socket holds
@@ -477,10 +514,7 @@ os.kill(pids[0], signal.SIGKILL)  # it has the pieces 0 and 5
 P = Search(pieces[0]["index"], new_dir=pieces[0]["new_dir"], threads=2)
 P.add([f"{work}/1.jsonl"], threads=2)
 new = serve.with_states(plan)
-listen[0] = socket.socket()
-listen[0].setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-listen[0].bind(ports[0])
-listen[0].listen(100)
+listen[0] = serve._listen(ports[0])
 pids[0] = start(0)
 listen[0].close()
 time.sleep(3)
@@ -491,7 +525,7 @@ for _ in range(30):
 os.kill(pids[pieces[0]["on"][1]], signal.SIGKILL)
 time.sleep(1)
 for _ in range(30):
-    a = serve.Cluster(plan).raw("e", count=True)["missing"]
+    a = serve.Cluster(plan).raw("e", count=True, allow_missing=True)["missing"]
     assert a.get(0) == "changed since the plan was made", a
 try:
     serve.Cluster(new, 2).raw("e", count=True)

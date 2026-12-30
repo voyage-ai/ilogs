@@ -1,5 +1,7 @@
 // Random fields and sets against brute force: runs.hpp (events per value, ranges of numbers and lengths) and the zones
-// of sets.hpp. test_runs SEED. Build: as ilogs_sets in ilogs_search/Makefile
+// of sets.hpp. test_runs SEED.
+// Build, from the folder above: g++ -O2 -march=native -std=c++17 -Iilogs_search -I ZSTD/lib tests/test_runs.cpp
+// ZSTD/lib/libzstd.a -o test_runs
 #include "../ilogs_search/query.hpp"
 #include <random>
 using namespace ilogs_search;
@@ -39,8 +41,19 @@ int main(int argc, char** argv) {
         Col b;
         b.p = (const u8*)s.data();
         b.w = 4;
-        b.values.resize(50);
+        static const u8 empty[50 * 4] = {};  // 50 names without a letter: only their lengths
+        b.values.read(empty, sizeof(empty), 0, 50);
         C.c.emplace("session", b);
+        for (const char* f : {"time", "session"}) {  // per 4096 events, as Cols::make: least and greatest, or bits
+            std::vector<std::pair<u64, u64>> z((n + 4095) / 4096, {*f == 't' ? ~0ULL : 0, 0});
+            for (u64 d = 0; d < n; d++) {
+                auto& [lo, hi] = z[d / 4096];
+                const u64 x = *f == 't' ? t[d] : s[d];
+                lo = *f == 't' ? std::min(lo, x) : lo | 1ULL << (x & 63);
+                hi = *f == 't' ? std::max(hi, x) : 0;
+            }
+            C.zone[f] = std::move(z);
+        }
         Runs R;
         R.open(C, D.data(), end);
         const auto len = [&](u64 d) {

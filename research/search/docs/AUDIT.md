@@ -18,7 +18,7 @@ sessions=14 events=2398 errors=63 from=09:16:12 to=09:48:42 runs=1 day=2026-02-1
 kinds of failures (a pattern is a query: find p12) (total=9):
   e340 events=31 pattern=p12 log| role=tool failed | content: error #: no rights on /*.pid
 a call that failed and was not tried again (then: what the agent said) (total=1):
-  e908 09:38:38 then=e909 log| agent_05 run_tests: All tests pass.
+  e908 09:38:38 call=e907 then=e909 log| agent_05 run_tests: All tests pass.
 ```
 
 More sections: who started whom; ends on an error; the same call failed again and again; files written over;
@@ -32,7 +32,8 @@ values that others repeated. Above 2 million events some are left out: use `wher
 | `group` with `examples=` | **Every session in which an agent says X** | see "Read everything for a wording" |
 | `near` | Does B follow A? Where not? | `near "disk full" "rm -rf" within=3`, `absent=true` |
 | `rule` | Where is the order of events wrong? | `rule "All tests pass" name=run_tests kind=after_failed` |
-| `read` | What does this event say, and what is tied to it? | `read e1394 before=2 links=true` |
+| `find` with `before=` `after=` | What stood around each hit? | `find "disk full" before=1 after=2 limit=50 budget=20000` |
+| `read` | What does this event say, and what is tied to it? | `read e1394 before=2 links=true`, `read e12 e40 e77` |
 | `sessions` | Which are long, slow, full of errors, forks? | `sessions order=errors limit=5` |
 | `storms` | Who tried the same failing command again and again? | `storms least=5` |
 | `contrast` | What do these events say that those do not? | `contrast "pytest failed" pytest` |
@@ -105,7 +106,10 @@ its first and last line with numbers, paths and ids masked.
 - `storms` also counts tries that differ in a wait (`sleep 30 &&`) or a number; `failed_repeat` does not.
 - `read links=true`: the results of its calls, the call of a result, `sent=`/`received=` of a message.
 - `budget=`: tokens of an answer; `cut=`: what did not fit.
-- `incomplete=`: a regex took too much work on some events, which count as no match. Use a simpler one.
+- `time_limit=`: seconds of a call, 30 by default (0: none; scripts have none). Then the answer is what was found so
+  far.
+- `incomplete=`: what the answer lacks, because the time was over (which events were read, and what narrows the
+  query) or a regex took too much work on some events, which count as no match (use a simpler one).
 
 ## Scripts
 
@@ -113,7 +117,10 @@ its first and last line with numbers, paths and ids masked.
 `show(answer)` and `MARK` (put it before log text you print). Every tool is a method (`a.find(...)`) that
 returns a dict; `limit=None, budget=None` give all. Its keys (`--json` prints them; a ref is `"e12"`):
 
-- `find`, `rule`: `total`, `hits`: `ref`, `session`, `at` (place in the session), `time`, `role`, `tool`, `gist`.
+- **Every event**, from any tool, `a.each` or `unit.events()`, has `ref`, `event` (its number), `session`, `at` (how
+  far it is from the first event of its session in its part of the index; events of other sessions in between count),
+  `time`, `role`, `tool`, `error`. The tools give `time` as text, the other two in seconds.
+- `find`, `rule`: `total`, `hits`: events with `gist` (or `line`, `text`: as `show=` says) and `context` (events).
 - `group`: `total`, `groups`, `rows`: `key`, `events`; by a field also `first`, `last`, `earliest`, `said`, `seen`
   (`ref`, `time`, `events`); with `examples=` `examples`: `ref`, `line`; by text `example`; by pattern `pattern`, `ref`.
 - `near`: `total`, `of`, `pairs`: `a` (a hit), `b` (a ref). `read`: `events`: hits with `text`, `links`.
@@ -137,6 +144,7 @@ that pass `where` (39 M events: a minute on 32 processes); a query is far faster
   `system`), `text` (of a result its output), `event`, `ref`, `session`, `agent`, `time`. Calls and results also
   have `tool`, `args`, `command` (shell or code), `path`, `id`, `key` (tool and command, waits dropped, numbers
   masked) and `failed` (of a call: set once its result is read); a result has `call`, the event of its call.
+  A wrong name in any of these dicts is an error that lists the names there are.
   `again=True`: the log holds it twice. `lines=3`: the log holds the record cut over 3 lines, none JSON alone;
   it comes once. `where=`: a mask (`unit.failed`); only those are parsed.
 

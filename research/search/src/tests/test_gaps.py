@@ -64,7 +64,7 @@ def cluster():
             os._exit(1)
     listen.close()
     C = serve.Cluster(plan, seconds=60)
-    while C.raw(regex=PLAIN, limit=0, count=True)["missing"]:  # it still loads
+    while C.raw(regex=PLAIN, limit=0, count=True, allow_missing=True)["missing"]:  # it still loads
         time.sleep(0.05)
     return C, pid, token
 

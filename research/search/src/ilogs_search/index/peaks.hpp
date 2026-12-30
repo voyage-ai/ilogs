@@ -45,7 +45,7 @@ struct Peaks {
         const std::string f = dir + "/peaks.bin";
         if (access(f.c_str(), F_OK) || switches().no_peaks)
             return;
-        r.open_file(f, ram);
+        r.open_whole(f, ram);
         const PeaksHeader* x = (const PeaksHeader*)r.p;
         const PeaksName* v = (const PeaksName*)(x + 1);
         bool good = r.n >= sizeof *x && x->magic == PeaksHeader::MAGIC && x->ndocs == C.n && r.n >= lists_at(*x);
@@ -54,7 +54,7 @@ struct Peaks {
             good = c != C.c.end() && c->second.values.size() == v[i].values;
         }
         if (!good)
-            return;  // of other fields: as if it had not been built
+            return Region::left_aside(f);  // of other fields: as if it had not been built
         for (u64 i = 0; i < x->ranks + x->fields; i++)
             C.c.at(v[i].name).peaks = (u32)v[i].first;
         h = x;

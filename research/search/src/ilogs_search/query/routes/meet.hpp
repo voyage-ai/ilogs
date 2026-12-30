@@ -160,7 +160,7 @@ struct Meeting {
                 begin.push_back((u32)i);
                 for (auto& y : c.at)
                     for (int l = 0; l < y.v.n; l++)
-                        hint(y.v.g[l] + (d[i] >> 12) / Sets::PER);
+                        hint(&y.v.entry(l, (d[i] >> 12) / Sets::PER));
             }
         zs = begin.size();
         begin.push_back((u32)nd);
@@ -286,6 +286,19 @@ struct Meeting {
     static u64 bytes(const Runner& R, u64 d) {
         return (d + 1 < R.n ? R.s.doc_start[d + 1] : R.s.h.n) - R.s.doc_start[d];
     }
+    // The strings that the choices of a query have beyond one each: an event without a match is searched for all of them
+    static double further_strings(const Runner& R) {
+        size_t n = 0;
+        for (size_t i = 0; i < R.q.all.size(); i++)
+            if ((int)i != R.drv && !R.q.all[i].empty())
+                n += R.q.all[i].size() - 1;
+        return (double)n;
+    }
+    // to read so many events with so many bytes, about
+    static double seconds(double events, double bytes, double further) {
+        return events * (cost::MEET_TEXT_S + further * cost::MEET_NEXT_S) +
+               bytes * (cost::MEET_BYTE_S + further * cost::MEET_NEXT_BYTE_S);
+    }
     static void ahead(const Runner& R, u64 d) {
         if (R.s.text.z)
             return;  // compressed: nothing to ask for ahead
@@ -334,6 +347,7 @@ private:
     std::unique_ptr<Gate> gate;
     // seconds: all of some events, about; through the lists so far, and what all of these would have taken
     double whole_s = 0, listed_s = 0, listed = 0;
+    const double further = further_strings(R);
     double read_s = 0, tried = 0, found = 0;  // of all texts read: seconds, events, those that hold
     std::vector<u32> begin, some, later;
     std::vector<Sets::View::At> ring;
@@ -348,7 +362,7 @@ private:
         u64 sum = 0;
         for (size_t i = 0; i < k; i++)
             sum += bytes(R, d[i]);
-        whole_s = k * cost::MEET_TEXT_S + sum * cost::MEET_BYTE_S;
+        whole_s = seconds((double)k, (double)sum, further);
         lists = R.G && R.G->h && (k >= cost::MEET_LISTS || whole_s > 2 * cost::MEET_LISTS * cost::MEET_TEXT_S);
         return !lists ? whole_s : whole_s * (listed_s + cost::MEET_LISTS_S) / (listed + cost::MEET_LISTS_S);
     }
@@ -383,12 +397,13 @@ inline void Runner::meet_rare(Out& o, u64 from) const {
     }
     if (switches().small)
         other = 0;
+    const double further = Meeting::further_strings(*this);
     const auto rest_is_little = [&](size_t i) {
         if (test)
             d.erase(std::remove_if(d.begin() + i, d.end(), [&](u64 x) { return !f.test(x); }), d.end());
         double left = 0;
         for (; i < d.size() && left <= other; i++)
-            left += cost::MEET_TEXT_S + Meeting::bytes(*this, d[i]) * cost::MEET_BYTE_S;
+            left += Meeting::seconds(1, (double)Meeting::bytes(*this, d[i]), further);
         return left <= other;
     };
     const double t0 = now();
@@ -402,7 +417,7 @@ inline void Runner::meet_rare(Out& o, u64 from) const {
         if (test && !all && !f.test(d[i]))
             continue;
         if (!all) {  // (strings that have nothing to do with each other are seldom together: as in stored_newest)
-            const double long_s = Meeting::bytes(*this, d[i]) * cost::MEET_BYTE_S;
+            const double long_s = Meeting::seconds(0, (double)Meeting::bytes(*this, d[i]), further);
             const bool enough = read >= cost::MEET_MISSES + 2 * (o.top.size() - had) ||
                                 ((read % 4 == 0 || long_s > cost::MEET_TEXT_S) && now() - t0 + long_s > other);
             if (enough && !(all = rest_is_little(i)))
@@ -580,8 +595,9 @@ inline void Runner::meet_newest(Out& o, u64 from) const {
                 for (size_t i = 0; i < must; i++) {
                     u32 x = 0;
                     for (auto& y : M.v[order[i]].at) {
-                        x |= zones_with(y.v.g[0][line]);
-                        hint(y.v.g[0] + line - 4);
+                        const StDir& l = y.v.entry(0, line);
+                        x |= zones_with(l);
+                        hint(&l - 4);
                     }
                     in &= x;
                 }

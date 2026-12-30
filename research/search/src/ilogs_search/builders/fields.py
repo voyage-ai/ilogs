@@ -9,12 +9,14 @@ What the events of a prepared part say does not change when they come into a lar
 (PART.fields), so that a larger segment does not read the events again.
 """
 
-import argparse, collections, contextlib, functools, json, multiprocessing as mp, os, pickle, zlib
+import argparse, collections, contextlib, functools, json, multiprocessing as mp, os, pickle, zlib, sys
 from datetime import datetime, timezone
 import numpy as np
 import orjson
 
-import agents, forks, sessions
+import agents, arrays, forks, processes, sessions
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 STRETCH = 1 << 23  # bytes of text that one process reads at a time
 ROLE = {
@@ -31,8 +33,8 @@ ROLE = {
     "system": "system",
     "developer": "system",
 }
-STR = ("role", "tool", "error", "model")
-S = lambda x: x if isinstance(x, str) and 0 < len(x) <= 256 else ""
+LONG = 256  # characters: a longer string is no name
+S = lambda x: x if isinstance(x, str) and 0 < len(x) <= LONG else ""
 role_of = lambda x: ROLE.get(x, "") if isinstance(x, str) else ""
 LATEST = 4e9  # seconds: later times (some logs write the year 9999 for "never") do not fit the column and are no times
 
@@ -139,56 +141,76 @@ def stretches(pre):
     return [(pre, int(lo), int(hi)) for lo, hi in zip(cut, np.append(cut[1:], len(off)))]
 
 
-def read(a):
-    """what the events of a stretch say"""
+def small(entry):
+    """what look() gives in few bytes, as all of it goes from process to process: columns with the least width"""
+    n, values, col, time, extra, seen, sizes = entry
+    col = {k: x.astype(np.min_scalar_type(max(1, len(values[k]) - 1)), copy=False) for k, x in col.items()}
+    if not n or sizes.max() < 1 << 32:
+        sizes = sizes.astype(np.uint32)
+    return n, values, col, time, extra, seen, sizes
+
+
+def look(by_python, a):
+    """What the events of a stretch say, and {form: events that said something else by their form than by Python}"""
     pre, lo, hi = a
     tx = np.memmap(pre + ".text", np.uint8, "r")
     at = lambda kind, size: np.append(np.fromfile(pre + kind, np.uint64, hi + 1 - lo, offset=8 * lo), np.uint64(size))[
         : hi + 1 - lo
     ].astype(np.int64)
     off, moff = at(".doff", len(tx)), at(".moff", os.path.getsize(pre + ".meta"))
-    n, off, end = hi - lo, off[:-1], off[1:]
     with open(pre + ".meta", "rb") as f:
         f.seek(moff[0])
-        meta = f.read(moff[-1] - moff[0]).splitlines()
-    dic = {k: {"": 0} for k in ("source", "session") + STR}
-    col = {k: np.zeros(n, np.uint32) for k in dic}
-    time = np.zeros(n, np.uint32)
-    extra = []
-    seen = sessions.Collector()
-    code = lambda k, v: dic[k].setdefault(v, len(dic[k]))
-    buf = memoryview(tx)
-    for j in range(n):
-        m = orjson.loads(meta[j])["metadata"]
-        col["source"][j] = code("source", named(m.get("source")))
-        col["session"][j] = code("session", named(m.get("session")))
-        b = buf[off[j] + 1 : end[j]]
-        if len(b) and b[0] == 123:
-            try:
-                d = orjson.loads(b)
-            except orjson.JSONDecodeError:
-                seen.plain(j, m)
-                continue
-            role, tools, err, model, t = fields(d)
-            col["role"][j] = code("role", role)
-            col["error"][j] = code("error", err)
-            col["model"][j] = code("model", model)
-            time[j] = t
-            seen.add(j, d, b, m, err, t)
-            if tools:
-                col["tool"][j] = code("tool", tools[0])
-                for x in tools[1:]:
-                    extra.append((j, code("tool", x)))
+        meta = f.read(moff[-1] - moff[0])
+    import forms  # it asks this module about every form of an event
+
+    r = forms.read(tx, off[:-1] + 1, off[1:], meta, moff - moff[0], by_python)
+    col, values = dict(zip(forms.COLUMNS, r["codes"])), dict(zip(forms.COLUMNS, r["values"]))
+    entry = hi - lo, values, col, r["time"], r["extra"], sessions.Collector(r), np.diff(off) - 1
+    return small(entry), r["differ"]
+
+
+def settled(todo, procs, whole=None):
+    """What the events of the stretches `todo` say: (stretches, one entry for each). A share of the events that are read by
+    their form is read by Python as well (logs.cpp). If one differs, the code that reads by form is wrong for these logs:
+    then Python reads all events of the build. whole(): the stretches to read then, if not only these"""
+    import forms
+
+    for by_python in (False, True):
+        job = functools.partial(look, by_python)
+        if len(todo) > 1:
+            with processes.Pool(min(procs, len(todo))) as pool:
+                found = pool.map(job, todo)
         else:
-            seen.plain(j, m)
-    return n, {k: list(v) for k, v in dic.items()}, col, time, extra, seen.packed(), end - off - 1
+            found = list(map(job, todo))
+        differ = collections.Counter()
+        for _, x in found:
+            differ.update(x)
+        if not differ:
+            break
+        for form, n in differ.most_common(9):
+            text = f"fields: {n} events of the form {forms.shown(form)} say something else to Python"
+            print(text, file=sys.stderr)
+        print(
+            f"fields: so Python reads all events again; forms that differ: {len(differ)}", file=sys.stderr, flush=True
+        )
+        todo = whole() if whole else todo
+    return todo, [x for x, _ in found]
+
+
+def read(a):
+    return settled([a], 1)[1][0]
 
 
 @functools.cache
 def stamp():
     """changes with the code that reads the events: what an older one kept is not used"""
     x = 0
-    for m in (agents.__file__, forks.__file__, sessions.__file__, os.path.abspath(__file__)):
+    for m in (
+        *(m.__file__ for m in (agents, forks, sessions)),
+        os.path.abspath(__file__),
+        HERE + "/forms.py",
+        HERE + "/logs.cpp",
+    ):
         x = zlib.crc32(open(m, "rb").read(), x)
     return f"ilogs fields {x} {STRETCH} {np.__version__}\n".encode()
 
@@ -219,19 +241,17 @@ def keep(pre, entries):
         os.replace(pre + ".fields.tmp", pre + ".fields")
 
 
-def events(parts, procs):
-    """what the events of all parts say, a list with one entry per stretch, in their order"""
+def events(parts, procs, again):
+    """what the events of all parts say, a list with one entry per stretch, in their order;
+    again: it is kept for a merge"""
     have = {p: kept(p) for p in parts}
     todo = [x for p in parts if have[p] is None for x in stretches(p)]
-    if len(todo) > 1:
-        with mp.Pool(min(procs, len(todo))) as pool:
-            new = pool.map(read, todo, chunksize=1)
-    else:
-        new = list(map(read, todo))
-    found = {p: [] for p in parts if have[p] is None}
+    todo, new = settled(todo, procs, lambda: [x for p in parts for x in stretches(p)])
+    # a part without events, as of a file of blank lines, has no stretch
+    found = {p: [] for p in (*(p for p in parts if have[p] is None), *(p for p, _, _ in todo))}
     for (p, _, _), x in zip(todo, new):
         found[p].append(x)
-    for p, x in found.items():
+    for p, x in found.items() if again else ():
         keep(p, x)
     have |= found
     return [x for p in parts for x in have[p]]
@@ -241,8 +261,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("index")
     ap.add_argument("--procs", type=int, default=mp.cpu_count())
+    ap.add_argument("--keep", type=int, default=0, help="1: keep next to every part what its events say")
     a = ap.parse_args(argv)
-    res = events([l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")], a.procs)
+    res = events([l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")], a.procs, a.keep)
     N = sum(r[0] for r in res)
     whole = {}
     out, spec, at = open(a.index + "/cols.bin.tmp", "wb"), {}, 0
@@ -253,9 +274,22 @@ def main(argv=None):
         out.write(b"\0" * pad)
         at += pad
         spec[name] = {"type": str(x.dtype), "offset": at, "n": len(x), **kw}
-        out.write(x.tobytes())
+        out.write(x.data)
         at += x.nbytes
         whole[name] = x
+
+    first = np.cumsum([0] + [r[0] for r in res]).tolist()  # event of every entry
+
+    def column(name, to, kind):
+        """the codes of all entries as one column; to: per entry, the code in the segment of each of its codes"""
+        x = np.empty(N, kind)
+
+        def fill(a, b):
+            for i in range(a, b):
+                x[first[i] : first[i + 1]] = to[i][res[i][2][name]]
+
+        arrays.by_parts(fill, len(res), 1)
+        return x
 
     ext = collections.defaultdict(list)
     for k in ("source", "role", "error", "model", "tool"):
@@ -265,8 +299,8 @@ def main(argv=None):
         cnt.pop("", None)
         vals = [""] + [v for v, _ in cnt.most_common()]
         idx = {v: i for i, v in enumerate(vals)}  # most frequent first
-        x = np.concatenate([np.array([idx.get(v, 0) for v in r[1][k]], np.uint32)[r[2][k]] for r in res])
-        put(k, x.astype(np.uint8 if len(vals) <= 256 else np.uint16 if len(vals) <= 65536 else np.uint32), values=vals)
+        kind = np.uint8 if len(vals) <= 256 else np.uint16 if len(vals) <= 65536 else np.uint32
+        put(k, column(k, [np.array([idx.get(v, 0) for v in r[1][k]], kind) for r in res], kind), values=vals)
         if k == "tool":
             base = 0
             for r in res:
@@ -274,7 +308,7 @@ def main(argv=None):
                     ext[idx.get(r[1]["tool"][c], 0)].append(base + j)
                 base += r[0]
     # sessions: numbered in order of appearance; a session cut by a part border keeps one number
-    names, num, x = [""], {"": 0}, []
+    names, num, to = [""], {"": 0}, []
     for r in res:
         m = np.zeros(len(r[1]["session"]), np.uint32)
         for i, v in enumerate(r[1]["session"]):
@@ -282,9 +316,8 @@ def main(argv=None):
                 num[v] = len(names)
                 names.append(v)
             m[i] = num[v]
-        x.append(m[r[2]["session"]])
-    x = np.concatenate(x)
-    put("session", x.astype(np.uint32))
+        to.append(m)
+    put("session", column("session", to, np.uint32))
     put("time", np.concatenate([r[3] for r in res]))
     keys = sorted(ext)
     put("extra_tool", np.array(keys, np.uint32))

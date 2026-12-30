@@ -504,6 +504,7 @@ def main():
         # 5. without the file of one segment, or with a cut one: as before, and the pattern tools say what is missing
         path = os.path.join(base, "patterns.bin")
         content = open(path, "rb").read()
+        os.remove(os.path.join(base, "sums.bin"))  # as an older segment: with checksums it is refused (test_damage.py)
         for broken in (content[: len(content) // 2], None):
             os.remove(path)
             if broken is not None:

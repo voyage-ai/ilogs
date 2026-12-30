@@ -35,14 +35,14 @@ template <class T, class Get> py::array_t<T> array_from(size_t n, Get get) {
     return out;
 }
 
-inline void bind_patterns(py::module_& a) {
+inline void bind_patterns(Checked<py::module_>& a) {
     using namespace pybind11::literals;
     // None: a segment has no patterns.bin
     a.def("pattern_info", [](const Index& ix) -> py::object {
         const auto view = PatternView::of(ix);
         if (!view)
             return py::none();
-        return py::dict("patterns"_a = view->patterns, "sessions"_a = view->sessions,
+        return py::dict("patterns"_a = view->patterns, "numbers"_a = view->numbers(), "sessions"_a = view->sessions,
                         "segments"_a = view->files.size());
     });
     // the patterns whose text holds every piece
@@ -57,7 +57,7 @@ inline void bind_patterns(py::module_& a) {
         const PatternView& v = *view;
         py::list texts;
         for (u32 id : ids) {
-            if (id >= v.patterns)
+            if (id >= v.numbers())
                 throw std::runtime_error("no such pattern: p" + std::to_string(id));
             texts.append(text_of_view(v.text_of(id)));
         }
@@ -162,7 +162,7 @@ inline void bind_patterns(py::module_& a) {
     // the next coarser pattern of every pattern (0xFFFFFFFF: a frame)
     a.def("pattern_parents", [](const Index& ix) {
         const auto view = view_of(ix);
-        return array_from<u32>(view->patterns, [&](size_t i) { return view->parent[i]; });
+        return array_from<u32>(view->numbers(), [&](size_t i) { return view->parent[i]; });
     });
     // the first event of every session number of the view (NONE: it has none that is not deleted)
     a.def("pattern_sessions", [](const Index& ix) {

@@ -4,6 +4,7 @@
 // measurements
 #pragma once
 #include <memory>
+#include "core/disk.hpp"
 #include "core/switches.hpp"
 #include "core/lock.hpp"
 #include <mutex>
@@ -35,6 +36,7 @@ template <class V> struct Kept {
     void give(const std::string& k, std::unique_ptr<V> v) const {
         if (k.empty() || !v || !on())
             return;
+        g_disk.settle();  // nothing is kept that was made from damaged pages
         std::lock_guard<Lock> l(m);
         if (at.size() >= MOST && !at.count(k))
             at.clear();

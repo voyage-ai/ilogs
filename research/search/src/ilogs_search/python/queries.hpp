@@ -14,6 +14,7 @@ namespace ilogs_search {
 inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::shared_ptr<Regex>& re, Out& o) const {
     const Shard& s = *shards[i];
     Query w = q;
+    w.f.dead = dead[i].get();  // (q leaves out all events of odd)
     if (w.own >= 0) {  // pieces of the expression for a text without line breaks: these events need not hold them
         w.all.erase(w.all.begin() + w.own);
         w.own = -1;
@@ -22,7 +23,6 @@ inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::
     Runner::Th t;
     const auto matches = [&](u32 d) {
         if (!runner) {
-            w.f.dead = dead[i].get();
             w.re = re;  // q has none when it is met by every other event
             const auto x = std::make_shared<Rx>(re->prog, s.h.C, true);
             x->check(RxLocalTest::tests(re, s.h.C));
@@ -33,6 +33,26 @@ inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::
     };
     const bool ranked = !q.rank.empty();
     const bool newest_only = !q.count && q.group.empty();
+    // On a disk the texts are asked for together: for the newest 16 at a time, then twice as many
+    size_t asked = odd.ev.size(), more = newest_only ? 16 : 1024;
+    const auto ask = [&](size_t j) {
+        Round r;
+        asked = j + 1 - std::min(more, j + 1);
+        more = std::min<size_t>(2 * more, 1024);
+        for (const bool text : {false, true}) {
+            for (size_t i = asked; i <= j; i++) {
+                const u64 d = odd.ev[i], *const at = &s.doc_start[d];
+                if (d < w.f.d0 || d >= w.f.d1)
+                    continue;
+                if (!text) {
+                    r.add(at, 16);
+                    w.f.ask(d);
+                } else if (w.f.test(d) && !s.text.z && s.text.parts.size() == 1)
+                    r.add(s.text.addr(*at), std::min((d + 1 < s.h.ndocs ? at[1] : s.h.n) - *at, Runner::LONG_READ));
+            }
+            r.send();
+        }
+    };
     for (size_t j = odd.ev.size(); j-- > 0;) {
         const u32 d = odd.ev[j];
         if (ranked) {
@@ -43,6 +63,8 @@ inline void Index::add_odd(size_t i, const Odd& odd, const Query& q, const std::
             o.docs = -1;  // it may match too: the number is not known
             continue;
         }
+        if (g_on_disk && j < asked)
+            ask(j);
         if (!matches(d))
             continue;
         if (o.docs >= 0)
@@ -134,6 +156,17 @@ inline bool Index::strings_for_segment(size_t i, const Ask& a, const Compiled& c
     const Shard& s = *shards[i];
     const auto& re = c.regex;
     bool never = false;
+    const auto spellings = [&](const std::string& x, Strs& v) {
+        if (!case_by_eights(s, cols[i]->typos.get(), x, v, q.rows.get()) &&
+            !case_variants(s, x, 200000, v, q.rows.get()))
+            throw std::runtime_error("too many spellings when case is ignored: use a longer string");
+    };
+    if (a.icase && !q.none.empty()) {
+        Strs v;
+        for (auto& x : q.none)
+            spellings(x, v);
+        q.none = std::move(v);  // empty: no event is left out
+    }
     if (!(re && !q.re && a.implied))
         for (auto& group : a.all) {
             if (!q.rows && (a.icase || group.size() > 1))
@@ -144,9 +177,7 @@ inline bool Index::strings_for_segment(size_t i, const Ask& a, const Compiled& c
             }
             Strs v;
             for (auto& x : group)
-                if (!case_by_eights(s, cols[i]->typos.get(), x, v, q.rows.get()) &&
-                    !case_variants(s, x, 200000, v, q.rows.get()))
-                    throw std::runtime_error("too many spellings when case is ignored: use a longer string");
+                spellings(x, v);
             if (v.empty())
                 never = true;
             q.all.push_back(v);
@@ -170,9 +201,10 @@ inline bool Index::strings_for_segment(size_t i, const Ask& a, const Compiled& c
 
 // Strings that every match of an expression holds, in whatever segment: for each of its alternatives (ways) the
 // stretches of at least `least` places that allow one byte each, a letter in both cases counting as one (the strings
-// have a-z for them, as the pieces of the segments do). No way: nothing can match. False: an alternative has none, or
-// the expression is too large.
-static inline bool rx_literals(const std::string& prog, size_t least, std::vector<Strs>& ways) {
+// have a-z for them, as the pieces of the segments do). exact: the same as they stand, so cut at letters in both cases;
+// a way may have none. No way: nothing can match. False: an alternative has none, or the expression is too large.
+static inline bool rx_literals(const std::string& prog, size_t least, std::vector<Strs>& ways,
+                               std::vector<Strs>& exact) {
     u64 C[257];
     for (int c = 0; c <= 256; c++)
         C[c] = c;  // every byte occurs: nothing of the expression is dropped for a segment that lacks it
@@ -186,16 +218,25 @@ static inline bool rx_literals(const std::string& prog, size_t least, std::vecto
     }
     if (all.size() > 256)
         return false;
+    const auto end = [&](std::string& x, Strs& to) {
+        if (x.size() >= least)
+            to.push_back(x);
+        x.clear();
+    };
     for (auto& ch : all) {
-        Strs v;
+        Strs v, w;
         bool never = false;  // a place where no byte can be
         for (auto& r : ch.r) {
-            std::string cur;
+            std::string cur, same;
             for (size_t i = 0; i <= r.s.size(); i++) {
-                int b = -1;  // the one byte of the place, or -1
+                int b = -1;           // the one byte of the place, or -1
+                int n = 0, last = 0;  // how many bytes the place allows, and one of them
                 if (i < r.s.size())
                     for (int c = 0; c < 256; c++)
-                        if (r.s[i].has((u8)c) && (c != 0xFA || !r.s[i].has(0xFF))) {  // both: the end of an event
+                        if (r.s[i].has((u8)c)) {
+                            n++, last = c;
+                            if (c == 0xFA && r.s[i].has(0xFF))
+                                continue;  // both: the end of an event
                             const int f = c == 0xFA ? -2 : Pieces::fold((u8)c);
                             if (b == -1)
                                 b = f;
@@ -203,13 +244,14 @@ static inline bool rx_literals(const std::string& prog, size_t least, std::vecto
                                 b = -2;
                         }
                 never |= b == -1 && i < r.s.size();
-                if (b >= 0) {
+                if (b >= 0)
                     cur += (char)b;
-                    continue;
-                }
-                if (cur.size() >= least)
-                    v.push_back(cur);
-                cur.clear();
+                else
+                    end(cur, v);
+                if (n == 1)
+                    same += (char)last;
+                else
+                    end(same, w);
             }
         }
         if (never)
@@ -217,11 +259,13 @@ static inline bool rx_literals(const std::string& prog, size_t least, std::vecto
         if (v.empty())
             return false;
         ways.push_back(std::move(v));
+        exact.push_back(std::move(w));
     }
     return true;
 }
 
-static inline void sieve(const Ask& a, const Where* where, Sieved& x) {
+// needed: gets the strings of the expression
+static inline void sieve(const Ask& a, const Where* where, Sieved& x, Needed* needed = nullptr) {
     if (where)
         where->needed(x.values);
     if (!(a.regex && a.implied))
@@ -229,9 +273,12 @@ static inline void sieve(const Ask& a, const Where* where, Sieved& x) {
             x.add(clause, a.icase);
     if (!a.fuzzy.empty())
         x.add_typos(a.fuzzy, a.typos);
-    std::vector<Strs> ways;
-    if (a.regex && !a.prog.empty() && rx_literals(a.prog, Pieces::SMALL, ways))
+    std::vector<Strs> ways, exact;
+    if (a.regex && !a.prog.empty() && rx_literals(a.prog, Pieces::SMALL, ways, exact)) {
         x.add_ways(ways);
+        if (needed)
+            needed->set(exact);
+    }
 }
 
 // What all segments share of a query: the compiled expression and string with typos, and the pieces of its strings
@@ -249,7 +296,7 @@ inline void Index::compile(const Ask& a, Compiled& c) const {
                 c.regex->most += 20 * s->h.n;
         }
     }
-    c.sift.open(parts, shards.size(), [&](Sieved& x) { sieve(a, a.filt ? &a.filt->where : nullptr, x); });
+    c.sift.open(parts, shards.size(), [&](Sieved& x) { sieve(a, a.filt ? &a.filt->where : nullptr, x, &c.needed); });
 }
 
 // Segment i alone: its newest k (or best k; those with a value below `least` may be left out), numbers and what shown()
@@ -264,7 +311,7 @@ inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, si
         throw std::runtime_error("no field " + a.group);
     // nothing of the segment can match: no event passes the filter, or a string is not in its text
     const bool none = a.filt && (*a.filt)[i].d1 <= (*a.filt)[i].d0;
-    if (none || c.sift.refuses(i)) {
+    if (none || c.sift.refuses(i) || c.needed.missing_in(s)) {
         r.out.docs = 0;
         r.out.plan = none ? "empty" : "no match";
         r.done = true;
@@ -312,23 +359,37 @@ inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, si
     r.done = true;
 }
 
-// Small segments, of at most a quarter of the text, are searched many at once for counts and groups. Not for
-// an expression: its plan gets steps for its threads, and one slow segment would keep a single one busy. The newest
-// events are looked for one segment after the other, as the first ones mostly hold enough.
+// Segments are searched many at once for counts and groups, each with threads by its share of their text, the largest
+// first: else the last one keeps the others waiting. One that has more than a quarter of all text gets all threads,
+// after the others, unless there are two such. Not for an expression: its plan gets steps for its threads, and one slow
+// segment would keep a single one busy. The newest events are looked for one segment after the other, as the first ones
+// mostly hold enough.
 inline void Index::search_small_segments(Ask& a, const Compiled& c, std::vector<SegmentAnswer>& got) const {
     const bool any_size = switches().small;  // tests: segments of any size
+    if (a.T < 2 || (c.regex && !any_size))
+        return;
     u64 n = 0;
     for (auto* s : shards)
         n += s->h.n;
-    std::vector<size_t> v;
+    std::vector<size_t> v, large;
     for (size_t i = shards.size(); i-- > 0;)
-        if (a.has(i) && (any_size || shards[i]->h.n <= n / 4) && !lacks_field(i, a))
-            v.push_back(i);
-    if (a.T < 2 || v.size() < 2 || (c.regex && !any_size))
+        if (a.has(i) && !lacks_field(i, a))
+            (any_size || shards[i]->h.n <= n / 4 ? v : large).push_back(i);
+    if (large.size() > 1)
+        v.insert(v.end(), large.begin(), large.end());
+    if (v.size() < 2)
         return;
-    const int each = std::max(1, a.T / (int)v.size());
+    std::stable_sort(v.begin(), v.end(), [&](size_t x, size_t y) { return shards[x]->h.n > shards[y]->h.n; });
+    n = 0;
+    for (size_t i : v)
+        n += shards[i]->h.n;
+    const auto each = [&](size_t i) { return std::max(1, (int)((double)a.T * shards[i]->h.n / std::max<u64>(n, 1))); };
+    int most = a.T;  // segments at a time, so that all together have a.T threads
+    for (size_t i : v)
+        most -= each(i) - 1;
     c.sift.ask_all();
-    parallel_for(a.T, v.size(), 1, [&](size_t j, size_t, int) { search_segment(v[j], a, c, each, a.k, got[v[j]]); });
+    parallel_for(std::max(1, most), v.size(), 1,
+                 [&](size_t j, size_t, int) { search_segment(v[j], a, c, each(v[j]), a.k, got[v[j]]); });
 }
 
 // No event that passes the filter has a higher value of the rank field; -1: none passes
@@ -854,6 +915,7 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
             Runner::Th th;
             u64 n;
             const u8* p = r.text(d - doc_base[i], n, th);
+            hint_pages(p, n);
             t.event(p, n);
         }
         t.keep(600);
@@ -929,8 +991,8 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
             if (left && n[at] + left <= x->own)
                 continue;
             const Sifter can = left ? sifter(y) : Sifter();
-            for (size_t i : rest)
-                if (no[i] && !can.refuses(i)) {
+            for (size_t k = rest.size(); k-- > 0;)  // the last first, as Sifter::several asks those before too
+                if (const size_t i = rest[k]; no[i] && !can.refuses(i)) {
                     Query q;
                     Runner r(*shards[i], *cols[i], q);
                     Word z;
@@ -964,7 +1026,7 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
             std::vector<BQ> here;
             std::vector<size_t> which;
             std::vector<Task> small;  // those of small segments: together, as each waits for the memory
-            for (size_t i = 0; i < shards.size(); i++) {
+            for (size_t i = shards.size(); i-- > 0;) {  // the last first, as above
                 here.clear();
                 which.clear();
                 for (size_t y = 0; y < now.size(); y++)
@@ -1027,14 +1089,19 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
             continue;
         if (dead[i])
             return false;
+        if (share && sift.refused(i)) {  // most segments of many: a look at the clock would take longer
+            share->passes(i);
+            continue;
+        }
         if (share && share->leaves(i))  // first: the bits of a segment that this process has not used yet take time too
             continue;
         if (sift.refuses(i)) {
-            plan += plan.empty() ? "no match" : ";no match";
+            if (!share)
+                plan += plan.empty() ? "no match" : ";no match";
             continue;
         }
         const size_t left = k - std::min(k, top.size());
-        find_one(s, (const u8*)q.data(), q.size(), true, o);
+        find_one(s, (const u8*)q.data(), q.size(), o);
         const char* how;
         if (!left && o.docs >= 0) {
             docs += o.docs;
@@ -1047,7 +1114,7 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
             docs += r->docs;
             how = "stored";
         } else {
-            if (o.z || (!o.occ ? false : o.occ > 4096))
+            if (o.common() || (!o.occ ? false : o.occ > 4096))
                 return false;
             d.clear();
             if (o.H.direct) {
@@ -1056,10 +1123,17 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
                 const Shard::Span x{o.H.lo, o.H.hi};
                 s.docs_of(&x, 1, d);
             }
-            newest_first(d);
-            docs += (long long)d.size();
-            for (size_t j = 0; j < std::min(left, d.size()); j++)
-                top.push_back(doc_base[i] + d[j]);
+            if (o.docs >= 0 && left <= NewestEvents<std::vector<u32>>::LOOKS) {  // their number is known
+                docs += o.docs;
+                NewestEvents<std::vector<u32>> newest(d, left);
+                for (u64 x, j = 0; j < left && (x = newest.next()) != ~0ULL; j++)
+                    top.push_back(doc_base[i] + x);
+            } else {
+                newest_first(d);
+                docs += (long long)d.size();
+                for (size_t j = 0; j < std::min(left, d.size()); j++)
+                    top.push_back(doc_base[i] + d[j]);
+            }
             how = o.occ ? "rare" : "no match";
         }
         if (!plan.empty())
@@ -1075,11 +1149,18 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
 }
 
 // the k best events for weighted words (whole words in any case; exact: strings as typed, such as pairs of words),
-// with the conditions of query(). given: the idf of each word, when the logs are more than this index; floor: lower
-// scores are of no use
+// with the conditions of query(). given: the idf of each word, when the logs are more than this index; floor: only
+// higher scores count
 inline py::dict Index::words(const Strs& ws, const std::vector<double>& weight, const std::vector<bool>& exact,
                              const std::vector<Strs>& all, const Strs& none, const py::object& filt, size_t k, int T,
                              const std::vector<double>& given, double floor, Share* share) const {
+    if (weight.size() != ws.size() || exact.size() != ws.size() || (!given.empty() && given.size() != ws.size()))
+        throw std::invalid_argument("a ranking needs a weight, and an idf if any is given, for each of its " +
+                                    std::to_string(ws.size()) + " words");
+    for (auto* v : {&weight, &given})
+        for (double x : *v)
+            if (!(std::abs(x) <= 1e15))  // also NaN. Scores are floats: they end at 3e38
+                throw std::invalid_argument("weights and idf of words must be numbers up to 1e15");
     g_disk.tick();
     std::vector<double> idf(ws.size()), df(ws.size(), 0);
     Leaders lead(k, floor);

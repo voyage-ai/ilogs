@@ -184,20 +184,38 @@ inline std::vector<u64> neighbors(const Segments& segments, u64 event, u64 befor
     if (s.deleted(d))
         throw std::runtime_error("no such event: e" + std::to_string(event) + " (deleted)");
     std::vector<u64> out;
-    for (u64 c = d; before > 0 && c > 0 && s.same_session(d, c - 1); c--) {
-        if (s.deleted(c - 1))
-            continue;
-        out.push_back(s.base + c - 1);
-        before--;
-    }
+    const u32 session = s.session_of(d);
+    // Events of other sessions can be between those of this one: a few are passed, for more there is a list
+    const auto walk = [&](int direction, u64 left) {
+        if (!session)
+            return;
+        constexpr u64 FEW = 256;
+        const auto [from, to] = s.cols->ses[session];
+        u64 c = d + direction;
+        for (u64 n = 0; left && (direction > 0 ? c < to : c + 1 > from) && (n < FEW || !s.cols->sessions_mixed());
+             c += direction, n++)
+            if (s.session_of(c) == session && !s.deleted(c)) {
+                out.push_back(s.base + c);
+                left--;
+            }
+        if (!left || (direction > 0 ? c >= to : c + 1 <= from))
+            return;
+        const SessionEvents& all = s.cols->session_events();
+        const u32* const a = &all.events[all.start[session]];
+        const u32* const e = all.events.data() + all.start[session + 1];
+        const u32* x = direction > 0 ? std::lower_bound(a, e, (u32)c) : std::upper_bound(a, e, (u32)c);
+        while (left && (direction > 0 ? x < e : x > a)) {
+            const u32 event = direction > 0 ? *x++ : *--x;
+            if (!s.deleted(event)) {
+                out.push_back(s.base + event);
+                left--;
+            }
+        }
+    };
+    walk(-1, before);
     std::reverse(out.begin(), out.end());
     out.push_back(event);
-    for (u64 c = d + 1; after > 0 && c < s.size && s.same_session(d, c); c++) {
-        if (s.deleted(c))
-            continue;
-        out.push_back(s.base + c);
-        after--;
-    }
+    walk(+1, after);
     return out;
 }
 }  // namespace ilogs_search::audit

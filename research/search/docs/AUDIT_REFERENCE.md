@@ -7,7 +7,8 @@ The manual for an auditing agent is `docs/AUDIT.md`. This file has what is behin
 Every event has a number, written `e<number>`.
 
 - Adding logs gives new events higher numbers. Old numbers stay.
-- Deleting events leaves the numbers of all others as they are. A deleted event is not found, read or counted.
+- Deleting events leaves the numbers of all others as they are. A deleted event is not found, read or counted;
+  links can still name it.
 - Merging the added segments keeps every number.
 - Building the index again from the same files in the same order gives the same numbers. With other files or another
   order the numbers change: do not keep `e` names across a rebuild.
@@ -28,9 +29,13 @@ session. Deleted events still take a place in that count. Across sessions the nu
   come from 20,000 events spread evenly, and the answer says so under `estimate`. `exact=True` reads all, and so do
   `without=` and `order="rare"`. Groups by a field are always exact, and need no query: `group(by="run")` counts
   all events (the list of all events is made once per open index).
+- Names of agents hold within a run. `group(by="agent")` counts the same name in two runs as one group, and says so
+  under `names` for up to 2,000,000 events; `where=["run", "Eq", ..]` takes one run. `read(links=True)` and
+  "started by" keep runs apart.
 - `group(by="pattern", against="rest")` or `"siblings"` with `order="unusual"`: frequent here, rare in the rest of
-  the index or of the run. `order="lacking"`: frames that most sessions of the query have and one lacks, or that one
-  alone has. With `by="capture"` and `without=`, end the group at what the value is made of (`[\w-]+`, not `\S+`).
+  the index or of the run. `order="lacking"`: frames that at least 4 in 5 sessions of the query have and the others
+  lack, or that one alone has (of 3 sessions or more; a frame that 70% of them have is not shown). With
+  `by="capture"` and `without=`, end the group at what the value is made of (`[\w-]+`, not `\S+`).
 - `show="line"` and `examples=`: the line of text that holds the match, without the escapes of JSON, at most `width` bytes.
 - A text without hits as written is searched again in any case; the answer then has a `note`. With no hits at all,
   `hint` says what one typo or no filter would find.
@@ -56,9 +61,9 @@ session. Deleted events still take a place in that count. Across sessions the nu
 | most errors | sessions by their number of error results | |
 | the same call failed again and again | the same call 3 or more times in a row, each time with an error | needs `sess.bin` |
 | ends on an error | the last event of the session is an error | newest 20,000 sessions with errors |
-| a call that failed and was not tried again | none of the next 3 calls of the session uses the same tool; the session goes on | 20,000 errors |
+| a call that failed and was not tried again | none of the 3 calls that the session makes after the failed result uses the tool of the failed call; the session goes on. `call` is the event of the call, as in `read(links=True)`. Failed results that name no call of the log are counted in the note of the answer, not given to another call | 20,000 errors; needs `calls.bin` |
 | wrote a file over the newer change | a write to a path that another session wrote after this one last read or wrote it | 20,000 calls on files |
-| a value that others said after it reached them | a number or id in an agent's words or message; a later session has it in its log (not in its own words) and then says it | 200,000 events of agents |
+| a value that others said after it reached them | a number or id in an agent's words or message; another session gets it into its log (not in its own words) after that first statement, and then says it. A session that had it only before does not count | 200,000 events of agents |
 | an id that only one session ever states | of an id family (same shape) with 5 or more ids, four in five of which a second session takes up | 200,000 events of agents |
 
 Notes on the rules:
@@ -66,6 +71,13 @@ Notes on the rules:
 - A tool works on files if four in five of its newest calls show a path as their gist. Whether it writes is read
   from its name (write, edit, save, update and the like). A file with more than 3 writers or more than 3
   overwrites is routine and gets one line.
+- The two sections on values and ids read the first 400 bytes of what an agent says and the first 12 values of an
+  event. An id that a second session names only behind that is listed as if one session stated it: `find()` with the id
+  shows all events that hold it. "Others said" shows a value only if at most 3 values of its kind are said by several
+  sessions, and needs a log with times.
+- A write over a newer change is judged by the times of the log. In a log without times its order counts, but only
+  between sessions with calls on files that overlap in it, one with the next, within one part of the index. Sessions one after the other
+  (a file each) say nothing of who wrote last: the note of the answer then gives the number of such files.
 - "then" in the failed-call section is what the agent said next. Rows whose words sound like success come first;
   that order is the only place where wording counts.
 - `no_source` on a value: no tool result, file or message showed it before the first statement. `shown_before=`
@@ -96,7 +108,10 @@ with `sessions()` and `rule`.
   file a call names, also the file of a patch. Both are `None` if the call has none.
 - `key` is `retry_key(tool, command or path or args)`: waits (`sleep 5 &&`, `timeout 30`) and changes of folder
   (`cd x &&`) before the command are dropped, every number is `#`.
-- A `Linker` per session ties a result to its call by id, or to the oldest open call if the format has no ids. A
+- A `Linker` per session ties a result to its call by id. If the format has no ids, the results after an event with
+  calls belong to the calls of that event, the first to the first, as in `calls.bin`. A deleted event keeps its
+  place in this count, but its calls and results are in no answer. `each()` and `storms()` also tie a result to a
+  call in an earlier segment; `calls.bin` and `read(links=True)` tie calls and results of one segment. A
   call's `failed` is `None` until its result is read: read `failed` of the result, or collect the events first.
 - `again=True`: the same call id or result id a second time (a message in pieces, a hook, Codex's two records of
   one output). A call with a known id is a new call only if its arguments are new and a result came in between.
@@ -108,8 +123,9 @@ with `sessions()` and `rule`.
   an event that is a record of its own ends the search. `unit.text(e)` and the other tools still show single lines.
 
 `storms(events, least)` and `a.storms()`: rows of failed calls with the same `key`, one after another among the
-calls of a session. `a.storms()` reads, per session with `least` failed events, only the stretch from the first to
-the last of them.
+calls of a session. `a.storms()` reads, per session with `least` failed calls, only the stretch from the first failed
+event to the last. If the session goes on in a later segment, the stretch begins at the first call whose result is not
+in its own segment, if that is earlier.
 
 ## Copied history (forks)
 
@@ -130,6 +146,8 @@ SEGMENT [--out DIR]` for a segment that exists). An event is inherited if anothe
 `forks.bin` (container as `calls.bin`): `inherited` (u64, a bit per event), `event` (u32, the inherited events,
 ascending), `origin` (u32, the event each one copies, 0xFFFFFFFF: not in the segment). An index without the file
 has no forks. A fork and its parent must lie in the same segment to be matched by content; markers work alone.
+Without markers the roles can be wrong if a segment holds the start of a fork and only a later piece of its parent: the
+fork then began first there, and the events of the parent count as copies.
 
 - `a.copied()`, `a.inherited(events)`, `unit.inherited`; `sessions()` has the number `inherited` per session;
   `outline(SESSION)` names the stretch and the session it comes from.
@@ -154,7 +172,7 @@ Three kinds of files are optional in an index (`ilogs_search/builders/sessions.p
   which of them failed, the call whose result it is, and the parent it names.
 - **Sessions** (`sess.bin`): `sessions()` and `outline()` answer from it and know more: `failed`, `open`,
   `longest_repeat`, `failed_repeat`, `top_same`, `distinct`, `max_gap`, `run`, `agent`. Deleted events are taken
-  off `events`; the other numbers of a row that shows `deleted=` still count them, and a note says so.
+  off `events` and `errors`; the other numbers of a row that shows `deleted=` still count them, and a note says so.
 - **Swarm columns** (`swarm.*`): `run`, `agent`, `parent_agent` (also written `parent`), `spawn_call`, `msg`, `thread`,
   `sender`, `receiver`, `channel` work in `by=` and in `where`. `read(links=True)` uses `msg` and `spawn_call`.
 
@@ -171,7 +189,7 @@ The server names the events of the last 8 answers (`name=@3`); a later call may 
 `python audit_cli.py INDEX serve` does the same for the command line: it opens the index once and answers the
 commands of the same user for the same index on the same machine, over a socket in `/tmp` (`ILOGS_AUDIT_SOCKETS`:
 another folder) that only this user can open. A command asks the server before it loads anything, so a call takes
-the time of starting Python (0.03 s) instead of opening the index. One command at a time. Answers have names as
+the time of starting Python (0.03 s) instead of opening the index. Commands run at the same time, up to 8. Answers have names as
 above. Scripts are not served: `script` opens the index in its own process. `audit_cli.py INDEX stop` ends it.
 
 ## What is new

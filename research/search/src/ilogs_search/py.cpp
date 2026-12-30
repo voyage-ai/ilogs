@@ -7,6 +7,7 @@
 #include "python/catalogs.hpp"
 #include "python/queries.hpp"
 #include "python/results.hpp"
+#include "core/ends.hpp"
 #include "python/sessions.hpp"
 #include "audit/python.hpp"  // module ilogs_search.audit: the audit tools
 #include "python/strings.hpp"
@@ -24,14 +25,17 @@ static PyObject* fast_count(PyObject* self, PyObject* q) {
         return nullptr;
     try {
         u64 c;
-        const std::string s(p, n);
-        {
+        const Index& x = self_of(self);
+        // (a few looks take less time than letting other threads of Python run meanwhile)
+        if (x.shards.size() != 1 || !count_at_once(*x.shards[0], (const u8*)p, (size_t)n, c)) {
+            const std::string s(p, n);
             py::gil_scoped_release g;
-            c = self_of(self).count_il(s);
+            c = x.count_il(s);
         }
+        g_disk.settle();
         return PyLong_FromUnsignedLongLong(c);
     } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+        PyErr_SetString(PyExc_RuntimeError, g_disk.why(e.what()).c_str());
         return nullptr;
     }
 }
@@ -57,8 +61,9 @@ static PyObject* fast_text(PyObject* self, PyObject* const* a, Py_ssize_t na) {
     try {
         py::gil_scoped_release g;
         ok = self_of(self).text(s, k, count, docs, top, plan);
+        g_disk.settle();
     } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+        PyErr_SetString(PyExc_RuntimeError, g_disk.why(e.what()).c_str());
         return nullptr;
     }
     if (!ok)
@@ -121,7 +126,7 @@ static PyObject* fast_ask(PyObject* self, PyObject* const* a, Py_ssize_t na) {
         e.restore();
         return nullptr;
     } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+        PyErr_SetString(PyExc_RuntimeError, g_disk.why(e.what()).c_str());
         return nullptr;
     }
 }
@@ -174,7 +179,7 @@ static PyObject* fast_asks(PyObject* self, PyObject* const* a, Py_ssize_t na) {
                 try {
                     answer(ix, o.r, o.x, o.hits ? &o.v : nullptr, o.width);
                 } catch (const std::exception& e) {
-                    o.bad = e.what();
+                    o.bad = g_disk.why(e.what());
                     if (o.bad.empty())
                         o.bad = "error";
                 }
@@ -203,7 +208,7 @@ static PyObject* fast_asks(PyObject* self, PyObject* const* a, Py_ssize_t na) {
         e.restore();
         return nullptr;
     } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+        PyErr_SetString(PyExc_RuntimeError, g_disk.why(e.what()).c_str());
         return nullptr;
     }
 }
@@ -216,11 +221,13 @@ static void bind_helpers(py::module_& m) {
     m.def("last_seconds", []() {
         return g_params.last_seconds;
     });  // engine time of the last count_many / count_batch, without conversions
-    m.def("forget_pages", []() { g_disk.forget(); });    // after the files of an index were dropped from memory
-    m.def("ht_count", [](const Index& x, py::bytes q) {  // tree alone: count, or -1 (tests)
+    m.def("forget_pages", []() { g_disk.forget(); });  // after the files of an index were dropped from memory
+    // of every file on a disk: (path, pages this process has read, those compared in the last seconds). Tests
+    m.def("disk_pages", []() { return g_disk.pages(); });
+    m.def("ht_count", [](const Index& x, py::bytes q) {  // a common string: count, or -1 (tests)
         std::string s = q;
-        u64 c, p;
-        return x.shards.at(0)->ht_count((const u8*)s.data(), s.size(), c, p) ? (long long)c : -1LL;
+        u64 c;
+        return x.shards.at(0)->record_of((const u8*)s.data(), s.size(), c) != Listing::NO_RECORD ? (long long)c : -1LL;
     });
     // a string in listed.bin: (listed?, its rows or those that it can only be in, events, the newest events that are
     // stored or None); None: not a string that is looked up there. Tests
@@ -307,8 +314,9 @@ static void bind_helpers(py::module_& m) {
     });
 }
 
+typedef Checked<py::class_<Index, std::shared_ptr<Index>>> IndexClass;
 // plain strings: their places, numbers and events
-static void bind_strings(py::class_<Index, std::shared_ptr<Index>>& cls) {
+static void bind_strings(IndexClass& cls) {
     cls.def("find",
             [](const Index& x, py::bytes q) {
                 std::string s = q;
@@ -344,23 +352,23 @@ static void bind_strings(py::class_<Index, std::shared_ptr<Index>>& cls) {
                 return py::make_tuple(r.first, l);
             },
             "q"_a, "k"_a, "ctx"_a)
-        .def("locate", &Index::locate, py::call_guard<py::gil_scoped_release>())
+        .def("locate", &Index::locate, py::call_guard<SettledAlone>())
         .def(
             "count_batch",
             [](const Index& x, std::vector<std::string> qs, int threads, int G, int B) {
                 py::gil_scoped_release g;
-                return x.count_batch(qs, threads, G, B);
+                return x.count_batch(qs, std::clamp(threads, 1, 4 * omp_get_num_procs()), std::max(1, G), std::max(1, B));
             },
             "qs"_a, "threads"_a, "G"_a = 16, "B"_a = 256)
         .def("count_many",
              [](const Index& x, std::vector<std::string> qs, int threads) {
                  py::gil_scoped_release g;
-                 return x.count_many(qs, threads);
+                 return x.count_many(qs, std::clamp(threads, 1, 4 * omp_get_num_procs()));
              })
         .def("count_many_il",
              [](const Index& x, std::vector<std::string> qs, int threads, int G) {
                  py::gil_scoped_release g;
-                 return x.count_many_il(qs, threads, G);
+                 return x.count_many_il(qs, std::clamp(threads, 1, 4 * omp_get_num_procs()), std::max(1, G));
              })
         .def("events",
              [](const Index& x, py::bytes q, u64 most, size_t k) {
@@ -375,7 +383,7 @@ static void bind_strings(py::class_<Index, std::shared_ptr<Index>>& cls) {
 }
 
 // queries with conditions, ranking by words, numbers per value
-static void bind_queries(py::class_<Index, std::shared_ptr<Index>>& cls) {
+static void bind_queries(IndexClass& cls) {
     cls.def("query", &Index::query, "all"_a, "none"_a, "regex"_a, "icase"_a, "implied"_a, "filter"_a, "k"_a, "count"_a,
             "group"_a, "per"_a, "threads"_a, "rank"_a = "", "fuzzy"_a = "", "typos"_a = 0, "prog"_a = "", "least"_a = 0,
             "share"_a = nullptr)
@@ -416,25 +424,33 @@ static void bind_queries(py::class_<Index, std::shared_ptr<Index>>& cls) {
             "icase"_a = false, "fuzzy"_a = "", "typos"_a = 1);
 }
 
+// the segment of event d
+static size_t segment_with(const Index& x, u64 d) {
+    size_t i = x.shards.size() - 1;
+    while (x.doc_base[i] > d)
+        i--;
+    if (d - x.doc_base[i] >= x.shards[i]->h.ndocs)
+        throw std::out_of_range("there is no event " + std::to_string(d));
+    return i;
+}
 // the text and metadata of events, and the segments of an index
-static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
+static void bind_text(IndexClass& cls) {
     cls.def("files", &Index::files)
         .def("text_slice", &Index::text_slice)
         .def("doc_text",
              [](const Index& x, u64 d) {
-                 size_t i = x.shards.size() - 1;
-                 while (x.doc_base[i] > d)
-                     i--;
+                 const size_t i = segment_with(x, d);
                  Runner r(*x.shards[i], *x.cols[i], Query());
                  Runner::Th t;
                  u64 n;
                  const u8* p = r.text(d - x.doc_base[i], n, t);
+                 hint_pages(p, n);  // so that they are compared: text() leaves that to its callers
                  return py::bytes((const char*)p, n);
              })
         .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true,
-             py::call_guard<py::gil_scoped_release>())
-        .def("with_ranks", &Index::with_ranks, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
-        .def("with_routes", &Index::with_routes, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
+             py::call_guard<SettledAlone>())
+        .def("with_ranks", &Index::with_ranks, "files"_a, "ram"_a = true, py::call_guard<SettledAlone>())
+        .def("with_routes", &Index::with_routes, "files"_a, "ram"_a = true, py::call_guard<SettledAlone>())
         .def("expand",
              [](const Index& x, const Strs& sets, u64 most, size_t keep) -> py::object {
                  std::set<std::string> u;
@@ -457,9 +473,9 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
                      l.append(py::bytes(y));
                  return l;
              })
-        .def("without", &Index::without, "events"_a, py::call_guard<py::gil_scoped_release>())
+        .def("without", &Index::without, "events"_a, py::call_guard<SettledAlone>())
         // tables of numbers (python/totals.hpp); tables: (file, first segment, segments) of those in use
-        .def("with_tables", &Index::with_tables, "files"_a, "ram"_a = true, py::call_guard<py::gil_scoped_release>())
+        .def("with_tables", &Index::with_tables, "files"_a, "ram"_a = true, py::call_guard<SettledAlone>())
         .def_property_readonly("tables",
                                [](const Index& x) {
                                    std::vector<std::tuple<std::string, size_t, u64>> v;
@@ -483,24 +499,26 @@ static void bind_text(py::class_<Index, std::shared_ptr<Index>>& cls) {
              })
         .def("meta_line",
              [](const Index& x, u64 d) {
-                 size_t i = x.shards.size() - 1;
-                 while (x.doc_base[i] > d)
-                     i--;
+                 const size_t i = segment_with(x, d);
                  const Shard& s = *x.shards[i];
                  d -= x.doc_base[i];
                  std::string m;
-                 s.meta.copy(s.meta_start[d], s.meta_start[d + 1] - s.meta_start[d], m);
+                 const auto [a, e] = s.meta_of(d);
+                 s.meta.copy(a, e - a, m);
                  return py::bytes(m);
              })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })
         .def_property_readonly("n", &Index::n)
         .def_property_readonly("mean", &Index::mean)
         .def_property_readonly("scored", &Index::scored)
-        .def_property_readonly("num_shards", &Index::num_shards);
+        .def_property_readonly("num_shards", &Index::num_shards)
+        .def_property_readonly("contents", &Index::contents)
+        .def_property_readonly("copy_marks", &Index::copy_marks);
 }
 
 PYBIND11_MODULE(ilogs_search, m) {
     g_disk.wanted = true;
+    explain_bus_errors();
     // a forked process has none of the threads of OpenMP and would wait for them forever: they end before a fork and
     // start again with the next query. No lock is held by another thread meanwhile
     pthread_atfork(
@@ -531,10 +549,11 @@ PYBIND11_MODULE(ilogs_search, m) {
     py::class_<Index, std::shared_ptr<Index>> cls(m, "Index");
     cls.def(py::init<const std::string&, bool>(), py::call_guard<py::gil_scoped_release>());
     cls.def_static("joined", &Index::joined, "indexes"_a);
-    bind_strings(cls);
-    bind_queries(cls);
-    bind_text(cls);
-    bind_sessions(cls);
+    IndexClass checked{cls};
+    bind_strings(checked);
+    bind_queries(checked);
+    bind_text(checked);
+    bind_sessions(checked);
     bind_catalogs(m);
     bind_work(m);
     ilogs_search::audit::bind(m);
@@ -543,7 +562,7 @@ PYBIND11_MODULE(ilogs_search, m) {
     m.def(
         "serve",
         [](u32 me, const std::vector<std::pair<std::string, u16>>& where, std::vector<std::vector<u32>> owners,
-           std::string token, int listening, int control, int threads, size_t cpus) {
+           std::string token, int listening, int control, int threads, size_t cpus, serve::Board& board) {
             std::vector<sockaddr_in> v;
             for (auto& [host, port] : where) {
                 sockaddr_in a{};
@@ -554,9 +573,9 @@ PYBIND11_MODULE(ilogs_search, m) {
                 v.push_back(a);
             }
             py::gil_scoped_release g;
-            serve::Server::serve(me, v, std::move(owners), token, listening, control, threads, cpus);
+            serve::Server::serve(me, v, std::move(owners), token, listening, control, threads, cpus, board);
         },
-        "me"_a, "machines"_a, "owners"_a, "token"_a, "listening"_a, "control"_a, "threads"_a, "cpus"_a);
+        "me"_a, "machines"_a, "owners"_a, "token"_a, "listening"_a, "control"_a, "threads"_a, "cpus"_a, "board"_a);
     for (auto& f : FAST) {
         PyObject* d = PyDescr_NewMethod((PyTypeObject*)cls.ptr(), &f);
         if (!d)

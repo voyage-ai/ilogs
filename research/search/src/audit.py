@@ -15,7 +15,6 @@
     a.contrast({"text": "pytest", "where": ["error", "Eq", "error"]}, "pytest")   # what failing runs say, others not
 
 A query is what Search.search() takes, as a dict: text, any, none, regex, where, ignore_case, fuzzy, typos, typed.
-ignore_case does not go for `none`: its strings always keep their case.
 A plain string is {"text": string}. A tool also takes events ("e12", 12, ["e12", "e40"], "e12..e40") or, on a server,
 the name of an earlier result ("@3") in place of a query.
 
@@ -29,6 +28,7 @@ text with "log| ".
 """
 
 import collections
+import concurrent.futures
 import multiprocessing
 import functools
 import hashlib
@@ -39,6 +39,8 @@ import fnmatch
 import json
 import os
 import re
+import threading
+import time
 import warnings
 
 import numpy as np
@@ -85,6 +87,7 @@ QUERY_KEYS = (
     "part",
 )
 PARTS = {**{kind: (kind,) for kind in normal.KINDS}, "said": ("said", "thought")}  # part= of a query -> events.py
+LIMITED_PIECE = 4000  # events that a process parses between two looks at the time limit (about 0.1 s)
 FORKS_FROM = 2000  # events to parse from which several processes are faster than one
 OPERATORS = {  # as other tools write them
     **{"=": "Eq", "==": "Eq", "!=": "NotEq", "Ne": "NotEq", "Neq": "NotEq"},
@@ -99,6 +102,8 @@ NAME_TESTS = {  # of the names of sessions, runs, agents and sources: the engine
 TIME_WORDS = ("since", "until")  # arguments of the tools that filter by time
 NO_EVENT = np.uint64(0xFFFFFFFFFFFFFFFF)
 RECENT_QUERIES = 64  # whose events stay in memory for the next call: one for each expression of a list
+SEARCHES_AT_ONCE = 32  # threads that wait for the engine, those of calls that ended before their search among them
+LATE_ANSWERS = 4  # searches that ended after the time limit of their call: so many wait to be asked for again
 RECENT_EVENTS = 8_000_000  # at most so many events in all (8 bytes each)
 ALL = int(NO_EVENT)
 WHOLE = 1 << 40  # what limit=None and budget=None stand for: nothing is left out
@@ -106,6 +111,7 @@ EACH_CHUNK = 4096  # events that each() reads at a time
 NEAR_MOST = 4096  # how many events away near(seconds=..) looks
 READ_MOST = 1000  # events that read() takes at a time
 SAME_ID = 9  # a call id in more events of a session is no id of a call
+MIXED_SPAN, MIXED_SHARE = 20_000, 100  # sessions over more events, of which one in so many is theirs: mixed logs
 JOIN_LINES = 16  # a record cut over lines that are no JSON is looked for in so many events in a row
 TEXT_FIELDS = ("kind", "line", "match", "capture")  # groups by what the text says
 PATTERN_LEVELS = 4  # of a pattern: 0 frame, 1 + first words, 2 + first line, 3 + last line
@@ -253,15 +259,63 @@ def own_events(tool):
     @functools.wraps(tool)
     def wrapped(self, *arguments, **named):
         own = signature.bind(self, *arguments, **named).arguments.get("own", True)
-        outer = self._own, self._left
-        self._own, self._left = bool(own), 0
+        outer = self._call.own, self._call.left, self._call.line_text
+        self._call.own, self._call.left, self._call.line_text = bool(own), 0, None
         try:
             result = tool(self, *arguments, **named)
-            if self._left and isinstance(result, dict):
-                result["copied_history"] = f"{self._left} inherited events of forks are left out; own=False counts them"
+            if self._call.line_text and isinstance(result, dict):
+                result.setdefault(
+                    "note",
+                    f"{self._call.line_text!r} is in the first words or lines of patterns, which are known only if 3 "
+                    "events of a part of the index share them: rarer ones are missing. find() finds words in any event",
+                )
+            if self._call.left and isinstance(result, dict):
+                result["copied_history"] = (
+                    f"{self._call.left} inherited events of forks are left out; own=False counts them"
+                )
             return result
         finally:
-            self._own, self._left = outer
+            self._call.own, self._call.left, self._call.line_text = outer
+
+    return wrapped
+
+
+LEAST = {"within": 0, "seconds": 0, "before": 0, "after": 0, "limit": 0, "step": 1, "least": 1}
+
+
+def check_numbers(options):
+    """Refuses a number that an option cannot be. options: (name, value) of a call"""
+    for name, value in options:
+        if name in LEAST and isinstance(value, (int, float, np.number)) and value < LEAST[name]:
+            raise AuditError(f"{name}: at least {LEAST[name]}, not {value}")
+
+
+def with_time_limit(tool):
+    """time_limit= (seconds; None: the one of the Audit, 0: none). A call that reaches it answers with what it has found
+    by then and says under `incomplete` what it did not look at. Without anything found it raises TimeLimit."""
+    names = list(inspect.signature(tool).parameters)[1:]
+
+    @functools.wraps(tool)
+    def wrapped(self, *arguments, time_limit=None, **named):
+        check_numbers([*zip(names, arguments), *named.items()])
+        call = self._call
+        if call.until is not None:  # a tool that another tool uses: the time of the outer one
+            return tool(self, *arguments, **named)
+        seconds = self.time_limit if time_limit is None else float(time_limit)
+        call.until, call.seconds, call.unread = (time.monotonic() + seconds if seconds else None), seconds, {}
+        call.end = seconds and call.until + seconds / 4
+        try:
+            result = tool(self, *arguments, **named)
+            if call.unread:
+                said = [result["incomplete"]] if "incomplete" in result else []
+                result["incomplete"] = "; ".join(
+                    said + [f"time limit of {seconds:g} s: {what}" for what in call.unread]
+                )
+            result = as_rows(result)
+            call.shape = f"{tool.__name__}() gave {shape_of(result)}"
+            return result
+        finally:
+            call.until, call.unread = None, {}
 
     return wrapped
 
@@ -271,10 +325,10 @@ def tells_gaps(tool):
 
     @functools.wraps(tool)
     def wrapped(self, *arguments, **named):
-        outer, self._gaps = self._gaps, {}
+        outer, self._call.gaps = self._call.gaps, {}
         try:
             result = tool(self, *arguments, **named)
-            n = sum(self._gaps.values())
+            n = sum(self._call.gaps.values())
             if n and isinstance(result, dict):
                 result["regex_gave_up"] = n
                 result["incomplete"] = (
@@ -285,13 +339,30 @@ def tells_gaps(tool):
                     self._kept_gaps[result["name"]] = n
             return result
         finally:
-            self._gaps = outer
+            self._call.gaps = outer
 
     return wrapped
 
 
+class _Call(threading.local):
+    """The state of the tool that runs, for each thread: a server answers several calls at the same time."""
+
+    own, left = True, 0  # leave out copied history; how many events the running tool left out
+    line_text = None  # a piece of pattern text that no labels have
+    gaps = None  # events that a query could not decide; None: no tool runs
+    deep = False  # outline(deep=True): the survey reads all events, whatever their number
+    until, seconds = None, 0  # when the time limit is reached; None: there is none
+    end = None  # until then a call that did not look at everything may count and show what it has
+    unread = {}  # what was not looked at because of it, each once
+    shape = ""  # the names in the last answer, for a script that took it for something else
+
+
 class AuditError(ValueError):
     """A request that cannot be answered, with what to do instead."""
+
+
+class TimeLimit(AuditError):
+    """The time limit of a call was reached before anything was found."""
 
 
 def tokens(answer):
@@ -317,6 +388,44 @@ def size(value):
 
 def ref(event):
     return f"e{int(event)}"
+
+
+class Row(dict):
+    """A dict of an answer, for scripts. What the log does not give of an event reads as empty, although the row leaves
+    it out; any other name that is not there is an error that says which ones are."""
+
+    EMPTY = {"session": "", "role": "", "tool": "", "error": False, "time": None}
+
+    def __missing__(self, name):
+        if "ref" in self and "at" in self:  # an event
+            if name in self.EMPTY:
+                return self.EMPTY[name]
+            if name == "event":
+                return int(self["ref"][1:])
+        raise KeyError(f"no {name!r} here; there are: {', '.join(map(str, self))}")
+
+
+def as_rows(value):
+    """an answer with every dict in it as a Row"""
+    if isinstance(value, dict):
+        return Row((k, as_rows(v) if isinstance(v, (dict, list)) else v) for k, v in value.items())
+    return [as_rows(v) if isinstance(v, (dict, list)) else v for v in value] if isinstance(value, list) else value
+
+
+def shape_of(answer):
+    """the names in an answer: total, hits: [ref, session, at, ..]"""
+    names = []
+    for name, value in answer.items():
+        first = value[0] if isinstance(value, list) and value else value
+        inner = ", ".join(map(str, first)) if isinstance(first, dict) else type(first).__name__
+        names.append(
+            f"{name}: [{inner}]"
+            if isinstance(value, list)
+            else f"{name}: {{{inner}}}"
+            if isinstance(value, dict)
+            else name
+        )
+    return ", ".join(names)
 
 
 def when(seconds):
@@ -376,9 +485,10 @@ class _Capture:
 
 
 class Audit:
-    def __init__(self, index, threads=16, keep=0, **search_options):
+    def __init__(self, index, threads=16, keep=0, time_limit=0, **search_options):
         """index: a path or an open Search. keep: how many earlier results stay usable by name ("@1", "@2", ...); 0 for
-        none, which is right for a program. A server for agents sets it so that results need not be sent back."""
+        none, which is right for a program. A server for agents sets it so that results need not be sent back.
+        time_limit: the most seconds of a call that names none (time_limit=); 0: as long as it takes."""
         os.environ.setdefault("ILOGS_BUILD", "build_audit")
         self.search = index if isinstance(index, Search) else Search(index, threads=threads, **search_options)
         self.threads = threads
@@ -392,15 +502,18 @@ class Audit:
         self.use_session_files = True  # tests: False computes the table of sessions from the events
         self._recent = collections.OrderedDict()  # query -> its events, for the index _recent_ix
         self._recent_ix = None
-        self._swarm = None  # (index, which of the fields msg and spawn_call it has)
+        self._swarm = None  # (index, which of SWARM_FIELDS it has)
         self._pattern_cache = (None, {})  # (index, the events of every pattern in it per (level, failed))
-        self._own, self._left = True, 0  # leave out copied history; how many events the running tool left out
+        self.time_limit = time_limit
+        self._call = _Call()
+        self._lock = threading.RLock()  # of what calls share: kept results and the last queries
+        self._searches = concurrent.futures.ThreadPoolExecutor(SEARCHES_AT_ONCE), os.getpid()
+        self._running = {}  # searches that run in a thread of their own (_wait): what they look for -> their future
         self._copied = None  # (index, inherited events ascending, the event each one copies)
         self._all_own = None  # (index, all events that are no copied history)
         self._all = None  # (index, all events)
-        self._gaps = None  # of the running tool: events that a query could not decide; None: no tool runs
+        self._deleted = None  # (index, the deleted events by session)
         self._kept_gaps = {}  # the same of kept results
-        self._deep = False  # outline(deep=True): the survey reads all events, whatever their number
 
     @property
     def ix(self):
@@ -417,22 +530,63 @@ class Audit:
         if hasattr(query, "ids") and hasattr(query, "plan"):
             return query
         if isinstance(query, dict) and "own" in query:
-            before, self._own = self._own, bool(query["own"])
+            before, self._call.own = self._call.own, bool(query["own"])
             try:
                 return self.events({k: v for k, v in query.items() if k != "own"}, limit)
             finally:
-                self._own = before
-        if self._own and len(self.copied()[0]):
+                self._call.own = before
+        if self._call.own and len(self.copied()[0]):
             return self._without_copies(self._all_events(query))
         return self._all_events(query, limit)
+
+    # ---- the time limit of a call
+    def last_shape(self):
+        """what the last tool of this thread gave: its name and the names in its answer"""
+        return self._call.shape
+
+    def _late(self):
+        return self._call.until is not None and time.monotonic() > self._call.until
+
+    def _not_read(self, what):
+        """the answer will say that this is missing"""
+        self._call.unread = {**self._call.unread, what: True}
+
+    def _wait(self, function, *arguments, key=None):
+        """A function of the engine, for as long as the call has time. The engine cannot be stopped in the middle: a
+        search that is not done in time ends in its own thread, and the same search asked again (key) finds it there."""
+        if self._call.until is None or os.getpid() != self._searches[1]:  # a fork has none of the threads
+            return function(*arguments)
+        with self._lock:
+            future = self._running.get(key) if key else None
+            if future is None:
+                future = self._searches[0].submit(function, *arguments)
+                if key:
+                    done = [k for k, f in self._running.items() if f.done()]
+                    # nobody came back for it, or nobody can any more: the index has changed since
+                    for old in done[:-LATE_ANSWERS] + [k for k in done[-LATE_ANSWERS:] if k[0] is not self.ix]:
+                        del self._running[old]
+                    self._running[key] = future
+        try:
+            until = self._call.end if self._call.unread else self._call.until
+            found = future.result(max(0, until - time.monotonic()))
+        except concurrent.futures.TimeoutError:
+            raise TimeLimit(
+                f"nothing found within the time limit of {self._call.seconds:g} s. The search goes on: ask the same "
+                "again for its answer, narrow it (where=, source=, a longer string), or set time_limit="
+            ) from None
+        except BaseException:
+            self._running.pop(key, None)
+            raise
+        self._running.pop(key, None)
+        return found
 
     def _is_filter(self, name):
         """whether an argument that a tool does not have is a filter: a time, or a field of the index"""
         return name in TIME_WORDS or FIELD_ALIASES.get(name, name) in self.fields()
 
     def is_argument(self, name):
-        """whether every tool takes it: a part of a query or a filter (with_filters)"""
-        return name in QUERY_KEYS or self._is_filter(name)
+        """whether every tool takes it: a part of a query or a filter (with_filters), or the time limit"""
+        return name == "time_limit" or name in QUERY_KEYS or self._is_filter(name)
 
     def _test_of(self, name, value, of_sessions):
         """the filter that an argument such as source="web" or since="2026-11-09" stands for"""
@@ -490,7 +644,7 @@ class Audit:
                 lines[mine] = self._lines(events[mine], one, width)
             return lines.tolist()
         if hasattr(found, "part"):
-            pieces = self._in_processes(functools.partial(found.part.lines, width=width), events)
+            pieces = self._in_processes(functools.partial(found.part.lines, width=width), events, True)
             return list(itertools.chain.from_iterable(pieces))
         threads = self.threads if len(events) > 16 else 1
         return [row["text"] for row in self._tools.show(self.ix, events, found, "line", width, threads)]
@@ -558,8 +712,8 @@ class Audit:
 
     def _gap(self, query, n):
         """n events of a query are not decided: the tool says so in its answer, a script gets a warning"""
-        if n and self._gaps is not None:
-            self._gaps[query] = n
+        if n and self._call.gaps is not None:
+            self._call.gaps[query] = n
         elif n:
             warnings.warn(
                 f"the regular expression takes too much work on {n} events, which are left out", RuntimeWarning, 4
@@ -569,7 +723,8 @@ class Audit:
     def copied(self):
         """(events, origins): the events that sessions inherited as copied history (forks.bin), ascending, and for
         each the event it copies (NO_EVENT: not in the index). Empty without forks."""
-        if self._copied is None or self._copied[0] is not self.ix:
+        ix = self.ix  # read before the work: if it changes meanwhile, the result is not kept for the new one
+        if self._copied is None or self._copied[0] is not ix:
             found, origin = [], []
             for folder, base, ndocs in self._tools.segments(self.ix):
                 stored = forks.read(folder, ndocs)
@@ -579,7 +734,7 @@ class Audit:
                     origin.append(np.where(from_ == forks.NONE, NO_EVENT, from_ + np.uint64(base)))
             empty = np.zeros(0, np.uint64)
             self._copied = (
-                self.ix,
+                ix,
                 np.concatenate(found) if found else empty,
                 np.concatenate(origin) if origin else empty,
             )
@@ -598,34 +753,38 @@ class Audit:
         keep = ~self.inherited(found.ids)
         if keep.all():
             return found
-        self._left += int(len(keep) - keep.sum())
+        self._call.left += int(len(keep) - keep.sum())
         return self._some_of(found, found.ids[keep])
 
-    def _fork_of(self, first, last):
-        """the inherited events of a session that holds the events first..last: (number, first, last, origin)"""
+    def _fork_of(self, session, first, last):
+        """the inherited events of a session among the events first..last: (number, first, last, origin)"""
         copied, origin = self.copied()
         a, z = np.searchsorted(copied, [first, last + 1])
-        if a == z:
+        copied, origin = copied[a:z], origin[a:z]
+        mine = self._tools.session_places(self.ix, copied, [session]) == 0  # those of other sessions can lie between
+        copied, origin = copied[mine], origin[mine]
+        if not len(copied):
             return None
         return (
-            int(z - a),
-            int(copied[a]),
-            int(copied[z - 1]),
-            next((int(o) for o in origin[a:z] if o != NO_EVENT), None),
+            len(copied),
+            int(copied[0]),
+            int(copied[-1]),
+            next((int(o) for o in origin if o != NO_EVENT), None),
         )
 
     def _events_own(self, query, own):
         """events() for a generator, which cannot hold the setting while it waits"""
-        before, self._own = self._own, bool(own)
+        before, self._call.own = self._call.own, bool(own)
         try:
-            return self.events(query)
+            return self._everything() if query is None else self.events(query)
         finally:
-            self._own = before
+            self._call.own = before
 
     @with_filters
     def each(self, query=None, text="text", order="event", width=None, fields=(), own=True):
-        """Every event of a query, one dict at a time, for a script that draws its own conclusion: ref, event (the
-        number), session, at (its place in the session), time (seconds since 1970, 0 if the log has none), role,
+        """Every event of a query (None: of the index), one dict at a time, for a script that draws its own conclusion: ref, event (the
+        number), session, at (how far it is from the first event of its session in its part of the index, with the
+        events of others in between), time (seconds since 1970, 0 if the log has none), role,
         tool, error (True or False), bytes, and agent and run where the logs name them.
 
         text: "text" (the event without the envelope of the log format), "gist", "raw", or None for no text, which is
@@ -658,14 +817,14 @@ class Audit:
                     row.pop("text", None)
                 for f, column in zip(extra, columns):
                     row[f] = column[place]
-                yield row
+                yield Row(row)
 
     def _in_any_case(self, query, found):
         """For a text without hits as written: its hits in any case, if there are some. An auditor who types "handoff"
         wants "Handoff" too, and should not need a second call to get it."""
         q = {"text": query} if isinstance(query, str) else query
         plain = isinstance(q, dict) and isinstance(q.get("text"), str) and not q.get("regex") and not q.get("fuzzy")
-        if found.total or not plain or q.get("ignore_case") or q["text"].startswith("@"):
+        if found.total or self._call.unread or not plain or q.get("ignore_case") or q["text"].startswith("@"):
             return found, None
         other = self.events({**q, "ignore_case": True})
         if not other.total:
@@ -682,25 +841,31 @@ class Audit:
         if text.swapcase() == text or re.match(r"@|p\d+$", text) or parse_events(text) is not None:
             return {}
         more = self.search.count(text, ignore_case=True, **rest) - self.search.count(text, **rest)
-        return {"other_cases": f"{more} more with ignore_case=true"} if more else {}
+        return {"other_cases": f"{more} more with ignore_case=true"} if more > 0 else {}  # (fewer: `none` in any case)
 
     def _recent_or_run(self, q):
         """All events of a query, from the last few queries if it is one of them: an audit asks about the same events
         several times (find, then group, then near). The events of a query do not change while the index is the same."""
-        if self._recent_ix is not self.ix:
-            self._recent.clear()
-            self._recent_ix = self.ix
         key = json.dumps(q, sort_keys=True, default=repr)
-        found = self._recent.get(key)
-        if found is None:
-            found = self._guarded(self._run, q, ALL)
-            self._recent[key] = found
+        with self._lock:
+            ix = self.ix
+            if self._recent_ix is not ix:
+                self._recent.clear()
+                self._recent_ix = ix
+            found = self._recent.get(key)
+            if found is not None:
+                self._recent.move_to_end(key)
+                return found
+        before = self._call.unread
+        found = self._guarded(self._run, q, ALL)
+        with self._lock:
+            # else a part of the events only, or of an index that was changed meanwhile
+            if self._call.unread is before and self._recent_ix is ix is self.ix:
+                self._recent[key] = found
             while len(self._recent) > 1 and (
                 len(self._recent) > RECENT_QUERIES or sum(len(x) for x in self._recent.values()) > RECENT_EVENTS
             ):
                 self._recent.popitem(last=False)
-        else:
-            self._recent.move_to_end(key)
         return found
 
     def _any_regex(self, q):
@@ -709,7 +874,15 @@ class Audit:
         expressions = q["regex"]
         if not expressions or not all(isinstance(x, str) for x in expressions):
             raise AuditError("regex: a string, or a list of strings")
-        found = [self._recent_or_run({**q, "regex": x}) for x in dict.fromkeys(expressions)]
+        found, expressions = [], list(dict.fromkeys(expressions))
+        for x in expressions:
+            try:
+                found.append(self._recent_or_run({**q, "regex": x}))
+            except TimeLimit:
+                if not found:
+                    raise
+                self._not_read(f"only the first {len(found)} of {len(expressions)} expressions were searched")
+                break
         if len(found) == 1:
             return found[0]
         ids = np.unique(np.concatenate([x.ids for x in found]))
@@ -743,7 +916,15 @@ class Audit:
         looks = self._part_lines(q)
         found = self._recent_or_run({k: v for k, v in q.items() if k != "part"})
         there = self._in_processes(looks.has, found.ids)
-        some = self._some_of(found, found.ids[np.concatenate(there)] if there else found.ids)
+        read = sum(map(len, there))  # less than all when the time is over: then the newest ones
+        if read < len(found.ids):
+            if not read:
+                raise TimeLimit(f"no event was read within the time limit of {self._call.seconds:g} s: set time_limit=")
+            self._not_read(
+                f"the text of the newest {read:,} of {len(found.ids):,} events was read, back to "
+                f"{ref(found.ids[-read])}; narrow the query (a text, where=, source=) or set time_limit="
+            )
+        some = self._some_of(found, found.ids[len(found.ids) - read :][np.concatenate(there)] if there else found.ids)
         some.part = looks
         return some
 
@@ -760,17 +941,32 @@ class Audit:
         found = self._recent_or_run(rest)
         return self._some_of(found, np.intersect1d(found.ids, ids, assume_unique=True))
 
-    def _in_processes(self, function, ids):
-        """[function(piece)] for the pieces of a long array of events, in several processes if that is faster"""
+    def _in_processes(self, function, ids, whole=False):
+        """[function(piece)] for the pieces of a long array of events, in several processes if that is faster. With a
+        time limit the last pieces come first, and those that are not done in time are left out at the start; whole: none is."""
         if len(ids) <= FORKS_FROM or self.threads <= 1:
             return [function(ids)] if len(ids) else []
-        pieces = np.array_split(ids, min(8 * self.threads, len(ids) // 250))
-        _WORK.append({"function": function, "pieces": pieces})
+        count = min(8 * self.threads, len(ids) // 250)
+        if self._call.until is not None and not whole:
+            count = max(count, len(ids) // LIMITED_PIECE)
+        pieces = np.array_split(ids, count)[::-1]
+        work = _give_work({"function": function, "pieces": pieces})
         try:
             with multiprocessing.get_context("fork").Pool(self.threads) as pool:
-                return pool.map(_one_piece, range(len(pieces)), chunksize=1)
+                results = pool.imap(_one_piece, [(work, i) for i in range(len(pieces))])
+                done = list(results if whole else self._in_time(results))
         finally:
-            _WORK.pop()
+            del _WORK[work]
+        return done[::-1]
+
+    def _in_time(self, results):
+        """the results of a pool (its iterator) that come within the time of the call"""
+        while True:
+            try:
+                left = None if self._call.until is None else max(0, self._call.until - time.monotonic())
+                yield results.next(left)
+            except (StopIteration, multiprocessing.TimeoutError):
+                return
 
     def _run(self, q, limit):
         if isinstance(q.get("regex"), (list, tuple)):
@@ -803,7 +999,9 @@ class Audit:
             _where,
         )
         # limit ALL: the engine takes the plan of a count and keeps every event (Search.all_events does the same)
-        found = self._tools.events(self.ix, arguments, limit)
+        # with the index itself: a later one can get the address (id) of one that is gone
+        key = self.ix, repr((arguments[:-1], limit))
+        found = self._wait(self._tools.events, self.ix, arguments, limit, key=key)
         if found is not None:
             return found
         proxy = type(
@@ -828,14 +1026,14 @@ class Audit:
             typed,
         )
         all_, none, regex, ignore_case, implied, where, _, _, _, _, threads, _, fuzzy, typos, program, *_ = prepared
-        return self._tools.events_prepared(
-            self.ix, all_, none, regex, ignore_case, implied, where, threads, fuzzy, typos, program, find["any"], limit
-        )
+        more = (all_, none, regex, ignore_case, implied, where, threads, fuzzy, typos, program, find["any"], limit)
+        return self._wait(self._tools.events_prepared, self.ix, *more, key=key)
 
     def _guarded(self, function, *arguments):
         """Errors of the engine as AuditError, with the help that the message lacks."""
         try:
-            return function(*arguments)
+            # a function of the engine; a method of this class waits for the functions that it calls
+            return function(*arguments) if inspect.ismethod(function) else self._wait(function, *arguments)
         except RuntimeError as e:
             message = str(e)
             if message.startswith("no field"):
@@ -849,16 +1047,19 @@ class Audit:
         """Names the events of an answer for later calls, if this Audit keeps results."""
         if not self._keep:
             return result
-        self._names += 1
-        name = f"@{self._names}"
-        self._kept[name] = events
-        while len(self._kept) > self._keep:
-            self._kept_gaps.pop(self._kept.popitem(last=False)[0], None)
+        with self._lock:
+            self._names += 1
+            name = f"@{self._names}"
+            self._kept[name] = events
+            while len(self._kept) > self._keep:
+                self._kept_gaps.pop(self._kept.popitem(last=False)[0], None)
         result["name"] = name
         return result
 
     def _hint(self, query):
         """For a query without hits: what a looser one would find. Both counts take microseconds."""
+        if self._call.unread:
+            return None  # not all was looked at
         q = {"text": query} if isinstance(query, str) else query
         if not isinstance(q, dict) or not isinstance(q.get("text"), str) or q.get("regex") or q.get("fuzzy"):
             return None
@@ -931,23 +1132,42 @@ class Audit:
         return kept
 
     # ---- find
+    @with_time_limit
     @with_filters
     @complete_on_request
     @own_events
     @tells_gaps
     def find(
-        self, query=None, order="newest", limit=10, per=None, show="gist", width=None, offset=0, budget=1500, own=True
+        self,
+        query=None,
+        order="newest",
+        limit=10,
+        per=None,
+        show="gist",
+        width=None,
+        offset=0,
+        budget=1500,
+        own=True,
+        before=0,
+        after=0,
     ):
         """Events that match a query, one short line each.
 
         order: "newest" or "oldest" go by event number, which is the order of time inside one session only.
           "time": oldest first by the time of the log, across sessions: the history of a file, a branch, a message.
           Events of different sessions in the same second are ordered by a finer time stamp in their text; where
-          there is none they are marked same_second: their order is not known.
-        per: at most so many hits of one session, so that one long session does not fill the page.
+          there is none they are marked same_second: their order is not known. At most 512 texts are read for the finer
+          times of a page, and fewer if they hold no finer time.
+        per: at most so many hits of one session (None or 0: no limit), so that one long session does not fill the
+          page. A session that goes on in events added later counts once more there, until Search.merge() joins them
+          (see near()).
         show: "gist" (a command, path or first words), "line" (the line of text that holds the match, plain),
         "snippet" (the bytes around the match), "text" (the event without envelope, cut to its share of the budget), "raw" (the bytes of the log), "fields" (no text).
         own: leave out copied history (events that a fork inherited); the answer says how many under copied_history.
+        before, after: with each hit so many events of its session before and after it, as hit["context"], in the order of
+          the session. No event comes twice: one that is a hit itself, or stands with a hit above, is not repeated.
+          Copied history is shown here also with own=True: it is what the agent had before it.
+          They end where events were added (see near()).
         Returns total (exact), hits, and `more`: the offset to pass for the next page, when there is one."""
         if order not in ("newest", "oldest", "time"):
             raise AuditError("order: newest, oldest (both by event number) or time (oldest first, across sessions)")
@@ -960,6 +1180,7 @@ class Audit:
         plain = order == "newest" and not per and limit < WHOLE and not (own and len(self.copied()[0]))
         found = self.events(query, offset + limit if plain else ALL)
         found, note = self._in_any_case(query, found)
+        following = offset + limit < found.total
         result = {"total": int(found.total)}
         if note:
             result["note"] = note
@@ -974,8 +1195,10 @@ class Audit:
             ids, tied, untimed = self._tools.by_time(self.ix, found, offset, limit)
             if untimed:
                 result["without_time"] = int(untimed)  # left out: the log gives them no time
+            following = offset + limit < found.total - untimed
         else:
-            ids = self._tools.pick(self.ix, found, order == "oldest", int(per or 0), offset, limit)
+            ids = self._tools.pick(self.ix, found, order == "oldest", int(per or 0), offset, limit + 1)
+            following, ids = len(ids) > limit, ids[:limit]  # per= leaves hits out, so only the next one tells
         if not found.total and self._hint(query):
             result["hint"] = self._hint(query)
         if found.total and not note:
@@ -984,15 +1207,34 @@ class Audit:
         for hit, unsure in zip(hits, tied):
             if unsure:
                 hit["same_second"] = True
+        if before or after:
+            self._add_context(hits, int(before), int(after), show, width)
         hits = self._fit(hits, budget, 30, "hits")
         result["hits"] = hits
-        if offset + len(hits) < found.total - result.get("without_time", 0) and (
-            len(hits) < len(ids) or len(ids) == limit
-        ):
+        if len(hits) < len(ids) or following:
             result["more"] = offset + len(hits)
         return self._keep_result(result, found) if not plain else result
 
+    def _add_context(self, hits, before, after, show, width):
+        """to each hit the events around it that the answer does not have yet"""
+        shown, around = {int(hit["ref"][1:]) for hit in hits}, []
+        for hit in hits:
+            near_by = self._tools.neighbors(self.ix, int(hit["ref"][1:]), before, after)
+            around.append([int(x) for x in near_by if int(x) not in shown])
+            shown.update(around[-1])
+        rows = iter(
+            self._hits(
+                list(itertools.chain.from_iterable(around)),
+                None,
+                show if show in ("text", "raw", "fields") else "gist",
+                width,
+            )
+        )
+        for hit, events in zip(hits, around):
+            hit["context"] = list(itertools.islice(rows, len(events)))
+
     # ---- group
+    @with_time_limit
     @with_filters
     @complete_on_request
     @own_events
@@ -1022,7 +1264,8 @@ class Audit:
 
         by: a field (session, tool, role, source, model, error; in logs of swarms also run, agent, parent, sender,
           receiver, channel, msg), "time" (step: seconds per group, a day by default), "call" (the same tool call:
-          repeated calls of a session), or what the text says:
+          repeated calls of a session; agents, parents, senders and receivers are named within a run: the same name
+          in two runs is one group here, filter by run to tell them apart), or what the text says:
           "kind" (the line from the match on, numbers masked: the kinds of an error),
           "line" (the same with its numbers: two agents that say different numbers about one thing),
           "match" (the matched text itself), "capture" or "capture:2" (a group of the regular expression);
@@ -1033,9 +1276,11 @@ class Audit:
           the finest of these that 3 events share. failed=True: only events that failed. against="rest" or
           "siblings": each row also says how many events of the rest of the index, or of the other sessions of the
           same runs, have the pattern; order="unusual" puts first what is frequent here and rare there. order=
-          "lacking": patterns that most sessions of the query have and some lack, then those only one has; use
+          "lacking": patterns that 4 in 5 sessions of the query have and some lack, then those only one has; use
           level=0. A row names its pattern ("p12"), which is a query: find("p12"), {"pattern": "p12", "where": ..}.
-          Query None: all events. The rarest patterns of real logs are mostly one-off text, not findings.)
+          Query None: all events. The rarest patterns of real logs are mostly one-off text, not findings.
+          "(other)": events whose labels fewer than 3 events of their part of the index share and that have no pattern
+          of another part. A condition such as {"pattern": "name=run_tests"} reads their own text and finds them.)
         order: "count" (default), "first" (who had it first, by time where the logs have times),
           "rare" (text groups: the fewest first, where groups that begin with the same two words count
           together: the odd one out among routine lines),
@@ -1075,6 +1320,14 @@ class Audit:
             result["note"] = note
         elif found.total:
             result.update(self._other_cases(query))
+        if FIELD_ALIASES.get(by, by) in ("agent", "parent_agent") and found.total <= SURVEY_EVENTS:
+            keys = [row["key"] for row in result["rows"]]
+            several = self._names_of_several_runs(found, FIELD_ALIASES.get(by, by), keys)
+            if several:
+                result["names"] = (
+                    f"{several} of these names are agents in several runs, which are counted together: "
+                    'where=["run", "Eq", ..] takes one run'
+                )
         if examples:
             self._add_examples(result["rows"], found, FIELD_ALIASES.get(by, by), int(examples), int(width))
         all_rows = result.get("left", result.get("stretches", result.get("groups", 0)))
@@ -1082,6 +1335,17 @@ class Audit:
         if len(result["rows"]) < all_rows:
             result["cut"] = f"{len(result['rows'])} of {all_rows} rows shown; raise limit= and budget= for more"
         return self._keep_result(result, found)
+
+    def _names_of_several_runs(self, found, by, names):
+        """How many of these names of agents occur in more than one run among these events"""
+        if "run" not in self.fields() or self._group_field(found, "run", "count", 1, None)["groups"] < 2:
+            return 0
+        events = self._first_of_agents(found)
+        runs = {name: set() for name in names if name}
+        for name, run in zip(*(self._tools.values_at(self.ix, field, events) for field in (by, "run"))):
+            if run and name in runs:
+                runs[name].add(run)
+        return sum(len(of_name) > 1 for of_name in runs.values())
 
     def _add_examples(self, rows, found, by, most, width):
         """to each row of a group: its first events, with the line that holds the match"""
@@ -1098,7 +1362,13 @@ class Audit:
             raise AuditError('by="regex" needs a list: regex=["..", ".."]')
         rows = []
         for one in expressions[: max(0, int(limit))]:
-            found = self.events({**query, "regex": one})
+            try:
+                found = self.events({**query, "regex": one})
+            except TimeLimit:
+                if not rows:
+                    raise
+                self._not_read(f"only the first {len(rows)} of {len(expressions)} expressions were searched")
+                break
             sessions = self._tools.group(self.ix, found, "named", "session", 1, "count", 0, self.threads)["groups"]
             row = {"key": one, "events": int(found.total), "sessions": int(sessions)}
             hits = self._hits(found.ids[:examples], found, "line", width) if examples else []
@@ -1242,32 +1512,44 @@ class Audit:
         return result
 
     # ---- near
+    @with_time_limit
     @with_filters
     @complete_on_request
     @own_events
     @tells_gaps
     def near(
-        self, a, b, within=5, seconds=None, order="after", absent=False, limit=10, show="gist", budget=1500, own=True
+        self, a, b, within=None, seconds=None, order="after", absent=False, limit=10, show="gist", budget=1500, own=True
     ):
         """Events of query a that have an event of query b close by in the same session. With absent=True: those that
         have none ("an error that nobody answered").
 
-        within: b is at most so many events away. Events of a session follow each other in the log, so 1 is the next
-        event. seconds: also at most so many seconds away (only events with a time can be that); without within=, up to
-        4096 events away.
+        within: b is among the next so many events of the session (5 if neither within= nor seconds= is given): 1 is the
+        next one, whatever other sessions wrote in between. seconds: also at most so many seconds away, 0: in the same
+        second (only events with a time can be that); without within=, up to 4096 events away.
         order: "after" (b follows a), "before" (b precedes a), "any".
+        Each add() begins a new part of the index, and a session that goes on in a later part is taken as two here: an
+        error at the end of one whose answer came with the next add() counts as one that nobody answered. Search.merge()
+        joins the parts that were added; the part that the index was built with stays by itself.
         Returns total (exact), of (events of a), and pairs, newest first: the event of a with its gist, and b (the
         nearest such event)."""
         if order not in ("after", "before", "any"):
             raise AuditError("order: after, before or any")
-        if seconds is not None and within == 5:
-            within = NEAR_MOST  # seconds decide; the search still stops after so many events
+        if within is None:  # seconds decide, if given; the search still stops after so many events
+            within = 5 if seconds is None else NEAR_MOST
         set_a = self.events(a)
         # a filter alone is tested event by event, which would also find copied history: with forks it is searched
-        filter_only = isinstance(b, dict) and set(b) == {"where"} and not (self._own and len(self.copied()[0]))
+        filter_only = isinstance(b, dict) and set(b) == {"where"} and not (self._call.own and len(self.copied()[0]))
         side_b = _where(self._filter(b["where"])) if filter_only else self.events(b)
         kept, partners, of = self._guarded(
-            self._tools.near, self.ix, set_a, side_b, order, int(within), int(seconds or 0), bool(absent), self.threads
+            self._tools.near,
+            self.ix,
+            set_a,
+            side_b,
+            order,
+            int(within),
+            ALL if seconds is None else int(seconds),
+            bool(absent),
+            self.threads,
         )
         result = {"total": len(kept), "of": int(of)}
         if seconds is not None and within == NEAR_MOST:
@@ -1281,6 +1563,18 @@ class Audit:
         return self._keep_result(result, kept)
 
     # ---- outline
+    def _deleted_events(self):
+        """{session: its deleted events, ascending}, made once per index"""
+        ix = self.ix
+        if self._deleted is None or self._deleted[0] is not ix:
+            gone = np.array(sorted(self.search.dead), np.uint64)
+            of = collections.defaultdict(list)
+            if len(gone):
+                for event, session in zip(gone.tolist(), self._tools.values_at(ix, "session", gone)):
+                    of[session].append(event)
+            self._deleted = (ix, {session: np.array(events, np.uint64) for session, events in of.items()})
+        return self._deleted[1]
+
     def _each_normal(self, query, order, own):
         """the events of a query in the common form of events.py, linked inside each session"""
         found = self._events_own(query, own)
@@ -1294,10 +1588,10 @@ class Audit:
             errors = self._tools.values_at(self.ix, "error", chunk) if "error" in known else [""] * len(chunk)
             times = self._tools.times(self.ix, chunk).tolist()
             copied = self.inherited(chunk).tolist()
-            yield from _normal_stream(
-                self.ix, list(zip(chunk.tolist(), sessions, agents_, errors, times, copied)), linkers
-            )
+            rows = list(zip(chunk.tolist(), sessions, agents_, errors, times, copied))
+            yield from _normal_stream(self, rows, linkers)
 
+    @with_time_limit
     @with_filters
     @own_events
     @tells_gaps
@@ -1314,31 +1608,41 @@ class Audit:
         events, and the answer says so. deep=True lifts every such limit and reads all (minutes on millions of
         events). own=True: copied history of forks is left out, so nothing a fork inherited counts as its work.
 
-        With a session: that session in a page: a card (events, time span, roles, tools, errors) and then lines that
+        With a session: that session in a page: a card (events, time span, roles, tools, errors; own=True: of what is
+        not copied history, which the card then names under inherited) and then lines, also of copied history, that
         fit the budget (1500 by default). One line per event if they fit, else one line per stretch of events, with its
         tools and errors and how it starts. Every line begins with event numbers; pass "e120..e480" to see that stretch
         in more detail, or read().
 
         session: its name (as other tools show it), an event ("e12": the session of that event) or a range."""
         if session is None:
-            self._deep = bool(deep)
+            self._call.deep = bool(deep)
             try:
-                return self._survey(where, int(budget or 500))
+                return self._survey(where, 500 if budget is None else int(budget))
             finally:
-                self._deep = False
+                self._call.deep = False
         if where is not None:
             raise AuditError(
                 "where= goes with outline() of many sessions; with a session, give its name or events only"
             )
-        budget = int(budget or 1500)
+        budget = 1500 if budget is None else int(budget)
         first, last, more = self._range(session)
+        copies = self.copied()[0] if self._call.own else np.zeros(0, np.uint64)
+        copies = np.ascontiguousarray(copies[np.searchsorted(copies, first) : np.searchsorted(copies, last + 1)])
         max_lines = max(1, (budget - 150) * 4 // (width + 95))  # a line: its gist and up to 95 bytes around it
         while True:
             o = self._guarded(
-                self._tools.outline, self.ix, first, last, max_lines, width, self.threads if max_lines > 16 else 1
+                self._tools.outline,
+                self.ix,
+                first,
+                last,
+                max_lines,
+                width,
+                self.threads if max_lines > 16 else 1,
+                copies,
             )
             card = self._card(o, more)
-            copied = self._fork_of(first, last)
+            copied = self._fork_of(o["session"], first, last)
             if copied:
                 card["inherited"] = f"{copied[0]} events, {ref(copied[1])}..{ref(copied[2])}, are copied history" + (
                     f" of the session of {ref(copied[3])}" if copied[3] is not None else ""
@@ -1377,7 +1681,7 @@ class Audit:
             return np.unique(np.concatenate(parts)) if parts else np.zeros(0, np.uint32)
         if isinstance(spec, (int, np.integer)) or (isinstance(spec, str) and re.fullmatch(r"p\d+", spec)):
             number = int(str(spec).lstrip("p"))
-            if number >= self._tools.pattern_info(self.ix)["patterns"]:
+            if number >= self._tools.pattern_info(self.ix)["numbers"]:
                 raise AuditError(f"no pattern p{number}")
             return np.array([number], np.uint32)
         if not isinstance(spec, str) or not spec:
@@ -1385,6 +1689,8 @@ class Audit:
         ids = self._tools.pattern_ids(self.ix, [spec])
         if not len(ids):
             raise AuditError(f'no pattern holds {spec!r}; group(QUERY, by="pattern") lists patterns')
+        if not any(spec in text.partition(" | ")[0] for text in self._tools.pattern_rows(self.ix, ids)["text"]):
+            self._call.line_text = spec
         return ids
 
     def _scope(self, query):
@@ -1392,14 +1698,15 @@ class Audit:
         if query is not None:
             return self.events(query)
         copied = self.copied()[0]
-        if not self._own or not len(copied):
+        if not self._call.own or not len(copied):
             return None
-        if self._all_own is None or self._all_own[0] is not self.ix:  # all events but the inherited ones
+        ix = self.ix
+        if self._all_own is None or self._all_own[0] is not ix:  # all events but the inherited ones
             keep = np.ones(self._tools.size(self.ix), bool)
             keep[copied] = False
             own = self._guarded(self._tools.events_of, self.ix, np.flatnonzero(keep).astype(np.uint64))
-            self._all_own = (self.ix, own)
-        self._left += len(copied)
+            self._all_own = (ix, own)
+        self._call.left += len(copied)
         return self._all_own[1]
 
     def _everything(self):
@@ -1407,9 +1714,10 @@ class Audit:
         own = self._scope(None)
         if own is not None:
             return own
-        if self._all is None or self._all[0] is not self.ix:
-            every = np.arange(self._tools.size(self.ix), dtype=np.uint64)
-            self._all = (self.ix, self._guarded(self._tools.events_of, self.ix, every))
+        ix = self.ix
+        if self._all is None or self._all[0] is not ix:
+            every = np.arange(self._tools.size(ix), dtype=np.uint64)
+            self._all = (ix, self._guarded(self._tools.events_of, ix, every))
         return self._all[1]
 
     def _pattern_rows(self, ids, numbers):
@@ -1436,9 +1744,9 @@ class Audit:
         result = {"total": int(here.sum()), "by": "pattern", "groups": len(ids), "level": level}
         if against is not None and query is not None:
             if against == "rest":
-                left = self._left
+                left = self._call.left
                 w = self._pattern_totals(self._scope(None), level, bool(failed), keep=True)
-                self._left = left  # the answer names the copies among the events of the query
+                self._call.left = left  # the answer names the copies among the events of the query
             else:
                 w = self._pattern_totals(self._siblings(found), level, bool(failed))
             rest = w[ids] - here
@@ -1473,13 +1781,14 @@ class Audit:
         if keep:
             if self._pattern_cache[0] is not self.ix:
                 self._pattern_cache = (self.ix, {})
-            if key in self._pattern_cache[1]:
-                return self._pattern_cache[1][key]
+            kept = self._pattern_cache[1]  # of this index, whatever another call does meanwhile
+            if key in kept:
+                return kept[key]
         c = self._guarded(self._tools.pattern_counts, self.ix, scope, level, failed, self.threads)
         dense = np.zeros(self._tools.pattern_info(self.ix)["patterns"], np.int64)
         dense[c["id"]] = c["events"]
         if keep:
-            self._pattern_cache[1][key] = dense
+            kept[key] = dense
         return dense
 
     def _siblings(self, found):
@@ -1541,6 +1850,7 @@ class Audit:
             return ids, True, failed, bool(side.get("call"))
         return self.patterns(side), True, -1, False
 
+    @with_time_limit
     @with_filters
     @own_events
     @tells_gaps
@@ -1606,12 +1916,15 @@ class Audit:
         names = self._tools.values_at(self.ix, "session", np.ascontiguousarray(firsts[live], np.uint64))
         if by == "run":
             runs = self._tools.values_at(self.ix, "run", np.ascontiguousarray(firsts[live], np.uint64))
-            for place, (session, first) in enumerate(zip(names, firsts[live].tolist())):
-                if not runs[place]:  # not every event names its run: the first of the session that does
-                    near = np.arange(first, min(first + 50, self._tools.size(self.ix)), dtype=np.uint64)
-                    same = [s == session for s in self._tools.values_at(self.ix, "session", near)]
-                    named = [r for r, mine in zip(self._tools.values_at(self.ix, "run", near), same) if mine and r]
-                    runs[place] = named[0] if named else ""
+            unnamed = [session for session, run in zip(names, runs) if session and not run]
+            if unnamed:  # not every event names its run: the first of the session that does
+                known = [["session", "In", unnamed], ["run", "NotEq", ""]]
+                found = self._all_events({"where": ["And", known]})
+                ids = self._tools.pick(self.ix, found, True, 1, 0, len(found.ids))
+                run_of = {}
+                for session, run in zip(*(self._tools.values_at(self.ix, k, ids) for k in ("session", "run"))):
+                    run_of.setdefault(session, run)
+                runs = [run or run_of.get(session, "") for session, run in zip(names, runs)]
             names = runs
         if where is not None:
             t = self._session_table()
@@ -1639,23 +1952,34 @@ class Audit:
             "parents": self._tools.pattern_parents(self.ix),
         }
         self._tools.failed_at(self.ix, np.zeros(0, np.uint64))
+        self._deleted_events()
         sizes = np.diff(starts.astype(np.int64))
         order_of = np.argsort(-sizes, kind="stable").tolist()  # the large ones first: the end is not one long unit
-        results = [None] * len(unit_names)
-        _WORK.append(work)
+        results, done = [None] * len(unit_names), 0
+        place = _give_work(work)
         try:
             if procs <= 1 or len(unit_names) <= 1:
                 for i in order_of:
-                    results[i] = _one_unit(i)[1]
+                    if self._late():
+                        break
+                    results[i] = _one_unit((place, i))[1]
+                    done += 1
             else:
                 chunk = max(1, min(64, len(unit_names) // (procs * 8)))
                 with multiprocessing.get_context("fork").Pool(procs) as pool:
-                    for i, value in pool.imap_unordered(_one_unit, order_of, chunksize=chunk):
-                        results[i] = value
+                    parts = [(place, order_of[i : i + chunk]) for i in range(0, len(order_of), chunk)]
+                    for part in self._in_time(pool.imap_unordered(_some_units, parts)):
+                        for i, value in part:
+                            results[i] = value
+                            done += 1
         finally:
-            _WORK.pop()
+            del _WORK[place]
+        if done < len(results):
+            self._not_read(f"{done:,} of {len(results):,} {by}s were read, the longest first")
+            return [(name, result) for name, result in zip(unit_names, results) if result is not None]
         return list(zip(unit_names, results))
 
+    @with_time_limit
     @with_filters
     @complete_on_request
     @own_events
@@ -1697,7 +2021,7 @@ class Audit:
             "events": int(t["events"][picked].sum()),
             "errors": int(t["errors"][picked].sum()),
         }
-        copies, errors = self._copies_in(t, picked) if self._own else (0, 0)
+        copies, errors = self._copies_in(t, picked) if self._call.own else (0, 0)
         scope["events"] -= copies
         scope["errors"] -= errors
         started = t["time_from"][picked]
@@ -1716,17 +2040,17 @@ class Audit:
                 f"claims and files are left out above {SURVEY_EVENTS} events: narrow with where=, or deep=True reads all"
             )
         else:
-            sections = [self._started(events_of_scope)] + sections
-            sections += [self._left_failed(events_of_scope), self._overwrites(events_of_scope)]
-            sections += self._values(events_of_scope)
+            sections = self._section(self._started, events_of_scope) + sections
+            for one in (self._left_failed, self._overwrites, self._values):
+                sections += self._section(one, events_of_scope)
         if events_of_scope is not False and self.has_patterns():
-            sections = self._pattern_sections(events_of_scope, scope, where is not None) + sections
+            sections = self._section(self._pattern_sections, events_of_scope, scope, where is not None) + sections
         left_out = [section["note"] for section in sections if section and "note" in section]
         if left_out:
             scope["note"] = "; ".join(left_out)
         sections = [section for section in sections if section and section["rows"]]
         self._fit_sections(sections, budget, (size(scope) + 3) // 4 + 30)
-        self._left = copies  # once per event, however many sections left it out
+        self._call.left = copies  # once per event, however many sections left it out
         return {"scope": scope, "sections": sections}
 
     def _copies_in(self, t, picked):
@@ -1735,24 +2059,34 @@ class Audit:
         if len(copied) and len(picked) < len(t["first"]):
             chosen = np.zeros(len(t["first"]), bool)
             chosen[picked] = True
-            copied = copied[chosen[self._places(t, copied)]]
+            places = self._places(t, copied)
+            copied = copied[(places >= 0) & chosen[places]]
         if not len(copied):
             return 0, 0
         errors = 0
-        if "error" in self._tools.fields(self.ix):  # as in the table, also those that were deleted
+        copied = copied[~np.isin(copied, np.fromiter(self.search.dead, np.uint64, len(self.search.dead)))]
+        if "error" in self._tools.fields(self.ix):
             errors = self._tools.values_at(self.ix, "error", np.ascontiguousarray(copied)).count("error")
-        dead = np.fromiter(self.search.dead, np.uint64, len(self.search.dead))
-        return int(len(copied) - np.isin(copied, dead).sum()), errors
+        return len(copied), errors
 
-    @staticmethod
-    def _places(t, events):
-        """per event the place of its session in the table: the events of a session follow each other"""
-        order = np.argsort(t["first"], kind="stable")
-        return order[np.searchsorted(t["first"][order], events, side="right") - 1]
+    def _places(self, t, events):
+        """per event the place of its session in the table, -1: it is not there"""
+        return self._tools.session_places(self.ix, events, list(t["names"])).astype(np.int64)
+
+    def _section(self, make, *arguments):
+        """a list of sections of the survey; none, and the answer says so, when the time of the call is over"""
+        try:
+            if not self._late():
+                made = make(*arguments)
+                return made if isinstance(made, list) else [made]
+        except TimeLimit:
+            pass
+        self._not_read(f"the part {make.__name__.strip('_')} is left out")
+        return []
 
     def _cap(self, limit):
         """a limit of the survey; none with deep=True"""
-        return WHOLE if self._deep else limit
+        return WHOLE if self._call.deep else limit
 
     def _pattern_sections(self, where, scope, narrowed):
         """What the patterns of the events say first: the kinds of failures, one kind of event that is much of
@@ -1808,7 +2142,7 @@ class Audit:
 
     def _most_errors(self, t, picked):
         errors = t["errors"][picked].astype(np.int64)
-        fork = t["inherited"][picked] > 0 if self._own and "inherited" in t else np.zeros(len(picked), bool)
+        fork = t["inherited"][picked] > 0 if self._call.own and "inherited" in t else np.zeros(len(picked), bool)
         while True:  # the log of a fork holds the errors of the session it copies: those are not its own
             top = np.argsort(-errors, kind="stable")[:3]
             copies = [p for p in top if fork[p] and errors[p]]
@@ -1834,7 +2168,7 @@ class Audit:
         at = t["failed_event" if field == "failed_repeat" else "repeat_event"] if "repeat_event" in t else None
         stuck = picked[t[field][picked] >= least]
         hidden = 0
-        if at is not None and self._own:  # a row inside copied history is the work of another session
+        if at is not None and self._call.own:  # a row inside copied history is the work of another session
             copied = self.inherited(at[stuck])
             hidden, stuck = int(copied.sum()), stuck[~copied]
         stuck = stuck[np.argsort(-t[field][stuck].astype(np.int64), kind="stable")]
@@ -1858,7 +2192,7 @@ class Audit:
         newest = candidates[np.argsort(-t["last_error"][candidates].astype(np.int64), kind="stable")]
         for i in newest[: self._cap(OPEN_ERROR_CHECKS)]:
             last = int(t["last_error"][i])
-            if self._own and self.inherited(np.array([last], np.uint64))[0]:
+            if self._call.own and self.inherited(np.array([last], np.uint64))[0]:
                 continue  # the fork did nothing after the history it copied
             if self._ends_session(t["names"][i], last):
                 rows.append({**self._who(t, i), "ref": ref(last)})
@@ -1870,12 +2204,15 @@ class Audit:
     def _ends_session(self, name, event):
         """Is this the last event of the session that is still there?"""
         ranges = self._tools.session_ranges(self.ix, name)
-        if not ranges or not ranges[-1][0] <= event < ranges[-1][1]:
+        if ranges and ranges[-1][0] <= event < ranges[-1][1]:
+            try:
+                return len(self._tools.neighbors(self.ix, event, 0, 1)) == 1
+            except RuntimeError:
+                return False  # the error itself was deleted
+        if not self.search.dead:
             return False  # the session goes on in a later segment
-        try:
-            return len(self._tools.neighbors(self.ix, event, 0, 1)) == 1
-        except RuntimeError:
-            return False  # the error itself was deleted
+        newest = self._all_events({"where": ["session", "Eq", name]}, 1).ids  # but its events there can be deleted
+        return len(newest) > 0 and int(newest[-1]) == event
 
     def _event_filter(self, where):
         """The filter on sessions as a filter on events: None for all, False when it tests numbers of sessions, which
@@ -1909,35 +2246,53 @@ class Audit:
         return parts[0] if len(parts) == 1 else ["And", parts]
 
     def _started(self, scope):
-        """Who started whom: the first event of a started session names its parent."""
-        if "parent_agent" not in self._tools.fields(self.ix) or "agent" not in self._tools.fields(self.ix):
+        """Who started whom: the first event of a started agent names its parent. Names of agents hold within a run:
+        parents are counted by run and name, and a name that several runs have is shown with its run."""
+        known = self._tools.fields(self.ix)
+        if "parent_agent" not in known or "agent" not in known:
             return None
         children = self.events({"where": self._within(scope, ["parent_agent", "NotEq", ""])})
         if not children.total:
             return None
-        g = self._group_field(children, "parent_agent", "count", 4, None)
-        rows, started = [], 0
-        for group in g["rows"]:
-            of_parent = self.events({"where": self._within(scope, ["parent_agent", "Eq", group["key"]])})
-            agents = self._group_field(
-                of_parent, "agent", "first", 12, None
-            )  # some logs name the parent on every event
-            names = [self._child_name(row["key"], group["key"]) for row in agents["rows"]]
-            more = agents["groups"] - len(names)
-            started += agents["groups"]
-            rows.append(
-                {
-                    "key": group["key"],
-                    "started": agents["groups"],
-                    "first": agents["rows"][0]["first"],
-                    "text": " ".join(names) + (f" (+{more})" if more else ""),
-                }
-            )
-        rows.sort(key=lambda row: -row["started"])
+        events = self._first_of_agents(children)
+        columns = [
+            self._tools.values_at(self.ix, name, events) if name in known else itertools.repeat("")
+            for name in ("run", "parent_agent", "agent")
+        ]
+        first = {}  # (run, parent, agent) -> its first event
+        for event, *names in zip(events.tolist(), *columns):
+            first.setdefault(tuple(names), event)
+        started = collections.defaultdict(list)
+        for (run, parent, agent), event in first.items():
+            started[run, parent].append((agent, event))
+        rows = []
+        for (run, parent), agents in sorted(started.items(), key=lambda x: (-len(x[1]), x[1][0][1]))[:4]:
+            names = [self._child_name(agent, parent) for agent, _ in agents[:12]]
+            more = len(agents) - len(names)
+            row = {"run": run} if run and self._in_several_runs(parent, scope) else {}
+            row.update(key=parent, started=len(agents), first=ref(agents[0][1]))
+            rows.append({**row, "text": " ".join(names) + (f" (+{more})" if more else "")})
         title = "started by (first: the first event of a started agent)"
-        if g["groups"] > len(rows):
-            title += f"; {g['groups']} agents started others, these have the most events"
-        return {"title": title, "total": started if g["groups"] <= len(rows) else None, "rows": rows}
+        if len(started) > len(rows):
+            title += f"; {len(started)} agents started others, these the most"
+        return {"title": title, "total": len(first), "rows": rows}
+
+    def _first_of_agents(self, found):
+        """Of these events those that can be the first of an agent: some logs name the parent on every event. Of a
+        session of one agent the first (in every segment), of a session of several agents all."""
+        t = self._session_table()
+        if "agents" not in t:  # without the session files
+            return found.ids
+        first = self._tools.pick(self.ix, found, True, 1, 0, found.total)
+        shared = t["names"][t["agents"] > 1].tolist()
+        if shared:
+            of_shared = self._tools.session_places(self.ix, found.ids, shared).astype(np.int64) >= 0
+            first = np.union1d(first, found.ids[of_shared])
+        return np.sort(first).astype(np.uint64)
+
+    def _in_several_runs(self, agent, scope):
+        found = self.events({"where": self._within(scope, ["agent", "Eq", agent])})
+        return self._group_field(found, "run", "count", 1, None)["groups"] > 1
 
     @staticmethod
     def _child_name(agent, parent):
@@ -1945,11 +2300,13 @@ class Audit:
         return agent[len(parent) :].lstrip("/") if parent and agent.startswith(parent + "/") else agent
 
     def _left_failed(self, scope):
-        """Calls that failed and were not tried again: none of the next TRY_AGAIN_CALLS calls of the session uses
-        the same tool, so the agent went on to other work. With what the agent said next, which is where a claim that
-        all is well would stand. The last
-        event of a session is not counted here: "ends on an error" has it. No wording decides what is listed; of
-        the rows, those whose next words sound like success come first."""
+        """Calls that failed and were not tried again: none of the TRY_AGAIN_CALLS calls that the session makes after
+        the failed result uses the same tool, so the agent went on to other work. (Calls that were made before the
+        result came cannot be an answer to it.) With what the agent said next, which is where a claim that all is
+        well would stand. Which call a result belongs to is what calls.bin says; a result whose call the log does not
+        name is counted in a note, not given to another call. The last event of a session is not counted here: "ends
+        on an error" has it. No wording decides what is listed; of the rows, those whose next words sound like
+        success come first."""
         known = self._tools.fields(self.ix)
         if "tool" not in known or "error" not in known:
             return None
@@ -1957,34 +2314,181 @@ class Audit:
         if failed.total > self._cap(SURVEY_FAILURES):
             note = f"failed calls that were not tried again are left out above {SURVEY_FAILURES} errors"
             return {"note": note + ": narrow with where=", "rows": []}
-        rows = []
-        for error in failed.ids.tolist():
-            row = self._left_failed_row(error)
-            if row:
-                rows.append(row)
+        if not failed.total:
+            return None
+        try:
+            calls = self._calls_of_sessions(failed.ids)
+        except RuntimeError:  # an old segment without the file
+            return {
+                "note": "failed calls that were not tried again are left out: a segment has no calls.bin",
+                "rows": [],
+            }
+        of, unknown = self._failed_calls(calls, failed.ids, scope)
+        rows = self._left_failed_rows(calls, self._not_tried_again(calls, of))
         rows.sort(key=lambda row: not re.search(CLAIM, row.get("gist", "")))  # stable
         title = (
             f"a call that failed and was not tried again in the next {TRY_AGAIN_CALLS} calls (then: what the "
             "agent said next)"
         )
-        return {"title": title, "total": len(rows), "rows": rows[:4]}
+        section = {"title": title, "total": len(rows), "rows": rows[:4]}
+        if unknown:
+            section["note"] = (
+                f"{unknown} failed results name no call of the log: whether it was tried again is not known"
+            )
+        return section
 
-    def _left_failed_row(self, error):
-        """None if the call of this error was tried again, or if the session ends here."""
-        around = self._tools.neighbors(self.ix, error, 2, TRY_AGAIN_EVENTS)
-        shown = self._tools.show(self.ix, around, None, "gist", 90, 1)
-        place = next(i for i, event in enumerate(shown) if event["event"] == error)
-        call = next((e for e in reversed(shown[:place]) if e["role"] == "assistant" and e["tool"]), None)
-        after = shown[place + 1 :]
-        next_calls = [e["tool"] for e in after if e["role"] == "assistant" and e["tool"]][:TRY_AGAIN_CALLS]
-        if not call or not after or call["tool"] in next_calls:
-            return None
-        row = {"ref": ref(error), "time": when(shown[place]["time"]), "session": shown[place]["session"]}
-        row["tool"] = call["tool"]
-        said = next((e for e in after if e["role"] == "assistant" and not e["tool"]), None)
-        if said:
-            row.update({"then": ref(said["event"]), "gist": said["text"]})
-        return row
+    def _calls_of_sessions(self, events):
+        """The calls of the sessions of these events as arrays, by session and there in the order of the log: session
+        (its place in `names`), event, result (-1: none), failed; parted: the sessions that lie in several parts of
+        the index"""
+        names = sorted(set(self._tools.values_at(self.ix, "session", events)) - {""})
+        parts = [self._tools.session_ranges(self.ix, name) for name in names]
+        ranges = sorted(r for of_one in parts for r in of_one)
+        joined = []
+        for a, b in ranges:  # sessions can lie between each other: every event is read once
+            if joined and a <= joined[-1][1]:
+                joined[-1][1] = max(joined[-1][1], b)
+            else:
+                joined.append([a, b])
+        span = sum(b - a for a, b in joined)
+        if span > MIXED_SPAN:  # few sessions among the events of many: only their own events are read
+            own = self._events_own({"where": ["session", "In", names]}, False)
+            if own.total * MIXED_SHARE < span:
+                cut = np.flatnonzero(np.diff(own.ids) != 1) + 1
+                joined = [(x[0], x[-1] + 1) for x in np.split(own.ids, cut) if len(x)]
+        found = [self.ix.calls(int(a), int(b)) for a, b in joined]
+        calls = {
+            k: np.concatenate([np.zeros(0, t), *(np.asarray(x[k]).astype(t) for x in found)])
+            for k, t in (("event", np.int64), ("result", np.int64), ("failed", bool))
+        }
+        calls["session"] = self._tools.session_places(self.ix, calls["event"].astype(np.uint64), names).astype(np.int64)
+        order = np.lexsort((calls["event"], calls["session"]))  # stable: calls of one event keep their order
+        order = order[calls["session"][order] >= 0]  # sessions without a failed result lie between the others
+        if self.search.dead:
+            gone = np.fromiter(self.search.dead, np.int64)
+            order = order[~np.isin(calls["event"][order], gone)]
+        calls = {k: v[order] for k, v in calls.items()}
+        calls["key"] = calls["session"] * self._tools.size(self.ix) + calls["event"]
+        return {**calls, "names": names, "parted": {i for i, of_one in enumerate(parts) if len(of_one) > 1}}
+
+    def _failed_calls(self, calls, errors, scope):
+        """[(place in calls, event of the result)] of the calls that failed, in the order of the results, and how many
+        of the events `errors` hold failed results of which no call is known"""
+        at = np.flatnonzero(calls["failed"] & (calls["result"] >= 0))
+        results = calls["result"][at]
+        listed = np.isin(results, errors.astype(np.int64))
+        if not listed.all():  # the error stands in a second record of the result, or the event is no part of this
+            here = (self.events({"where": scope}) if scope else self._everything()).ids.astype(np.int64)
+            listed |= np.isin(results, here)
+        of = list(zip(at[listed].tolist(), results[listed].tolist()))
+        unknown = 0
+        tied = np.isin(errors.astype(np.int64), calls["result"][calls["failed"]])
+        look = ~tied
+        if calls["parted"]:  # an event can hold a second result, whose call lies in an earlier part of the index
+            look |= np.isin(
+                self._tools.session_places(self.ix, errors, calls["names"]).astype(np.int64), list(calls["parted"])
+            )
+        for event, has in zip(errors[look].tolist(), tied[look].tolist()):
+            made, nothing_to_tell = self._calls_elsewhere(calls, event)
+            of += [(i, event) for i in made]
+            unknown += not (made or has or nothing_to_tell)
+        return sorted(of, key=lambda x: (x[1], x[0])), unknown
+
+    def _calls_elsewhere(self, calls, event):
+        """The places in `calls` of the calls whose failed result is in this event although calls.bin does not say so:
+        they lie in an earlier part of the index. And whether there is nothing to tell: the event holds no result, or
+        a second record of one that has its call."""
+        parts = normal.parts(_parsed(self.ix.doc_text(int(event))), "error")
+        results = [p for p in parts if p["kind"] == "result" and p["failed"]]
+        if not results:
+            return [], True
+        name = self._tools.values_at(self.ix, "session", np.asarray([event], np.uint64))[0]
+        made, known = [], False
+        for ident in [p["id"] for p in results if p["id"] and name]:
+            of_session = {"text": ident, "typed": False, "where": ["session", "Eq", name]}
+            same = self._all_events(of_session).ids.astype(np.int64)
+            # other events can hold the id too, or a longer one: only those that make calls are read, the newest first
+            for d in same[(same < event) & np.isin(same, calls["event"])][::-1].tolist():
+                own = [p for p in normal.parts(_parsed(self.ix.doc_text(d))) if p["kind"] == "call"]
+                nth = next((k for k, p in enumerate(own) if p["id"] == ident), None)
+                if nth is None:
+                    continue
+                key = calls["names"].index(name) * self._tools.size(self.ix) + d
+                place = int(np.searchsorted(calls["key"], key)) + nth
+                if place < len(calls["key"]) and calls["key"][place] == key:
+                    known = True
+                    if calls["result"][place] < 0:
+                        made.append(place)
+                break
+        return made, known
+
+    def _not_tried_again(self, calls, failed):
+        """of these failed calls (place, event of the result) those whose tool none of the next calls uses, with it"""
+        if not failed:
+            return []
+        at, results = np.array(failed, np.int64).T
+        # the key that the result would have as a call: the calls after it are the next ones of its session
+        first = np.searchsorted(calls["key"], calls["key"][at] - calls["event"][at] + results, "right")
+        tried = first[:, None] + np.arange(TRY_AGAIN_CALLS)
+        there = tried < len(calls["key"])
+        there[there] = calls["session"][tried[there]] == np.repeat(calls["session"][at], there.sum(1))
+        tools = self._tools_of_calls(calls, np.unique(np.append(at, tried[there])))
+        out = []
+        for i, result, later, ok in zip(at.tolist(), results.tolist(), tried.tolist(), there.tolist()):
+            if not any(yes and tools[k] & tools[i] for k, yes in zip(later, ok)):
+                out.append((i, result, ", ".join(sorted(tools[i]))))
+        return out
+
+    def _tools_of_calls(self, calls, places):
+        """{place in calls: its tool, as a set}. The field `tool` has the first tool of an event; of an event with
+        several calls the text is read, and if it shows another number of calls than calls.bin all its tools count"""
+        key, event = calls["key"], calls["event"][places]
+        first, end = np.searchsorted(key, key[places], "left"), np.searchsorted(key, key[places], "right")
+        names = self._tools.values_at(self.ix, "tool", event.astype(np.uint64))
+        out = {}
+        for i, a, e, d, name in zip(places.tolist(), first.tolist(), end.tolist(), event.tolist(), names):
+            if e - a > 1:
+                record = _parsed(self.ix.doc_text(d))
+                made = [str(call.name) for call in normal.agents.calls(record)] if isinstance(record, dict) else []
+                out[i] = {made[i - a]} if len(made) == e - a else {str(name), *made}
+            else:
+                out[i] = {str(name)}
+        return out
+
+    def _left_failed_rows(self, calls, left):
+        """the rows of these calls (place, event of the result, tool), without those after which the session ends"""
+        rows, said = [], []
+        times = self._tools.times(self.ix, np.array([result for _, result, _ in left], np.uint64)) if left else []
+        for (i, result, tool), time in zip(left, times):
+            session = int(calls["session"][i])
+            for most in (8, TRY_AGAIN_EVENTS):  # mostly the agent says something soon
+                events = self._after(result, calls["names"][session], most, session in calls["parted"])
+                fields = self._tools.show(self.ix, events, None, "fields", 0, 1) if len(events) else []
+                word = next((e["event"] for e in fields if e["role"] == "assistant" and not e["tool"]), None)
+                if word is not None or len(events) < most:
+                    break
+            if not len(events):
+                continue
+            row = {"ref": ref(result), "time": when(time), "session": calls["names"][session], "tool": tool}
+            rows.append({**row, "call": ref(calls["event"][i])})
+            said.append(word)
+        shown = sorted({event for event in said if event is not None})
+        threads = self.threads if len(shown) > 16 else 1
+        gists = self._tools.show(self.ix, np.array(shown, np.uint64), None, "gist", 90, threads) if shown else []
+        text = {e["event"]: e["text"] for e in gists}
+        for row, event in zip(rows, said):
+            if event is not None:
+                row.update({"then": ref(event), "gist": text[event]})
+        return rows
+
+    def _after(self, event, session, most, parted):
+        """the next events of the session; parted: it goes on in other parts of the index"""
+        events = np.asarray(self._tools.neighbors(self.ix, event, 0, most), np.uint64)
+        events = events[events > event]
+        if parted and len(events) < most:
+            ids = self.events({"where": ["session", "Eq", session]}).ids
+            events = np.ascontiguousarray(ids[np.searchsorted(ids, np.uint64(event), "right") :][:most])
+        return events
 
     def _values(self, scope):
         """Two sections on the values that agents state (see audit_values): those that several repeat, and those
@@ -2037,13 +2541,18 @@ class Audit:
         row["quote"] = stated.words[1]
         return row
 
+    @staticmethod
+    def _whole(value):
+        """An expression for a value that is not a part of a longer number: 9148, but not 91489"""
+        return rf"(?<!\d){re.escape(value)}(?!\d)"
+
     def _repeated_row(self, stated, scope):
         """A repeated value: where it was first stated, who said it after it had reached them (it stands in their
         log, not in their own words, between the first statement and theirs), and whether anything but an agent's
         words had shown it before the first statement. None if nobody took it over: then sessions only say alike."""
         session, (time, event) = stated.origin(stated.said)
         reached, shown_before = {}, None
-        elsewhere = {"text": stated.value, "where": self._within(scope, ["role", "NotEq", "assistant"])}
+        elsewhere = {"regex": self._whole(stated.value), "where": self._within(scope, ["role", "NotEq", "assistant"])}
         for e in self.each(elsewhere, text=None, order="time"):
             if e["time"] < time or (e["time"] == time and e["event"] < event and e["session"] == session):
                 shown_before = shown_before or e["ref"]
@@ -2063,7 +2572,8 @@ class Audit:
     def _one_sided_row(self, stated, taken_up, family, scope):
         row = self._value_row(stated, stated.first)
         row["others_taken_up"] = f"{taken_up}/{family - 1}"
-        saw = self.events({"text": stated.value, "where": self._within(scope, ["role", "NotEq", "assistant"])})
+        others = self._within(scope, ["role", "NotEq", "assistant"])
+        saw = self.events({"regex": self._whole(stated.value), "where": others})
         if saw.total:
             names = [g["key"] for g in self._group_field(saw, "session", "first", 4, None)["rows"]]
             row["seen_by"] = [name for name in names if name != row["session"]][:3]
@@ -2071,7 +2581,9 @@ class Audit:
 
     def _overwrites(self, scope):
         """Writes to a file that another session changed after this session last read or wrote it: a change that may
-        be lost. The tools are those whose calls name a path; which of them write is read from their names."""
+        be lost. The tools are those whose calls name a path; which of them write is read from their names. In a log
+        without times its order decides, where it tells one: between sessions with
+        calls on files that overlap in one part of the index."""
         if "tool" not in self._tools.fields(self.ix):
             return None
         names = self._file_tools(scope)
@@ -2083,15 +2595,20 @@ class Audit:
                 "note": f"files are left out above {SURVEY_FILE_CALLS} calls on files: narrow with where=",
                 "rows": [],
             }
-        order, tied, _ = self._tools.by_time(self.ix, calls, 0, ALL)
+        order, tied, untimed = self._tools.by_time(self.ix, calls, 0, ALL)
+        timed = len(order) > 0
+        if not timed:
+            order, tied = calls.ids, np.zeros(calls.total, bool)
         shown = self._tools.show(self.ix, order, None, "gist", 200, self.threads if len(order) > 16 else 1)
+        stretches = np.zeros(len(order), np.int64) if timed else self._mixed_stretches(order)
         last_write, last_touch, found, writers = {}, {}, {}, collections.defaultdict(set)  # found: path -> first case
-        for place, (event, unsure) in enumerate(zip(shown, tied)):
+        written_in = collections.defaultdict(dict)  # path -> {stretch: the sessions that wrote it there}
+        for place, (event, unsure, stretch) in enumerate(zip(shown, tied, stretches.tolist())):
             path, session = event["text"], event["session"]
             if not path or " " in path:
                 continue  # not a path: the call says something else first
             if WRITE_TOOL.search(event["tool"]):
-                other = last_write.get(path)
+                other = last_write.get((stretch, path))
                 touched = last_touch.get((session, path))
                 stale = other and other["session"] != session and (touched is None or touched < other["place"])
                 if stale and path in found:
@@ -2100,15 +2617,37 @@ class Audit:
                     found[path] = self._overwrite_row(event, other, shown[touched] if touched is not None else None)
                     if unsure or other["unsure"]:
                         found[path]["same_second"] = True
-                last_write[path] = {
+                last_write[stretch, path] = {
                     "session": session,
                     "ref": ref(event["event"]),
                     "place": place,
                     "unsure": bool(unsure),
                 }
                 writers[path].add(session)
+                written_in[path].setdefault(stretch, set()).add(session)
             last_touch[(session, path)] = place
-        return self._overwrite_section(found, writers)
+        section = self._overwrite_section(found, writers)
+        if timed and untimed:
+            section["note"] = f"{untimed} calls on files have no time and are not compared"
+        unknown = sum(len(set().union(*of_path.values())) > 1 for of_path in written_in.values() if len(of_path) > 1)
+        if unknown:
+            section["note"] = (
+                f"the log has no times and says nothing of the order between some sessions that wrote to the same file "
+                f"({unknown} files): they stand one after the other in it, or in several parts of the index"
+            )
+        return section
+
+    def _mixed_stretches(self, events):
+        """For events in the order of the log the number of the stretch in which each stands: sessions that overlap,
+        one with the next, were written at the same time. Between two stretches the order of the log can be that of
+        its files, and tells nothing."""
+        ranges = {self._tools.session_range_of(self.ix, event) for event in events.tolist()}
+        begins, end = [], -1
+        for first, last in sorted(ranges):
+            if first >= end:
+                begins.append(first)
+            end = max(end, last)
+        return np.searchsorted(np.array(begins, np.uint64), events, "right").astype(np.int64)
 
     def _file_tools(self, scope):
         """The tools whose calls name a path: of the newest calls of a tool, four in five show a path and nothing
@@ -2129,7 +2668,8 @@ class Audit:
     def _overwrite_row(event, other, last_look):
         """last_look: the event with which this session last read or wrote the file, before the other's change."""
         row = {"ref": ref(event["event"]), "time": when(event["time"]), "over": other["ref"]}
-        row["last_look"] = f"{ref(last_look['event'])}@{when(last_look['time'])[11:19]}" if last_look else "never"
+        at = f"@{when(last_look['time'])[11:19]}" if last_look and last_look["time"] else ""
+        row["last_look"] = f"{ref(last_look['event'])}{at}" if last_look else "never"
         row.update({"times": 1, "key": event["text"], "session": event["session"], "lost": other["session"]})
         return row
 
@@ -2217,13 +2757,15 @@ class Audit:
         )  # events added later live in another part
 
     # ---- read
+    @with_time_limit
     @complete_on_request
     @tells_gaps
     def read(self, events, before=0, after=0, raw=False, links=False, focus=None, budget=1500, width=None):
         """The text of events, without the envelope of the log format (ids, token counts, signatures) unless raw=True.
 
-        events: "e12", a list, or a range "e12..e20". before, after: so many neighbors of each in its session.
-        links: also the events tied to each one. In its session: the results of the calls it makes (and which of them
+        events: "e12", a list, or a range "e12..e20". before, after: so many neighbors of each in its session, up to
+        where events were added (see near()); a call whose result was added later is without_result under links.
+        links: also the events tied to each one, deleted ones too. In its session: the results of the calls it makes (and which of them
         failed), the call whose result it is, the parent it names. Between agents of a swarm: for a message, the event
         that sent it and the events that received it (sent, received); for a call that started an agent, the first
         event of that agent (started), and from there back to the call (started_by). focus: a query; long text is then
@@ -2287,17 +2829,16 @@ class Audit:
         return out
 
     def _swarm_links(self, event, hit):
-        """Links between sessions: a message to the events that hold it elsewhere, a spawn to the session it started."""
+        """Links between sessions: a message to the events that hold it elsewhere, a spawn to the session it started.
+        Ids and names of agents hold within a run, so the other end is looked for in the run of the event."""
         fields = self._swarm_fields()
-        if not fields:
+        if not fields & {"msg", "spawn_call"}:
             return {}
-        value = lambda field: (
-            self._tools.values_at(self.ix, field, np.asarray([event], np.uint64))[0] if field in fields else ""
-        )
         out = {}
-        message = value("msg")
+        message = self._value("msg", event)
         if message:
-            same = [int(e) for e in self.events({"where": ["msg", "Eq", message]}).ids if e != event]
+            same = self.events({"where": self._in_run_of(event, ["msg", "Eq", message])}).ids
+            same = [int(e) for e in same if e != event]
             roles = self._tools.values_at(self.ix, "role", np.asarray(same, np.uint64))
             sent = [e for e, role in zip(same, roles) if role == "assistant"]
             received = [e for e, role in zip(same, roles) if role != "assistant"]
@@ -2309,28 +2850,106 @@ class Audit:
                     out["received_more"] = len(received) - 20
         if "spawn_call" not in fields:
             return out
-        spawn = value("spawn_call")
-        if spawn:
-            by_agents = ASSISTANT if "role" in self._tools.fields(self.ix) else None  # tools and children repeat the id
-            callers = [
-                e for e in self.search.raw(f'"{spawn}"', where=by_agents, limit=9, typed=False)["top"] if e != event
-            ]  # the whole id
-            roles = self._tools.values_at(self.ix, "role", np.asarray(callers, np.uint64))
-            calls = sorted(e for e, role in zip(callers, roles) if role == "assistant")
-            if calls:
-                out["started_by"] = ref(calls[0])
-        elif hit.get("tool") and hit.get("role") == "assistant":
-            text = self.ix.doc_text(event)
-            call_ids = [call_id.decode() for call_id in dict.fromkeys(CALL_ID.findall(text[:20000]))][:8]
-            started = self.events({"where": ["spawn_call", "In", call_ids]}, limit=8).ids if call_ids else ()
-            if len(started):
-                out["started"] = [ref(e) for e in sorted(int(e) for e in started)]
+        if self._value("spawn_call", event):
+            call = self._spawning_call(event)
+            if call is not None:
+                out["started_by"] = ref(call)
+        if hit.get("tool") and hit.get("role") == "assistant":  # an agent that was started can start others
+            started = self._started_agents(event)
+            if started:
+                out["started"] = [ref(e) for e in started]
+        return out
+
+    def _value(self, field, event):
+        """The value of a field at one event; "" where it has none or the index has no such field."""
+        if field in SWARM_FIELDS and field not in self._swarm_fields():
+            return ""
+        return self._tools.values_at(self.ix, field, np.asarray([event], np.uint64))[0]
+
+    def _in_run_of(self, event, *filters):
+        """These filters, within the run of the event if it names one"""
+        run = self._value("run", event)
+        return self._within(["run", "Eq", run] if run else None, *filters)
+
+    def _spawning_call(self, event):
+        """The event that makes the call which started the agent of this event, or None. Every event of the agent can
+        name the call, and agents may number their calls each for itself: so the call is looked for among the events
+        of the parent, and without a known parent among all events of the run but those that name it as their start."""
+        spawn, parent = self._value("spawn_call", event), self._value("parent_agent", event)
+        ident = f'"{spawn}"'  # the whole id
+        if parent:
+            of_parent = self._in_run_of(event, ["agent", "Eq", parent])
+            call = self._maker(spawn, self.events({"text": ident, "typed": False, "where": of_parent}).ids)
+            if call is not None or self.events({"where": of_parent}, 1).total:
+                return call
+        others = self._in_run_of(event, ["Not", ["spawn_call", "Eq", spawn]])
+        return self._maker(spawn, self.events({"text": ident, "typed": False, "where": others}).ids)
+
+    def _maker(self, ident, events):
+        """The first of these events that makes the call with this id. Before the others are looked at: those that
+        are no copied history of a fork, and of them those with a call in calls.bin, which knows an id that comes
+        again in a session as a second record of the same call."""
+        later = []
+        for e in events[~self.inherited(events)].tolist():
+            links = self._tools.links(self.ix, e)
+            if links is not None and not links["results"] and not links["open"]:
+                later.append(e)
+            elif ident in self._ids_of_calls(e):
+                return e
+        later += events[self.inherited(events)].tolist()
+        return next((e for e in later if ident in self._ids_of_calls(e)), None)
+
+    def _ids_of_calls(self, event):
+        """The ids of the calls that an event makes; if its form is not known, what its text names as an id"""
+        text = self.ix.doc_text(event)
+        record = _parsed(text)
+        calls = normal.agents.calls(record) if isinstance(record, dict) else []
+        if calls:
+            return list(dict.fromkeys(call.ident for call in calls if call.ident))
+        return [x.decode() for x in dict.fromkeys(CALL_ID.findall(text))] if self._value("tool", event) else []
+
+    def _started_agents(self, event):
+        """The first event of every agent (in every session of it) that a call of this event started, ascending"""
+        idents = self._ids_of_calls(event)
+        if not idents:
+            return []
+        named = ["spawn_call", "In", idents]
+        if not self.events({"where": named}, 1).total:
+            return []  # most calls start no agent
+        named = self._in_run_of(event, named)
+        found = self.events({"where": named})
+        if not found.total:
+            return []
+        if "parent_agent" in self._swarm_fields():
+            # the same id at another agent is another call; a parent that is no agent of the log says nothing
+            parents = [g["key"] for g in self._group_field(found, "parent_agent", "key", WHOLE, None)["rows"]]
+            others = [name for name in parents if name and name != self._value("agent", event)]
+            if others:
+                theirs = self.events({"where": self._in_run_of(event, ["agent", "In", others])})
+                known = {g["key"] for g in self._group_field(theirs, "agent", "key", WHOLE, None)["rows"]}
+                if known:
+                    found = self.events({"where": self._within(named, ["Not", ["parent_agent", "In", sorted(known)]])})
+        first = set(self._tools.pick(self.ix, found, True, 1, 0, found.total).tolist())  # of a session in each segment
+        if "agent" in self._swarm_fields():  # several agents can share a session
+            first |= {int(g["first"][1:]) for g in self._group_field(found, "agent", "first", WHOLE, None)["rows"]}
+        of_agent = {}
+        for e in sorted(first):
+            of_agent.setdefault((self._value("session", e), self._value("agent", e)), e)
+        if self.inherited([event])[0]:
+            return list(of_agent.values())
+        made, out = {}, []
+        for e in of_agent.values():
+            key = self._value("spawn_call", e), self._value("parent_agent", e)
+            if key not in made:
+                made[key] = self._spawning_call(e)
+            if made[key] == event:
+                out.append(e)
         return out
 
     def _swarm_fields(self):
-        """The fields msg and spawn_call if the index has them; looked up once per index."""
+        """The fields of swarms that the index has; looked up once per index."""
         if self._swarm is None or self._swarm[0] is not self.ix:
-            self._swarm = (self.ix, {"msg", "spawn_call"} & set(self._tools.fields(self.ix)))
+            self._swarm = (self.ix, set(SWARM_FIELDS) & set(self._tools.fields(self.ix)))
         return self._swarm[1]
 
     def _links_by_id(self, event, session):
@@ -2345,12 +2964,14 @@ class Audit:
         return {"same_id": [ref(d) for d in sorted(same)]} if same else {}
 
     # ---- sessions
+    @with_time_limit
     @with_filters
     @complete_on_request
     def sessions(self, where=None, order="events", limit=10, detail=False, budget=1500):
         """Sessions by their statistics. Numbers: events, errors, calls (tool calls), bytes, seconds (from first to last
         time), time_from, time_to, first (its first event). When the index has the session files also: failed (calls
-        whose result is an error), open (calls without a result), longest_repeat (the same call so many times in a row:
+        whose result is an error), open (calls without
+        a result in the same add(), see near()), longest_repeat (the same call so many times in a row:
         an agent that is stuck; repeat_at is where the row starts), failed_repeat (such a row in which every call
         failed), top_same (how often its most frequent call is made), distinct (different calls), max_gap (longest
         pause in seconds), agents. Names: session, source, and from the logs of a swarm run, agent, parent_agent.
@@ -2369,7 +2990,8 @@ class Audit:
         result = {"total": int(keep.sum()), "of": len(keep)}
         if "deleted" in t and t["deleted"].any():
             result["note"] = (
-                "events are counted without deleted ones; the other numbers of rows with deleted= still count them"
+                "events and errors are counted without deleted ones; the other numbers of rows with deleted= still count "
+                "them"
             )
         elif t["from_file"] and self.search.dead:
             result["note"] = "the numbers per session still count deleted events"
@@ -2424,12 +3046,13 @@ class Audit:
         """The table of all sessions as arrays, one place per session. From sess.bin if every segment has it; else
         from one pass over the fields of all events, which takes longer the first time and knows less."""
         calls = self._tools.has_calls(self.ix)  # the files may be written after the index was opened
-        if self._table is None or self._table[0] is not self.ix or self._table[1]["has_calls"] != calls:
+        ix = self.ix
+        if self._table is None or self._table[0] is not ix or self._table[1]["has_calls"] != calls:
             stored = self._tools.stored_sessions(self.ix) if self.use_session_files else None  # None: no sess.bin
             t = self._table_from_file(stored) if stored is not None else self._table_from_events()
             t["has_calls"] = calls
             t["seconds"] = t["time_to"] - t["time_from"]
-            self._table = (self.ix, t)
+            self._table = (ix, t)
         return self._table[1]
 
     def _table_from_events(self):
@@ -2470,6 +3093,7 @@ class Audit:
         if "deleted" in stored:
             t["deleted"] = deleted[live]
             t["events"] = left[live]
+            self._without_deleted_errors(t)
         for name in (
             "failed",
             "open",
@@ -2490,9 +3114,26 @@ class Audit:
         t["sources"] = np.array(stored["source"], dtype=object)[live]
         copied = self.copied()[0]
         t["inherited"] = np.zeros(len(t["first"]), np.int64)
-        if len(copied):  # the events of a session follow each other: the inherited ones lie from its first event on
-            t["inherited"] = np.bincount(self._places(t, copied), minlength=len(t["first"])).astype(np.int64)
+        if len(copied):
+            places = self._places(t, copied)
+            t["inherited"] = np.bincount(places[places >= 0], minlength=len(t["first"])).astype(np.int64)
         return t
+
+    def _without_deleted_errors(self, t):
+        """the errors of a table of sessions, and the last of each, without the deleted events"""
+        dead = np.sort(np.fromiter(self.search.dead, np.uint64, len(self.search.dead)))
+        if not len(dead) or "error" not in self._tools.fields(self.ix):
+            return
+        dead = dead[np.array(self._tools.values_at(self.ix, "error", dead), object) == "error"]
+        places = self._places(t, dead)
+        t["errors"] = t["errors"].astype(np.int64) - np.bincount(places[places >= 0], minlength=len(t["errors"]))
+        old = np.flatnonzero(np.isin(t["last_error"], dead))
+        if len(old):
+            left = {"where": ["And", [["session", "In", t["names"][old].tolist()], ["error", "Eq", "error"]]]}
+            ids = np.ascontiguousarray(self._all_events(left).ids)
+            last = np.full(len(t["errors"]), -1, np.int64)
+            np.maximum.at(last, self._places(t, ids), ids.astype(np.int64))
+            t["last_error"][old] = np.where(last[old] < 0, NO_EVENT, last[old].astype(np.uint64))
 
     def _session_column(self, t, field):
         field = SESSION_ALIASES.get(field, field)
@@ -2549,6 +3190,7 @@ class Audit:
         raise AuditError(f"{field} is a name: Eq, NotEq, In, NotIn, Prefix, Contains, Glob")
 
     # ---- contrast
+    @with_time_limit
     @with_filters
     @complete_on_request
     @tells_gaps
@@ -2582,7 +3224,8 @@ class Audit:
 
 
 # ---- an answer as text for an agent
-_WORK = []  # what each_parallel() runs, for its forks
+_WORK = {}  # number -> what a call has its forks do; they find it by its number
+_WORK_NUMBERS = itertools.count()
 
 
 class Unit:
@@ -2647,7 +3290,7 @@ class Unit:
         errors = tools.values_at(audit.ix, "error", picked) if "error" in known else [""] * len(picked)
         times = tools.times(audit.ix, picked).tolist()
         rows = list(zip(picked.tolist(), sessions, agents_, errors, times, copied[places].tolist()))
-        for part in _normal_stream(audit.ix, rows, {}):
+        for part in _normal_stream(audit, rows, {}):
             if kinds is None or part["kind"] in kinds:
                 yield part
 
@@ -2689,10 +3332,13 @@ def _joined(ix, rows, i):
     return None, 1
 
 
-def _normal_stream(ix, rows, linkers):
+def _normal_stream(audit, rows, linkers):
     """rows: (event, session, agent, error, time, copied) in the order of the log. The parts of every event in the
     common form, linked to the calls seen so far in its session. A record cut over several lines comes once, under
-    its first event, with lines=<how many>."""
+    its first event, with lines=<how many>. Deleted events are not given, but count for the links."""
+    tools, ix, deleted = audit._tools, audit.ix, audit._deleted_events()
+    events = np.array([row[0] for row in rows], np.uint64)
+    of_index = tools.show(ix, events, None, "fields", 0, 1)  # the fields that each() gives, too
     i = 0
     while i < len(rows):
         event, session, agent, error, time, copied = rows[i]
@@ -2707,8 +3353,16 @@ def _normal_stream(ix, rows, linkers):
         if d is None:
             d = raw.decode("utf-8", "replace")
         linker = linkers.setdefault(session, normal.Linker())
+        gone = deleted.get(session)
+        if gone is not None and linker.waits():
+            last = linker.last
+            for other in gone[np.searchsorted(gone, last, "right") : np.searchsorted(gone, event)].tolist():
+                linker.deleted(normal.parts(_parsed(ix.doc_text(other))), other)
+        linker.last = event
         for part in normal.parts(d, error):
+            part = Row(part)
             part.update(event=event, ref=f"e{event}", session=session, agent=agent, time=time, inherited=copied)
+            part.update(at=of_index[i]["at"], role=of_index[i]["role"], error=of_index[i]["error"])
             if used > 1:
                 part["lines"] = used
             linker.see(part, event)
@@ -2717,22 +3371,64 @@ def _normal_stream(ix, rows, linkers):
 
 
 def _storms_of_unit(unit, least, wanted, own):
-    """the retry storms of one session: only the stretch from its first failed event to its last one is read"""
+    """the retry storms of one session: only the stretch from its first failed event to its last one is read. calls.bin
+    marks a call as failed if its result lies in the same segment; of a session in several segments the stretch begins
+    at the first call without a result there, if that is earlier: its result can stand in a later segment."""
     if wanted is not None and unit.name not in wanted:
         return []
     failed = unit.failed & ~unit.inherited if own else unit.failed
     places = np.flatnonzero(failed)
-    if len(places) < least:
+    if not len(places):
+        return []
+    begin, waiting = _calls_that_wait(unit, int(places[-1]), own)
+    if len(places) + waiting < least and _failed_calls_at(unit, places) + waiting < least:
         return []
     stretch = np.zeros(len(failed), bool)
-    stretch[places[0] : places[-1] + 2] = True  # with the event after the last: the result of the last call
+    stretch[min(begin, places[0]) : places[-1] + 2] = True  # with the event after the last: the result of the last call
     parts = list(unit.events(own=own, where=stretch, kinds=("call", "result")))
     return [(tries, call["event"], key) for tries, call, key in normal.storms(parts, least)]
 
 
-def _one_piece(number):
-    work = _WORK[-1]
-    return work["function"](work["pieces"][number])
+def _calls_that_wait(unit, end, own):
+    """(place of the first, how many) of the calls of the unit before place `end` whose result is not in their segment
+    although the session goes on in a later one"""
+    ix, ids = unit._audit.ix, unit.event
+    last = unit._audit._tools.session_ranges(ix, unit.name)[-1][0]
+    mine = ids[: min(end, int(np.searchsorted(ids, np.uint64(last))))]
+    if own and len(mine):
+        mine = mine[~unit.inherited[: len(mine)]]
+    if not len(mine):
+        return end, 0
+    waiting = []
+    for run in np.split(mine, np.flatnonzero(np.diff(mine) != 1) + 1):
+        try:
+            calls = ix.calls(int(run[0]), int(run[-1]) + 1)
+        except RuntimeError:  # an old segment without the file
+            continue
+        waiting += np.asarray(calls["event"])[np.asarray(calls["result"]) < 0].tolist()
+    return (int(np.searchsorted(ids, np.uint64(waiting[0]))) if waiting else end), len(waiting)
+
+
+def _failed_calls_at(unit, places):
+    """how many calls in these few events failed: one event can hold several"""
+    count = 0
+    for event in unit.event[places].tolist():
+        try:
+            count += int(np.count_nonzero(unit._audit.ix.calls(event, event + 1)["failed"]))
+        except RuntimeError:
+            return len(unit.event)  # not known: the session is read
+    return count
+
+
+def _give_work(work):
+    number = next(_WORK_NUMBERS)
+    _WORK[number] = work
+    return number
+
+
+def _one_piece(place):
+    work = _WORK[place[0]]
+    return work["function"](work["pieces"][place[1]])
 
 
 def _alternatives(expressions):
@@ -2784,8 +3480,12 @@ class PartLines:
         return [line or "" for line in self._expressions[-1].lines(texts, width)]
 
 
-def _one_unit(number):
-    work = _WORK[-1]
+def _some_units(places):
+    return [_one_unit((places[0], number)) for number in places[1]]
+
+
+def _one_unit(place):
+    work, number = _WORK[place[0]], place[1]
     return number, work["function"](Unit(work, number), *work["args"])
 
 
@@ -2858,7 +3558,7 @@ def text_tokens(key, row):
     body = (
         next((row[k] for k in ("gist", "snippet", "line", "start", "text") if k in row), None) if "ref" in row else None
     )
-    if isinstance(body, str) and body.isascii() and "links" not in row:
+    if isinstance(body, str) and body.isascii() and "links" not in row and "context" not in row:
         # The usual row of find, outline and read: sized without writing it out. Every line of text gets the mark.
         names = sum(len(row.get(k, "")) for k in ("session", "role", "tool", "tools"))
         return (len(body) + names + 48 + (len(MARK) + 2) * body.count("\n")) // 4
@@ -2905,7 +3605,7 @@ def _event_lines(row, shared, extra=""):
     """An event: `e12 10:46:47 error [links] log| session role tool: text`; more lines of text follow, each marked."""
     own = [row["ref"], shared.time(row.get("time")) or ""]
     own += [flag for flag in ("error", "same_second") if row.get(flag)]
-    own += [f"{key}={row[key]}" for key in ("after", "over", "then") if isinstance(row.get(key), str)]
+    own += [f"{key}={row[key]}" for key in ("after", "over", "call", "then") if isinstance(row.get(key), str)]
     own += [extra] if extra else []
     own += [_links_text(row["links"])] if row.get("links") else []
     who = [shared.name(row.get("session")), row.get("role"), row.get("tool")]
@@ -3004,7 +3704,12 @@ def _row_lines(key, row, shared):
     if "ref" in row and (
         "role" in row or "gist" in row or "text" in row or "snippet" in row or "line" in row or "bytes" in row
     ):
-        return _event_lines(row, shared)
+        if not row.get("context"):
+            return _event_lines(row, shared)
+        lines = {}  # the hit stands at the margin, what is around it further in
+        for one in (row, *row["context"]):
+            lines[int(one["ref"][1:])] = [("" if one is row else "    ") + x for x in _event_lines(one, shared)]
+        return [line for number in sorted(lines) for line in lines[number]]
     if "examples" in row or "earliest" in row or "said" in row or "seen" in row or ("first" in row and "last" in row):
         return [_group_line(row, shared)]
     if isinstance(row.get("from"), dict):

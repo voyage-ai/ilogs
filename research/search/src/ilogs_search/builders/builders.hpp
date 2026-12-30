@@ -1,7 +1,12 @@
 #pragma once
 #include "index/strings.hpp"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <future>
 #include <mutex>
 #include <semaphore.h>
+#include <thread>
 
 namespace ilogs_search {
 
@@ -21,14 +26,40 @@ struct Timer {
     }
 };
 
-static inline std::string da_name(const std::string& dir, const std::string& index) {  // see build2 save_docs
-    char* r = realpath(index.c_str(), nullptr);
-    std::string x = r ? r : index;
-    free(r);
-    for (char& c : x)
-        if (c == '/')
-            c = '_';
-    return dir + "/ilogs_da" + x;
+// Has the disk take the bytes [at, at + n) of a file now. By itself the system starts only when many are waiting, and
+// the disk, which a large segment waits for, would be idle until then. The call sleeps when the disk is busy: so a
+// thread of its own does it, for all files of the program
+static inline void to_disk_now(int fd, u64 at, u64 n) {
+    struct Turn {
+        int fd;
+        u64 at, n;
+    };
+    struct Turns {
+        std::mutex m;
+        std::condition_variable more;
+        std::deque<Turn> q;
+        Turns() {
+            std::thread([this] {
+                while (true) {
+                    std::unique_lock<std::mutex> l(m);
+                    more.wait(l, [this] { return !q.empty(); });
+                    const Turn t = q.front();
+                    q.pop_front();
+                    l.unlock();
+                    sync_file_range(t.fd, t.at, t.n, SYNC_FILE_RANGE_WRITE);
+                    ::close(t.fd);
+                }
+            }).detach();
+        }
+    };
+    static Turns& turns = *new Turns();  // (never ends: the thread uses it until the program does)
+    const std::lock_guard<std::mutex> l(turns.m);
+    if (turns.q.size() >= 64)  // the disk is busy anyway
+        return;
+    if (const int own = dup(fd); own >= 0) {  // the file may be closed before its turn
+        turns.q.push_back({own, at, n});
+        turns.more.notify_one();
+    }
 }
 
 // A file that is written in pieces, by any threads; it has its name once it is whole. The system lets one thread at a
@@ -43,7 +74,8 @@ struct FilePieces {
             throw std::runtime_error("cannot write " + f);
     }
     void put(const void* p, u64 k, u64 at) const {
-        const std::lock_guard<std::mutex> l(one);
+        std::unique_lock<std::mutex> l(one);
+        const u64 from = at, all = k;
         while (k) {
             const ssize_t w = pwrite(fd, p, std::min<u64>(k, 1 << 30), at);
             if (w <= 0) {
@@ -54,6 +86,9 @@ struct FilePieces {
             k -= w;
             at += w;
         }
+        l.unlock();
+        if (all >= 1 << 20)
+            to_disk_now(fd, from, all);
     }
     void close() const {
         if (::close(fd) || rename((f + ".tmp").c_str(), f.c_str())) {
@@ -69,6 +104,11 @@ static inline void put_all(const FilePieces& f, const u8* p, u64 n, int threads)
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
     for (u64 a = 0; a < n; a += C)
         f.put(p + a, std::min(C, n - a), a);
+}
+static inline void write_whole(const std::string& f, const void* p, u64 n, int threads) {
+    const FilePieces file(f, 0);
+    put_all(file, (const u8*)p, n, threads);
+    file.close();
 }
 
 // How many of the strings around a row, whose first rows are lo in order, start at row `prev` or before. Without
@@ -148,6 +188,35 @@ static inline void in_memory(std::vector<const Region*> files, int threads) {
     });
 }
 
+// The bytes [a, a + n) of an open file, whole pages, are at p too (of big_alloc): the pages of the file, which the system
+// can take back, replace them there, while others read them
+static inline void as_file(int fd, u8* p, u64 a, u64 n) {
+    if (mmap(p, n, PROT_READ, MAP_SHARED | MAP_FIXED, fd, a) == MAP_FAILED)
+        throw std::runtime_error("cannot map a file");
+    madvise(p, n, 22 /* MADV_POPULATE_READ; without it the pages come when used */);
+}
+
+// The n bytes at p (of big_alloc) are those of file f: its whole pages replace the memory there
+static inline void as_file(const std::string& f, void* p, u64 n) {
+    constexpr u64 C = 1 << 26;
+    const int fd = open(f.c_str(), O_RDONLY);
+    if (fd < 0)
+        throw std::runtime_error("cannot open " + f);
+    n = n / 4096 * 4096;
+    for (u64 a = 0; a < n; a += C)
+        as_file(fd, (u8*)p + a, a, std::min(C, n - a));
+    ::close(fd);
+}
+
+// A builder that needs the text no more says so (add.py: the prepared parts can go, others with much memory start).
+// s: a Shard; only the length of its text is there afterwards
+template <class S> static inline void text_read(S& s) {
+    auto& parts = s.text.parts;
+    by_few(parts.size(), PAGE_THREADS / 2, [&](u64 i) { delete std::exchange(parts[i], new Region()); });
+    printf("[read] %s\n", s.dir.c_str());
+    fflush(stdout);
+}
+
 // a vector whose items are not set when it is made or grows
 template <class X> struct NotSet : std::allocator<X> {
     template <class U> struct rebind {
@@ -164,7 +233,12 @@ template <class X> struct BigArray {
     u64 n = 0, room = 0;
     BigArray(u64 n) : p((X*)big_alloc(n * sizeof(X))), n(n), room(n) { all_pages(p, n * sizeof(X)); }
     BigArray(const BigArray&) = delete;
-    ~BigArray() { big_free(p, room * sizeof(X)); }
+    ~BigArray() { big_drop(p, room * sizeof(X)); }
+    void swap(BigArray& x) {
+        std::swap(p, x.p);
+        std::swap(n, x.n);
+        std::swap(room, x.room);
+    }
     X& operator[](u64 i) { return p[i]; }
     const X& operator[](u64 i) const { return p[i]; }
     X* data() const { return p; }
@@ -219,6 +293,7 @@ struct Memory {
             }
             return o;
         }
+        void give_back(u8* last) { at = last; }  // what the last get() gave; it is not zero when it is given again
     };
     Memory() = default;
     Memory(const Memory&) = delete;
@@ -288,6 +363,55 @@ struct RunLengths {
     };
     std::vector<Super> out;
     Memory memory;
+    // The first supers that are done go to wt.bin while others are made: else the disk is idle for as long as the rows
+    // are sorted, and has all large files to write afterwards. `early` of them are written: their marks count from the
+    // start already, and they end `early_at` * 16 bytes after the tables
+    u64 early = 0, early_at = 0, early_marks = 0;
+    std::unique_ptr<FilePieces> file;
+    std::atomic<bool> all_there{false};
+    std::future<void> writer;
+
+    void write_meanwhile(const std::string& name) {
+        file = std::make_unique<FilePieces>(name, 0);
+        writer = std::async(std::launch::async, [this] {
+            std::vector<u8> some;
+            for (bool last = false; !last;) {
+                last = all_there;
+                while (early < ns && __atomic_load_n(&out[early].p, __ATOMIC_ACQUIRE)) {
+                    u8* const p = (u8*)out[early].p;
+                    count_marks(early, p, early_marks);
+                    early_marks += out[early].marks;
+                    some.insert(some.end(), p, p + out[early++].bytes);
+                    if (some.size() >= 1 << 24)
+                        write_some(some);
+                }
+                write_some(some);
+                if (!last)
+                    usleep(50000);
+            }
+        });
+    }
+    void write_some(std::vector<u8>& some) {
+        file->put(some.data(), some.size(), tables() + early_at * 16);
+        early_at += some.size() / 16;
+        some.clear();
+    }
+    u64 tables() const { return ns * 256 * 8 + (nb * 4 + 15) / 16 * 16; }
+    // the marks of super k, which lies at p, from the start of the text on: `before` are in the ones before it
+    void count_marks(u64 k, u8* p, u32 before) const {
+        for (u64 b = k * (RSB / RBL); b < std::min(nb, (k + 1) * (RSB / RBL)); p += (u64)sz[b++] * 16)
+            ((RunLengthBwt::Marks*)p)->base += before;
+    }
+    // the file, once join() has made its bytes p
+    void write(const std::string& name, const u8* p, u64 bytes) {
+        if (!file)
+            return pwrite_all(name, p, bytes, 4);
+        const u64 at = tables();
+        file->put(p, at, 0);
+        file->put(p + at + early_at * 16, bytes - at - early_at * 16, at + early_at * 16);
+        file->close();
+    }
+    ~RunLengths() { all_there = true; }  // (ends `writer`)
 
     explicit RunLengths(u64 n) : n(n), ns(rl_supers(n)), nb(rl_blocks(n, RBL)), st(ns * 256, 0), sz(nb, 0), out(ns) {
         for (u64 k = n / RSB * 256; k < ns * 256; k++)  // the last rows may have no block of their own
@@ -416,11 +540,14 @@ struct RunLengths {
         out[k].marks = marks;
         u8* const to = room.mem.get(out[k].bytes);
         memcpy(to, o0, out[k].bytes);
-        out[k].p = to;
+        __atomic_store_n(&out[k].p, to, __ATOMIC_RELEASE);
     }
 
     // all of them: bytes = size of wt.bin, and what of the header follows from the text
     u8* join(Header& h, int threads, u64& bytes) {
+        all_there = true;
+        if (writer.valid())
+            writer.get();
         h.arity = 1;
         h.nnodes = 1;
         u64 acc[256] = {};
@@ -448,7 +575,7 @@ struct RunLengths {
         }
         for (u64 k = 1; k < ns; k++)
             base[k] = base[k - 1] + out[k - 1].marks;
-        const u64 o1 = ns * 256 * 8, o2 = o1 + (nb * 4 + 15) / 16 * 16;
+        const u64 o1 = ns * 256 * 8, o2 = tables();
         bytes = o2 + tot * 16 + 512;  // readers may load a little past the last block
         u8* p = (u8*)all_pages(big_alloc(bytes), bytes);
         memcpy(p, st.data(), o1);
@@ -457,11 +584,10 @@ struct RunLengths {
         for (u64 k = 0; k < ns; k++) {
             if (!out[k].bytes)
                 continue;
-            memcpy(p + o2 + (u64)bp[k * (RSB / RBL)] * 16, out[k].p, out[k].bytes);
-            for (u64 b = k * (RSB / RBL); b < std::min(nb, (k + 1) * (RSB / RBL)); b++) {
-                RunLengthBwt::Marks* const x = (RunLengthBwt::Marks*)(p + o2 + (u64)bp[b] * 16);
-                x->base += base[k];
-            }
+            u8* const to = p + o2 + (u64)bp[k * (RSB / RBL)] * 16;
+            memcpy(to, out[k].p, out[k].bytes);
+            if (k >= early)
+                count_marks(k, to, base[k]);
         }
         memory.clear();
         h.nlines = RBL;

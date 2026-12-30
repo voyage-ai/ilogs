@@ -191,10 +191,8 @@ struct RxCover {
     }
     // the first ranges, one per run of bytes that act alike. false: every row is a match
     bool start(const Shard& s, const RxTree& T, int root, std::vector<Way>& w) {
-        RxTree X = T;
-        X.root = root;
         N.reset(new RxNfa());
-        N->open(X, true, s.h.C);
+        N->open(T, root, true, s.h.C);
         d.reset(new RxDfa(*N));
         const u64* C = s.h.C;
         // what follows a match can matter (\b, $): one range of rows per run of bytes that act alike
@@ -487,9 +485,10 @@ struct RxCover {
             }
         }
     }
-    // good: which of the rows r, each in the state st, lead to a match
-    void settle(const Shard& s, const std::vector<u64>& r, const std::vector<u32>& st, std::vector<u8>& good,
-                int T) const {
+    // good: which of the rows r, each in the state st, lead to a match; LATE: not known until the time `end`
+    enum : u8 { LATE = 2 };
+    void settle(const Shard& s, const std::vector<u64>& r, const std::vector<u32>& st, std::vector<u8>& good, int T,
+                double end = 1e300) const {
         const size_t P = 128, n = (r.size() + P - 1) / P;
         good.assign(r.size(), 0);
         const int U = r.size() < 512 ? 1 : T;
@@ -501,6 +500,10 @@ struct RxCover {
             const size_t a = p * P, e = std::min(r.size(), a + P);
             std::vector<u64> in, at;
             std::vector<u32> left;
+            if (end < 1e299 && now() > end) {
+                std::fill(good.begin() + a, good.begin() + e, (u8)LATE);
+                return;
+            }
             if (s.h.arity == 1) {
                 walk(s, D, r, st, a, e, good, left);
                 if (left.empty())
@@ -508,6 +511,15 @@ struct RxCover {
             } else
                 for (size_t i = a; i < e; i++)
                     left.push_back((u32)(i - a));
+            const auto late = [&](size_t j) {  // to locate a row takes long
+                if (end > 1e299 || now() < end)
+                    return false;
+                for (; j < left.size(); j++)
+                    good[a + left[j]] = LATE;
+                return true;
+            };
+            if (late(0))
+                return;
             for (u32 i : left)
                 in.push_back(r[a + i]);
             s.locate_rows(in, at);
@@ -518,7 +530,10 @@ struct RxCover {
                         s.text.fetch(x - 1);
                         s.text.fetch(x - 64);
                     }
+            u32 blocks = 0;
             for (size_t j = 0; j < left.size(); j++) {
+                if (late(j))
+                    return;
                 const size_t i = a + left[j];
                 u64 q = at[j];
                 u32 x = st[i];
@@ -527,6 +542,8 @@ struct RxCover {
                         x = D.to(x & ~RxDfa::FAST, N->W);
                         break;
                     }
+                    if (++blocks % 64 == 0 && late(j))  // a loop can go through all of a long text
+                        return;
                     const u64 b = q > 128 ? q - 128 : 0;
                     t.clear();
                     s.text.copy(b, q - b, t);
@@ -545,13 +562,13 @@ struct RxCover {
     // which are those of matches
     struct Followed {
         std::vector<u64> row;
-        std::vector<u32> event;
+        std::vector<u32> event, state;
         std::vector<u8> match;
     };
-    template <class F> Followed decide(const Shard& s, F keep, int T) const {
+    template <class F> Followed decide(const Shard& s, F keep, int T, double end = 1e300) const {
         Followed o;
         std::vector<u64>& r = o.row;
-        std::vector<u32> st, ev;
+        std::vector<u32>&st = o.state, ev;
         {
             std::vector<Range> v;
             for (auto& x : rest)
@@ -566,14 +583,21 @@ struct RxCover {
                     st.push_back(x.s);
                     o.event.push_back(ev[k]);
                 }
-        settle(s, r, st, o.match, T);
+        settle(s, r, st, o.match, T, end);
         return o;
     }
-    // the rows of matches among those that are left become rows of `yes`; nothing is left then
-    template <class F> void follow(const Shard& s, F keep, int T) {
-        const Followed x = decide(s, keep, T);
+    // the rows of matches among those that are left become rows of `yes`; nothing is left then, but for rows that
+    // were not followed until the time `end`
+    template <class F> void follow(const Shard& s, F keep, int T, double end = 1e300) {
+        const Followed x = decide(s, keep, T, end);
+        rest.clear();
+        nr = 0;
         for (size_t i = 0; i < x.row.size(); i++) {
-            if (!x.match[i])
+            if (x.match[i] == LATE) {
+                rest.push_back({x.row[i], x.row[i] + 1, x.state[i]});
+                nr++;
+            }
+            if (x.match[i] != 1)
                 continue;
             if (!yes.empty() && yes.back().second == x.row[i])
                 yes.back().second++;
@@ -581,19 +605,18 @@ struct RxCover {
                 yes.push_back({x.row[i], x.row[i] + 1});
             ny++;
         }
-        rest.clear();
-        nr = 0;
     }
     // Those of the events z (ascending) that hold a match among the rows that are left: only their rows are followed.
-    // (The rows of `yes` are not looked at)
-    std::vector<u32> among(const Shard& s, const std::vector<u32>& z, int T) const {
+    // (The rows of `yes` are not looked at.) late: not all were followed until the time `end`
+    std::vector<u32> among(const Shard& s, const std::vector<u32>& z, int T, double end, bool& late) const {
         std::vector<u64> bits(1024, 0);  // most other events are ruled out by the last 16 bits of their numbers
         for (u32 x : z)
             bits[x >> 6 & 1023] |= 1ULL << (x & 63);
         const auto wanted = [&](u32 x) {
             return (bits[x >> 6 & 1023] >> (x & 63) & 1) && std::binary_search(z.begin(), z.end(), x);
         };
-        const Followed f = decide(s, wanted, T);
+        const Followed f = decide(s, wanted, T, end);
+        late = late || std::find(f.match.begin(), f.match.end(), LATE) != f.match.end();
         std::vector<u32> o;
         for (size_t i = 0; i < f.row.size(); i++)
             if (f.match[i])
@@ -609,8 +632,9 @@ struct RxCover {
     }
     // Adds to out those of the events `of` that hold a match among the rows that are left, some rows at a time: an
     // event that matched is not looked at again. on(share): asked now and then, with the share of the rows done; false:
-    // enough
-    template <class F> void among(const Shard& s, const EvSet& of, EvSet& out, int T, F on) const {
+    // enough. most_s: seconds for the rows between two of these, as a loop can take each of them through all of a long
+    // text. false: they took longer, so not all were followed
+    template <class F> bool among(const Shard& s, const EvSet& of, EvSet& out, int T, double most_s, F on) const {
         struct Part {  // some rows, and after the look those of wanted events
             std::vector<Way> v;
             std::vector<u64> r;
@@ -623,22 +647,27 @@ struct RxCover {
         std::vector<u32> st, in;
         std::vector<u8> good;
         u64 done = 0, most = 1 << 11;  // rows looked at; followed at once
-        const auto settled = [&](u64 now) {
-            settle(s, r, st, good, T);
+        bool late = false;
+        const auto settled = [&](u64 rows) {
+            const double t0 = now();
+            settle(s, r, st, good, T, t0 + most_s);
+            if (now() - t0 < most_s / 4)  // twice as many still end in time
+                most = std::min<u64>(2 * most, 1 << 20);
             for (size_t i = 0; i < r.size(); i++)
-                if (good[i])
+                if (good[i] == LATE)
+                    late = true;
+                else if (good[i])
                     out.add(in[i]);
             r.clear();
             st.clear();
             in.clear();
-            most = std::min<u64>(2 * most, 1 << 20);
-            return on((double)now / nr);
+            return !late && on((double)rows / nr);
         };
         size_t i = 0;
         u64 at = 0;  // so many rows of rest[i] are done
         for (size_t many = 1; i < rest.size(); many = std::min<size_t>(2 * many, 8 * T)) {
             if (!on((double)done / nr))
-                return;
+                return true;
             parts.clear();
             while (parts.size() < many && i < rest.size()) {
                 parts.emplace_back();
@@ -678,12 +707,13 @@ struct RxCover {
                     st.push_back(p.st[j]);
                     in.push_back(p.in[j]);
                     if (r.size() == most && !settled(done + p.n * j / p.r.size()))
-                        return;
+                        return !late;
                 }
                 done += p.n;
             }
         }
         settled(done);
+        return !late;
     }
     double cost(const Sets& E, bool rt) const {
         double t = 0;
@@ -707,6 +737,7 @@ struct RxAlts {
         bool fine;
         std::vector<int> atoms;
         std::vector<std::pair<int, u64>> segs;
+        bool loop;  // the pieces leave out what a loop says (up_to)
     };
     std::vector<Alt> v;
     bool wide(int n) const {
@@ -803,12 +834,34 @@ struct RxAlts {
         }
         end();
     }
+    // A[^x]*x at the end is A.*x: the bytes from A to the first x are none. So is each loop whose set leaves out no
+    // byte but those of the set that ends the expression, and the same at its start. i: the loop, end: the last (first)
+    // one. Not when another loop stays: then the pieces are no plain strings, and it is better read as it is
+    bool up_to(const RxTree::Node& x, size_t i, size_t end) const {
+        if (x.v.size() < 3 || end != (end > i ? x.v.size() - 1 : 0))
+            return false;
+        const auto &z = T.t[x.v[i]], &y = T.t[x.v[end]];
+        if (z.k != RxTree::REP || z.hi != 0xFFFF || z.lo > 1 || T.t[z.v[0]].k != RxTree::SET || y.k != RxTree::SET)
+            return false;
+        const BSet& in = T.t[z.v[0]].s;
+        for (int k = 0; k < 4; k++)
+            if (T.P.w[k] & ~in.w[k] & ~y.s.w[k])
+                return false;
+        for (size_t k = 0; k < x.v.size(); k++) {
+            const auto& o = T.t[x.v[k]];
+            if (k != i && wide(x.v[k]) &&
+                !(o.k == RxTree::REP && T.t[o.v[0]].k == RxTree::SET && T.P.in(T.t[o.v[0]].s)))
+                return false;
+        }
+        return !T.P.in(in);
+    }
     // the alternative as pieces with any bytes between them, each with the least number of bytes before it; empty: it
-    // is something else
-    void segments(int n, std::vector<std::pair<int, u64>>& o) {
+    // is something else. true: a loop was cut by up_to
+    bool segments(int n, std::vector<std::pair<int, u64>>& o) {
         const RxTree::Node x = T.t[n];
         if (x.k != RxTree::CAT)
-            return;
+            return false;
+        bool loop = false;
         std::vector<int> run;
         u64 gap = 0;
         bool cut = false, good = true;
@@ -822,12 +875,25 @@ struct RxAlts {
             run.clear();
             gap = 0;
         };
-        for (int c : x.v) {
+        for (size_t i = 0; i < x.v.size(); i++) {
+            const int c = x.v[i];
             if (T.holds(c, RxTree::BEHIND) || T.holds(c, RxTree::AHEAD)) {
                 good = false;
                 break;
             }
             const auto& z = T.t[c];
+            const bool to_last = up_to(x, i, i + 1), from_first = !to_last && up_to(x, i, i - 1);
+            if (to_last || from_first) {
+                const int one = z.v[0];
+                const u32 l = z.lo;
+                if (to_last)
+                    run.insert(run.end(), l, one);
+                end(false);
+                if (from_first)
+                    run.insert(run.end(), l, one);
+                cut = loop = true;
+                continue;
+            }
             if (z.k == RxTree::REP && z.hi == 0xFFFF && T.t[z.v[0]].k == RxTree::SET && T.P.in(T.t[z.v[0]].s)) {
                 const u64 l = z.lo;
                 end(false);
@@ -839,10 +905,11 @@ struct RxAlts {
         end(true);
         if (!good || !cut)
             o.clear();
+        return loop && !o.empty();
     }
     // false: too large, or something matches everywhere
     bool open(const RxTree& X) {
-        T = X;
+        T = X.part(X.root);
         std::vector<int> plain;
         auto w = ways(T.root, 64);
         if (w.size() > 512)
@@ -858,14 +925,14 @@ struct RxAlts {
                 plain.push_back(n);
                 continue;
             }
-            Alt y{n, f, {}, {}};
+            Alt y{n, f, {}, {}, false};
             atoms(n, f, y.atoms);
             if (!f)
-                segments(n, y.segs);
+                y.loop = segments(n, y.segs);
             v.push_back(std::move(y));
         }
         if (!plain.empty()) {
-            Alt y{T.alt(plain), true, {}, {}};
+            Alt y{T.alt(plain), true, {}, {}, false};
             if (plain.size() == 1)
                 atoms(plain[0], true, y.atoms);
             v.insert(v.begin(), std::move(y));

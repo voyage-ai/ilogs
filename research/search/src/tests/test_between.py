@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [H, H + "/ilogs_search", H + "/ilogs_search/builders"]
+sys.path[:0] = [H, H + "/ilogs_search/builders", H + "/ilogs_search/builders"]
 W, COUNT = os.path.abspath(sys.argv[1]), int((sys.argv[2:] or [60])[0])
 MODES = ["", "ILOGS_SCAN=1", "ILOGS_NOSCAN=1", "ILOGS_NOROWS=1", "ILOGS_SMALL=1", "ILOGS_RX_STEPS=1", "DISK=1"]
 MODES += [f"ILOGS_RX_WAY={i} ILOGS_SCAN=1" for i in (1, 2, 3, 4)]

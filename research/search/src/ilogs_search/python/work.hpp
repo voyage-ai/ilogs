@@ -4,10 +4,11 @@
 // Plain searches (strings, ignoring case, counts, and filters that were compiled before) are read, done and answered
 // here without Python. Python is asked for all others.
 #pragma once
-#include <poll.h>
+#include <signal.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
+#include <unistd.h>
 #include <thread>
+#include "core/ends.hpp"
 #include "python/results.hpp"
 #include "serve.hpp"
 
@@ -151,7 +152,7 @@ struct QueryReader {
 };
 
 // The pieces of a server (_Pieces of serve.py)
-struct Work {
+struct Held {
     // pieces that follow each other in one index
     struct Unit {
         std::shared_ptr<Index> ix;
@@ -160,7 +161,6 @@ struct Work {
     };
     std::vector<Unit> units;                // the newest first
     std::vector<std::pair<u32, u32>> unit;  // of every piece: (its unit, its place there)
-
     void add(std::shared_ptr<Index> ix, std::vector<u32> pieces, std::vector<u32> first, std::vector<u64> base,
              std::vector<u32> of) {
         for (size_t j = 0; j < pieces.size(); j++) {
@@ -207,7 +207,7 @@ struct Work {
         return j.is(']');
     }
 
-    // The answer to a request; false: Python has to do it
+    // The answer to a request; false: Python has to do it, also where a piece is not here (it was found damaged)
     bool answer(const serve::AskHead& h, const char* f, size_t n, serve::Answer& out) const {
         const double end = now() + h.wave * 1e-4;
         Args r;
@@ -215,6 +215,7 @@ struct Work {
             return false;
         Ask& a = r.a;
         thread_local Share share;
+        size_t found = 0;
         for (size_t u = 0; u < units.size(); u++) {
             const Unit& x = units[u];
             if (a.count && !x.ix->covered.empty())
@@ -238,6 +239,7 @@ struct Work {
                 for (size_t j = std::lower_bound(x.pieces.begin(), x.pieces.end(), h.lo) - x.pieces.begin();
                      j < x.pieces.size() && x.pieces[j] < h.hi; j++)
                     take(j);
+            found += some;
             if (!some || (out.h.asked && !h.all && out.top.size() >= h.k))
                 continue;
             const auto later = [&](size_t j) {
@@ -284,35 +286,89 @@ struct Work {
             out.h.asked += some - left;
             out.add(y, h.k);
         }
-        return true;
+        return found == (h.listed ? h.listed : h.hi - h.lo);
+    }
+};
+
+struct Work {
+    std::mutex mu;
+    std::shared_ptr<const Held> pieces;                         // those that are searched now
+    static inline std::vector<std::pair<std::string, u32>> folders;  // of all pieces, each with a / at the end
+    static inline serve::Board* shared = nullptr;
+    static inline u32 my_age = 0;
+
+    void set(std::shared_ptr<Held> p) {
+        const std::lock_guard<std::mutex> g(mu);
+        pieces = std::move(p);
+    }
+    std::shared_ptr<const Held> now() {
+        const std::lock_guard<std::mutex> g(mu);
+        return pieces;
+    }
+    // Damaged files can end a process before their bytes are compared: the offsets in them lead anywhere, or the file is
+    // shorter now. This puts the piece on the board first, so that no other search dies of it, nor other processes
+    static void crash(int signal, siginfo_t* info, void*) {
+        ::signal(SIGALRM, SIG_DFL);
+        alarm(2);  // if a lock is held that this needs
+        const auto tell = [](const char* path) {
+            const auto say = [](const char* s) { [[maybe_unused]] const ssize_t n = write(2, s, strlen(s)); };
+            for (auto& [folder, piece] : folders)
+                if (!strncmp(path, folder.c_str(), folder.size()) && shared->damaged(piece, my_age)) {
+                    say("ilogs: ");
+                    say(path);
+                    say(" is damaged, and has ended a process that searches\n");
+                }
+        };
+        char line[4400];
+        if (signal != SIGBUS)
+            g_disk.damaged_now(tell);
+        else if (const char* path = file_at(info->si_addr, line))
+            tell(path);
+        raise(signal);  // as without this, when the handler returns (SA_RESETHAND)
+    }
+    static void explain_crashes(serve::Board& board, u32 age) {
+        shared = &board;
+        my_age = age;
+        struct sigaction a = {};
+        a.sa_sigaction = crash;
+        a.sa_flags = SA_SIGINFO | SA_RESETHAND;
+        for (int s : {SIGBUS, SIGSEGV, SIGFPE, SIGILL, SIGABRT})
+            sigaction(s, &a, nullptr);
     }
 
-    // Does what comes on the socket until its other end is closed. After each task the server rings the bell
-    void run(int fd, int bell, const py::function& python) const {
-        std::string in, out;
-        std::vector<char> b(1 << 16);
-        for (;;) {
-            u64 rung;
-            if (::read(bell, &rung, 8) < 0 && errno != EINTR)
-                return;
-            u32 len = 0;
-            while (in.size() < 4 || (memcpy(&len, in.data(), 4), in.size() - 4 < len)) {
-                const ssize_t n = recv(fd, b.data(), b.size(), 0);
-                if (n < 0 && errno == EINTR)
-                    continue;
-                if (n <= 0)
-                    return;
-                in.append(b.data(), n);
+    // Does the tasks on the board until it is told to end. worker, age, kind: as the server knows it. python(None):
+    // more pieces are damaged now, and are to be left out
+    void run(serve::Board& board, u32 worker, u32 age, u32 kind, const std::atomic<bool>& quit,
+             const py::function& python) {
+        std::string out;
+        std::shared_ptr<const Held> searched;
+        u32 changes = 0;
+        for (int i; (i = board.next(worker, age, kind, quit)) >= 0;) {
+            serve::Board::Slot& x = board.slot(i);
+            const char* const in = board.room(i);
+            const size_t n = x.size;
+            if (x.off) {
+                board.finish(worker, i);
+                continue;
+            }
+            board.begin(worker, serve::clock_ns(), x.waits);
+            if (const u32 c = board.changes(); !searched || c != changes) {
+                if (c != changes) {
+                    py::gil_scoped_acquire g;
+                    python(py::none());
+                }
+                searched = now();
+                changes = c;
             }
             serve::AskHead h;
-            memcpy(&h, &in[4], sizeof h);
+            memcpy(&h, in, sizeof h);
             rusage was, is;
             if (g_on_disk)
                 getrusage(RUSAGE_THREAD, &was);
             serve::Answer a;
             bool done = false;
             try {
-                done = answer(h, &in[4], len, a);
+                done = searched->answer(h, in, n, a);
             } catch (const std::exception&) {  // the same comes from Python, which knows which errors are none
             }
             u8 waited = 0;
@@ -331,28 +387,32 @@ struct Work {
                 out = a.write();
             } else {
                 py::gil_scoped_acquire g;
-                out = python(py::bytes(&in[4], len)).cast<std::string>();
+                out = python(py::bytes(in, n)).cast<std::string>();
                 out[offsetof(serve::AnswerHead, waited)] = (char)waited;
             }
-            in.erase(0, 4 + (size_t)len);
-            len = out.size();
-            out.insert(0, (const char*)&len, 4);
-            for (size_t at = 0; at < out.size();) {
-                const ssize_t n = send(fd, out.data() + at, out.size() - at, MSG_NOSIGNAL);
-                if (n < 0 && errno != EINTR)
-                    return;
-                at += std::max<ssize_t>(n, 0);
+            if (out.size() > board.room()) {
+                serve::Answer large;
+                large.h.id = h.id;
+                large.error = "the answer is too large";
+                out = large.write();
             }
+            x.most = std::max(x.most, out.size());  // first: this process may end while it writes
+            memcpy(board.room(i), out.data(), out.size());
+            x.size = out.size();
+            board.finish(worker, i);
         }
     }
-    // One thread for each (socket, bell, its CPU or -1), until all have ended. Where each has a CPU of its own Linux
-    // cannot wake two on one CPU while others are idle: under load a quarter more searches per second
-    void serve(const std::vector<std::tuple<int, int, int>>& ends, const py::function& python) const {
+    // One thread for each of (worker, its CPU or -1), until the other end of the socket is closed: then the server has
+    // ended, or has workers with more pieces. Where each has a CPU of its own Linux cannot wake two on one CPU while
+    // others are idle: under load a quarter more searches per second
+    void serve(serve::Board& board, int fd, u32 age, u32 kind, const std::vector<std::pair<u32, int>>& workers,
+               const py::function& python) {
         py::gil_scoped_release g;
+        explain_crashes(board, age);
+        std::atomic<bool> quit{false};
         std::vector<std::thread> t;
-        std::vector<pollfd> p;
-        for (auto [fd, bell, cpu] : ends) {
-            t.emplace_back([this, fd = fd, bell = bell, cpu = cpu, &python] {
+        for (auto [worker, cpu] : workers)
+            t.emplace_back([&, worker = worker, cpu = cpu] {
                 cpu_set_t one;
                 CPU_ZERO(&one);
                 if (cpu >= 0) {
@@ -361,32 +421,32 @@ struct Work {
                 }
                 py::gil_scoped_acquire a;  // Python knows the thread from here on
                 py::gil_scoped_release r;
-                run(fd, bell, python);
+                run(board, worker, age, kind, quit, python);
             });
-            p.push_back({fd, 0, 0});  // only its end
+        char c;
+        while (::read(fd, &c, 1) < 0 && errno == EINTR) {
         }
-        for (size_t left = p.size(); left;) {
-            if (poll(p.data(), p.size(), -1) < 0)
-                continue;
-            for (size_t i = 0; i < p.size(); i++)
-                if (p[i].fd >= 0 && p[i].revents) {
-                    p[i].fd = -1;
-                    left--;
-                    const u64 one = 1;
-                    if (write(std::get<1>(ends[i]), &one, 8) < 0) {  // it is awake
-                    }
-                }
-        }
+        quit = true;
+        for (auto& x : workers)
+            board.ring(x.first);
         for (auto& x : t)
             x.join();
     }
 };
 
 static void bind_work(py::module_& m) {
+    py::class_<serve::Board>(m, "Board")
+        .def(py::init<u32>(), "threads"_a)
+        .def("damaged", &serve::Board::damaged, "piece"_a, "age"_a = ~0u)
+        .def("is_damaged", &serve::Board::is_damaged, "piece"_a);
+    py::class_<Held, std::shared_ptr<Held>>(m, "Held")
+        .def(py::init<>())
+        .def("add", &Held::add, "index"_a, "pieces"_a, "first"_a, "base"_a, "of"_a);
     py::class_<Work>(m, "Work")
         .def(py::init<>())
-        .def("add", &Work::add, "index"_a, "pieces"_a, "first"_a, "base"_a, "of"_a)
-        .def("serve", &Work::serve, "ends"_a, "python"_a);
+        .def("set", &Work::set, "pieces"_a)
+        .def_readwrite_static("folders", &Work::folders)
+        .def("serve", &Work::serve, "board"_a, "socket"_a, "age"_a, "kind"_a, "workers"_a, "python"_a);
 }
 
 }  // namespace ilogs_search

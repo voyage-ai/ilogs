@@ -247,12 +247,34 @@ def _output_of(d, call, place):
 class Linker:
     """Ties the parts of one session together, in the order of the log: a result gets tool, command, path, key and
     `call` (the event of its call), the call gets `failed`. A call or result that the log holds twice (a message in
-    pieces, a hook, two records of one output) gets again=True: count the others."""
+    pieces, a hook, two records of one output) gets again=True: count the others. Without ids the results after an
+    event with calls belong to its calls, the first to the first (as in calls.bin, ilogs_search/builders/sessions.py)."""
 
     def __init__(self):
         self.calls = {}  # id -> the call
         self.answered = set()
-        self.open = []  # calls without an id that wait for their result
+        self.open = []  # the calls of the newest event with calls that wait for their result
+        self.last = 0  # for the caller: the event before
+        self.made = None  # that event; for parts without events: "calls" until a result comes
+
+    def _made(self, event, call):
+        made = "calls" if event is None else event
+        if self.made != made:
+            self.open, self.made = [], made
+        self.open.append(call)
+
+    def waits(self):
+        """whether a result without an id would get a call now"""
+        return any(call is not None and not call["id"] for call in self.open)
+
+    def deleted(self, parts, event):
+        """The parts of a deleted event. It is in no answer, but keeps its place: a result that was deleted had its
+        call, and one that is left does not get the call of another because its own was deleted."""
+        for part in parts:
+            if part["kind"] == "call":
+                self._made(event, None)
+            elif part["kind"] == "result" and not part["id"] and self.open:
+                self.open.pop(0)
 
     def see(self, part, event=None):
         kind = part["kind"]
@@ -271,13 +293,14 @@ class Linker:
                     first.update({k: part[k] for k in ("args", "command", "path", "key")})
                 return part
             part["event"] = event
+            self._made(event, part)
             if part["id"]:
                 self.calls[part["id"]] = part
                 self.answered.discard(part["id"])
-            else:
-                self.open.append(part)
         elif kind == "result":
             call = self.calls.get(part["id"]) if part["id"] else self.open.pop(0) if self.open else None
+            if call is not None and call["id"] and not part["id"]:
+                call = None  # a result without an id tells nothing about a call with one
             if part["id"] and part["id"] in self.answered:
                 part["again"] = True
             if call is not None:
@@ -289,6 +312,8 @@ class Linker:
                 part["call"] = call.get("event")
             if part["id"]:
                 self.answered.add(part["id"])
+            if self.made == "calls":
+                self.made = None
         return part
 
 

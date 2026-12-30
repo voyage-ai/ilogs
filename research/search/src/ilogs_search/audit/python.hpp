@@ -284,8 +284,9 @@ inline std::shared_ptr<EventSet> events_prepared(const Index& ix, const std::vec
 namespace ilogs_search::audit {
 
 inline void bind(py::module_& m) {
-    py::module_ a = m.def_submodule("audit", "sequences, groups, outlines and rendering over the events of an index");
-    py::class_<EventSet, std::shared_ptr<EventSet>>(a, "Events", py::dynamic_attr(),
+    Checked<py::module_> a{
+        m.def_submodule("audit", "sequences, groups, outlines and rendering over the events of an index")};
+    py::class_<EventSet, std::shared_ptr<EventSet>>(a.to, "Events", py::dynamic_attr(),
                                                     "The events of a query: ascending numbers, kept in C++")
         .def("__len__", [](const EventSet& s) { return s.ids.size(); })
         .def_readonly("plan", &EventSet::plan)
@@ -371,7 +372,7 @@ inline void bind(py::module_& m) {
     });
     // An expression on plain text, for what a script or a tool has taken out of an event. lines(texts, width): the line
     // around the first match in each, None where there is none.
-    py::class_<Regex, std::shared_ptr<Regex>>(a, "Expression")
+    py::class_<Regex, std::shared_ptr<Regex>>(a.to, "Expression")
         .def(py::init(
             [](const std::string& regex, bool ignore_case) { return std::make_shared<Regex>(regex, ignore_case); }))
         .def("lines", [](const Regex& regex, const std::vector<std::string>& texts, size_t width) {
@@ -555,15 +556,17 @@ inline void bind(py::module_& m) {
             return py::make_tuple(event, event + 1);
         return py::make_tuple(s.base + s.cols->ses[code].first, s.base + s.cols->ses[code].second);
     });
-    a.def("outline", [](const Index& ix, u64 first, u64 last, size_t max_lines, size_t width, int threads) {
+    a.def("outline", [](const Index& ix, u64 first, u64 last, size_t max_lines, size_t width, int threads,
+                        const Ids& skip) {
         Outline result;
+        const std::vector<u64> left_out = ids_of(skip);
         {
             py::gil_scoped_release release;
             const Segments segments = segments_of(ix);
             const Segment& s = segments.of(first);
             if (last < first || last >= s.base + s.size)
                 throw std::runtime_error("a range of events lies in one session");
-            result = outline(s, first - s.base, last - s.base + 1, max_lines, width, threads);
+            result = outline(s, first - s.base, last - s.base + 1, max_lines, width, threads, left_out);
         }
         return outline_result(result);
     });
@@ -620,6 +623,29 @@ inline void bind(py::module_& m) {
                                                                 : std::string_view()));
         }
         return out;
+    });
+    // the place of the session of every event in a list of names; -1: it is not there
+    a.def("session_places", [](const Index& ix, const Ids& events, const std::vector<std::string>& names) {
+        const Segments segments = segments_of(ix);
+        std::unordered_map<std::string_view, long long> of;
+        for (size_t i = 0; i < names.size(); i++)
+            of.emplace(names[i], (long long)i);
+        std::vector<std::vector<long long>> known(segments.list.size());  // per segment and code; -2: not looked up yet
+        return column_of(events.size(), [&](size_t i) {
+            const size_t at = segments.index_of(events.data()[i]);
+            const Segment& s = segments.list[at];
+            const u32 code = s.session_of(events.data()[i] - s.base);
+            if (!code)
+                return (u64)-1;
+            auto& v = known[at];
+            if (v.empty())
+                v.assign(s.session->values.size(), -2);
+            if (v[code] == -2) {
+                const auto x = of.find(s.session->values[code]);
+                v[code] = x == of.end() ? -1 : x->second;
+            }
+            return (u64)v[code];
+        });
     });
     a.def("contrast",
           [](const Index& ix, const EventSet& set_a, const EventSet& set_b, size_t sample, size_t limit, int threads) {

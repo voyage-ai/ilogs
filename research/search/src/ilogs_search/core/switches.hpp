@@ -35,11 +35,14 @@ struct Switches {
     bool text_only = is_set("ILOGS_TEXT_ONLY");
     // ILOGS_RX=N: how regular expressions run (1 to 3: one engine only; 4: parsed by search.py, not in C++)
     int rx = (int)number("ILOGS_RX", 0);
-    // ILOGS_SHAPES=1 or 2: the shapes of words (shapes.bin) never, or for every expression they fit (0: the planner)
+    // ILOGS_SHAPES=1 or 2: the shapes of words (shapes.bin) never, or for every expression they fit (0: the planner);
+    // 3: for every count that the longest runs help with (runs_decide), whatever they leave to read
     int shapes = (int)number("ILOGS_SHAPES", 0);
     // ILOGS_NOSCAN: no table of the places where a match of an expression can start
     bool no_scan = is_set("ILOGS_NOSCAN");
-    bool scan = is_set("ILOGS_SCAN");  // tests: always, not only where it is measured to be faster
+    // ILOGS_SCAN=1 or 2, for tests: that table always, or in turns with the automaton (0: where it is measured to be
+    // faster, so that a fault of one of the two shows at random)
+    int scan = (int)number("ILOGS_SCAN", 0);
     // ILOGS_REGEX_STEPS, ILOGS_REGEX_MOST: the steps that one event, and that all events of a search, may take for what
     // the automata cannot decide (pcre.hpp; 0: the default)
     u64 regex_steps = number("ILOGS_REGEX_STEPS", 0);
@@ -61,6 +64,8 @@ struct Switches {
     // ranking: words that are not stored always from ranges of rows; helper threads always
     bool rank_rows = is_set("ILOGS_RANK_ROWS");
     bool rank_par = is_set("ILOGS_RANK_PAR");
+    // ILOGS_RANK_READ: these words are always counted in the texts (1) or never where rows can do it (0)
+    int rank_read = (int)number("ILOGS_RANK_READ", -1);
     // ILOGS_SPIN: seconds a helper thread stays awake for more work (crew.hpp)
     double spin = is_set("ILOGS_SPIN") ? atof(getenv("ILOGS_SPIN")) : 2e-4;
     // ILOGS_WARM=0: no memory is taken ahead when an index is opened (scratch.hpp)
@@ -69,6 +74,9 @@ struct Switches {
     bool cache = number("ILOGS_CACHE", 1) != 0;
     // ILOGS_COPY: index files are copied into memory of the process instead of mapped (files.hpp)
     bool copy = is_set("ILOGS_COPY");
+    // ILOGS_COMPARE_AGAIN: seconds after which a page from a disk that was compared with its checksum is compared again
+    // when it is used (disk.hpp); a multiple of 8
+    u64 compare_again = (u64)number("ILOGS_COMPARE_AGAIN", 600);
     // ILOGS_PCRE2: path of libpcre2-8.so, for expressions that are not regular
     const char* pcre2 = getenv("ILOGS_PCRE2");
 

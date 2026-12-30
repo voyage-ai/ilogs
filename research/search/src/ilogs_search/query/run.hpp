@@ -46,9 +46,12 @@ inline bool Runner::excluded_by_none() const {
 }
 
 // Of a filter that leaves a few zones: do the sets of events answer sooner than the lists, which read every event
-// there with a string of the driving clause?
-inline bool Runner::sets_sooner() const {
-    double c = 0;
+// there with a string of the driving clause? least: seconds that the sets take before the first string
+inline bool Runner::sets_sooner(double least) const {
+    double c = least;
+    const double lists = in_range() * total * cost::BRIEF_MATCH_S;
+    if (c >= lists)
+        return false;  // most often: without a look at the sets
     const auto add = [&](const Strs& x) {
         for (auto& r : ranges(x))
             c += E->cost(r.first, r.second, (bool)s.row_events, in_range());
@@ -57,7 +60,7 @@ inline bool Runner::sets_sooner() const {
         add(x);
     for (auto& x : q.none)
         add({x});
-    return c < in_range() * total * cost::BRIEF_MATCH_S;
+    return c < lists;
 }
 
 // What the query asks for and which files can answer it. Called after pick(), which finds the driving clause.
@@ -78,7 +81,9 @@ inline void Runner::shape(Plan& p) const {
                        total > cost::BRIEF_MATCHES && G->zone_of(q.f.d1 - 1) - G->zone_of(q.f.d0) < cost::BRIEF_ZONES &&
                        std::all_of(q.all.begin(), q.all.end(), longer_than_two);
     p.alone = q.all.size() == 1 && q.none.empty() && !q.re && !q.fz;
-    p.exact = brief && E->h && sets_sooner();
+    // the newest with one string: known only after the stored ones, which are often enough
+    p.later = brief && E->h && p.alone && !p.all && !g_on_disk;
+    p.exact = brief && E->h && !p.later && sets_sooner(0);
     p.force = brief && !p.exact ? 1 : forced;
     p.sets = sets_fit && (!p.force || p.force > 2);
     p.table = s.row_events && G && G->h && s.newest.of64;
@@ -87,8 +92,10 @@ inline void Runner::shape(Plan& p) const {
 
 // Few matches of the driving clause: all their events are tested. False: too many, or a test forces another way.
 inline bool Runner::rare(Plan& p, Out& o, double on_disk) {
-    double most = p.all && (!p.sets || (p.plain && !p.group)) ? cost::RARE_COUNT
-                  : p.sets                                    ? (p.alone ? cost::RARE_SETS_ALONE : cost::RARE_SETS)
+    // (more groups than matches: their numbers are counted event by event, which sets do not speed up)
+    const bool wide = p.group && p.alone && groups_of(*p.group) > cost::RARE_COUNT;
+    double most = p.all && (!p.sets || (p.plain && !p.group) || wide) ? cost::RARE_COUNT
+                  : p.sets ? (p.alone ? cost::RARE_SETS_ALONE : cost::RARE_SETS)
                   : s.row_events
                       ? (p.alone || q.re ? cost::RARE_ROWS
                                          : std::min(cost::RARE_ROWS, cost::RARE_ROWS_FILTERED / std::max(.01, q.f.est)))
@@ -97,8 +104,39 @@ inline bool Runner::rare(Plan& p, Out& o, double on_disk) {
         most = std::max(most, on_disk);
     if (drv < 0 || total > most || p.force)
         return false;
+    if (!p.all && q.k && !g_on_disk && !(drv == q.own && q.rx && q.rx->fw)) {
+        // (one after the other, their fields are waited for one by one: if the filter drops most, it is better to sort)
+        std::vector<u64> all = locate_docs(false);
+        NewestEvents<std::vector<u64>> d(all, q.f.est < .5 ? ~0ULL : q.k, q.f.d1);
+        o.top.clear();
+        o.plan = drv == ROWS ? "rare rows" : "rare";
+        for (u64 x; o.top.size() < q.k && (x = d.next()) != ~0ULL && x >= q.f.d0;)
+            if (ok(x, drv, p.t0))
+                o.top.push_back(x);
+        if (o.top.size() < q.k)
+            o.docs = (long long)o.top.size();
+        return true;
+    }
     std::vector<u64> d = locate_docs();
     d.erase(std::remove_if(d.begin(), d.end(), [&](u64 x) { return x < q.f.d0 || x >= q.f.d1; }), d.end());
+    // long texts for an expression: only the parts of them where the lists allow a match are read
+    bool parts = false;
+    if (drv == q.own && q.rx && q.rx->fw && p.table) {
+        u64 bytes = 0;
+        for (u64 x : d)
+            bytes += length(x);
+        parts = bytes * 1e-9 > cost::RX_DEEP_LEAST_S;
+        if (parts && (!P.open.empty() || !q.re_implies || !q.none.empty()))
+            return false;
+    }
+    if (parts && p.all) {  // all at once, as that can use several threads
+        std::vector<u32> v;
+        for (size_t i = d.size(); i-- > 0;)
+            if (q.f.test(d[i]))
+                v.push_back((u32)d[i]);
+        v = holds(v, work(-1));
+        d.assign(v.rbegin(), v.rend());
+    }
     long long c = 0;
     o.top.clear();
     o.plan = drv == ROWS ? "rare rows" : "rare";
@@ -112,7 +150,7 @@ inline bool Runner::rare(Plan& p, Out& o, double on_disk) {
                                                 : 256;
             ask(d, i, asked = i + more, drv);
         }
-        if (ok(x, drv, p.t0)) {
+        if (!parts ? ok(x, drv, p.t0) : p.all || (q.f.test(x) && !holds({(u32)x}, work(-1)).empty())) {
             c++;
             if (o.top.size() < q.k)
                 o.top.push_back(x);
@@ -131,10 +169,10 @@ inline bool Runner::rare(Plan& p, Out& o, double on_disk) {
 // ascending. Returns the horizon: events below it are not all in d (n: d is of no use).
 inline u64 Runner::stored_events(const Plan& p, Out& o, std::vector<u64>& d, std::vector<u32>& sure) const {
     u64 horizon = 0, rare_matches = 0;
-    std::vector<u32> part;
+    std::vector<Shard::Span> rows_of;  // the rare strings, whose rows are read together, as the waits then overlap
     for (auto& x : got)
-        if (x.listed)
-            hint_pages(x.listed, sizeof(EvRec));  // on a disk: all at once
+        if (x.common())
+            hint_pages(x.record(s), sizeof(EvRec));  // on a disk: all at once
     for (size_t i = 0; i < D().size(); i++) {
         if (!occ[i])
             continue;
@@ -170,16 +208,21 @@ inline u64 Runner::stored_events(const Plan& p, Out& o, std::vector<u64>& d, std
             continue;
         }
         // all events of the rare ones. An expression reads whole events: the lists choose them better
-        if (q.re || got[i].z || (rare_matches += occ[i]) > cost::STORED_RARE_MATCHES)
+        if (q.re || got[i].common() || (rare_matches += occ[i]) > cost::STORED_RARE_MATCHES)
             return n;
         if (got[i].H.direct) {
             s.docs_of(got[i].H, d);
             continue;
         }
-        const Shard::Span x{got[i].H.lo, got[i].H.hi};
-        s.docs_of(&x, 1, part);
+        rows_of.push_back({got[i].H.lo, got[i].H.hi});
+    }
+    if (!rows_of.empty()) {
+        std::vector<u32> part;
+        s.docs_of(rows_of.data(), rows_of.size(), part);
         d.insert(d.end(), part.begin(), part.end());
     }
+    // those below the horizon are of no use
+    d.erase(std::remove_if(d.begin(), d.end(), [&](u64 x) { return x < horizon; }), d.end());
     std::sort(sure.begin(), sure.end());
     return horizon;
 }
@@ -209,16 +252,32 @@ inline void Runner::stored_newest(Plan& p, Out& o, u32 few) {
             horizon = x + 1;
             break;
         }
-        // long texts: the lists and sets may do without them
-        if (p.table && other_conditions && (x + 1 < n ? s.doc_start[x + 1] : s.h.n) - s.doc_start[x] > long_text) {
+        // long texts: the lists and sets may do without them, but a match near the start is found at once
+        const u64 len = length(x);
+        const bool rx = q.rx && q.rx->fw;
+        const bool early = rx && len > long_text && q.re_implies && q.none.empty() && passes(x, sure) &&
+                           matches_early(x, 4 * long_text, p.t0);
+        if (!early && p.table && (other_conditions || rx) && len > long_text) {
             horizon = x + 1;
             break;
         }
-        if (ok(x, drv, p.t0, sure))
+        if (early || ok(x, drv, p.t0, sure))
             o.top.push_back(x);
     }
     p.from = std::min(p.from, horizon);
     o.plan = "stored";
+}
+
+// the shapes of words, unless the filter leaves so few events that reading them is quick
+inline bool Runner::shapes_before_rows(int force) const {
+    return !force && (shape_off() == 2 || q.f.k == Filt::ALL || rx_reading(passing()) > cost::RX_SHAPES_READING_S) &&
+           shape_first();
+}
+
+// makes the plan of the rows of an expression
+inline bool Runner::rx_by_rows(const Plan& p) const {
+    return p.all ? rx_by_cost(cost::RX_COUNT_STEPS * (u64)std::min(q.T, 16), cost::RX_COUNT_FOLLOW * (u64)q.T, p.force)
+                 : rx_plan(cost::RX_NEWEST_STEPS, cost::RX_NEWEST_FOLLOW, cost::RX_NEWEST_LIMIT_S);
 }
 
 // An expression with an automaton that runs forward: the quick ways first, then the plan of its rows (P), which
@@ -240,10 +299,7 @@ inline bool Runner::regex_first(Plan& p, Out& o) {
             return true;
         }
     }
-    // the shapes of words, unless the filter leaves so few events that reading them is quick
-    if (all && !force &&
-        (shape_off() == 2 || q.f.k == Filt::ALL || rx_reading(passing()) > cost::RX_SHAPES_READING_S) &&
-        shape_first()) {
+    if (all && shapes_before_rows(force)) {
         if (shape_plan()) {
             trace(p, "shapes");
             by_rx(o, p.group, force);
@@ -251,10 +307,12 @@ inline bool Runner::regex_first(Plan& p, Out& o) {
         }
         if (!P.ok || q.f.k != Filt::ALL || rx_few())
             P = RxPlan();
+    } else if (all && !force && runs_decide()) {
+        trace(p, "shapes");
+        by_rx(o, p.group, force);
+        return true;
     }
-    P.ok = P.ok ||
-           (all ? rx_by_cost(cost::RX_COUNT_STEPS * (u64)std::min(q.T, 16), cost::RX_COUNT_FOLLOW * (u64)q.T, force)
-                : rx_plan(cost::RX_NEWEST_STEPS, cost::RX_NEWEST_FOLLOW, cost::RX_NEWEST_LIMIT_S));
+    P.ok = P.ok || rx_by_rows(p);
     trace(p, "covers");
     if (switches().trace)
         fprintf(stderr, "[%zu of %zu open, %zu ranges, %.2f ms of sets] ", P.need.size(), P.A.v.size(), P.yes.size(),
@@ -325,11 +383,11 @@ inline bool Runner::regex_newest(Plan& p, Out& o) {
     Rows rows;
     const double open = found.size() * cost::RX_RANGE_OPEN_S + total * cost::RX_ROW_OPEN_S;  // seconds
     if (drv == ROWS && open < cost::RX_ALL_ROWS_MOST_S && s.newest.of64 && (alone_rx() || rx_few()) &&
-        from_rows(rows, found, p.from, o.top, 1, alone_rx() ? 1e9 : cost::RX_ALL_ROWS_MOST_S)) {
+        from_rows(rows, found, p.from, o.top, 1, alone_rx() && !E->h ? 1e9 : cost::RX_ALL_ROWS_MOST_S)) {
         o.plan += "+all rows";
         return true;
     }
-    if (!P.need.empty() || (drv == ROWS && !alone_rx())) {
+    if (!P.need.empty() || (drv == ROWS && !alone_rx()) || (P.ok && !P.yes.empty() && !q.re_implies)) {
         rx_turns(o, p.from);
         trace(p, "newest");
         return true;
@@ -351,7 +409,7 @@ inline void Runner::lists_and_rows_in_turns(Plan& p, Gate& gate, Out& o) {
     if (force == 2 && !q.re && !q.fz)
         gate.prove(s, T);
     if (!R.empty() && total <= (gate.rx.on ? cost::TURNS_ROWS_RX : cost::TURNS_ROWS) && !force &&
-        from_rows(rows, R, p.from, o.top, T, 1e9)) {
+        from_rows(rows, R, p.from, o.top, T, std::max(budget, total * cost::TURNS_ROW_S))) {
         o.plan += "+rows";
         return;
     }
@@ -636,7 +694,7 @@ inline void Runner::run(Out& o) {
         // the newest events of the rarest string; two strings are often never together. (Up to MEET_ALL_ROWS all its
         // events are taken, unless its rows are still to be looked up)
         if (total > cost::MEET_ALL_ROWS || q.all.size() == 1 ||
-            std::any_of(got.begin(), got.end(), [](const One& x) { return x.z != nullptr; })) {
+            std::any_of(got.begin(), got.end(), [](const One& x) { return x.common(); })) {
             stored_newest(p, o, q.all.size() > 1 ? cost::MEET_MISSES : 0);
             if (o.top.size() >= q.k || p.from <= q.f.d0)
                 return;
@@ -645,7 +703,7 @@ inline void Runner::run(Out& o) {
     }
     // (an expression whose matches are not all known has better ways than reading all events of its rarest piece,
     // unless they are very few)
-    if (p.plain && !p.group && !force && got[0].docs >= 0 && (!q.k || got[0].listed)) {  // listed.bin
+    if (p.plain && !p.group && !force && got[0].docs >= 0 && (!q.k || got[0].common())) {  // listed.bin
         if (!q.k) {
             o.docs = got[0].docs - dead_with(D()[0]);
             o.plan = "stored";
@@ -663,7 +721,7 @@ inline void Runner::run(Out& o) {
         rx_drive(all ? cost::RX_DRIVE_STEPS_COUNT : cost::RX_DRIVE_STEPS);
     trace(p, "strings");
     if (switches().trace && q.rx)
-        fprintf(stderr, "[%s%s, total %lu] ", drv == ROWS ? "rows" : "no rows", q.rx->bw ? "" : " possible", total);
+        fprintf(stderr, "[%s%s, total %lu] ", drv == ROWS ? "rows" : "no rows", q.rx->back ? "" : " possible", total);
     if (drv == ROWS) {
         if (!total)
             return no_match(o);
@@ -699,7 +757,7 @@ inline void Runner::run(Out& o) {
             o.docs = -1;
         return;
     }
-    if (!all && p.exact) {
+    if (!all && (p.exact || (p.later && sets_sooner(cost::SETS_LEAST_S)))) {
         exact(o, p.from);
         o.docs = -1;
         return;

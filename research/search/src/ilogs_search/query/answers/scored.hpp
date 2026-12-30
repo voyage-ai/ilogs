@@ -686,7 +686,8 @@ inline void Runner::ranked(Out& o) {
         wipe();
     }
     if (q.rx && tr > cost::SCORE_RX_ROWS_S) {
-        rx_drive(cost::SCORE_RX_DRIVE_STEPS);
+        // (a step: half a microsecond; not longer than reading the events that pass the filter)
+        rx_drive(std::min(cost::SCORE_RX_DRIVE_STEPS, (u64)(rx_reading(passing()) * 2e6) + 1000));
         if (drv == ROWS) {
             if (!total) {
                 o.docs = 0;

@@ -1,34 +1,6 @@
 {
- "as_of": "2026-12-30 14:24",
+ "as_of": "2026-12-30 14:27",
  "running": [
-  {
-   "id": "v15",
-   "work": "Version v15",
-   "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
-   "files": "query/regex/automata.hpp and scan.hpp (the repair). The builders have not changed since 11:18 ET, so builds can be compared with v15 as it is",
-   "state": "held: on logs that nobody had used, five counts were 3 to 5 times slower than in v14, and three on known long logs up to 3 times. Cause found: the faster of two ways is ruled out after one timed text. Two repairs are being compared. If none is through by about 15:30 ET, v15 goes out as it is with this limit written down"
-  },
-  {
-   "id": "rx_limit",
-   "work": "Slow expressions",
-   "about": "a joint time limit for the ways of reading, and the right choice between them: \\w[^x]{0,300}x(?!7) takes 62.5 instead of 4.7 CPU seconds in the v15 candidate on made-up logs",
-   "files": "query/regex/, query/runner.hpp",
-   "state": "the choice by turns becomes the repair of v15: on three slow counts 139, 192 and 146 ms instead of 386, 316 and 251"
-  },
-  {
-   "id": "opening",
-   "work": "Opening an index",
-   "about": "parts of files are read and compared when they are first touched. For 50 GB of logs with the files in memory, opening takes 0.024 s instead of 0.19 in v14 and 0.39 in the v15 candidate, with 55 MB of memory instead of 335 and 2,936",
-   "files": "core/touched.hpp (new), core/files.hpp, core/disk.hpp, core/sums.hpp, index/shard.hpp, python/",
-   "state": "second form with one area of memory per segment works on a small log; waits for a node to be measured"
-  },
-  {
-   "id": "referee",
-   "work": "Comparison of all answers with other programs",
-   "about": "the state of 9:15 ET of v15: 2.4 million searches, 0 different, with 66 ways of searching forced. Next: the tools for audits on logs whose sessions take turns, against a program that shares no code with ours",
-   "files": "none (tests only)",
-   "state": "finished for v15; now the version after it"
-  },
   {
    "id": "build12",
    "work": "Build time and size of full segments (Codex)",
@@ -47,38 +19,33 @@
  "waiting": [
   {
    "work": "Values and ids in the survey",
-   "why": "done, waits for the release of v15: ids are asked of the index before the survey says that one session alone states them; logs without times are judged where sessions overlap; the deep survey of 1.72 M events takes 18 instead of 33 to 37 s",
+   "why": "done, in exp/r8/next: ids are asked of the index before the survey says that one session alone states them; logs without times are judged where sessions overlap; the deep survey of 1.72 M events takes 18 instead of 33 to 37 s",
    "files": "audit.py, audit_values.py"
   },
   {
    "work": "Expressions with counted gaps",
-   "why": "done, waits for the release of v15: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain. Showing where such a match lies takes 13 ms instead of 31 s",
+   "why": "done, in exp/r8/next: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain. Showing where such a match lies takes 13 ms instead of 31 s",
    "files": "query/regex/gaps.hpp"
   },
   {
    "work": "Table of counts: one segment after the other",
-   "why": "done, waits for the release of v15: 2.7 instead of 9.6 GB of memory for 6 segments, 30.5 instead of 26.7 s",
+   "why": "done, in exp/r8/next: 2.7 instead of 9.6 GB of memory for 6 segments, 30.5 instead of 26.7 s",
    "files": "search.py"
   },
   {
    "work": "Smaller index for small segments",
-   "why": "done, waits for the release of v15: 100 KB of logs take 1.3 MB instead of 5.4 MB, 1 MB takes 5.5 MB instead of 9.4 MB, and 300 small segments open in 0.16 s instead of 0.42 s",
+   "why": "done, in exp/r8/next: 100 KB of logs take 1.3 MB instead of 5.4 MB, 1 MB takes 5.5 MB instead of 9.4 MB, and 300 small segments open in 0.16 s instead of 0.42 s",
    "files": "grams.cpp, small segments only"
   },
   {
    "work": "Sessions that go on in a later segment",
-   "why": "done, waits for the release of v15: near, read, sessions and the survey tie calls to results over segments",
+   "why": "done, in exp/r8/next: near, read, sessions and the survey tie calls to results over segments",
    "files": "audit.py, audit/near.hpp"
   },
   {
    "work": "More than 5,000 open segments in one process",
-   "why": "done, waits for the release of v15: 5,000 segments open in 7.2 s from memory",
+   "why": "done, in exp/r8/next: 5,000 segments open in 7.2 s from memory",
    "files": "core/files.hpp"
-  },
-  {
-   "work": "Builds with 188 instead of 319 GB of memory",
-   "why": "tested on an older state, with the same seconds. It is moved to the final code of v15 and joins the version after it. It changes the order of the build steps and their memory, as earlier routing and the smaller sort buffer do: the two must be joined and measured together",
-   "files": "builders/, add.py"
   },
   {
    "work": "Searches that go on while a merged segment is opened",
@@ -87,6 +54,26 @@
   }
  ],
  "free": [
+  {
+   "work": "1. The version after v15: join the choice by turns",
+   "start": "exp/r8/next was made before the last repair of v15. Take query/regex/scan.hpp, automata.hpp and query/runner.hpp of v15 and join them with the guard for counted gaps (gaps.hpp, scan.hpp and counted() in next). Then settle why one count takes 78 to 92 ms with the guard and 43 without it. Where the two meet: exp/keep_notes/r8/rev3/REPORT.md and exp/keep_notes/r8/rxjoin/REPORT.md"
+  },
+  {
+   "work": "2. Logs that nobody has used, before the next version is published",
+   "start": "The four mixes of other logs found the fault of v15 and were used for the repair. Draw logs from other sources, then new searches with gate2/tools, and run gate2.sh against v15"
+  },
+  {
+   "work": "3. Opening without reading the files",
+   "start": "v15 opens 50 GB in 0.41 s with 4.9 CPU seconds, because it compares all of some files with their checksums. The patch does it piece by piece when a piece is first read. Next: compile it on v15 and measure it on 50 GB. exp/keep_notes/r8/wall/open and exp/keep_notes/r8/wall/REPORT.md"
+  },
+  {
+   "work": "4. Builds with 188 instead of 319 GB of memory",
+   "start": "Measured on a version before v15 with the same seconds. Patches 1, 2, 4 and 5 apply to v15, the others clash in places. exp/keep_notes/r8/halfmem/REPORT.md"
+  },
+  {
+   "work": "5. The survey: first statements without times, and many small segments",
+   "start": "_repeated_row in audit.py can name a statement that was not the first (8 of 120 made-up team logs). _whole searches with a long expression, 5.4 instead of 2.9 s over 1,000 small segments. exp/keep_notes/r8/rev5/PLAN_sessions.md"
+  },
   {
    "work": "Single calls that jump",
    "start": "About 0.7% of the calls of 950 expressions take over 3 times and 50 ms longer than v14 when 16 processes run different ones. Not the limit of 5 ms, and none of six ways that can be forced. Traces of slow and fast calls of one process are in exp/r8/wall/release/diag (they hold search strings: never into the repository), numbers in exp/keep_notes/r8/wall/REPORT.md"
@@ -298,6 +285,32 @@
    "when": "Dec 30, 12:27",
    "finding": "<b>Where the time of 2,029 expression counts goes.</b> Order of two strings 50 to 54%, looking up strings and sets of events 29 to 30%, running the expression 13 to 14%, the rest 4 to 6%. 5% of the expressions take 76 to 79% of the time. At 1 PB a count would take about 360 CPU seconds (calculated).",
    "then": "Next: yes/no and the newest ten are never slower than the count."
+  }
+ ],
+ "handover": [
+  {
+   "what": "Where the code is",
+   "how": "v15 is on main. The version after it is <code>/data20/chandan.singh/fast-search/exp/r8/next</code>: v15 before its last repair, with the parts of <a href=\"#tab-23\">Table 23</a>. It is a plain copy, not a worktree, in the layout before <code>src/</code> (tests, search.py and ilogs_search side by side). Take it over or change it freely, nobody works on it. Below, <code>exp/</code> is short for <code>/data20/chandan.singh/fast-search/exp/</code>."
+  },
+  {
+   "what": "Add a change to it",
+   "how": "<code>tools/join.sh PATCH \"TEST ARGS\" ...</code> applies a patch to a copy, compiles it on a node, runs the tests named and only then changes <code>next</code>. Two patches that passed alone broke the survey together, so run the tests of both."
+  },
+  {
+   "what": "All tests",
+   "how": "<code>S=next sbatch -J NAME main/tests.sbatch</code> in <code>/data20/chandan.singh/fast-search/exp/r8/main</code>, 64 CPUs, about 27 minutes. Some tests have a time limit and can fail on a crowded node: run these alone before you look for a fault."
+  },
+  {
+   "what": "Speed and answers on other logs",
+   "how": "<code>gate2/gate2.sh</code> with <code>NEW</code> and <code>OLD</code>, 112 CPUs, 30 to 40 minutes: four mixes of logs, the old version twice so that the noise is seen, answers against Python. These logs found the fault of v15 and were used for its repair, so they are no longer unseen. The next version needs logs that nobody has used, and fresh searches."
+  },
+  {
+   "what": "Answers against other programs",
+   "how": "<code>referee/tools/last64.sh NAME SEED</code>, 64 CPUs, 25 minutes, and <code>referee/tools/au_val_check.py</code> for the survey. They keep a list of what they do not cover in <code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/referee/REPORT.md</code>."
+  },
+  {
+   "what": "Patches not joined yet",
+   "how": "Builds with 188 instead of 319 GB of memory (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/halfmem</code>). Measured on a version before v15, which itself needs 305 to 316 GB. Of its ten patches 1, 2, 4 and 5 apply to v15, the others clash in places; nothing is compiled. An index that opens without reading its files (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/wall/open</code>, only one small log so far)."
   }
  ]
 }

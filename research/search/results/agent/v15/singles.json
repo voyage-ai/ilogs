@@ -1,0 +1,257 @@
+{
+ "from": "scripts/run_v15.sbatch, 30 Dec 2026",
+ "build": {
+  "from": "mean of two builds each, 49.74 GB, 128 CPUs of one node with nothing else on it, in turns",
+  "v14": {
+   "all": 394.6,
+   "cpu_seconds": 28718.0,
+   "peak_gb": 307.5,
+   "range": {
+    "all": [
+     366.81,
+     422.42
+    ],
+    "cpu_seconds": [
+     27612,
+     29824
+    ],
+    "peak_gb": [
+     301,
+     314
+    ]
+   }
+  },
+  "v15": {
+   "all": 304.5,
+   "cpu_seconds": 24667.0,
+   "peak_gb": 310.5,
+   "range": {
+    "all": [
+     299.89,
+     309.09
+    ],
+    "cpu_seconds": [
+     24387,
+     24947
+    ],
+    "peak_gb": [
+     305,
+     316
+    ]
+   }
+  },
+  "note": "The two builds of v14 took times 15% apart, those of v15 3%, so small differences mean nothing."
+ },
+ "checks": {
+  "audit": {
+   "compared": 20722310,
+   "different": 25,
+   "logs": 720,
+   "note": "without at (6,976,536 values, whose description was corrected); 13 same-second marks, 12 overwritten files without times"
+  },
+  "referee": {
+   "from": "tools/last64.sh on the final code (seed 9811)",
+   "compared": 1973721,
+   "different": 0
+  },
+  "heldout": {
+   "from": "gate2 job 2726833, newly drawn searches, 1 and 16 threads",
+   "sources": 18,
+   "searches": 33842,
+   "python": 927,
+   "wrong": 0
+  }
+ },
+ "size": {
+  "v14": 253614999810,
+  "v15": 230745028755
+ },
+ "cold": {
+  "from": "scripts/bench_cold.py: 300 searches of agents a kind, no page in memory, v14 and v15 in turns, 2 rounds; [median ms, median pages read]",
+  "count": {
+   "v14": [
+    0.12,
+    1.0
+   ],
+   "v15": [
+    0.123,
+    1.0
+   ]
+  },
+  "newest": {
+   "v14": [
+    0.213,
+    2.0
+   ],
+   "v15": [
+    0.215,
+    2.0
+   ]
+  },
+  "newest, tool": {
+   "v14": [
+    0.45,
+    21.5
+   ],
+   "v15": [
+    0.367,
+    16.0
+   ]
+  },
+  "newest, error": {
+   "v14": [
+    0.463,
+    22.0
+   ],
+   "v15": [
+    0.365,
+    16.0
+   ]
+  },
+  "newest, days": {
+   "v14": [
+    0.475,
+    27.5
+   ],
+   "v15": [
+    0.417,
+    18.0
+   ]
+  },
+  "count, tool": {
+   "v14": [
+    0.419,
+    14.0
+   ],
+   "v15": [
+    0.359,
+    11.0
+   ]
+  },
+  "newest, session": {
+   "v14": [
+    0.612,
+    70.0
+   ],
+   "v15": [
+    0.487,
+    16.0
+   ]
+  },
+  "absent count": {
+   "v14": [
+    0.247,
+    14.0
+   ],
+   "v15": [
+    0.295,
+    14.0
+   ]
+  },
+  "two": {
+   "v14": [
+    1.35,
+    154.0
+   ],
+   "v15": [
+    1.297,
+    136.0
+   ]
+  },
+  "two count": {
+   "v14": [
+    1.079,
+    111.5
+   ],
+   "v15": [
+    0.982,
+    102.0
+   ]
+  },
+  "any": {
+   "v14": [
+    0.421,
+    12.0
+   ],
+   "v15": [
+    0.423,
+    12.0
+   ]
+  },
+  "any count": {
+   "v14": [
+    3.567,
+    578.0
+   ],
+   "v15": [
+    3.732,
+    512.5
+   ]
+  }
+ },
+ "regex": {
+  "from": "scripts/bench_rx.py: expressions of agents, 3 rounds in turns; mean ms",
+  "v14": 490.5,
+  "v15": 20.4
+ },
+ "sockets": {
+  "from": "a note, not for a table: two builds of 49.74 GB at a time, one per socket (segments.py), once per version; the job had 88 CPUs of one socket and 40 of the other, so the two are uneven, for both versions alike: seconds until both were there, [seconds, CPU seconds] of each",
+  "v14": {
+   "both": 698.7,
+   "each": [
+    [
+     471.34,
+     26801
+    ],
+    [
+     687.28,
+     21204
+    ]
+   ]
+  },
+  "v15": {
+   "both": 571.4,
+   "each": [
+    [
+     376.12,
+     24764
+    ],
+    [
+     563.22,
+     19545
+    ]
+   ]
+  }
+ },
+ "opening": {
+  "from": "scripts/bench_open.py: index on the disk, a new process each time, 10 times per version; median and largest seconds, median CPU seconds, median GB of memory that the process holds itself",
+  "v14": {
+   "cold": [
+    1.241,
+    1.483,
+    1.825,
+    0.35
+   ],
+   "cached": [
+    0.183,
+    0.186,
+    0.706,
+    0.35
+   ]
+  },
+  "v15": {
+   "cold": [
+    0.962,
+    0.986,
+    10.896,
+    3.37
+   ],
+   "cached": [
+    0.421,
+    0.434,
+    4.895,
+    3.37
+   ]
+  }
+ }
+}

@@ -14,7 +14,7 @@ import sys
 import numpy as np
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [H, H + "/ilogs_search", H + "/ilogs_search/builders"]
+sys.path[:0] = [H, H + "/ilogs_search/builders", H + "/ilogs_search/builders"]
 from add import build
 from search import Search
 
@@ -123,7 +123,11 @@ for t in (["hello eturn     ", "zz", "etur"], ["return val", "x return valuex y"
     S = Search(W + "/ends")
     for p in ("eturn       ", "return value", "retrn value"):
         for k in (1, 2, 3):
-            should = np.flatnonzero(near([x.encode() for x in t], p.encode(), k))[::-1].tolist() if len(p) >= 3 * k + 3 else []
+            should = (
+                np.flatnonzero(near([x.encode() for x in t], p.encode(), k))[::-1].tolist()
+                if len(p) >= 3 * k + 3
+                else []
+            )
             got = list(S.raw(fuzzy=p, typos=k)["top"]) if len(p) >= 3 * k + 3 else []
             n["searches"] += 1
             if got != should:

@@ -28,6 +28,7 @@ namespace ilogs_search {
 
 inline const Grams NOGRAMS;
 inline const Sets NOSETS;
+struct RxBest;
 struct Runner {
     const Shard& s;
     const Cols& C;
@@ -66,15 +67,24 @@ struct Runner {
         RxScan x;
     };
     const std::shared_ptr<MatchStarts> scans = std::make_shared<MatchStarts>();
+    RxScan::Rate rate() const;
     const RxScan& scan() const;
-    bool rx_run(RxDfa& D, const u8* p, u64 a, u64 e, u64 n, u64 z, RxScan::Seen& t) const;
+    mutable std::atomic<u64> rx_since{0};  // cycles: when it looked at a text for the first time (RxScan::Seen)
+    bool rx_run(RxDfa& D, u64 d, const u8* p, u64 a, u64 e, u64 n, u64 z, RxScan::Seen& t) const;
+    bool rx_spans(RxDfa& D, u64 d, const u8* p, const RxGate::Spans& v, u64 n, u64 z, RxScan::Seen& t) const;
     static constexpr int ROWS = 1 << 20;
     std::vector<std::pair<u64, u64>>
         found;  // the driving clause can be the rows of all matches of the regular expression (rx_rows)
-    bool matches(const u8* p, u64 len, Th& t, const Gate* g = nullptr, u32 u = 0, u64 d = 0) const;
+    bool matches(u64 d, const u8* p, u64 len, Th& t, const Gate* g = nullptr, u32 u = 0) const;
+    u64 text_end(u64 d) const {
+        return d + 1 < n ? s.doc_start[d + 1] : s.text.end() - (s.text.end() == s.h.n ? 1 : 0);
+    }
+    // bytes of event d, with the separator
+    u64 length(u64 d) const { return (d + 1 < n ? s.doc_start[d + 1] : s.h.n) - s.doc_start[d]; }
     const u8* text(u64 d, u64& len, Th& t) const;
     static bool has(const u8* p, u64 n, const Needle& N);
     bool text_ok(u64 d, int skip, Th& t) const;
+    bool matches_early(u64 d, u64 most, Th& t) const;
     // sure: events that are known to pass the filter, ascending
     bool passes(u64 d, const std::vector<u32>& sure) const {
         if (!sure.empty() && std::binary_search(sure.begin(), sure.end(), (u32)d))
@@ -95,9 +105,7 @@ struct Runner {
         }
         for (size_t j = i; texts && j < e; j++)
             if (v[j] >= q.f.d0 && v[j] < q.f.d1 && passes(v[j], sure))
-                hint_pages(
-                    s.text.addr(s.doc_start[v[j]]),
-                    std::min<u64>(LONG_READ, (v[j] + 1 < n ? s.doc_start[v[j] + 1] : s.h.n) - s.doc_start[v[j]]));
+                hint_pages(s.text.addr(s.doc_start[v[j]]), std::min<u64>(LONG_READ, length(v[j])));
     }
     static constexpr u64 LONG_READ = 1 << 18;  // bytes of a long text that are asked for at once
     bool reads_text(int skip) const {
@@ -113,9 +121,9 @@ struct Runner {
 
     // ---- query/routes/rows.hpp
     bool rows(const std::string& x, u64& lo, u64& hi) const;
-    void look_up(const Strs& x) const;
+    void look_up(const Strs& x, std::vector<std::pair<const std::string*, u32>>* numbers = nullptr) const;
     bool rows(int i, u64& lo, u64& hi) const;
-    std::vector<u64> locate_docs() const;
+    std::vector<u64> locate_docs(bool in_order = true) const;
     bool back(u64& from, std::vector<u64>& out, int most, double budget) const;
     void newest_fields(u64 from, std::vector<u64>& out, const size_t most) const;
     // the same from the rows of the driving clause: opens the 64 rows with the newest event first. false: budget
@@ -155,7 +163,7 @@ struct Runner {
     static bool exact_never();
     double exact_cost(int T) const;
     double in_range() const { return q.f.d1 > q.f.d0 ? (double)(q.f.d1 - q.f.d0) / n : 0; }  // share of the events
-    bool sets_sooner() const;                                                                // query/run.hpp
+    bool sets_sooner(double least) const;                                                    // query/run.hpp
     void exact(Out& o, u64 from) const;
 
     // ---- query/routes/lists.hpp
@@ -376,12 +384,30 @@ struct Runner {
     static std::vector<u32> gather(Work& w);
     std::vector<std::pair<u32, u32>> zones_of(const std::vector<u32>& d) const;
     EvSet::P repeats(const std::vector<Seg>& segs, EvSet& a) const;
+    EvSet::P by_strings(const std::vector<Seg>& segs, EvSet& a, u32 sure) const;  // known.hpp
     template <class F> void walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, u64* m, u32 sure, F out) const;
     std::vector<u32> in_order(const std::vector<Seg>& segs, const std::vector<u32>& d, Work& W, u32 sure) const;
     template <class M> void ask_zones(Work::Own& w, size_t first, bool back, size_t k, M map) const;
+    template <class M, class F>
+    void read_texts(Work::Own& o, const std::vector<Seg>* segs, u32 sure, const Runner& R, size_t k, M map,
+                    F out) const;
+    u32 ask_words(u64 a, const u64* in, u32 to, u64 most) const;
+    template <class V> void ask_starts(const V& d) const {  // on a disk: where the texts of these events are
+        Round r;
+        for (size_t i = 0; i < d.size() && g_on_disk; i++)
+            r.add(&s.doc_start[d[i]], 16);
+        r.send();
+    }
     void ask_events(const std::vector<u32>& d, size_t a, size_t e) const;
     bool zone_map(const EvSet& a, u64 z, u64* m) const;
-    template <class A, class F> void put_zones(const EvSet& a, EvSet& o, int T, A ask, F f) const;
+    template <class A, class F, class R>
+    void put_zones(const EvSet& a, EvSet& o, int T, Work& W, A ask, F f, R read) const;
+    // blocks of 512 bytes (disk_reads): 16 pages. To wait for so many takes less time than rounds cost for a run of
+    // events that are in memory
+    static constexpr long FEW_READS = 128;
+    static constexpr u64 TOGETHER = 8192;  // events and lists that a thread reads together from a disk (texts.hpp)
+    bool texts_in_rounds() const;
+    template <class V, class F, class O> void in_runs(size_t k, int T, Work& W, V events, F read, O one) const;
     void in_order(const std::vector<Seg>& segs, const EvSet& a, Work& W, u32 sure, EvSet& out) const;
     void make(Work& W) const;
     std::vector<u32> holds(const std::vector<u32>& d, Work& W) const;
@@ -424,6 +450,27 @@ struct Runner {
         std::vector<Chain> chains;
     };
     mutable RxPlan P;
+    // What all ways of one search know of the alternatives that are read as a whole, so that none does it again
+    struct RxKnown {
+        std::vector<int> open;  // (RxPlan::open)
+        bool shared = false;    // there are several ways: which events were read, and which of them match
+        EvSet::P read, good;
+        // for much text to read: covers that take steps for as long as that may save time (rx_deep)
+        bool tried = false, can = false, done = false;
+        std::vector<std::unique_ptr<RxCover>> cov;
+        double spent = 0, due = 0;           // seconds: so far, and what all reading so far allows it
+        double rate = cost::RX_DEEP_READ_S;  // seconds per byte of the texts, at best
+        EvSet::P all;  // done: the events that match, and perhaps others that the filter leaves out
+        bool may() const { return !done && (!tried || can); }
+    };
+    mutable std::shared_ptr<RxKnown> rx_knows;
+    RxKnown& rx_known() const {
+        if (!rx_knows || rx_knows->open != P.open) {
+            rx_knows.reset(new RxKnown());
+            rx_knows->open = P.open;
+        }
+        return *rx_knows;
+    }
 
     // ---- query/regex/rows.hpp
     static bool TRACE();
@@ -434,6 +481,7 @@ struct Runner {
     void rx_grow(int i, double steps, u64 few, double most = 2e6) const;
     bool rx_largest(int i, u64 few, const RxAlts::Alt& a, RxPlan::Need& m) const;
     bool rx_many(const RxAlts::Alt& a) const;
+    u64 rx_common(const RxAlts::Alt& a) const;
     double rx_threads() const;
     double rx_taste(const EvSet& a) const;
     std::vector<u8> filter_zones() const;
@@ -448,14 +496,20 @@ struct Runner {
     bool shape_first() const;
     mutable bool quick = false;       // a plan without rx_largest, only to see whether there is much to read
     mutable EvSet* shaped = nullptr;  // while a plan is made: the events that the shapes of words leave
+    bool rx_runs(EvSet::P& Y, EvSet::P& M) const;  // query/regex/longest.hpp
+    bool rx_words(EvSet::P& Y, EvSet::P& M, double left, double most, double secs) const;
+    double read_s(EvSet& a) const;
     bool rx_shapes(EvSet::P& Y, EvSet::P& M, double left, double most, double secs) const;
     void shape_sets(EvSet& Y, EvSet* M) const;
     bool shape_plan() const;
+    bool runs_decide() const;
     void shape_rest() const;
     bool shape_newest(const EvSet& Y, const EvSet* M, u64& from, std::vector<u64>& top, int T, double budget) const;
     Work& work(int i) const;
     void rx_read_or_follow(EvSet& a, EvSet& out) const;
     void rx_check(EvSet& a) const;
+    void rx_check_best(EvSet& a) const;  // the same, or only for the highest scores
+    void rx_take(EvSet& a) const;
     EvSet::P rx_all() const;
     // An expression next to a filter that leaves few events: those are read, unless a plan shows that its rows take
     // less. No plan takes much longer than what it can save
@@ -477,10 +531,14 @@ struct Runner {
     void rx_keep(std::vector<u32>& d, const Rs& rows) const;
     template <class F> static std::vector<u32> judge(const Candidates& by, F read);
     std::vector<u32> rx_read(int id, const std::vector<u32>& d) const;
-    double rx_read_seconds(const std::vector<u32>& d) const;
+    double rx_read_seconds(const std::vector<u32>& d, double than = 1e300) const;
+    double rx_try(const std::vector<u32>& d, u64 bytes, std::vector<u32>& read, std::vector<u32>& good) const;
+    bool rx_deep(double most) const;
     // the newest events, and those with the highest scores (rxturns.hpp)
     void rx_turns(Out& o, u64& from);
     bool rx_ranked(Out& o, const Col& c, bool best_first);
+    template <class F> std::vector<u32> rx_judge_best(const Candidates& by, F read) const;
+    RxBest* best = nullptr;  // of a count that only looks for the highest scores (best.hpp): takes the matches
     bool rx_count(Out& o, const Col* gc) const;
     u64 groups_raw(const Col& c) const { /* largest value + 1 */
         u64 m = c.values.size();
@@ -490,6 +548,7 @@ struct Runner {
         return m;
     }
     u64 groups_of(const Col& c) const;
+    void newest_of(const EvSet& a, u64 from, std::vector<u64>& out) const;
     void newest(Out& o, Gate& gate, u64& from, bool all, bool force);
     void complete();
     bool alone_rx() const;
@@ -508,6 +567,7 @@ struct Runner {
         // value (near.hpp), 7: with no time for it. ILOGS_SMALL=1: threads for the smallest work
         int force = 0;
         bool exact = false;   // the filter leaves a few zones, and their sets are the fastest way
+        bool later = false;   // it leaves a few zones: after the stored events, are the sets the fastest way?
         u64 from = 0;         // the newest events are found down to this one
         bool stored = false;  // stored_newest ran
         double traced = 0;    // time of the last trace line
@@ -534,6 +594,8 @@ struct Runner {
     u64 stored_events(const Plan& p, Out& o, std::vector<u64>& d, std::vector<u32>& sure) const;
     void stored_newest(Plan& p, Out& o, u32 few);
     bool regex_first(Plan& p, Out& o);
+    bool shapes_before_rows(int force) const;
+    bool rx_by_rows(const Plan& p) const;
     bool counts_and_newest(const Plan& p, Out& o);
     bool nothing_passes(const Plan& p) const;
     bool regex_newest(Plan& p, Out& o);
@@ -553,23 +615,59 @@ inline Needle Runner::needle(const std::string& x) const {
                                                                                             : Needle(x, s.h.C);
 }
 
+inline RxScan::Rate Runner::rate() const {
+    return [this](const std::string& x) {
+        const auto r = s.find((const u8*)x.data(), x.size());
+        return (double)(r.second - r.first) / s.h.n;
+    };
+}
+
 inline const RxScan& Runner::scan() const {
     std::call_once(scans->once, [&] {
         const bool off = switches().no_scan;
         if (!off)
-            scans->x.open(q.rx->T, s.h.C, q.rx->behind);
+            scans->x.open(q.rx->T, s.h.C, q.rx->behind, rate());
     });
     return scans->x;
 }
 
 // the first texts without the scan: it is made only when there is much to read
-inline bool Runner::rx_run(RxDfa& D, const u8* p, u64 a, u64 e, u64 n, u64 z, RxScan::Seen& t) const {
-    return t.never || e - a <= 64 ? D.run(p, a, e, n, z)
-           : t.more()             ? scan().run(D, p, a, e, n, z, t)
-                                  : t.alone(D, p, a, e, n, z);
+// d: the event of the text p
+inline bool Runner::rx_run(RxDfa& D, u64 d, const u8* p, u64 a, u64 e, u64 n, u64 z, RxScan::Seen& t) const {
+    if (t.of(d))
+        D.next_event();
+    const bool tiny = e - a <= 64;
+    if (tiny && z <= e + RxScan::PIECE)  // else it can read far behind e
+        return D.run(p, a, e, n, z);
+    if (!t.is_late(rx_since)) {
+        const bool r = tiny || t.never ? t.walk(D, p, a, e, n, z)
+                       : t.more()      ? scan().run(D, p, a, e, n, z, t)
+                                       : t.alone(D, p, a, e, n, z);
+        if (r || !t.late)
+            return r;
+    }
+    return scan().by_turns(D, p, a, e, n, z, t);
 }
 
-inline bool Runner::matches(const u8* p, u64 len, Th& t, const Gate* g, u32 u, u64 d) const {
+// Does a match begin in one of the spans v (ascending) of the event p with n bytes and end before z? A run goes on
+// behind its span while a match can still be open; the next one begins where it stopped (RxScan::read_to: why nothing
+// is lost), or many spans would read the end of a long event again and again
+inline bool Runner::rx_spans(RxDfa& D, u64 d, const u8* p, const RxGate::Spans& v, u64 n, u64 z,
+                             RxScan::Seen& t) const {
+    u64 done = 0;
+    for (auto& x : v) {
+        const u64 a = std::max(x.first, done);
+        // an empty span is read too, and so is the end of the text: ^$ matches in an event without a byte
+        if (a > x.second || (a == x.second && a > x.first && a < n))
+            continue;
+        if (rx_run(D, d, p, a, x.second, n, z, t))
+            return true;
+        done = D.N.back ? x.second : D.far;
+    }
+    return false;
+}
+
+inline bool Runner::matches(u64 d, const u8* p, u64 len, Th& t, const Gate* g, u32 u) const {
     if (!q.rx) {
         if (!t.re)
             t.re.reset(new Regex::Th(*q.re));
@@ -579,20 +677,25 @@ inline bool Runner::matches(const u8* p, u64 len, Th& t, const Gate* g, u32 u, u
         return q.rx->any || (q.rx->one && len > 0);
     if (!t.dfa)
         t.dfa = Shared<RxDfa>::take(dfas, q.T, *q.rx->fw);
-    t.dfa->next_event();
     if (!g || !g->rx.on)
-        return rx_run(*t.dfa, p, 0, len, len, len, t.seen);
+        return rx_run(*t.dfa, d, p, 0, len, len, len, t.seen);
     u64 to;
-    g->rx.spans(d, u, g->end(u), len, g->G->h->part, t.at, &to);
-    for (auto& x : t.at)
-        if (rx_run(*t.dfa, p, x.first, x.second, len, to, t.seen))
-            return true;
-    return false;
+    g->rx.spans(d, u, g->end(u), len, g->G->h->part, p, t.at, &to);
+    return rx_spans(*t.dfa, d, p, t.at, len, to, t.seen);
+}
+
+// does a match of the expression begin and end in the first `most` bytes of the event?
+inline bool Runner::matches_early(u64 d, u64 most, Th& t) const {
+    u64 len;
+    const u8* p = text(d, len, t);
+    if (!t.dfa)
+        t.dfa = Shared<RxDfa>::take(dfas, q.T, *q.rx->fw);
+    most = std::min(most, len);
+    return rx_run(*t.dfa, d, p, 0, most, len, most, t.seen);
 }
 
 inline const u8* Runner::text(u64 d, u64& len, Th& t) const {
-    const u64 a = s.doc_start[d] + 1,
-              e = d + 1 < n ? s.doc_start[d + 1] : s.text.end() - (s.text.end() == s.h.n ? 1 : 0);
+    const u64 a = s.doc_start[d] + 1, e = text_end(d);
     len = e - a;
     if (g_on_disk && len > LONG_READ && !s.text.z)
         hint_pages(s.text.addr(a), std::min<u64>(len, 64 * LONG_READ));
@@ -628,6 +731,7 @@ inline bool Runner::text_ok(u64 d, int skip, Th& t) const {
     u64 len;
     const u8* p = text(d, len, t);
     hint_pages(p, std::min(len, LONG_READ));
+    all_asked();
     for (int c = 0; c < (int)q.all.size(); c++) {
         if (c == skip || (q.re && q.re_implies && (skip >= 0 || q.rx)))
             continue;
@@ -645,7 +749,7 @@ inline bool Runner::text_ok(u64 d, int skip, Th& t) const {
             return false;
     if (q.fz && !q.fz->in(p, len))
         return false;
-    return !re || matches(p, len, t);
+    return !re || matches(d, p, len, t);
 }
 
 // deleted events that hold x: stored counts include them
@@ -673,13 +777,13 @@ inline void Runner::pick() {
                     v.push_back(&x);
         for (auto* x : v)
             if (s.listed && Listing::fits((const u8*)x->data(), x->size()))
-                s.listed.page_of((const u8*)x->data(), x->size());
+                s.listed.ask((const u8*)x->data(), x->size());
         const bool more = v.size() > 1 || !q.none.empty() || q.f.k != Filt::ALL;  // than the number of events
         par((int)std::min<size_t>(v.size(), 16), v.size(), [&](size_t i, int) {
             One y;
-            find_one(s, (const u8*)v[i]->data(), v[i]->size(), true, y);
-            if (y.listed && more)
-                hint(y.listed);
+            find_one(s, (const u8*)v[i]->data(), v[i]->size(), y);
+            if (const EvRec* r = more ? y.record(s) : nullptr)
+                hint(r);
         });
     }  // their pages are in memory for what follows
     for (int c = 0; c < (int)q.all.size(); c++) {
@@ -687,24 +791,31 @@ inline void Runner::pick() {
         o.clear();
         std::vector<One> g(q.all[c].size());
         size_t i = 0;
+        std::vector<std::pair<const std::string*, u32>> numbers;  // of the records of some, in the order of the strings
         if (E->h && (q.count || !q.group.empty()))
-            look_up(q.all[c]);  // the sets go by rows: they are needed anyway
+            look_up(q.all[c], &numbers);  // the sets go by rows: they are needed anyway
+        size_t next = 0;
+        std::vector<std::pair<const std::string*, One*>> known;  // the strings whose rows are known
         for (auto& x : q.all[c]) {
             One& y = g[i++];
             if (x.empty())
                 y.occ = y.H.hi = s.h.n;
             else if (const auto at = q.rows ? q.rows->find(x) : RowsOf::iterator();
-                     q.rows && !s.listed && at != q.rows->end()) {
+                     q.rows && !g_on_disk && at != q.rows->end()) {
                 std::tie(y.H.lo, y.H.hi) = at->second;
                 y.occ = y.H.count();
-                u64 n, p;
-                if (s.tree && y.occ >= s.tree.header->T)
-                    y.z = s.ht_find((const u8*)x.data(), x.size(), n, p);
+                if (next < numbers.size() && numbers[next].first == &x)
+                    y.number = numbers[next++].second;
+                else
+                    known.push_back({&x, &y});
             } else
-                find_one(s, (const u8*)x.data(), x.size(), true, y);
+                find_one(s, (const u8*)x.data(), x.size(), y);
             o.push_back(y.occ);
             t += y.occ;
         }
+        s.records_of(
+            known.size(), [&](size_t i) { return std::make_pair(known[i].first, known[i].second->occ); },
+            [&](size_t i, u32 number) { known[i].second->number = number; });
         occ_of.push_back(t);
         if (drv < 0 || t < total) {
             drv = c;

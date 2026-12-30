@@ -53,50 +53,84 @@ static void order_classes(Classes& out, const std::vector<std::vector<u32>>& key
         cls[d] = to[cls[d]];
 }
 
+// Classes are numbered as they appear: every thread numbers those of its stretch of the events, and the stretches are
+// put together in their order
 static Classes event_classes(const Cols& C, u64 N) {
+    typedef std::array<u32, 5> Codes;
+    struct Hash {
+        size_t operator()(const Codes& k) const {
+            u64 h = 0;
+            for (u32 x : k)
+                h = ht_mix(h, x);
+            return h;
+        }
+    };
+    struct Stretch {
+        std::unordered_map<Codes, u32, Hash> plain;  // the classes without further tools
+        std::map<std::vector<u32>, u32> further;     // with them
+        std::vector<std::vector<u32>> key;
+        std::vector<u64> events;
+        std::vector<u32> to;  // in all stretches
+        u32 add(std::vector<u32> k) {
+            key.push_back(std::move(k));
+            events.push_back(0);
+            return (u32)key.size() - 1;
+        }
+    };
     Classes out;
     out.of_event.resize(N);
     std::vector<u32>& cls = out.of_event;
-    std::vector<u64>& tot = out.events;
     const std::map<u32, std::vector<u32>> ex = further_tools(C);
     const Col* c[5];
     for (int i = 0; i < 5; i++)
         c[i] = &C.c.at(Counts::FIELDS[i]);
-    // classes are numbered as they appear; `quick` finds the class of an event without further tools by hash
+    std::vector<Stretch> part(omp_get_max_threads());
+    const u64 T = part.size();
+#pragma omp parallel for schedule(static, 1)
+    for (u64 t = 0; t < T; t++) {
+        Stretch& p = part[t];
+        auto e = ex.lower_bound((u32)(N * t / T));
+        Codes last{};
+        u32 of_last = ~0u;
+        for (u64 d = N * t / T; d < N * (t + 1) / T; d++) {
+            Codes k;
+            for (int i = 0; i < 5; i++)
+                k[i] = c[i]->at(d);
+            u32 x;
+            if (e != ex.end() && e->first == d) {
+                std::vector<u32> all(k.begin(), k.end());
+                all.insert(all.end(), e->second.begin(), e->second.end());
+                ++e;
+                const auto [it, fresh] = p.further.emplace(all, (u32)p.key.size());
+                x = fresh ? p.add(all) : it->second;
+            } else if (of_last != ~0u && k == last)
+                x = of_last;
+            else {
+                const auto [it, fresh] = p.plain.emplace(k, (u32)p.key.size());
+                x = fresh ? p.add({k.begin(), k.end()}) : it->second;
+                last = k;
+                of_last = x;
+            }
+            cls[d] = x;
+            p.events[x]++;
+        }
+    }
     std::map<std::vector<u32>, u32> id;
     std::vector<std::vector<u32>> key;
-    std::unordered_map<u64, std::vector<u32>> quick;
-    for (u64 d = 0; d < N; d++) {
-        std::vector<u32> k(5);
-        u64 h = 0;
-        for (int i = 0; i < 5; i++)
-            h = ht_mix(h, k[i] = c[i]->at(d));
-        const auto e = ex.find((u32)d);
-        if (e != ex.end())
-            k.insert(k.end(), e->second.begin(), e->second.end());
-        else {
-            auto& q = quick[h];
-            bool hit = false;
-            for (u32 x : q)
-                if (key[x] == k) {
-                    cls[d] = x;
-                    hit = true;
-                }
-            if (hit) {
-                tot[cls[d]]++;
-                continue;
+    for (Stretch& p : part)
+        for (size_t x = 0; x < p.key.size(); x++) {
+            const auto [it, fresh] = id.emplace(p.key[x], (u32)key.size());
+            if (fresh) {
+                key.push_back(p.key[x]);
+                out.events.push_back(0);
             }
+            out.events[it->second] += p.events[x];
+            p.to.push_back(it->second);
         }
-        const auto [it, fresh] = id.emplace(k, (u32)key.size());
-        if (fresh) {
-            key.push_back(k);
-            tot.push_back(0);
-        }
-        if (e == ex.end())
-            quick[h].push_back(it->second);
-        cls[d] = it->second;
-        tot[cls[d]]++;
-    }
+#pragma omp parallel for schedule(static, 1)
+    for (u64 t = 0; t < T; t++)
+        for (u64 d = N * t / T; d < N * (t + 1) / T; d++)
+            cls[d] = part[t].to[cls[d]];
     order_classes(out, key);
     return out;
 }

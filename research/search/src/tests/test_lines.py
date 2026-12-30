@@ -8,7 +8,7 @@ import collections, json, os, random, re, shutil, sys, warnings
 
 warnings.simplefilter("ignore")
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [H, H + "/ilogs_search", H + "/ilogs_search/builders"]
+sys.path[:0] = [H, H + "/ilogs_search/builders", H + "/ilogs_search/builders"]
 from add import build
 from search import Search
 
@@ -106,7 +106,9 @@ for seg in range(SEGMENTS):
     if gone:
         S.delete(gone)
     n["segments"] += len(ends)
-    n["with 1 to 1,000 line breaks"] += sum(0 < sum(x.count("\n") for x in T[a:b]) <= 1000 for a, b in zip([0] + ends, ends))
+    n["with 1 to 1,000 line breaks"] += sum(
+        0 < sum(x.count("\n") for x in T[a:b]) <= 1000 for a, b in zip([0] + ends, ends)
+    )
     if CLOCK:
         import ilogs_search
     for _ in range(60):
@@ -135,10 +137,10 @@ for seg in range(SEGMENTS):
             q["typed"] = True
         low = (lambda v: v.lower()) if icase else (lambda v: v)
         X = re.compile(as_python(x), re.M | re.A | (re.I if icase else 0))  # \s: of ASCII
-        want = [  # (ignore_case does not go for `none`)
+        want = [
             i for i, y in enumerate(T)
             if i not in gone and ("where" not in q or source[i] == q["where"][2]) and all(low(z) in low(y) for z in q.get("text", ()))
-            and ("any" not in q or any(low(z) in low(y) for z in q["any"])) and not any(z in y for z in q.get("none", ())) and X.search(y)
+            and ("any" not in q or any(low(z) in low(y) for z in q["any"])) and not any(low(z) in low(y) for z in q.get("none", ())) and X.search(y)
         ][::-1]  # fmt: skip
         order = sorted(want, key=lambda i: (-when[i], -i)) if "rank" in q else want
         for clock in [0] + [r.randrange(1, 1 << 40) for _ in range(3)] * CLOCK:

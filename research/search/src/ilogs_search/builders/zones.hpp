@@ -15,6 +15,28 @@ struct Raw {
 };
 typedef std::shared_ptr<const Raw> RawSet;  // strings may share it
 
+// Sets by their hash, for all threads: a string and its ends often have the same events, but lie far apart in the index.
+// With a copy for each, a build with 235 M events of 12 bytes took 308 GB at its peak, with one for all 172 GB
+class KnownSets {
+    struct Part {
+        std::mutex mu;
+        std::unordered_map<u64, RawSet> sets;
+    };
+    std::vector<Part> part_{256};
+
+public:
+    // the first set with these events (o itself if there was none); zones: how many it has
+    RawSet first(const RawSet& o, u64 zones) {
+        RawSet x;
+        {
+            Part& p = part_[o->hash % part_.size()];
+            const std::lock_guard<std::mutex> l(p.mu);
+            x = p.sets.emplace(o->hash, o).first->second;
+        }
+        return x->size == o->size && !memcmp(x->c, o->c, zones * 2) && !memcmp(x->d, o->d, o->size) ? x : o;
+    }
+};
+
 // events in zone z (4096, fewer in the last)
 static u32 events_of(u64 z, u64 N) {
     return (u32)std::min<u64>(4096, N - z * 4096);
@@ -45,40 +67,22 @@ static u8* put_places(const u64* m, u64 flip, u32 all, u8* o) {
     memcpy(o, &have, 8);
     return o + (bits + 7) / 8;
 }
-// the same as how many there are in each 256 events, then a byte each (sets.hpp, mark_bytes)
-static u8* put_bytes(const u64* m, u64 flip, u32 all, u8* o) {
-    alignas(64) static const auto FIRST = [] {
-        std::array<u8, 64> a;
-        for (int i = 0; i < 64; i++)
-            a[i] = (u8)i;
-        return a;
-    }();
-    const __m512i first = _mm512_load_si512(FIRST.data());
-    u8* const number = o;
-    o += 16;
-    int full = -1;
-    for (int g = 0; g < 16; g++) {
-        u64 y[4];
-        u32 k = 0;
-        for (int j = 0; j < 4; j++)
-            k += (u32)__builtin_popcountll(y[j] = zone_word(m, flip, all, 4 * g + j));
-        number[g] = (u8)k;  // 0 if all 256
-        if (k == 256) {
-            full = g;
-            continue;
-        }
-        for (int j = 0; j < 4; j++) {
-            _mm512_storeu_si512(
-                o, _mm512_maskz_compress_epi8(y[j], _mm512_add_epi8(first, _mm512_set1_epi8((char)(64 * j)))));
-            o += __builtin_popcountll(y[j]);
-        }
+// the same as WordPlaces or BytePlaces (Sets::WORDS)
+static u8* put_short(const u64* m, u32 places, u64 flip, u32 all, u8* o) {
+    u64 own[64], which[8];
+    if (flip) {
+        for (u32 i = 0; i < 64; i++)
+            own[i] = zone_word(m, flip, all, i);
+        m = own;
     }
-    if (full >= 0) {
-        *o++ = (u8)full;
-        memset(o, 0, 255);
-        o += 255;
+    if (places <= Sets::WORDS) {
+        const u64 w = WordPlaces::which(m);
+        memcpy(o, &w, 8);
+        return WordPlaces::put(m, w, o + 8);
     }
-    return o;
+    BytePlaces::which(m, which);
+    memcpy(o, which, 64);
+    return BytePlaces::put(m, places, o + 64);
 }
 // a zone on its own: 512 bytes, or the places of the few events in it or missing from it (Sets::raw_bytes)
 static u8* put_raw(const u64* m, u32 c, u32 all, u8* o) {
@@ -87,7 +91,8 @@ static u8* put_raw(const u64* m, u32 c, u32 all, u8* o) {
         memcpy(o, m, 512);
         return o + 512;
     }
-    return (k > Sets::SHORT ? put_bytes : put_places)(m, c <= all - c ? 0 : ~0ULL, all, o);
+    const u64 flip = c <= all - c ? 0 : ~0ULL;
+    return k > Sets::SHORT ? put_short(m, k, flip, all, o) : put_places(m, flip, all, o);
 }
 
 // Zones of 512 bytes of one thread, given back empty
@@ -182,22 +187,27 @@ struct ZoneSet {
             }
         all.reset();
     }
-    RawSet packed(u64 events, Memory::Part& part) {
+    RawSet packed(u64 events, Memory::Part& part, KnownSets& known) {
         if (all)
             return all;
         const auto o = std::make_shared<Raw>();
-        uint16_t* const c = (uint16_t*)part.get((z.size() * 2 + 64 + 63) / 64 * 64);
-        o->c = c;
         u64 bytes = 0;
         for (u64 i = 0; i < z.size(); i++)
             if (Zone& x = z[i]; x.w) {
                 if (!x.raw)
                     x.n = ones(x.w);
-                c[i] = (uint16_t)x.n;
                 o->docs += x.n;
                 bytes += Sets::raw_bytes(x.n, events_of(i, events));
             }
-        u8* at = part.get((bytes + 64 + 63) / 64 * 64);
+        const u64 counts = (z.size() * 2 + 64 + 63) / 64 * 64;
+        u8* const place = part.get(counts + (bytes + 64 + 63) / 64 * 64);
+        uint16_t* const c = (uint16_t*)place;
+        memset(place, 0, counts);
+        for (u64 i = 0; i < z.size(); i++)
+            if (z[i].w)
+                c[i] = (uint16_t)z[i].n;
+        u8* at = place + counts;
+        o->c = c;
         o->d = at;
         o->size = bytes;
         const u8 *from = nullptr, *to = nullptr;  // bytes to copy, which come before `at`
@@ -231,8 +241,14 @@ struct ZoneSet {
             h = ht_mix(h, x);
         }
         o->hash = h;
-        all = o;
-        return o;
+        all = known.first(o, z.size());
+        if (all != o) {
+            for (Zone& x : z)
+                if (x.w)
+                    x.raw = all->d + (x.raw - o->d);
+            part.give_back(place);
+        }
+        return all;
     }
     void add(const Raw& r, u64 events, ZonePool& pool) {
         u64 at = 0, x[64];

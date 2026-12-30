@@ -278,13 +278,21 @@ template <class Nodes> struct RowPass {
 
     // Every stretch has a table of all events: no more stretches than have tables of 2 bytes per byte of text, else
     // 100 M short events took 100 GB; a few in any case
-    static u64 tables(u64 n, u64 N) { return std::max<u64>(16, 2 * n / (N * sizeof(Doc<u64>))); }
+    static u64 tables(u64 n, u64 N) { return std::max<u64>(16, 2 * n / (N * sizeof(u32))); }
     u64 from(int c) const { return c >= K ? n : n / GROUP * c / K * GROUP; }
 
     void run(int threads) { facts.narrow() ? run_as<u32>(threads) : run_as<u64>(threads); }
 
 private:
     template <class What> void run_as(int threads) {
+        const int shift = facts.shift();
+        BigArray<What> all(N);
+#pragma omp parallel for schedule(static) num_threads(threads)
+        for (u64 d = 0; d < N; d++)
+            all[d] = (What)facts.group[d] << shift | facts.kind[d];
+        what = all.data();
+        // next to the row, if there is room for it: both are read for every row
+        step = sizeof(What) == sizeof(u32) && 2 * n >= K * N * 2 * sizeof(u32) ? 2 : 1;
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
         for (int c = 0; c < K; c++)
             stretch<What>(c);
@@ -292,23 +300,20 @@ private:
         for (int c = 1; c < K; c++)
             count_twice<What>(c);
         by_few(K, PAGE_THREADS / 2, [&](u64 c) {
-            big_free(docs[c], N * sizeof(Doc<What>));
+            big_free(docs[c], N * step * sizeof(u32));
             seen[c] = Seen();
         });
         of_seen.clear();
         join();
     }
 
-    // an event in a stretch: a row of it, as row - first row of the stretch + 1 (0: none), and its group and kind. The
-    // row is in the same open nodes as its last one, which is all that is asked of it
-#pragma pack(push, 4)
-    template <class What> struct Doc {
-        u32 last;
-        What what;
-    };
-#pragma pack(pop)
-    // of a stretch: the same per group; and the first rows of the events, and of the groups, as far as the nodes go
-    // that begin before the stretch
+    // An event in a stretch: a row of it, as row - first row of the stretch + 1 (0: none). The row is in the same open
+    // nodes as its last one, which is all that is asked of it. The group and kind of an event are the same in every
+    // stretch. A copy of them next to the rows (step 2) saves a look into memory, a tenth of the time; with many short
+    // events all stretches read one table of them, so that there is room for twice as many stretches
+
+    // of a stretch: the last row per group too; and the first rows of the events, and of the groups, as far as the nodes
+    // go that begin before the stretch
     struct Seen {
         static constexpr int NEAR = 18;  // events that lie near each other in the table: in the same list
         std::vector<u32> group;
@@ -341,9 +346,12 @@ private:
         ForRecord for_record;
         RawSet set;
     };
-    std::vector<u8*> docs;  // per stretch: a Doc per event
+    const void* what = nullptr;  // per event: group << shift | kind, as What of run_as
+    std::vector<u32*> docs;      // per stretch and event, `step` numbers for each event
+    u64 step = 1;
     std::vector<Seen> seen;
     Memory of_seen;
+    KnownSets known;
     std::vector<std::vector<Part>> part;
     // per border: how many events, groups, and events per class have rows on both sides in the first so many of the
     // nodes over it, and in no more of them
@@ -379,12 +387,12 @@ private:
             Newest top;
         };
         std::vector<One> one{1};
-        std::vector<u32> lo;  // the first rows as in Doc (1 if before the stretch), one after the other
+        std::vector<u32> lo;  // the first rows as in docs (1 if before the stretch), one after the other
         std::vector<ClassCounts> classes{1};
         std::vector<ForRecord> full{1};
         std::vector<ZoneSet> set{1};
         u32 depth = 0, ncounted = 0, nfull = 0, nset = 0;
-        // how many of the nodes hold row x (as in Doc; 0: no row) too
+        // how many of the nodes hold row x (as in docs; 0: no row) too
         u32 holding(u32 x) const {
             const __m512i a = _mm512_set1_epi32((int)x);
             for (u32 i = 0;; i += 16) {
@@ -398,11 +406,16 @@ private:
     template <class What> void stretch(int c) {
         const u64 A = from(c), B = from(c + 1);
         const int shift = facts.shift();
-        docs[c] = big_alloc(N * sizeof(Doc<What>));
-        get_pages(docs[c], N * sizeof(Doc<What>));
-        Doc<What>* const D = (Doc<What>*)docs[c];
-        for (u64 d = 0; d < N; d++)
-            D[d].what = (What)facts.group[d] << shift | facts.kind[d];
+        const u64 step = this->step;
+        docs[c] = (u32*)big_alloc(N * step * sizeof(u32));
+        get_pages(docs[c], N * step * sizeof(u32));
+        u32* const D = docs[c];
+        const What* W = (const What*)what;
+        if (step == 2) {
+            for (u64 d = 0; d < N; d++)
+                D[2 * d + 1] = (u32)W[d];
+            W = (const What*)(D + 1);
+        }
         seen[c].group.assign(facts.groups, 0);
         seen[c].first[0].resize((N >> Seen::NEAR) + 1);
         seen[c].first[1].resize(1);
@@ -500,7 +513,7 @@ private:
             }
             if (open.nset == k) {
                 add_fresh();
-                RawSet r = open.set[k].packed(N, mem);
+                RawSet r = open.set[k].packed(N, mem, known);
                 if (whole)
                     sets[with_set.at(x)] = std::move(r);
                 else
@@ -566,8 +579,13 @@ private:
             s.row_events.docs(a, end, buf.data());
             for (u64 i = end - a; i < end - a + FAR; i++)
                 buf[i] = buf[end - a - 1];
+            const auto fetch = [&](u32 d) {
+                __builtin_prefetch(&D[d * step], 1);
+                if (step == 1)
+                    __builtin_prefetch(&W[d]);
+            };
             for (u64 i = 0; i < FAR; i++)
-                __builtin_prefetch(&D[e[i]], 1);
+                fetch(e[i]);
             for (u64 r = a; r < end;) {
                 while (open.depth && open.one[open.depth].hi <= r)
                     close();
@@ -593,33 +611,34 @@ private:
                 u32 oldest = top.top.v[9];
                 u64 again = 0, again2 = 0;
                 for (; r < stop; r++) {
-                    __builtin_prefetch(&D[e[r - a + FAR]], 1);
+                    fetch(e[r - a + FAR]);
                     const u32 d = e[r - a];
-                    Doc<What>& x = D[d];
-                    const u32 kind = (u32)(x.what & (((What)1 << shift) - 1));
+                    u32& last = D[d * step];
+                    const What of_d = W[d * step];
+                    const u32 kind = (u32)(of_d & (((What)1 << shift) - 1));
                     InBlock& q = of_kind[kind];
                     if (q.block != block) {
                         q = {block, 0};
                         here[nhere++] = kind;
                     }
                     q.newest = std::max(q.newest, d + 1);
-                    if (x.last && x.last >= inner) {  // so its group is in the innermost node too
+                    if (last && last >= inner) {  // so its group is in the innermost node too
                         again++;
                         continue;
                     }
                     const u32 at = (u32)(r - A + 1);
-                    u32& g = G[x.what >> shift];
+                    u32& g = G[of_d >> shift];
                     if (at <= over) {
-                        if (!x.last)
+                        if (!last)
                             seen[c].first[0][d >> Seen::NEAR].push({d, at}, mem_seen);
                         if (!g)
-                            seen[c].first[1][0].push({(u32)(x.what >> shift), at}, mem_seen);
+                            seen[c].first[1][0].push({(u32)(of_d >> shift), at}, mem_seen);
                     }
                     if (d >= oldest) {
                         top.top.add(d + 1);
                         oldest = top.top.v[9];
                     }
-                    const u32 k = open.holding(x.last);  // the event is new in the nodes after the k-th
+                    const u32 k = open.holding(last);  // the event is new in the nodes after the k-th
                     open.one[k].again[0]++;
                     if (k < nc) {
                         const u32 cls = kinds[kind].cls;
@@ -635,7 +654,7 @@ private:
                         again2++;
                     else
                         open.one[open.holding(g)].again[1]++;
-                    x.last = g = at;
+                    last = g = at;
                 }
                 if (nfresh + Near::BL > fresh.size())
                     add_fresh();
@@ -683,12 +702,12 @@ private:
                 list.each([&](const std::pair<u32, u32>* e, u64 m) {
                     for (u64 i = 0; i < m; i++)
                         for (int q = c; q-- > 0 && from(q + 1) > lo0;) {
-                            const u32 x = e[i].first, last = k ? seen[q].group[x] : ((const Doc<What>*)docs[q])[x].last;
+                            const u32 x = e[i].first, last = k ? seen[q].group[x] : docs[q][x * step];
                             if (last) {
                                 const size_t y = both(from(q) + last - 1, A + e[i].second - 1);
                                 t.n[y][k]++;
                                 if (!k && y && nc) {
-                                    const What w = ((const Doc<What>*)docs[c])[x].what;
+                                    const What w = ((const What*)what)[x];
                                     t.classes[std::min(y, nc)].add(facts.kinds[w & (((What)1 << shift) - 1)].cls, 1);
                                 }
                                 break;
@@ -786,7 +805,7 @@ private:
                     full[K].put(j, r, l, r.docs >= full_docs, sum_full.of_value, sum_full.latest, facts, mem);
                 }
                 if (with) {
-                    sets[z] = set.packed(N, mem);
+                    sets[z] = set.packed(N, mem, known);
                     set.clear(pool);
                 }
             }

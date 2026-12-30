@@ -1,8 +1,8 @@
 // ilogs_totals OUT THREADS SEGMENT..            writes the table OUT (query/totals.hpp) for these segments, oldest
 // first ilogs_totals OUT THREADS --add OLD SEGMENT..  the table OLD with these segments after its own; reads only them
 // The strings of a new table: those with at least TOTALS_ROWS rows per segment (1024) on the average, up to
-// TOTALS_LENGTH bytes (256). One of the segments then has them as often, so its ht.bin names them (from 256 rows on).
-// With --add the strings stay those of OLD.
+// TOTALS_LENGTH bytes (256). One of the segments then has them as often, so its listed.bin and ht.bin name them (from
+// 512 rows on). With --add the strings stay those of OLD.
 //
 // A node of the tree of one segment is a string and all it starts with, down to its parent. It is looked up in every
 // segment, along its bytes: where the rows of one of them change, the node is cut, so that every piece stands for
@@ -61,17 +61,17 @@ struct ClassNames {
     }
 };
 
-// lengths of a string from the last step to `to`: they have the same rows in a segment. z: their node in ht.bin; or
-// null: their events are the first n of Walk::few
+// lengths of a string from the last step to `to`: they have the same rows in a segment. record: its number
+// in ev.bin; or NO_RECORD: their events are the first n of Walk::few
 struct Step {
     u32 to;
     u64 rows;
-    const HtSlot* z;
+    u32 record;
 };
 struct Walk {
     std::vector<Step> steps;
     std::vector<std::pair<u32, u32>> few;  // how many bytes a place has of the string, its event; the longest first
-    u32 rare = 0;  // from this length on the string is not in ht.bin and still to be looked up (walk_few); 0: nothing
+    u32 rare = 0;  // from this length on the string has no record and is still to be looked up (walk_few); 0: nothing
     u64 rows(u32 m) const {
         for (auto& x : steps)
             if (x.to >= m)
@@ -99,6 +99,7 @@ struct Segment {
     void open(const std::string& dir) {
         s.open(dir, true);
         C->open(dir, true, s.h.ndocs);
+        // (no listed.bin: none of its strings is frequent)
         if (!s.tree.record_of || !s.row_events || s.text.z || s.text.parts.size() != 1 || !C->c.count("tool"))
             throw std::runtime_error(dir + ": needs ht.bin, ev.bin, rows.bin, cols.bin and text.bin");
         E.open(dir, true, s);
@@ -143,26 +144,45 @@ struct Segment {
                 of_list.push_back(number(C->counts->cl[i], C->counts->extra));
     }
 
-    // the strings w[0, m), pd < m <= d, as far as ht.bin has them
+    // the strings w[0, m), pd < m <= d, as far as they have a record
     void walk(const u8* w, u32 pd, u32 d, Walk& o) const {
         o.steps.clear();
         o.few.clear();
         o.rare = 0;
         for (u32 m = pd; m < d;) {
             u64 rows, pos;
-            const HtSlot* z = s.ht_find(w, m + 1, rows, pos);
-            if (!z) {
+            u32 record = Listing::NO_RECORD, e = 0;
+            u8 room[Listing::LONG];
+            const u8* x = room;  // the longest string with the same rows, of e bytes
+            if (m < Listing::LONG && !s.listed) {
+            } else if (m < Listing::LONG) {
+                const Listing::Coded c(*s.listed.h, w, m + 1);
+                Listing::End v(c, 0);
+                if (s.listed.look(v)) {
+                    record = v.hit.record;
+                    rows = v.hit.hi - v.hit.lo;
+                    e = Listing::string(v.page, v.at, room);
+                }
+            } else if (const HtSlot* z = s.ht_find(w, m + 1, rows, pos)) {
+                record = s.tree.record_of[z - s.tree.slots];
+                x = s.text.addr(pos);
+                e = (u32)(z->a >> 21) & 8191;
+            }
+            if (record == Listing::NO_RECORD) {
                 o.rare = m + 1;
                 return;
             }
-            const u32 e = std::min<u32>(d, (z->a >> 21) & 8191);
-            m = same_bytes(s.text.addr(pos), w, m + 1, e);
-            o.steps.push_back({m, rows, z});
+            e = std::min(d, e);
+            m = same_bytes(x, w, m + 1, e);
+            if (!o.steps.empty() && o.steps.back().rows == rows && o.steps.back().record == record)
+                o.steps.back().to = m;  // the rest of a node, longer than the strings of listed.bin
+            else
+                o.steps.push_back({m, rows, record});
             if (m < e)
                 return;  // all rows go on with another byte
         }
     }
-    // the other lengths, with fewer rows than the strings of ht.bin have: from their places
+    // the other lengths, with fewer rows than strings with a record have: from their places
     void walk_few(const u8* w, u32 d, Walk& o) const {
         const u32 m = o.rare;
         static thread_local std::vector<u64> pos;
@@ -177,14 +197,14 @@ struct Segment {
         std::sort(o.few.rbegin(), o.few.rend());
         for (size_t i = o.few.size(); i-- > 0;)
             if (i + 1 == o.few.size() || o.few[i].first != o.few[i + 1].first)
-                o.steps.push_back({o.few[i].first, i + 1, nullptr});
+                o.steps.push_back({o.few[i].first, i + 1, Listing::NO_RECORD});
     }
 
     // adds the events of a step per class and per day; w[0, m) is one of its strings
     void count(const u8* w, u32 m, const Step& x, const Walk& o, List& classes, List& days) const {
         static thread_local std::vector<u32> d;
         d.clear();
-        const u8* l = C->counts->list(s.record(x.z));
+        const u8* l = x.record != Listing::NO_RECORD ? C->counts->list(s.tree.at(x.record)) : nullptr;
         if (l) {
             Counts::each(l, [&](u32 c, u64 e) { classes.push_back({of_list[c], e}); });
             if (!one_day) {
@@ -202,7 +222,7 @@ struct Segment {
                     days.push_back({(u32)day, e});
             }
         } else {
-            if (x.z) {
+            if (x.record != Listing::NO_RECORD) {
                 const auto [lo, hi] = s.find(w, m);
                 s.docs_of(lo, hi, d);
             } else
@@ -217,7 +237,7 @@ struct Segment {
             }
         }
         if (one_day)
-            days.push_back({(u32)day, x.z ? s.record(x.z)->docs : d.size()});
+            days.push_back({(u32)day, x.record != Listing::NO_RECORD ? s.tree.at(x.record)->docs : d.size()});
     }
     // are there events of the first day of 1970? 0 stands for no time
     bool early() const {
@@ -394,6 +414,21 @@ struct Builder {
                           if (((z.a & 255) << 28 | z.b >> 36) >= std::max(opt.rows, s.tree.header->T))
                               node(w, pd, d, i, nullptr, own[who], who);
                       });
+                std::string error;
+#pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
+                for (u64 p = 0; p < (s.listed ? s.listed.h->pages : 0); p++)  // the shorter ones
+                    try {
+                        Listing::each(s.listed.page(p), [&](const u8* w, u32 pd, u32 d, u64 rows) {
+                            const int who = omp_get_thread_num();
+                            if (rows >= std::max(opt.rows, s.tree.header->T) && pd < opt.length)
+                                node(w, pd, std::min(d, opt.length), i, nullptr, own[who], who);
+                        });
+                    } catch (const std::exception& e) {
+#pragma omp critical
+                        error = e.what();
+                    }
+                if (!error.empty())
+                    throw std::runtime_error(error);
             }
         List classes, days;
         if (old)
@@ -528,7 +563,7 @@ static u64 write_table(const std::string& out, Builder& b, u64& strings, u64& re
     t.nnodes = v.size();
     t.T = b.opt.rows;
     t.maxd = b.opt.length;
-    t.pad[0] = 1;
+    t.any_size = 1;
     std::vector<HtSlot> slots(t.nslots);
     for (size_t i = 0; i < v.size(); i++) {
         const Piece& x = v[i];

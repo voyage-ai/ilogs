@@ -3,7 +3,7 @@
     s = Search("/path/to/index")
     s.search("connection refused")                                         # newest 10 events with this text
     s.search(["docker", "build"], where=["tool", "Eq", "Bash"], limit=20)   # both strings, in calls of Bash
-    s.search(any=["error", "failed"], none=["retry"], ignore_case=True)     # `none` keeps its case: "Retry" is not left out
+    s.search(any=["error", "failed"], none=["retry"], ignore_case=True)
     s.search(regex=r"File \\"[^\\"]+\\", line \\d+", count=True)                # with the exact number of events
     s.count("TimeoutError", by="tool", where=["time", "Gte", 1782864000])   # events per tool
     s.count("TimeoutError", by="time", step=86400)                          # events per day
@@ -38,8 +38,8 @@ found as typed and as the JSON of the events stores it (a quote as \\", a line b
 as given.
 """
 
-import bisect, collections, contextlib, copy, fcntl, functools, json, math, os, re, subprocess, sys, threading, time
-import warnings
+import bisect, collections, contextlib, copy, fcntl, functools, glob, json, math, os, re, subprocess, sys, threading
+import time, warnings, zlib
 
 from rxparse import GREP, MAX, NEVER, _can, forms, literals, program, read_as, readable, spell, typed_regex  # noqa: F401
 from rxparse import ONE_BYTE, ONE_BYTE_NEWEST
@@ -89,6 +89,7 @@ def _merge(program, out, threads, files):
     )
     command = [f"{here}/{program[0]}", *program[1:], out, str(threads), *files]
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([f"{here}/ilogs_check", "write", out, str(threads)], check=True)
 
 
 def merge_routes(out, files, threads=16):
@@ -103,6 +104,17 @@ def merge_ranks(out, files, threads=16):
 
 # files of many segments: the file of one, how many are put together at a time, by what
 GROUPS = {"routes": ("route.bin", 64, merge_routes), "ranks": ("ranks.bin", 8, merge_ranks)}
+
+
+def _remove(f):
+    for x in (f, f + ".sums"):
+        if os.path.exists(x):
+            os.remove(x)
+
+
+def _same(a, b):
+    """Are these the same segments, by the numbers and checksums of their events (Index.contents)?"""
+    return len(a) == len(b) and all(n == m and (x == y or not x or not y) for (n, x), (m, y) in zip(a, b))
 
 
 class Catalog:
@@ -130,6 +142,22 @@ class Catalog:
         return self.c.route(every, regex is not None, ignore_case, False, _where(where), rank, enc(fuzzy), typos, prog)
 
 
+class NoIndex(RuntimeError):
+    """The folder has no index, or not all of it: "no matches" would be a wrong answer"""
+
+
+def _no_index(folder):
+    """why nothing can be opened there, as an error to raise"""
+    names = (
+        os.listdir(folder) if os.path.isdir(folder) else [os.path.basename(folder)] if os.path.exists(folder) else None
+    )
+    if names is None:
+        return NoIndex(f"no index in {folder}: there is no such folder")
+    logs = sum(x.endswith((".jsonl", ".parquet")) for x in names)
+    hint = "; these are logs: build an index of them with ilogs_search/builders/add.py" if logs else ""
+    return NoIndex(f"no index in {folder}{hint}")
+
+
 class Changed(RuntimeError):
     """Another Search has added, deleted or merged since this one opened the index: what it wrote would be lost"""
 
@@ -138,6 +166,8 @@ class Search:
     def __init__(self, index, ram=True, threads=16, build=None, new_dir=None):
         """new_dir: where the segments of add() go, by default next to the index"""
         self.ram = ram
+        if not os.path.exists(index + "/hdr.bin") and not glob.glob(glob.escape(index) + "/shard_*"):
+            raise _no_index(index)
         self.ix = _module(build).Index(index, ram)
         self.threads = threads
         self.new = []  # (folder, prepared parts) of every added segment
@@ -149,20 +179,116 @@ class Search:
             threading.Lock()
         )  # merge and tabulate, which take long: one at a time, while add and delete go on
         self.table = None  # file of the table of counts (tabulate)
+        self.known = None  # the state that this Search opened or wrote last
+        base = self.ix
+        for left in reversed(range(10)):
+            self.ix, self.new, self.dead, self.groups, self.table = base, [], set(), {k: [] for k in GROUPS}, None
+            try:
+                self._open_state(index)
+                # What was opened is whole if the state still names it, as nothing is deleted before that. Otherwise a
+                # merge of another Search may have taken files meanwhile, also some that are only used if they are there
+                if self._still_named():
+                    break
+            except Exception:
+                if not left or self._on_disk() == self.known:
+                    raise
+            if not left:
+                raise Changed(f"other Searches change {self.new_dir} all the time while this one opens it")
+        old = sum(not x for _, x in self.ix.contents)
+        if old:
+            warnings.warn(
+                f"{old} of {self.ix.num_shards} segments have no checksums, as their sums.bin is gone: damage on the "
+                "disk would go unseen (ilogs_check write SEGMENT adds them)"
+            )
+
+    def _open_state(self, index):
+        """what state.json names, on top of the index"""
         p = os.path.join(self.new_dir, "state.json")
-        self.known = self._on_disk()  # the state that this Search opened or wrote last
+        self.known = self._on_disk()
+        if self.known is None and (lost := self._finished()):
+            raise NoIndex(
+                f"{p} is gone, but not the segments that were added to {index}: {', '.join(lost[:3])}"
+                f"{', ..' * (len(lost) > 3)}. Their events would be missing from every answer. Put the file back, or "
+                "remove these folders (and new_*.prep) and add the logs again"
+            )
         if self.known is not None:
-            x = json.loads(self.known)
+            x = self._read_state(p, self.known)
             self.new, self.dead = [(d, y) for d, y in x["segments"]], set(x["deleted"])
-            self.ix = self.ix.with_segments(self.ix.num_shards, [d for d, _ in self.new], ram)
+            if gone := [d for d, _ in self.new if not os.path.exists(d + "/hdr.bin")]:
+                raise NoIndex(
+                    f"{len(gone)} of the {len(self.new)} added segments of {index} are gone, so events would be missing "
+                    f"from every answer: {p} names {', '.join(gone[:3])}{', ..' * (len(gone) > 3)}. Put them back"
+                )
+            self.ix = self.ix.with_segments(self.ix.num_shards, [d for d, _ in self.new], self.ram)
+            if self.dead and not _same(x.get("contents", self.ix.contents), self.ix.contents):
+                raise ValueError(
+                    f"{p} was written for other segments than {index} has now: the events deleted in it, which are "
+                    "numbers, would be others. Put the segments back, or remove the file and the "
+                    "folders new_* next to it and add and delete again"
+                )
             for k in GROUPS:
                 self.groups[k] = x.get(k, [])
-                self.ix = getattr(self.ix, "with_" + k)([f for f, _ in self.groups[k]], ram)
+                if not self._use("with_" + k, [f for f, _ in self.groups[k]]):
+                    self.groups[k] = []
             if self.dead:
                 self.ix = self.ix.without(sorted(self.dead))
-            self.table = x.get("table")
-            if self.table:
-                self.ix = self.ix.with_tables([self.table], ram)
+            self.table, of = x.get("table"), x.get("table_of")  # of: no older version writes it
+            if self.table and of and any(a != b for a, b in zip(of, self.ix.copy_marks) if a and b):
+                warnings.warn(
+                    f"{self.table} was made for other segments. Searches do without it and take longer, until "
+                    "tabulate(new=True)"
+                )
+                self.table = None
+            if self.table and not self._use("with_tables", [self.table]):
+                self.table = None
+
+    def _finished(self):
+        """The segments in new_dir that are whole. One without state.json that has its lock is no loss: the very first
+        add() is still at work or was cut off (place() of add.py), and the next one removes it"""
+        folders = glob.glob(glob.escape(self.new_dir) + "/new_*/sums.bin")  # their last file
+        v = sorted(os.path.dirname(f) for f in folders)
+        return [d for d in v if re.fullmatch(r"new_\d+", os.path.basename(d)) and not os.path.exists(d + ".lock")]
+
+    def _still_named(self):
+        """are all files that this Search has opened still those of the state on disk?"""
+        state = self._on_disk()
+        if state == self.known:
+            return True
+        if state is None or self.known is None:  # without a state it has opened nothing that can go
+            return self.known is None
+        now, then = (self._read_state(self.new_dir + "/state.json", x) for x in (state, self.known))
+        names = lambda x: {f for k in ("segments", *GROUPS) for f, _ in x.get(k, [])} | {x.get("table")}
+        return names(then) - {None} <= names(now)
+
+    def __len__(self):
+        """the number of events, without the deleted ones"""
+        return self.ix.ndocs() - len(self.dead)
+
+    def __bool__(self):  # not whether it has events
+        return True
+
+    @staticmethod
+    def _read_state(p, state):
+        try:
+            x = json.loads(state.decode())
+            own = x.pop("sum", None)
+            if own is None or own == zlib.crc32(json.dumps(x).encode()):  # None: of an older version
+                x["segments"], x["deleted"]
+                return x
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        raise ValueError(f"{p} is damaged: it names the added segments and the deleted events")
+
+    def _use(self, how, files):
+        """Gives the index files that only save time. False: they are damaged or gone, and searches do without them"""
+        try:
+            self.ix = getattr(self.ix, how)(files, self.ram)
+            return True
+        except RuntimeError as e:
+            if self._on_disk() != self.known:  # it went with a merge (__init__)
+                raise
+            warnings.warn(f"{e}. Searches do without it and take longer, until tabulate(new=True) or merge()")
+            return False
 
     def _on_disk(self):
         """state.json as it is now, None: there is none"""
@@ -181,6 +307,18 @@ class Search:
                 f"another Search has changed this index ({self.new_dir}/state.json) since this one opened it, so nothing "
                 "was changed now: open it again and repeat the call"
             )
+
+    @contextlib.contextmanager
+    def _or_changed(self):
+        """For what reads the added segments for long: another Search can merge them meanwhile and remove their files. The
+        error is Changed then, not that of a program that has not found them"""
+        self._unchanged()
+        try:
+            yield
+        except Exception:
+            with self.writing:  # not while an add() of this Search writes the state
+                self._unchanged()
+            raise
 
     @contextlib.contextmanager
     def _alone(self):
@@ -212,12 +350,26 @@ class Search:
         """makes ix the index of the searches from now on, and writes down the added segments and deleted events, which
         the next Search on this index opens again"""
         x = {"segments": self.new, "deleted": sorted(self.dead), "table": self.table, **self.groups}
+        x["contents"] = ix.contents
+        if self.table and ix.tables:  # the segments of the table, the first ones: it is not used for others
+            # (contents has only the text: a log that was added again with another source has the same)
+            x["table_of"] = ix.copy_marks[: ix.tables[0][2]]
+        x["sum"] = zlib.crc32(json.dumps(x).encode())
         p, state = os.path.join(self.new_dir, "state.json"), json.dumps(x).encode()
+        # The segments are on the disk already (add.finish). An error, as of a full disk, comes before the old state is
+        # replaced; after a power loss there is the old one or the new one
         with self._alone():
-            with open(p + ".tmp", "wb") as f:  # an error, as of a full disk, comes before the old state is replaced
+            with open(p + ".tmp", "wb") as f:
                 f.write(state)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(p + ".tmp", p)
             self.known = state
+            folder = os.open(self.new_dir, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
         self.ix = ix
 
     def add(self, files, threads=16):
@@ -231,14 +383,14 @@ class Search:
             return self._add(files, threads, out, build)
 
     def _add(self, files, threads, out, build):
-        parts, took = build(files, out, threads, self.ix.mean, self.ix.scored, several=True)
+        parts, took = build(files, out, threads, self.ix.mean, self.ix.scored, several=True, again=True)
         with self.writing:
             with self._change():
                 self.new = self.new + [(out, parts)]
                 ix, old = self._together(self.ix.with_segments(self.ix.num_shards, [out], self.ram))
                 self._state(ix)
             for f in old:  # only now, as the state on disk named them until here
-                os.remove(f)
+                _remove(f)
         return took
 
     def _together(self, ix, many=None):
@@ -275,13 +427,11 @@ class Search:
         before, as in an audit, then mean other events). A table of counts (tabulate) that has one of these segments is
         not used any more. If another Search has changed the index since this one opened it, this raises Changed and
         changes nothing"""
-        with self.merging:
-            self._unchanged()
+        with self.merging, self._or_changed():
             return self._merge(threads, last, drop)
 
     def _merge(self, threads, last, drop):
-        import shutil
-        from add import build, place
+        from add import build, discard, finish, place, sweep
 
         with self.writing:
             old, ix = self.new[-last:], self.ix
@@ -294,9 +444,9 @@ class Search:
         with place(self.new_dir) as out:
             parts, took, new = [], {"all": 0}, []
             if len(gone) < ix.ndocs() - first:
-                parts, took = build(
-                    before, out, threads, ix.mean, ix.scored, several=True, gone=[d - first for d in gone]
-                )
+                less = [d - first for d in gone]
+                parts, took = build(before, out, threads, ix.mean, ix.scored, several=True, gone=less, again=True)
+                finish({os.path.dirname(p) for p in set(parts) - set(before)}, threads)
                 new = [out]
             with self._change():
                 later = self.new[at + len(old) :]  # added since the merge began
@@ -319,22 +469,45 @@ class Search:
                     useless.append(self.table)
                     self.table, ix = None, ix.with_tables([], self.ram)
                 self._state(ix.with_segments(keep, dirs, self.ram).without(sorted(self.dead)))
-            # running searches keep their open files; every segment holds its own text (text.bin). What state.json names
-            # stays: on a file system without locks another Search may have written it at the same moment
-            named = (self._on_disk() or b"").decode()
+            # Running searches keep their open files; every segment holds its own text (text.bin). The merge is done: what
+            # cannot be deleted now is no error. First what has the text of deleted events
             ix = None  # closes the files that no search uses any more
-            for d, _ in old:
-                if f'{os.path.basename(d)}"' not in named:
-                    # (the merge is done: on NFS a folder with a file that a search has open cannot be deleted yet)
-                    shutil.rmtree(d, ignore_errors=True)
-            for f in useless:
-                os.remove(f)
-            for p in set(before) - set(parts):  # written again without the deleted events
-                if "/".join(p.split("/")[-2:]) + '"' in named:
-                    continue
+            home, left = os.path.realpath(self.new_dir), []
+            ours = lambda d: os.path.dirname(os.path.realpath(d)) == home
+            unused = set(before) - set(parts)  # written again without the deleted events
+            # a state.json written by hand can name segments of other folders, which may belong to something else
+            others = sorted({d for d in [d for d, _ in old] + [os.path.dirname(p) for p in unused] if not ours(d)})
+            # what state.json names stays (discard sees to the folders): on a file system without locks another Search may
+            # have written it at the same moment
+            named = (self._on_disk() or b"").decode()
+            unused = [p for p in unused if ours(os.path.dirname(p)) and "/".join(p.split("/")[-2:]) + '"' not in named]
+            for p in unused:
                 for x in (".text", ".meta", ".doff", ".moff", ".fields", ".scores"):
-                    if os.path.exists(p + x):
-                        os.remove(p + x)
+                    try:
+                        if os.path.exists(p + x):
+                            os.remove(p + x)
+                    except OSError:
+                        left.append(p + x)
+            parted = {os.path.dirname(p) for p in unused}  # also those of segments merged before
+            parted = [d[: -len(".prep")] for d in parted if re.fullmatch(r"new_\d+\.prep", os.path.basename(d))]
+            left += discard(dict.fromkeys([d for d, _ in old if ours(d)] + parted))
+            if drop:  # those of earlier merges can have the text as well
+                left = sorted({x for x in left if os.path.lexists(x)}.union(sweep(self.new_dir)[0]))
+            for f in useless:
+                with contextlib.suppress(OSError):
+                    _remove(f)
+            if drop and left:
+                warnings.warn(
+                    "the merge is done, but the text of the deleted events is still on the disk, as a search has these "
+                    "files open or they cannot be deleted. The next add() or merge() on this machine tries again: "
+                    + ", ".join(left)
+                )
+            if others:
+                text = ", with the text of the deleted events" if drop else ""
+                warnings.warn(
+                    f"the merge is done, but the segments that it replaced are still on the disk{text}: they are outside "
+                    f"of {self.new_dir} and are not deleted by merge(): " + ", ".join(others)
+                )
         return took
 
     def tabulate(self, threads=16, new=False):
@@ -342,13 +515,12 @@ class Search:
         per day. Exact counts then take one look at it instead of work in every segment (python/totals.hpp says for which
         queries). Segments that are added later are counted on their own until the next call, which reads only them;
         the strings stay those of the first call, or are chosen again with new=True"""
-        from add import BIN, H, run
+        from add import BIN, H, finish, run
 
-        with self.merging:
-            self._unchanged()
-            return self._tabulate(threads, new, run, os.path.join(H, BIN, "ilogs_totals"))
+        with self.merging, self._or_changed():
+            return self._tabulate(threads, new, run, finish, os.path.join(H, BIN, "ilogs_totals"))
 
-    def _tabulate(self, threads, new, run, program):
+    def _tabulate(self, threads, new, run, finish, program):
         os.makedirs(self.new_dir, exist_ok=True)
         dirs, have = self.ix.dirs, self.ix.tables
         done = have[0][2] if have and have[0][1] == 0 and not new else 0
@@ -357,11 +529,12 @@ class Search:
         out = os.path.join(self.new_dir, f"totals_{time.time_ns()}.bin")
         old = self.table
         run(program, out, threads, *(["--add", old] if done else []), *dirs[done:])
+        finish([out], threads)
         with self._change():
             self.table = out
             self._state(self.ix.with_tables([out], self.ram))
         if old:
-            os.remove(old)  # searches that still read it keep the open file
+            _remove(old)  # searches that still read it keep the open file
 
     def delete(self, events=(), **query):
         """Leaves events out of all searches and counts from now on: event ids, or everything that a search finds. Their
@@ -416,7 +589,7 @@ class Search:
         the expression (it does not parse, not even as grep reads it), so it was searched as plain text. "regex_as_grep":
         a sentence in the answer when it was read as grep does without -E, as in foo(bar. least: with
         rank, events with a lower value may be left out. share: only these segments, for some time (serve.py).
-        ignore_case goes for text, any and regex; the strings of `none` always keep their case"""
+        ignore_case: for text, any, none and the expression; (?i) in an expression only for itself"""
         r = self.ix.ask(
             False,
             text,
@@ -519,7 +692,7 @@ class Search:
                 implied = not cl  # the index finds the pieces itself
             else:
                 c, plain, ic = literals(regex, self.ix, ignore_case)
-                if ic and not ignore_case and cl:
+                if ic and not ignore_case and (cl or none):
                     c, plain = [], False  # (?i) in the expression, but not for the strings next to it
                 elif ic:
                     ignore_case = True
@@ -574,7 +747,6 @@ class Search:
         """{"events": their number (None when not counted), "hits": [{"id", "source", "session", "line", "text"}],
         newest first}. "regex_as_text": True: the expression does not parse and was searched as plain text;
         "regex_as_grep": it was read as grep does without -E (see raw).
-        ignore_case goes for text, any and regex; the strings of `none` always keep their case: name each spelling.
         With "regex_gave_up" the answer may lack so many events, which an expression with back references or atomic
         groups could not decide within a fixed number of steps (the same events on every run). An expression that takes
         too much work on these logs as a whole raises RuntimeError. A hit is a dict that reads "text" when it is first
@@ -756,7 +928,7 @@ class Search:
         enc = lambda x: x.encode() if isinstance(x, str) else x
         text = [text] if isinstance(text, (str, bytes)) else list(text)
         none = [none] if isinstance(none, (str, bytes)) else list(none)
-        w = [enc(x) for x in words]
+        w = [enc(x) for x in ([words] if isinstance(words, (str, bytes)) else words)]
         return self.ix.words(
             w,
             list(weights or [1.0] * len(w)),
@@ -782,7 +954,7 @@ class Search:
     def terms(self, events, most=25, sample=50):
         """(string, is a pair, weight): the words and pairs of neighboring words that say most about one or several
         events: in many of them, frequent there, rare in
-        the logs, and in at least one other event. Pairs with more than 20,000 matches are left out: their events are
+        the logs, and in at least one other event. Of every event the first 200,000 bytes are read. Pairs with more than 20,000 matches are left out: their events are
         not stored and take long to look up"""
         return self.ix.terms(
             [events] if isinstance(events, int) else list(dict.fromkeys(events))[:sample], most

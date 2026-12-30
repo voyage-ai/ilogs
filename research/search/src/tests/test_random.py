@@ -33,7 +33,7 @@ if len(sys.argv) < 5:  # switches are read once in a process, so every run has i
 
 KIND, SEED = sys.argv[3], int(sys.argv[4])
 C = os.path.dirname(os.path.abspath(__file__)) + "/.."
-sys.path[:0] = [C, C + "/ilogs_search", C + "/ilogs_search/builders"]  # builders: up to v14
+sys.path[:0] = [C, C + "/ilogs_search/builders", C + "/ilogs_search/builders"]  # builders: up to v14
 r = random.Random(SEED)
 B = lambda x: r.random() < x
 if "FIX" not in os.environ:  # FIX: only the switches of the caller

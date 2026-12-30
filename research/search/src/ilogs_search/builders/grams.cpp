@@ -51,22 +51,22 @@ struct Reader {
         s.text.copy(s.doc_start[d] + 1, L, own);
         own.append(128, '\0');
         const u64 places = L < 3 ? 0 : L - 2;
-        if (all.size() < places + 64)
-            all.resize(2 * places + 64);
-        if (cls.size() < L + 192)
-            cls.resize(2 * L + 192);
-        all_keys((const u8*)own.data(), places, (u8*)cls.data(), all.data());
         for (u32 i = 0; i < n; i++) {
-            const u64 a = i * step, e = std::min(places, i + 1 == n ? L : a + step + OVER - 2);
-            if (keys.size() < e - std::min(a, e) + 1)
+            const u64 e = std::min(places, i + 1 == n ? L : i * step + step + OVER - 2), a = std::min(i * step, e);
+            // the keys of one part at a time: those of a whole event of 100 MB took 1 GB, for each thread
+            if (keys.size() < e - a + 1) {
                 keys.resize(2 * (e - a) + 1);
+                all.resize(2 * (e - a) + 64);
+                cls.resize(2 * (e - a) + 256);
+            }
+            all_keys((const u8*)own.data() + a, e - a, (u8*)cls.data(), all.data());
             if (!++turn) {
                 std::fill(seen.begin(), seen.end(), 0);
                 turn = 1;
             }
             u32 m = 0;
             for (u64 j = a; j < e; j++) {
-                const u32 k = all[j];
+                const u32 k = all[j - a];
                 keys[m] = k;
                 m += seen[k] != turn;
                 seen[k] = turn;
@@ -76,15 +76,17 @@ struct Reader {
     }
 };
 
-// the lists of one zone: its keys in order, where the list of each starts in d (in units of 2 bytes), and the lists
+// the lists of one zone: its keys in order, where the list of each starts in d (units of 2 bytes, and in the bits
+// from FORM on the form), and the lists
 struct ZoneLists {
+    static constexpr u32 FORM = 28, AT = (1u << FORM) - 1;
     std::vector<u32> key, off;
     std::vector<u8> d;
 };
 
 // the n parts q of a zone that have a key, in the smallest form (grams.hpp); of two forms of the same size the one that
 // is read faster
-static void put_list(const u16* q, u32 n, std::vector<u8>& d) {
+static Grams::Form put_list(const u16* q, u32 n, std::vector<u8>& d) {
     const size_t at = d.size();
     if (n <= 16) {
         d.resize(at + (3 * n + 3) / 4 * 2, 0);
@@ -93,41 +95,55 @@ static void put_list(const u16* q, u32 n, std::vector<u8>& d) {
             d[at + (i * 12 >> 3)] |= (u8)v;
             d[at + (i * 12 >> 3) + 1] |= (u8)(v >> 8);
         }
-        return;
+        return Grams::FEW;
     }
-    u32 g[16] = {}, most = 0;
     u64 m[GW] = {}, k[8] = {};
     for (u32 i = 0; i < n; i++) {
-        most = std::max(most, ++g[q[i] >> 8]);
         m[q[i] >> 6] |= 1ULL << (q[i] & 63);
         k[q[i] >> 9] |= 1ULL << (q[i] >> 3 & 63);
     }
-    u32 bytes = 64;
+    u32 some = 0;
     for (u64 x : k)
-        bytes += __builtin_popcountll(x);
-    bytes += (6 - bytes % 4) % 4;  // the sizes of the two forms differ in this
-    const u32 counts = most < 256 ? (16 + n + 3) / 4 * 4 : 512;
-    if (std::min(bytes, counts) >= 512) {
-        d.insert(d.end(), (const u8*)m, (const u8*)(m + GW));
-    } else if (bytes <= counts) {
-        d.insert(d.end(), (const u8*)k, (const u8*)(k + 8));
-        d.resize(at + bytes + 64, 0);
-        u8* o = d.data() + at + 64;
-        for (u32 i = 0; i < 512; i += 64) {  // the bytes that are not 0
-            const __m512i x = _mm512_loadu_si512((const u8*)m + i);
-            const __mmask64 some = _mm512_test_epi8_mask(x, x);
-            const u32 n = (u32)__builtin_popcountll(some);
-            _mm512_mask_storeu_epi8(o, _bzhi_u64(~0ULL, n), _mm512_maskz_compress_epi8(some, x));
-            o += n;
-        }
-        d.resize(at + bytes);
+        some += __builtin_popcountll(x);
+    const __m512i which = _mm512_loadu_si512(k);
+    const u64 top = _mm512_test_epi8_mask(which, which);
+    const u32 tops = 8 + (u32)__builtin_popcountll(top);
+    // forms of the same size: the first of these
+    const std::pair<Grams::Form, u32> all[] = {{Grams::ALL, 512},
+                                               {Grams::BYTES, tops + some},
+                                               {Grams::WORDS, 8 + WordPlaces::bytes(n)},
+                                               {Grams::PLACES, tops + BytePlaces::bytes(n)}};
+    auto best = all[0];
+    for (auto& x : all)
+        if ((x.second + 1) / 2 < (best.second + 1) / 2)
+            best = x;
+    d.resize(at + 512 + 64, 0);
+    u8* o = &d[at];
+    const auto put = [&](const void* from) {  // the bytes that are not 0 of 64
+        const __m512i x = _mm512_loadu_si512(from);
+        const __mmask64 some = _mm512_test_epi8_mask(x, x);
+        const u32 n = (u32)__builtin_popcountll(some);
+        _mm512_mask_storeu_epi8(o, _bzhi_u64(~0ULL, n), _mm512_maskz_compress_epi8(some, x));
+        o += n;
+    };
+    if (best.first == Grams::ALL)
+        memcpy(o, m, 512);
+    else if (best.first == Grams::WORDS) {
+        const u64 w = WordPlaces::which(m);
+        memcpy(o, &w, 8);
+        WordPlaces::put(m, w, o + 8);
     } else {
-        for (u32 x : g)
-            d.push_back((u8)x);
-        for (u32 i = 0; i < n; i++)
-            d.push_back((u8)q[i]);
-        d.resize(at + counts, 0);
+        memcpy(o, &top, 8);
+        o += 8;
+        put(k);
+        if (best.first == Grams::PLACES)
+            BytePlaces::put(m, n, o);
+        else
+            for (u32 i = 0; i < GW; i += 8)
+                put(m + i);
     }
+    d.resize(at + (best.second + 1) / 2 * 2);
+    return best.first;
 }
 
 struct GramsBuilder {
@@ -154,10 +170,17 @@ struct GramsBuilder {
         Reader r(s, ev, PART);
         u32 at = GZ;
         size_t c = 0;
+        // the parts of the next events are looked up by all threads, as their places in memory lie far apart (best)
+        constexpr u64 SOME = 1 << 20;
+        std::vector<std::pair<u32, u64>> parts(std::min(N, SOME));
         for (u64 d = 0; d < N; d++) {
-            u32 n;
-            u64 st;
-            gparts(r.len(best ? ev[d] : d), PART, n, st);
+            if (d % SOME == 0) {
+                const u64 m = std::min(SOME, N - d);
+#pragma omp parallel for schedule(static)
+                for (u64 i = 0; i < m; i++)
+                    gparts(r.len(best ? ev[d + i] : d + i), PART, parts[i].first, parts[i].second);
+            }
+            const auto [n, st] = parts[d % SOME];
             const bool turn = c < of.size() && of[c].o0 == d;
             if (turn) {
                 of[c].z0 = first.size();
@@ -269,8 +292,8 @@ struct GramsBuilder {
                         if (const u32 n = at[k] - i) {
                             my[h * HALF + k] += n;
                             o.key.push_back(h * HALF + k);
-                            o.off.push_back((u32)(d.size() / 2));
-                            put_list(&docs[i], n, d);
+                            const u32 at = (u32)(d.size() / 2);
+                            o.off.push_back(at | (u32)put_list(&docs[i], n, d) << ZoneLists::FORM);
                         }
                 }
                 o.off.push_back((u32)(d.size() / 2));
@@ -282,11 +305,12 @@ struct GramsBuilder {
         }
     }
 
-    // bytes of the directory of key k: where its list starts in every zone (a key in most zones), or in each of its
-    // zones with their numbers
+    // bytes of the directory of key k: the places of its lists in all zones (a key in most zones), or in those that
+    // have one, with their numbers
     u64 dir_bytes(u32 k) const {
-        return K[k].zones == DENSE ? 4 * (nz + 1)
-                                   : 4 * ((u64)K[k].zones + 1) + Grams::Numbers::bytes(K[k].zones, Grams::wide(nz));
+        return K[k].zones == DENSE ? sizeof(GrPlaces) * GrPlaces::lines(nz)
+                                   : sizeof(GrPlaces) * GrPlaces::lines(K[k].zones) +
+                                         Grams::Numbers::bytes(K[k].zones, Grams::wide(nz));
     }
 
     // where every key and every other part of the file starts
@@ -297,7 +321,7 @@ struct GramsBuilder {
         for (auto& z : zs)
             for (size_t i = 0; i < z.key.size(); i++) {
                 nzk[z.key[i]]++;
-                by[z.key[i]] += 2 * (z.off[i + 1] - z.off[i]);
+                by[z.key[i]] += 2 * ((z.off[i + 1] & ZoneLists::AT) - (z.off[i] & ZoneLists::AT));
             }
         u64 at = sizeof(GrHeader) + GKEYS * sizeof(GrKey);
         at_first = at;
@@ -310,6 +334,8 @@ struct GramsBuilder {
                 c += x[k];
             const bool dense = (u64)nzk[k] * 3 > nz * 2;
             K[k] = {at, c, dense ? DENSE : nzk[k]};
+            if (by[k] / 2 >> 32)
+                throw std::runtime_error("grams: too many zones");
             if (!c)
                 continue;
             at += dir_bytes(k) + (by[k] + 3) / 4 * 4;
@@ -325,39 +351,41 @@ struct GramsBuilder {
         std::vector<u8> o(end - base, 0);
         if (end == base)
             return o;
-        std::vector<u32> n(b - a, 0), pos(b - a, 0), last(b - a, 0);
+        std::vector<u32> n(b - a, 0),
+            pos(b - a, 0);  // per key: its zones so far (dense: all zones), where their lists end
+        const auto list = [&](u32 k, u32 units, u32 form) {  // of the next zone; form: 0 if it has none
+            GrPlaces& l = ((GrPlaces*)&o[K[k].at - base])[n[k - a] / GrPlaces::PER];
+            const u32 i = n[k - a]++ % GrPlaces::PER;
+            if (!i)
+                l.base = pos[k - a];
+            l.at[i] = (u16)(pos[k - a] - l.base) | (u16)(form << GrPlaces::FORM);
+            pos[k - a] += units;
+            l.at[i + 1] = (u16)(pos[k - a] - l.base);
+        };
         for (u64 z = 0; z < nz; z++) {
             const ZoneLists& x = zs[z];
             for (size_t i = std::lower_bound(x.key.begin(), x.key.end(), a) - x.key.begin();
                  i < x.key.size() && x.key[i] < b; i++) {
-                const u32 k = x.key[i], j = k - a, len = x.off[i + 1] - x.off[i];
+                const u32 k = x.key[i], j = k - a, from = x.off[i] & ZoneLists::AT,
+                          units = (x.off[i + 1] & ZoneLists::AT) - from;
                 u8* q = &o[K[k].at - base];
-                u32* f = (u32*)q;
                 if (K[k].zones == DENSE) {
-                    while (last[j] <= z)
-                        f[last[j]++] = pos[j];
+                    while (n[j] < z)
+                        list(k, 0, 0);
                 } else {
-                    f[n[j]] = pos[j];
-                    u32* const numbers = f + K[k].zones + 1;
+                    u8* const numbers = q + sizeof(GrPlaces) * GrPlaces::lines(K[k].zones);
                     if (Grams::wide(nz))
-                        numbers[n[j]] = (u32)z;
+                        ((u32*)numbers)[n[j]] = (u32)z;
                     else
                         ((u16*)numbers)[n[j]] = (u16)z;
                 }
-                memcpy(q + dir_bytes(k) + 2 * (u64)pos[j], &x.d[2 * (u64)x.off[i]], 2 * len);
-                n[j]++;
-                pos[j] += len;
+                memcpy(q + dir_bytes(k) + 2 * (u64)pos[j], &x.d[2 * (u64)from], 2 * units);
+                list(k, units, x.off[i] >> ZoneLists::FORM);
             }
         }
         for (u32 k = a; k < b; k++)
-            if (K[k].df) {
-                u32* f = (u32*)&o[K[k].at - base];
-                if (K[k].zones == DENSE)
-                    while (last[k - a] <= nz)
-                        f[last[k - a]++] = pos[k - a];
-                else
-                    f[n[k - a]] = pos[k - a];
-            }
+            while (K[k].df && K[k].zones == DENSE && n[k - a] < nz)
+                list(k, 0, 0);
         return o;
     }
 

@@ -33,8 +33,8 @@ struct Leaders {
     alignas(64) std::atomic<double> bar{-1};
     std::atomic<u64> last{0};
     alignas(64) std::atomic<u64> did{0};  // zones scored
-    // floor: lower scores are of no use
-    explicit Leaders(size_t k, double floor = -1) : k(k), bar(floor) {}
+    // floor: only higher scores count; until there are k of them no event of a score like the bar's is new enough
+    explicit Leaders(size_t k, double floor = -1) : k(k), bar(floor), last(~0ULL) {}
 };
 struct Ranker {
     const Runner& R;
@@ -104,12 +104,16 @@ struct Ranker {
         if (x.phrase)
             forms.push_back(x.text);
         else if (!case_forms(x.text, forms))
-            return;
+            return tally_by_reading(x);  // too many spellings to follow each
+        const int way = switches().rank_read;
+        const bool readable = way && !x.text.empty() && x.text.find_first_of("\xff\xfa") == std::string::npos;
+        const double read_s = s.h.n * (g_on_disk ? cost::RANK_READ_DISK_S : cost::RANK_READ_BYTE_S);
+        const double row_s = s.row_events ? cost::RANK_ROW_S : cost::RANK_WALK_ROW_S;
         std::vector<Shard::Span> v;
         std::vector<u32> d;  // every spelling that occurs
         for (auto& f : forms) {
             u64 lo, hi;
-            if (f.empty() || !R.rows(f, lo, hi) || hi - lo > 5000000)
+            if (f.empty() || !R.rows(f, lo, hi))
                 continue;
             const bool L = !x.phrase || wchar(f[0]), E = !x.phrase || wchar(f.back());
             if (kept && hi - lo < MAXP)
@@ -136,7 +140,62 @@ struct Ranker {
                 d.push_back((u32)s.doc_of(y));
             }
         }
+        double rows = d.size();
+        for (auto& span : v)
+            rows += span.second - span.first;
+        if (readable && rows && (way > 0 || rows * row_s > read_s))
+            return tally_by_reading(x);
         tally(x, v, d);
+    }
+    // A string in very many places: counted in the text of every event, whose time and memory do not grow with the
+    // places. Not for strings with the bytes that separate events
+    void tally_by_reading(Word& x) const {
+        const bool L = !x.phrase || wchar(x.text[0]), E = !x.phrase || wchar(x.text.back());
+        const Needle needle(x.text, s.h.C);
+        const ShortFactors low = short_factors();
+        const u64 zones = (N + WZ - 1) / WZ, m = x.text.size();
+        std::vector<Got> got(zones);
+        par(T, zones, [&](size_t z, int) {
+            static thread_local Got g;  // room for a zone
+            g.doc.resize(WZ);
+            g.fac.resize(WZ);
+            g.tf.resize(WZ);
+            size_t k = 0;
+            Runner::Th t;
+            std::string lowered;
+            for (u64 d = z * WZ; d < std::min<u64>(N, (z + 1) * WZ); d++) {
+                u64 n;
+                const u8 *p = R.text(d, n, t), *l = p;
+                if (n < m)
+                    continue;
+                if (!x.phrase) {
+                    lowered.resize(n);
+                    for (u64 i = 0; i < n; i++)
+                        lowered[i] = (char)(p[i] + ((u8)(p[i] - 'A') < 26 ? 32 : 0));
+                    l = (const u8*)lowered.data();
+                }
+                u32 c = 0;
+                needle.each(l, n, [&](size_t y) {
+                    c += (!L || word_starts(p, y, n)) && (!E || y + m == n || p[y + m] == 0xFA || !wchar(p[y + m]));
+                });
+                if (c)
+                    put_entry(low, (u32)d, c, &g.doc[k], &g.fac[k], &g.tf[k]), k++;
+            }
+            got[z].doc.assign(g.doc.begin(), g.doc.begin() + k);
+            got[z].fac.assign(g.fac.begin(), g.fac.begin() + k);
+            got[z].tf.assign(g.tf.begin(), g.tf.begin() + k);
+        });
+        x.df = 0;
+        for (auto& g : got)
+            x.df += g.doc.size();
+        x.doc.reserve(x.df);
+        x.fac.reserve(x.df);
+        x.tf.reserve(x.df);
+        for (auto& g : got) {
+            x.doc.insert(x.doc.end(), g.doc.begin(), g.doc.end());
+            x.fac.insert(x.fac.end(), g.fac.begin(), g.fac.end());
+            x.tf.insert(x.tf.end(), g.tf.begin(), g.tf.end());
+        }
     }
     // rows of f where a word can start before it (L) and end after it (E), as ranges: what comes before and after f is
     // made part of the string. The rows of f and any of some neighboring bytes after it are one range
@@ -506,6 +565,7 @@ struct Ranker {
         for (u64 d : near) {
             u64 n;
             const u8 *p = R.text(d, n, t), *l = p;
+            hint_pages(p, n);
             if (!x.phrase) {
                 low.assign((const char*)p, n);
                 for (char& c : low)
@@ -1196,7 +1256,9 @@ struct Ranker {
         // Slot a = events [lo, hi) of a zone with words Q: the factors of every word into F, the heaviest word first,
         // with sums of 16 bits per event. Returns the events of `ok` that may reach `low`; when the words that are left
         // cannot lift any event to it, the slot is done. bound: the highest score of the slot; again: an earlier slot
-        // than one before
+        // than one before. on_disk: the pages of the factors are compared first (also_read); without it the loop
+        // calls nothing
+        template <bool on_disk>
         ILOGS_STEP u64 screen(Part* Q, u32 nq, float bound, u32 a, u32 lo, u32 hi, float low, u64 ok, bool again,
                               bool dense) {
             const std::vector<Lst>& ws = sh.ws;
@@ -1228,6 +1290,8 @@ struct Ranker {
                         b = p.r[8 + __builtin_popcountll(p.slots) + __builtin_popcountll(p.slots & ((1ULL << a) - 1))];
                     } else
                         e = Words::slot(p.r, p.slots, a, b);
+                    if (on_disk)
+                        also_read(e);
                     E = Words::factors(e, b);
                     _mm512_store_si512(f, E);
                 } else {
@@ -1330,7 +1394,9 @@ struct Ranker {
                     if (S < lim || (S == lim && sh.lead.last.load() >= sh.base + hi))
                         continue;
                 }
-                const u64 can = screen(Q, nq, S[j][a], a, lo, hi, low, ok, again, dense);
+                const u64 can = __builtin_expect(g_on_disk, 0)
+                                    ? screen<true>(Q, nq, S[j][a], a, lo, hi, low, ok, again, dense)
+                                    : screen<false>(Q, nq, S[j][a], a, lo, hi, low, ok, again, dense);
                 if (!can)
                     continue;
                 exact_scores(Q, nq, a, lo, can, lim);

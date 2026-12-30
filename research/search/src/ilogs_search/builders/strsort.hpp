@@ -118,8 +118,9 @@ template <class S> struct StringSort {
             share[a - all] = (u8)std::min<u64>(bytes, 255);
     }
 
-    // n <= PART strings that share `depth` bytes; known: their next 8 bytes, or none. They come back in the new order
-    void part(u64* a, u64 n, u64 depth, u64* known) const {
+    // n <= PART strings that share `depth` bytes; known: their next 8 bytes, or none. They come back in the new order.
+    // then: the 8 bytes after these, if known too
+    void part(u64* a, u64 n, u64 depth, u64* known, const u64* then = nullptr) const {
         if (n < 2)
             return;
         Room& b = room();
@@ -153,11 +154,11 @@ template <class S> struct StringSort {
                     s.fetch(a[w[b.tk[i + 24]]]);
                 u64& x = w[b.tk[i]];
                 const u64 at = s.at(a[x]);
-                fetch(at, depth + 8);
+                fetch(at, depth + (then ? 16 : 8));
                 x |= at << BITS;
             }
         };
-        bool first = known;
+        bool first = known, second = false;
         b.g.assign(1, {0, (u32)n, depth});
         if (known)
             memcpy(k, known, n * 8);
@@ -187,8 +188,19 @@ template <class S> struct StringSort {
             }
             if (first) {
                 memcpy(known, k, n * 8);
-                look_up();
                 first = false;
+                if (then) {
+                    for (const Group& x : b.h)
+                        for (u32 j = x.at; j < x.at + x.n; j++)
+                            k[j] = then[w[j]];
+                    b.g.swap(b.h);
+                    second = true;
+                    continue;
+                }
+                look_up();
+            } else if (second) {
+                look_up();
+                second = false;
             }
             const size_t G = b.h.size();
             for (size_t i = 0; i < G; i++) {
@@ -288,13 +300,14 @@ template <class S> struct StringSort {
         return at;
     }
 
-    // n strings that share `depth` + d bytes; k: their 8 bytes from `depth` on
-    void keyed(u64* a, u64* k, u64 n, u64 depth, u32 d) const {
+    // n strings that share `depth` + d bytes; k: their 8 bytes from `depth` on; then: the 8 after these, or null
+    void keyed(u64* a, u64* k, u64 n, u64 depth, u32 d, const u64* then = nullptr) const {
         for (;; d++) {
             if (d == 8)
                 return sort(a, n, depth + 8);
             if (n <= PART)
-                return part(a, n, depth, k);
+                return part(a, n, depth, k, then);
+            then = nullptr;  // (they do not move along)
             const u32 shift = 56 - 8 * d;
             const std::vector<u64> at = spread(a, k, n, [=](u64 x) { return x >> shift & 255; });
             for (int b = 1; b < 256; b++)

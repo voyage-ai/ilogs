@@ -20,7 +20,7 @@ struct ZBlocks {
     static inline std::atomic<u64> made{0};
     const u64 id = ++made;
     void open(const std::string& name, bool ram) {
-        idx.open_file(name + ".zix", ram);
+        idx.open_whole(name + ".zix", ram);
         data.open_file(name + ".zst", ram);
         const u64* hd = (const u64*)idx.p;
         B = hd[0];
@@ -52,13 +52,15 @@ struct ZBlocks {
             if (e.id == id && e.b == b)
                 return e.buf;
         Ent& e = cache[next++ % 8];
-        e.id = 0;
+        e.id = 0;  // until it is whole: an error may end this
         u64 raw = std::min(B, n - b * B);
         e.buf.resize(raw);
+        hint_pages(data.p + off[b], off[b + 1] - off[b]);
         size_t r = dd ? ZSTD_decompress_usingDDict(dc, e.buf.data(), raw, data.p + off[b], off[b + 1] - off[b], dd)
                       : ZSTD_decompressDCtx(dc, e.buf.data(), raw, data.p + off[b], off[b + 1] - off[b]);
         if (ZSTD_isError(r) || r != raw)
-            throw std::runtime_error("zstd block");
+            throw std::runtime_error(paths[1] + " is damaged: its block " + std::to_string(b));
+        g_disk.settle();  // before other searches get it from here
         e.id = id;
         e.b = b;
         return e.buf;
@@ -138,6 +140,7 @@ struct TextStore {
         while (pos < e) {
             size_t j = part_of(pos);
             u64 take = std::min(e, base[j + 1]) - pos;
+            hint_pages(parts[j]->p + (pos - base[j]), take);
             out.append((const char*)parts[j]->p + (pos - base[j]), take);
             pos += take;
         }
@@ -169,8 +172,13 @@ struct TextStore {
             z->copy(pos, k, t);
             return memcmp(t.data(), q, k) == 0;
         }
-        if (parts.size() == 1)
-            return memcmp(parts[0]->p + (pos - base[0]), q, k) == 0;
+        if (parts.size() == 1) {
+            const u8* const p = parts[0]->p + (pos - base[0]);
+            hint(p);
+            hint(p + k - 1);
+            all_asked();
+            return memcmp(p, q, k) == 0;
+        }
         size_t j = part_of(pos);
         if (pos + k <= base[j + 1])
             return memcmp(parts[j]->p + (pos - base[j]), q, k) == 0;

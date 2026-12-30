@@ -114,12 +114,13 @@ VERSIONS = [
     ("v11/report", "../v11/agents", "f3_1", "v11: a third of the work to build", "only distinct phrases sorted"),
     ("v12/report", "../v12/agents", "f3_1", "v12: faster build, many segments", "servers, rankings"),
     ("v13/report", "../v13/agents", "f3_1", "v13: fewer reads from a disk", "strings in order"),
-    ("v14/report", "../v14/agents", "f3_1", "v14: two strings, typos, filters", "newest version; Table 2"),
+    ("v14/report", "../v14/agents", "f3_1", "v14: two strings, typos, filters", "reads asked for together"),
+    ("v15/report", "../v15/agents", "f3_1", "v15: faster build, smaller index", "newest version; Table 2"),
     ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads"),
 ]
 
 
-NEW = "v14/report"
+NEW = "v15/report"
 
 
 def q(v, p):
@@ -199,7 +200,7 @@ def load():
     added = jl(f"{AG}/v7/fit_added.json")
     fits["v7/report"] = seg("f3_1") + sum(added.values())
     fits["v8/report"] = jl(f"{AG}/v8/fit.json")["all"]
-    for v in ("v9", "v10", "v11", "v12", "v13", "v14"):
+    for v in ("v9", "v10", "v11", "v12", "v13", "v14", "v15"):
         fits[v + "/report"] = jl(f"{AG}/{v}/fit.json")["all"]
     for c, e, f, name, note in VERSIONS:
         d, b = jl(f"{AG}/{c}.json"), jl(f"{B}/{e}.json") if e else None
@@ -212,7 +213,7 @@ def load():
             name=name,
             note=note,
         )
-    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14"):
+    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15"):
         rows[v + "/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/{v}/files.txt")) / tb
     return rows
 
@@ -365,6 +366,26 @@ def render():
         for f in ("v13_again_", "")
         for p in (0.5, 0.99)
     ]
+    s15, p15 = jl(f"{AG}/v15/singles.json"), jl(f"{AG}/v15/pair.json")
+    m15 = lambda v, k: sum(x[k] for x in p15[v]) / len(p15[v])
+    d15 = lambda k, i=0: [s15["cold"][k][v][i] for v in ("v14", "v15")]
+    o15 = lambda how, i: [s15["opening"][v][how][i] for v in ("v14", "v15")]
+    ct15 = [
+        q([jl(f"{AG}/v15/{f}report.json")["rows"][i]["s"] for i in jl(f"{AG}/base/count_index.json")], 0.5)
+        for f in ("v14_again_", "")
+    ]
+    ev15 = [
+        q(
+            [
+                x["events_s"]
+                for x, y in zip(jl(f"{AG}/v15/{f}agents.json")["rows"], jl(f"{AG}/base/sets.json"))
+                if y == "agent searches"
+            ],
+            p,
+        )
+        for f in ("v14_again_", "")
+        for p in (0.5, 0.99)
+    ]
     r8 = jl(f"{AG}/v12/round8.json")  # tests of single changes of v12; "from" says which
     p12, sh = jl(f"{AG}/v12/pair.json"), jl(f"{AG}/v12/short_events.json")
     m12 = lambda v, k: sum(x[k] for x in p12[v]) / len(p12[v])
@@ -512,6 +533,14 @@ And an expression that ends with the end of an event could miss a match in a ran
 <li><b>Faults found after v14 was published.</b> They are fixed since 30 December 2026, and the index files are the same. Searches with a string and an expression missed events with line breaks when the match needs a line break (<code>$</code>, <code>^</code>, <code>\\s</code>) and the segment has 1 to 1,000 of them; v13 has this fault too. Counts of <code>\\b$</code> and of expressions that only add something optional before it, such as <code>\\w*\\b$</code>, were 0 in segments with more than 50,000 events. Strings before <code>\\Z</code> were found before every line break, as with <code>$</code>. Expressions that Python's parser refuses and PCRE2 takes, such as <code>(?-i)a</code> and <code>(?&lt;=^|\\s)foo</code>, were read as plain <code>grep</code> reads them and found nothing. A lookbehind before <code>\\A</code> with a second lookaround found too much. After more than one <code>delete()</code>, or after <code>add()</code> or <code>merge()</code>, an open <code>Search</code> could find deleted events again with an expression, or end the program, when the index has an event with a line break; what is on the disk was right, and an index opened again was too. Counts by a field could come from a table of counts (<code>tabulate()</code>) that no longer fits: when all events of an added log were deleted, the segments merged, and the same log added again with another value of the same length, such as a corrected host name. A merge now gives such a table up, and most old ones are noticed when an index is opened; <code>tabulate(new=True)</code> makes a new one. A log whose last event is empty could not be indexed at some sizes: the build ended with an error. Two rare forms of expression were answered wrongly: a choice that contains the start of a line directly after another start and before a condition, as in <code>^(?:^|x)(?!.*bad)foo</code>, missed events, and a line start or end in the middle next to <code>.*</code>, as in <code>foo[&#92;s&#92;S]*^.*bar</code>, found too many. Most important: a search for the newest events with two or more conditions on the text, more than one thread and no count could leave out events of a stretch of at most 4,096 when it took longer than 1.5 ms, and list older ones instead. A field that only some of the added logs have was not treated as empty in the others, so that filters and counts by it were wrong until a merge. An open index took the table of counts of one log for a second one that looks the same, such as the log of another host. Expressions with a back reference to two repeats next to each other, as in <code>([a-z]+&#92;w*) .*&#92;1</code>, missed events where one character is repeated, and one way to count words of more than 165 bytes missed some. A search with two typos could give a wrong event for the right one when the last event of a segment is short or ends like the string. A disk that was full while an index was built could leave a cut file without an error. A merge on a network drive ended with an error after it was done, and one while the same program added logs could be refused. When two programs changed one index, the change of the first was lost without an error; now the second gets the error <code>Changed</code>. After <code>add</code>, <code>merge</code>, <code>delete</code> or <code>tabulate</code> had failed, as on a full disk, later changes by the same program could go wrong. In logs with forked sessions, <code>near</code> with only a filter and patterns against the rest counted copied events. A text that is null in a parquet file ended the build. What a killed <code>add</code> leaves is now removed by the next one.
 Four faults concerned servers only. A ranking by words (<code>rank_raw</code>) could miss events with almost the score of the last one shown, once logs were added to a piece (6 of 101,000 rankings while logs were added or merged, none of 361,000 otherwise). Copies of a piece in different states, as after adding logs to one of them, gave wrong answers without a sign; plans now hold the state of each piece (<code>serve.with_states</code>), and a server does not serve a piece that has changed. A search that stopped early without <code>count</code> gave a number of events that was too small; it is now -1, for unknown. And the reason named for a missing piece could be the wrong one.
 Two faults concerned the audit tools on logs with forked sessions. The survey of the whole index (<code>outline</code>) counted copied events in its totals and kinds of failures. And where a fork was forked again, events that a session made itself could be taken for copies and left out, in logs of Claude Code that name the copied event. For an index built before, <code>builders/forks.py</code> writes the file about copies again for each segment (18 to 31 seconds for 50 GB of logs). In 28,800 invented families of sessions no session lost an event of its own any more; in an index of 39 million real events nothing changed. Three limits stay. When a whole session was copied without a marker and did not go on, its events count once, but for the fork. <code>outline(session)</code> can name another fork of the same session as the origin. And when the log of the original session is missing, its copied events count nowhere unless <code>own=False</code> is given.</li>
+<li><b>v15, faster builds and a smaller index.</b> In turns on one node, building the index of 50 GB takes {m15("v15", "all") / 60:.1f} minutes instead of {m15("v14", "all") / 60:.1f}, with {m15("v15", "cpu_seconds") / 3600:.1f} hours of CPU time instead of {m15("v14", "cpu_seconds") / 3600:.1f}. The index is {s15["size"]["v15"] / 1e9:.0f} GB instead of {s15["size"]["v14"] / 1e9:.0f}, and the build needs {m15("v15", "peak_gb"):.0f} GB of memory (v14: {m15("v14", "peak_gb"):.0f}). Two builds at a time, one per socket, are done after {s15["sockets"]["v15"]["both"] / 60:.1f} minutes instead of {s15["sockets"]["v14"]["both"] / 60:.1f}.
+The slowest expressions gain most: 950 that agents wrote take 20 ms on average instead of 490, nearly all of it from the 10 slowest, and 0.88 ms instead of 0.93 in the median. Other searches take about as long as with v14: counting a string {t(ct15[0])} with v14 and {t(ct15[1])} with v15 (median), finding events {t(ev15[0])} and {t(ev15[2])} (median), and {t(ev15[1])} and {t(ev15[3])} for the slowest 1%. With nothing in memory, the newest 10 events of a session take {d15("newest, session")[1]:.2f} ms instead of {d15("newest, session")[0]:.2f}, and {d15("newest, session", 1)[1]:.0f} pages are read instead of {d15("newest, session", 1)[0]:.0f} (medians of 300).
+Opening an index costs more: it is now checked for damage, which takes {o15("cached", 0)[1]:.2f} s instead of {o15("cached", 0)[0]:.2f} when its files are in memory, and {o15("cached", 2)[1]:.1f} s of CPU time instead of {o15("cached", 2)[0]:.1f}. A program that opens the index for every search should keep it open or use a server. An index of v14 has to be built again.</li>
+<li><b>Answers that change with v15.</b> With <code>ignore_case</code>, the strings of <code>none</code> ignore case too, so such searches find less. <code>floor</code> keeps only events with a higher score. A filter <code>NotEq</code> on scores leaves out events without a score. <code>near(within=N)</code> counts the events of the session, not those of others in between, and <code>near(seconds=0)</code> means the same second. Servers raise the error <code>Missing</code> when a piece does not answer, unless told otherwise.</li>
+<li><b>Faults found while making v15.</b> A second reader of the logs, written without code of ours, compared the answers of the audit tools. In v14 they are wrong in logs in which several sessions take turns, or in which an agent makes several calls at once: <code>near</code> and the survey could name an event of another session, a failure could be given to the wrong call, copied events of forks were missed, and links between agents could name the wrong start when agents name it on every event. <code>rule</code> missed kinds of events that occur once or twice in an added log, and <code>storms</code> tries whose result came in a later log. A ranking ignored a phrase that occurs more than 5 million times. An expression with a long counted repeat could take many GB of memory on one long event, and a damaged file next to a good one in memory could make a server report errors for the good one.
+All are fixed and have tests. On the final version, {s15["checks"]["referee"]["compared"]:,} answers of searches were compared with PCRE2 and plain programs, {s15["checks"]["referee"]["different"]} different, and {s15["checks"]["audit"]["compared"]:,} values of the audit tools on {s15["checks"]["audit"]["logs"]} invented logs, {s15["checks"]["audit"]["different"]} different: some files that two sessions overwrote are left out in logs without times, with a note that the order is unknown, and some events are marked as in the same second because only 512 texts are read for finer times. On files that we had not used before, from {s15["checks"]["heldout"]["sources"]} of our sources, {s15["checks"]["heldout"]["python"]} searches were compared with Python over all bytes, {s15["checks"]["heldout"]["wrong"]} wrong, and {s15["checks"]["heldout"]["searches"]:,} answers were the same as before the repair.</li>
+<li><b>A fault found just before publishing.</b> The files that we had not used before showed that some counts of expressions took up to 5 times longer than with v14. A search chose its way after timing one text. It now times every text of its first 2 ms and then lets both ways take turns. The last check used newly drawn searches, but the same logs, so they are no longer unseen.</li>
+<li><b>Limits of v15.</b> Expressions with long counted gaps are still slow on events of many MB: <code>a[^x]{{900}}bq1</code> takes 0.2 to 5 s per MB, depending on the text. Two ways to run an expression take turns after 2 ms, and the losing one gets at most 1/16 of the time. For made-up texts the largest loss is 49 ms on 8 threads against 10 ms for the better way alone, and one of six real searches timed again now takes 16 ms instead of 6. When 950 different expressions run at the same time in 16 processes, single calls jump: 28 of 3,800 took over 3 times and 50 ms longer than with v14, often one of two calls in a row. The tables show the better of two calls. Seven such searches, repeated 640 times each on their own, never jumped. The cause is not known. Building is far too slow when many events are pieces of the same short text, cut at different places: 12 MB took 109 s, also with v14. A session that goes on in an added log is two parts for <code>near</code>, <code>read</code> and <code>sessions</code> until the logs are merged.</li>
 <li><b>Six segments</b> (measured with v6) are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
@@ -585,6 +614,7 @@ v10: scripts/old/run_v10.sbatch, the same with v9. The build (KEEP=.., TIMES=0) 
 v11: scripts/old/run_v11.sbatch with OLD_CODE= a checkout of v10 (commit 222a6157) for the times. pair.json and fit.json: ilogs_search/builders/add.py of both versions in turns on 128 threads, after a fault was removed that made builds slow (the builders asked for pages that were in memory). round7.json: several segments on one node (ilogs_search/builders/segments.py), servers (serve.py) and regular expressions.
 v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old/run_v12.sbatch: builds and all searches of both versions in turns (first round in the tables). round8.json: tests of single changes. short_events.json: a second segment of other logs.
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
+v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.
 v6 and v7 in turns: scripts/old/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.

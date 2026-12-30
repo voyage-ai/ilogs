@@ -540,9 +540,9 @@ struct Direct {
                     if (y.top <= t.lo)
                         continue;
                     u64 m = y.has & in;
-                    const u32* p = m ? N[0].e + y.at + __builtin_popcountll(y.has & ((m & -m) - 1)) : nullptr;
-                    for (; m; m &= m - 1) {
-                        const u32 x = *p++;
+                    const u8* const p = y.data(N[0].e);
+                    for (u32 i = m ? __builtin_popcountll(y.has & ((m & -m) - 1)) : 0; m; m &= m - 1) {
+                        const u32 x = y.get(p, i++);
                         if (x > t.lo) {
                             offer(x);
                             v.push_back({x, g * L2 + __builtin_ctzll(m)});
@@ -557,12 +557,12 @@ struct Direct {
                     if (y.top <= t.lo)
                         continue;
                     u64 m = y.has & in;
-                    const u32* p = m ? c.e + y.at + __builtin_popcountll(y.has & ((m & -m) - 1)) : nullptr;
-                    for (; m; m &= m - 1) {
+                    const u8* const p = y.data(c.e);
+                    for (u32 i = m ? __builtin_popcountll(y.has & ((m & -m) - 1)) : 0; m; m &= m - 1) {
                         const int j = __builtin_ctzll(m);
-                        w[j] = any >> j & 1 ? std::max(w[j], *p) : *p;
+                        const u32 x = y.get(p, i++);
+                        w[j] = any >> j & 1 ? std::max(w[j], x) : x;
                         any |= 1ULL << j;
-                        p++;
                     }
                 }
                 for (; any; any &= any - 1) {
@@ -594,7 +594,7 @@ struct Direct {
         const auto numbers = [&](u64 i) {
             for (auto& c : N)
                 if (c.g[i].top > t.lo)
-                    hint_pages(c.e + c.g[i].at, __builtin_popcountll(c.g[i].has) * 4);
+                    hint_pages(c.g[i].data(c.e), c.g[i].bytes());
         };
         if (g_on_disk) {
             const auto both = [&](auto f) {
@@ -800,74 +800,32 @@ struct Scan {
             _mm256_storeu_si256((__m256i*)(m + 4 * g), x);
             r |= (u32)!_mm256_testz_si256(x, x) << g;
         };
-        if (b == 512) {
+        if (Grams::form(b) == Grams::ALL) {
             for (; gr; gr &= gr - 1) {
                 const int g = __builtin_ctz(gr);
                 keep(g, _mm256_loadu_si256((const __m256i*)(p + 32 * g)));
             }
             return r;
         }
-        if (b <= Grams::FEW_BYTES || Grams::form(b) == Grams::BYTES) {
-            u64 t[GW];
+        u64 t[GW];
+        if (Grams::form(b) != Grams::FEW)
+            Grams::spread(p, b, [&](u32 i, __m512i x) { _mm512_storeu_si512(t + 8 * i, x); });
+        else {
             for (u32 x = gr; x; x &= x - 1) {
                 const int g = __builtin_ctz(x);
                 _mm256_storeu_si256((__m256i*)(t + 4 * g), _mm256_setzero_si256());
             }
-            if (b > Grams::FEW_BYTES)
-                Grams::spread(p, [&](u32 i, __m512i x) { _mm512_storeu_si512(t + 8 * i, x); });
-            else {
-                alignas(32) u16 v[16];
-                __m256i x;
-                const u32 n = Grams::few(p, b, x);
-                _mm256_store_si256((__m256i*)v, x);
-                for (u32 i = 0; i < n; i++)
-                    if (gr >> (v[i] >> 8) & 1)
-                        t[v[i] >> 6] |= 1ULL << (v[i] & 63);
-            }
-            for (; gr; gr &= gr - 1) {
-                const int g = __builtin_ctz(gr);
-                keep(g, _mm256_loadu_si256((const __m256i*)(t + 4 * g)));
-            }
-            return r;
+            alignas(32) u16 v[16];
+            __m256i x;
+            const u32 n = Grams::few(p, b, x);
+            _mm256_store_si256((__m256i*)v, x);
+            for (u32 i = 0; i < n; i++)
+                if (gr >> (v[i] >> 8) & 1)
+                    t[v[i] >> 6] |= 1ULL << (v[i] & 63);
         }
-        alignas(32) u16 o[16];
-        {
-            __m256i x = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i*)p));
-            x = _mm256_add_epi16(x, _mm256_slli_si256(x, 2));
-            x = _mm256_add_epi16(x, _mm256_slli_si256(x, 4));
-            x = _mm256_add_epi16(x, _mm256_slli_si256(x, 8));
-            x = _mm256_add_epi16(
-                x, _mm256_set_m128i(_mm_set1_epi16((short)_mm256_extract_epi16(x, 7)), _mm_setzero_si128()));
-            _mm256_store_si256((__m256i*)o, x);
-        }  // ends of the groups
-        const __m512i bit = _mm512_set1_epi64(0x8040201008040201LL);
-        p += 16;
         for (; gr; gr &= gr - 1) {
             const int g = __builtin_ctz(gr);
-            const u32 k = p[g - 16];
-            const u8* q = p + o[g] - k;
-            u64* w = m + 4 * g;
-            u64 t[4] = {};
-            if (k) {
-                const __m512i T = _mm512_broadcast_i64x4(_mm256_loadu_si256((const __m256i*)w));
-                for (u32 i = 0; i < k; i += 64) {
-                    const __mmask64 in = k - i >= 64 ? ~0ULL : (1ULL << (k - i)) - 1;
-                    const __m512i v = _mm512_maskz_loadu_epi8(in, q + i),
-                                  x = _mm512_permutexvar_epi8(
-                                      _mm512_and_si512(_mm512_srli_epi16(v, 3), _mm512_set1_epi8(31)),
-                                      T);  // are they in m? looked up in its 256 bits, 64 at once
-                    for (u64 h = _mm512_mask_test_epi8_mask(
-                             in, x, _mm512_shuffle_epi8(bit, _mm512_and_si512(v, _mm512_set1_epi8(7))));
-                         h; h &= h - 1) {
-                        const u8 c = q[i + __builtin_ctzll(h)];
-                        t[c >> 6] |= 1ULL << (c & 63);
-                    }
-                }
-            }
-            r |= (u32)((w[0] = t[0]) || t[1] || t[2] || t[3]) << g;
-            w[1] = t[1];
-            w[2] = t[2];
-            w[3] = t[3];
+            keep(g, _mm256_loadu_si256((const __m256i*)(t + 4 * g)));
         }
         return r;
     }
@@ -948,10 +906,10 @@ struct Scan {
                     u32 b;
                     const u8* p = Grams::at(c, s[i].z, b);
                     at[i] = {p, b};
-                    for (u32 o = 0; o < b; o += 64)
+                    for (u32 o = 0; o < Grams::size(b); o += 64)
                         hint(p + o);
                     if (b)
-                        hint(p + b - 1);
+                        hint(p + Grams::size(b) - 1);
                 }
             for (int i = 0; i < k; i++)
                 if (l.seen[i]) {
@@ -959,7 +917,7 @@ struct Scan {
                     const u32 b = at[i].second;
                     u32 r = 0;
                     if (b) {
-                        if (first && s[i].full && b < 512) {
+                        if (first && s[i].full && Grams::form(b) != Grams::ALL) {
                             l.m[i].fill(0);
                             Grams::set(p, b, l.m[i].data());
                             r = groups(l.m[i].data());

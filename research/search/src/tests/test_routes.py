@@ -141,6 +141,7 @@ if __name__ == "__main__":
             lines = r.choice(texts).decode("utf-8", "replace").split("\n")  # ^ and $ are at lines
             line, m = r.choice(lines), r.randint(1, 12)
             start, end = re.escape(line[:m]), re.escape(line[-m:])
+            letter = r.choice("aelnrst")
             q["regex"] = r.choice(
                 [
                     x[0] + r"\w*",
@@ -155,6 +156,16 @@ if __name__ == "__main__":
                     f"{x[0]}$" + r.choice(["", x[1]]),
                     f"^({start}|{x[1]})",
                     f"({end}|{x[1]})$",
+                    # strings that a segment is asked for as they are (Needed): cut at letters in both cases, more than
+                    # one way, optional and repeated parts, what lookarounds find, events with line breaks
+                    f"[{letter}{letter.upper()}]{x[1]}",
+                    f"({x[0]}|{x[1]}).{{0,30}}({x[2]}|{start})",
+                    f"({x[0]})?{x[1]}",
+                    f"({x[0][:6]}){{2,3}}",
+                    f"(?=.*{x[0]}).*{x[1]}",
+                    f"(?!{x[0]}){start}",
+                    end + r.choice(["\n", r"\n"]),
+                    f"(?i:{x[0]}){x[1]}",
                 ]
             )
         elif c < 0.8:
@@ -223,7 +234,9 @@ if __name__ == "__main__":
     for x in A:
         assert sum(f.endswith("route.bin") for f in x.ix.files()) == 1 + (n - 1) % 3, x.groups["routes"]
         assert sum(k for _, k in x.groups["routes"]) == (n - 1) // 3 * 3
-        assert len([f for f in os.listdir(work + "/new") if f.startswith("routes")]) == len(x.groups["routes"])
+        assert len([f for f in os.listdir(work + "/new") if re.fullmatch(r"routes_\d+.bin", f)]) == len(
+            x.groups["routes"]
+        )
         for t in r.sample(texts, 100):
             q = dict(text=t[:30], limit=0, count=True)
             assert (

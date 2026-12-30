@@ -40,7 +40,7 @@ struct Counts {
         Region& r = s.tree.full_file;
         const CtHeader* const x = (const CtHeader*)r.held(0, sizeof(CtHeader));
         if (x->magic != CT_MAGIC || x->n != s.h.n || x->ndocs != s.h.ndocs)
-            throw std::runtime_error("bad counts.bin " + s.dir);
+            throw std::runtime_error(Region::unfit(s.dir + "/counts.bin"));
         cl = (const CtClass*)r.held(sizeof(CtHeader), x->at_data - sizeof(CtHeader));  // and all that is per class
         extra = (const u32*)(cl + x->nclass);
         values = (const CtValue*)(extra + x->nextra);

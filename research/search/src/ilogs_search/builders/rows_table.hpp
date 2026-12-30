@@ -251,11 +251,27 @@ struct RowsBuilder {
     Memory of_found;
     RtHeader h;
     Zeros<RowLine> L;
-    std::vector<std::vector<u64>> pc;  // per chunk: the row every piece points at
+    // items that stay as they are, in a Memory: as vectors of many threads they would wait for each other to get it
+    template <class X> struct Fixed {
+        X* p = nullptr;
+        u64 n = 0;
+        size_t size() const { return n; }
+        const X& operator[](u64 i) const { return p[i]; }
+        const X* begin() const { return p; }
+        const X* end() const { return p + n; }
+        void take(std::vector<X>& v, Memory::Part& mem) {  // and leaves v empty
+            n = v.size();
+            p = n ? (X*)mem.get((n * sizeof(X) + 63) / 64 * 64) : nullptr;
+            std::copy(v.begin(), v.end(), p);
+            v.clear();
+        }
+    };
+    std::vector<Fixed<u64>> pc;  // per chunk: the row every piece points at
     struct Led {
         u64 row, n, at;
     };
-    std::vector<std::vector<Led>> led;    // per chunk, in order: rows with own entries that lead to rows [at, at + n)
+    std::vector<Fixed<Led>> led;          // per chunk, in order: rows with own entries that lead to rows [at, at + n)
+    Memory of_chunks;
     std::vector<u64> pb;                  // pieces before every chunk
     Zeros<RtLine> Z;                      // the lines as stored
     std::vector<std::vector<RtBits>> ov;  // per chunk: the bitmaps of lines with too many borders
@@ -278,39 +294,46 @@ struct RowsBuilder {
             Off x;
             u8 c;
         };
-        std::vector<std::vector<Found>> part(chunks);
+        std::vector<Fixed<Found>> part(chunks);
+        Memory memory;
         std::vector<std::array<u64, 256>> at(chunks + 1);
-#pragma omp parallel for schedule(dynamic, 1)
-        for (u64 b = 0; b < chunks; b++) {
-            const u64 a = b * ROWS;
-            u64 to[256], own = a, own_end = a;  // to: where the next row with byte c leads
-            for (int c = 0; c < 256; c++)
-                to[c] = s.h.C[c] + (s.bwt.supers[a / RSB * 256 + c] >> 8);
-            at[b].fill(0);
-            W.runs(
-                a, std::min(n, a + ROWS), [&](u8 c, u64 k) { to[c] += k; },
-                [&](u8 c, u64 x, u64 e) {
-                    const u64 t = to[c];
-                    to[c] += e - x;
-                    if (e - x < opt.short_run || c >= 0xFA) {
-                        if (x != own_end) {
-                            fill(X, own, own_end);
-                            own = x;
-                        }
-                        own_end = e;
-                    } else
-                        stretches(X, x, e, [&](u64 y, u64 z, bool on) {
-                            if (on)
-                                return;
-                            part[b].push_back({{y, t + (y - x), z - y}, c});
-                            at[b][c]++;
-                            if (z - y >= Off::LONG) {
-#pragma omp critical
-                                longer.push_back({y, z - y});
+#pragma omp parallel
+        {
+            std::vector<Found> some;
+            Memory::Part mem(memory);
+#pragma omp for schedule(dynamic, 1)
+            for (u64 b = 0; b < chunks; b++) {
+                const u64 a = b * ROWS;
+                u64 to[256], own = a, own_end = a;  // to: where the next row with byte c leads
+                for (int c = 0; c < 256; c++)
+                    to[c] = s.h.C[c] + (s.bwt.supers[a / RSB * 256 + c] >> 8);
+                at[b].fill(0);
+                W.runs(
+                    a, std::min(n, a + ROWS), [&](u8 c, u64 k) { to[c] += k; },
+                    [&](u8 c, u64 x, u64 e) {
+                        const u64 t = to[c];
+                        to[c] += e - x;
+                        if (e - x < opt.short_run || c >= 0xFA) {
+                            if (x != own_end) {
+                                fill(X, own, own_end);
+                                own = x;
                             }
-                        });
-                });
-            fill(X, own, own_end);
+                            own_end = e;
+                        } else
+                            stretches(X, x, e, [&](u64 y, u64 z, bool on) {
+                                if (on)
+                                    return;
+                                some.push_back({{y, t + (y - x), z - y}, c});
+                                at[b][c]++;
+                                if (z - y >= Off::LONG) {
+#pragma omp critical
+                                    longer.push_back({y, z - y});
+                                }
+                            });
+                    });
+                fill(X, own, own_end);
+                part[b].take(some, mem);
+            }
         }
         std::sort(longer.begin(), longer.end());
         for (int c = 0; c < 256; c++)  // runs with the same byte lead to rows in the same order
@@ -329,7 +352,6 @@ struct RowsBuilder {
                 const u64 t = x.x.to();
                 __atomic_fetch_or(&first[t / LB].w[t % LB >> 6], 1ULL << (t % LB & 63), __ATOMIC_RELAXED);
             }
-            std::vector<Found>().swap(part[b]);
         }
         line_counts(first, lines, omp_get_max_threads());
     }
@@ -460,8 +482,9 @@ struct RowsBuilder {
         big_drop(first, (n / LB + 1) * sizeof(Line));
     }
 
-    // Lines of chunk c from its pieces v, which are in order: every row that is in none has an own entry
-    void cut_chunk(u64 c, const Piece* v, size_t m) {
+    // Lines of chunk c from its pieces v, which are in order: every row that is in none has an own entry. The row that
+    // every piece points at to `at_row`, and the rows that lead elsewhere to `leads`
+    void cut_chunk(u64 c, const Piece* v, size_t m, std::vector<u64>& at_row, std::vector<Led>& leads) {
         const u64 LR = RowTab::LR;
         for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++) {
             RowLine& x = L[l] = RowLine();
@@ -473,13 +496,13 @@ struct RowsBuilder {
             for (u64 row = v[i].row, at = v[i].at, e = row + v[i].n; row < e;) {
                 const u64 l = row / LR, z = std::min(e, (l + 1) * LR), k = z - row;
                 if (k < opt.least || v[i].k > opt.far)
-                    led[c].push_back({row, k, at});
+                    leads.push_back({row, k, at});
                 else {
                     RowLine& x = L[l];
                     // a piece that goes on where the one before ends, in both places, is the same piece
                     if (row != end || at != to || row == l * LR) {
                         x.st[row % LR >> 6] |= 1ULL << (row % LR & 63);
-                        pc[c].push_back(at);
+                        at_row.push_back(at);
                     }
                     for (u64 a = row % LR, b = a + k; a < b;) {
                         const u64 y = std::min(b, (a | 63) + 1);
@@ -504,32 +527,49 @@ struct RowsBuilder {
         led.resize(chunks);
 #pragma omp parallel
         {
-            std::vector<std::vector<Piece>> in(per);
-            std::vector<Piece> v;
+            Items<Piece> in, v;
+            std::vector<u64> of(per + 1);  // where the pieces of every chunk of the group are in `in`
+            std::vector<u64> at_row;
+            std::vector<Led> leads;
+            Memory::Part mem(of_chunks);
             std::vector<u64> bit(ROWS / 64);
             std::vector<u32> before(ROWS / 64);
 #pragma omp for schedule(dynamic, 1)
             for (size_t g = 0; g < found.size(); g++) {
+                std::fill(of.begin(), of.end(), 0);
                 for (const Pieces& x : found[g])
                     for (u64 i = 0; i < x.n; i++)
-                        in[x.p[i].row / ROWS - g * per].push_back(x.p[i]);
+                        of[x.p[i].row / ROWS - g * per + 1]++;
+                for (u64 c = 0; c < per; c++)
+                    of[c + 1] += of[c];
+                if (in.size() < of[per]) {
+                    Items<Piece>().swap(in);  // (not copied)
+                    in.resize(of[per] + of[per] / 4);
+                }
+                for (const Pieces& x : found[g])
+                    for (u64 i = 0; i < x.n; i++)
+                        in[of[x.p[i].row / ROWS - g * per]++] = x.p[i];
                 for (u64 c = g * per; c < std::min(chunks, (g + 1) * per); c++) {
-                    auto& u = in[c - g * per];  // in order of their first rows, which are all different
+                    // in order of their first rows, which are all different (`of` is now where they end)
+                    const Piece *const u = in.data() + (c > g * per ? of[c - g * per - 1] : 0),
+                                *const u1 = in.data() + of[c - g * per];
                     std::fill(bit.begin(), bit.end(), 0);
-                    for (const Piece& p : u)
-                        bit[p.row % ROWS >> 6] |= 1ULL << (p.row & 63);
+                    for (const Piece* p = u; p < u1; p++)
+                        bit[p->row % ROWS >> 6] |= 1ULL << (p->row & 63);
                     u32 k = 0;
                     for (size_t i = 0; i < bit.size(); i++) {
                         before[i] = k;
                         k += __builtin_popcountll(bit[i]);
                     }
-                    v.resize(u.size());
-                    for (const Piece& p : u) {
-                        const u64 r = p.row % ROWS;
-                        v[before[r >> 6] + __builtin_popcountll(bit[r >> 6] & ((1ULL << (r & 63)) - 1))] = p;
+                    if (v.size() < k)
+                        v.resize(k + k / 4);
+                    for (const Piece* p = u; p < u1; p++) {
+                        const u64 r = p->row % ROWS;
+                        v[before[r >> 6] + __builtin_popcountll(bit[r >> 6] & ((1ULL << (r & 63)) - 1))] = *p;
                     }
-                    cut_chunk(c, v.data(), v.size());
-                    u.clear();
+                    cut_chunk(c, v.data(), k, at_row, leads);
+                    pc[c].take(at_row, mem);
+                    led[c].take(leads, mem);
                 }
             }
         }
@@ -677,12 +717,12 @@ struct RowsBuilder {
                 pieces.put(entry(pc[c][i]), pw);
             }
             pieces.end();
-            std::vector<u64>().swap(pc[c]);
             own_events(c);
         }
         Z.drop();
         L.drop();
         X.drop();
+        of_chunks.clear();
         kept.memory.clear();
     }
     // the events of the rows of chunk c with own entries
@@ -700,7 +740,6 @@ struct RowsBuilder {
             for (u64 i = 0; i < x.n; i++)
                 if (!kept.has(x.row + i))
                     to[k++] = x.at + i;
-        std::vector<Led>().swap(led[c]);
         for (size_t i = 0; i < k; i++) {
             if (i + 32 < k)
                 __builtin_prefetch(&kept.blocks[to[i + 32] / KeptEvents::BLOCK]);
@@ -772,6 +811,12 @@ struct RowsBuilder {
         f.put(&m, sizeof m, 0);
         f.put(newest.data(), newest.size() * 4, sizeof m);
         f.close();
+        std::vector<u32>().swap(newest);
+    }
+
+    void drop() {
+        big_drop(file, RowTab::bytes(h));
+        file = nullptr;
     }
 
     // rows.bin and mx.bin of the index in dir, once make() is done
@@ -779,7 +824,16 @@ struct RowsBuilder {
         const u64 B = RowTab::bytes(h);
         const FilePieces f(dir + "/rows.bin", B);
         // the system takes one write to a file at a time, so more threads are no faster; the others check meanwhile
-        std::thread out([&] { put_all(f, file, B, 4); });
+        // What is written gives back its memory at once, as others may need more meanwhile (the sets of events)
+        std::thread out([&] {
+            constexpr u64 C = 1 << 26;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(4)
+            for (u64 a = 0; a < B; a += C) {
+                f.put(file + a, std::min(C, B - a), a);
+                if (a + C <= B)
+                    as_file(f.fd, file + a, a, C);
+            }
+        });
         std::thread newest([&] { write_newest(dir); });
         const u64 bad = wrong_blocks();
         out.join();
@@ -787,8 +841,6 @@ struct RowsBuilder {
         if (bad)
             throw std::runtime_error("rows: " + std::to_string(bad) + " wrong blocks");
         f.close();
-        big_drop(file, B);
-        file = nullptr;
         printf(
             "rows.bin %.2f GB (lines %.2f, bitmaps %.2f, pieces %.2f, entries %.2f): %.4f of the rows with own entries "
             "(%llu bits), %.2f pieces per 64 rows, %.1f found per 64 rows\n",

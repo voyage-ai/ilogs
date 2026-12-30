@@ -49,7 +49,7 @@ inline bool Runner::gate_ok(const Gate& g, const Cand& c, int skip, bool sure, T
     }
     if (q.fz && !(g.fz ? g.fuzzy_in(p, len, c.u, g.end(c.u)) : q.fz->in(p, len)))
         return false;
-    return !re || matches(p, len, t, &g, c.u, c.d);
+    return !re || matches(c.d, p, len, t, &g, c.u);
 }
 
 // the candidates in v, in this order, that pass; f returns false to stop. Memory of the next ones is fetched ahead.
@@ -76,11 +76,18 @@ inline size_t Runner::check(const Gate& g, const std::vector<Cand>& v, int skip,
     if (raw)
         for (size_t i = 0; i < std::min<size_t>(v.size(), 6); i++)
             pf(i);
+    size_t starts = 24, texts = 6;  // on a disk: asked for up to there, the further ahead the more were looked at
     for (size_t i = 0; i < v.size(); i++) {
+        if (raw && g_on_disk) {
+            for (; starts < std::min(v.size(), i + 4 * std::min<size_t>(i + 6, 64)); starts++)
+                hint(&s.doc_start[v[starts].d]);
+            for (; texts < std::min(v.size(), i + std::min<size_t>(i + 6, 64)); texts++)
+                pf(texts);
+        }
         if (raw) {
-            if (i + 24 < v.size())
+            if (!g_on_disk && i + 24 < v.size())
                 hint(&s.doc_start[v[i + 24].d]);
-            if (i + 6 < v.size())
+            if (!g_on_disk && i + 6 < v.size())
                 pf(i + 6);
             if (i % 8 == 7 && (now() > end || (stop && stop())))
                 return i;
@@ -462,7 +469,7 @@ inline bool Runner::left_ok(const Scan& S, const Gate& g, const Cand& c, Th& t) 
     }
     if (q.re) {
         need();
-        if (!matches(p, len, t))
+        if (!matches(c.d, p, len, t))
             return false;
     }
     return true;
@@ -746,6 +753,21 @@ inline bool Runner::gated(Gate& g, u64& from, std::vector<u64>& out, int T, doub
     if (T > 1)
         gs.assign(T, g);
     const bool sure = g.sure();
+    // On a disk: the lists of the zones [.., asked) are asked for together, twice as many each time
+    u64 asked = ~0ULL, more = 1;
+    Round round;
+    const auto ask = [&](u64 z, u64 z0) {
+        if (!g_on_disk || z >= asked)
+            return;
+        const u64 to = std::min(asked, z + 1);
+        asked = to - std::min(more, to - z0);
+        more = std::min<u64>(2 * more, 64);
+        for (const bool data : {false, true}) {
+            for (u64 i = asked; i < to && g.rx.on; i++)
+                g.rx.ask(*G, i, data, round);
+            round.send();
+        }
+    };
     while (from > q.f.d0 && out.size() < q.k) {
         if (now() >= end)
             return false;
@@ -754,6 +776,7 @@ inline bool Runner::gated(Gate& g, u64& from, std::vector<u64>& out, int T, doub
             std::vector<Cand> v;
             Th t;
             for (u64 z = z1 + 1; z-- > z0 && out.size() < q.k && now() < end;) {
+                ask(z, z0);
                 if (cands(g, z, 0, from, v)) {
                     const size_t c = check(g, v, -1, sure, t, end, [&](u64 d) {
                         out.push_back(d);
@@ -820,7 +843,7 @@ inline Gate Runner::lists(const Grams* G) const {
         return Gate(s, G ? *G : NOGRAMS, q.all, q.none);
     RxGate x;
     if (G && q.rx->fw && !(rx_off() & 2))
-        x.open(*G, q.rx->T, q.rx->behind, q.rx->pairs);
+        x.open(*G, q.rx->T, s.h.C, q.rx->behind, q.rx->pairs);
     if (x.on && !x.rest.empty() && P.ok)
         x.on = false;
     if (x.on && !x.rest.empty()) {
@@ -861,10 +884,13 @@ inline std::vector<std::pair<u64, u64>> Runner::ranges() const {
 // all matches of the regular expression as rows, if there are few different ones; they drive the query unless a
 // clause next to the expression is rarer
 inline void Runner::rx_drive(u64 steps) {
-    if (!q.re || !q.rx || !q.rx->bw || rx_off() & 1)
+    if (!q.re || !q.rx || rx_off() & 1)
+        return;
+    const RxNfa* const back = q.rx->backward(s.h.C);
+    if (!back)
         return;
     found.clear();
-    if (!rx_rows(s, *q.rx->bw, steps, found))
+    if (!rx_rows(s, *back, steps, found))
         return;
     u64 t = 0;
     for (auto& x : found)

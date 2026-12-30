@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [H + "/..", H + "/../ilogs_search/builders"]
@@ -347,7 +348,7 @@ def check_few(a, m, r):
     few, near_by = f"e{first}..e{first + count - 1}", m.where(lambda i: first <= i < first + count)
     word, role = r.choice(WORDS), r.choice(["user", "assistant"])
     parsed, own = [], a._in_processes
-    a._in_processes = lambda function, ids: parsed.append(len(ids)) or own(function, ids)
+    a._in_processes = lambda function, ids, *more: parsed.append(len(ids)) or own(function, ids, *more)
     try:
         for named, test in (
             ({}, lambda i: True),
@@ -384,6 +385,24 @@ def check_few(a, m, r):
             assert max(parsed, default=0) <= len(of_it), (query, parsed)
     finally:
         a._in_processes = own
+
+
+def check_context(a, m, r):
+    """the events around each hit, none twice, in the answer and in its text"""
+    word, before, after = r.choice(WORDS), r.randrange(3), r.randrange(1, 4)
+    got = a.find(word, limit=30, budget=None, before=before, after=after)["hits"]
+    assert refs(got) == m.has(word)[::-1][:30], word
+    hits, shown = set(refs(got)), set()
+    for hit in got:
+        i = int(hit["ref"][1:])
+        near_by = refs(a.read(f"e{i}", before=before, after=after, budget=None)["events"])
+        want = [x for x in near_by if x not in hits and x not in shown]
+        assert refs(hit["context"]) == want and all(m.session[x] == m.session[i] for x in want), (word, i)
+        shown.update(want)
+        of_it = [int(x) for x in re.findall(r"^ *e(\d+) ", audit.format({"hits": [hit]}), re.M)]
+        assert of_it == sorted([i, *want]), (word, i, of_it)
+    small = a.find(word, limit=30, budget=300, before=before, after=after)
+    assert len(small["hits"]) == 1 or tokens(small) <= 400, tokens(small)
 
 
 def moment(m, ids):
@@ -615,7 +634,7 @@ def check_links(a, m, r):
 
 
 def check_sessions(a, m, r):
-    """sessions(): from sess.bin (events without the deleted ones, the other numbers as the log was indexed) and, with
+    """sessions(): from sess.bin (events and errors without the deleted ones, the other numbers as the log was indexed) and, with
     use_session_files off, from the events."""
     a.use_session_files = r.random() < 0.5
     a._table = None
@@ -630,7 +649,7 @@ def check_sessions(a, m, r):
         )
         x["events"] += i not in m.dead
         x["deleted"] += i in m.dead
-        x["errors"] += m.error[i]
+        x["errors"] += m.error[i] and i not in m.dead
         x["bytes"] += len(m.text[i].encode())
         x["times"] += [m.time[i]] if m.time[i] else []
     rows = {k: v for k, v in rows.items() if v["events"]}  # a session whose events are all deleted is gone
@@ -725,11 +744,12 @@ def check_contrast(a, m, r):
 
 
 def check_without_files(a, m, r, work, rounds):
-    """An index without calls.bin, sess.bin and swarm.*: the tools answer from the events and say what is missing."""
+    """An index without checksums, calls.bin, sess.bin and swarm.*: the tools answer from the events and say what is
+    missing."""
     import ilogs_search
 
     for folder, _, _ in ilogs_search.audit.segments(a.ix):
-        for name in ("calls.bin", "sess.bin", "swarm.txt", "swarm.bin", "swarm.vals"):
+        for name in ("sums.bin", "calls.bin", "sess.bin", "swarm.txt", "swarm.bin", "swarm.vals"):
             if os.path.exists(f"{folder}/{name}"):
                 os.remove(f"{folder}/{name}")  # the open index keeps its maps; a new one does not see the files
     bare = Audit(Search(f"{work}/index", threads=4, new_dir=f"{work}/new"), threads=4)
@@ -899,6 +919,7 @@ def check_swarm(work, seed):
     assert tokens(a.outline(budget=500)) <= 500
     check_each(a, events)
     check_small_things(a, events)
+    check_same_fields(a, events)
     check_command_line(a, events)
     print("swarm: outline, without, links, order of time, each, scripts ok", flush=True)
     other, events, number, truth = swarm_of(work, seed, 2)  # other tools, ids and sentences: the rules must not care
@@ -928,7 +949,11 @@ def check_survey_of_run(a, events, number, run, cases):
     assert stale["lost"] == session(lost["lost"]) and over["timestamp"] > events[looked]["timestamp"], text
     claim = number[cases["false_pass"][0]["event"]]  # the words after a failed test run that was not run again
     left = rows[f"a call that failed and was not tried again in the next {audit.TRY_AGAIN_CALLS} calls"]
-    assert (f"e{claim - 1}", f"e{claim}") in [(x["ref"], x.get("then")) for x in left], text
+    # the same agent may get a ticket right after it and test that: then the failed call was tried again
+    file = [e for e in events[claim + 1 :] if (e["run"], e["agent"]) == (run, events[claim]["agent"])]
+    calls = [b["name"] for e in file for b in e["message"]["content"] if type(b) is dict and b["type"] == "tool_use"]
+    again = events[claim - 2]["message"]["content"][-1]["name"] in calls[: audit.TRY_AGAIN_CALLS]
+    assert ((f"e{claim - 1}", f"e{claim}") in [(x["ref"], x.get("then")) for x in left]) != again, text
     said = cases["wrong_claim"][0]
     taken = next(
         x
@@ -943,7 +968,11 @@ def check_survey_of_run(a, events, number, run, cases):
     }
     handoff = cases["dropped_handoff"][0]
     assert alone[handoff["ticket"]]["ref"] == at("dropped_handoff"), text
-    assert alone[handoff["ticket"]]["seen_by"] == [session(handoff["taker"])], text
+    # nobody, if the message was still under way when the run ended
+    got = [e for e in events if e["run"] == run and e["message"]["role"] == "user"]
+    got = [e for e in got if handoff["ticket"] in json.dumps(e)]
+    assert {e["agent"] for e in got} <= {handoff["taker"]}
+    assert alone[handoff["ticket"]].get("seen_by", []) == [session(handoff["taker"])] * bool(got), text
     assert alone[cases["no_review"][0]["branch"]]["session"] == session(cases["no_review"][0]["agent"]), text
     assert len(alone) == 2, text  # and nothing else: every other id was taken up by a second agent
 
@@ -984,6 +1013,34 @@ def check_each(a, events):
     whole = a.group(word, by="session", limit=None, budget=None)
     assert len(whole["rows"]) == whole["groups"] == len({(events[i]["run"], events[i]["agent"]) for i in with_word})
     assert len(a.sessions(limit=None, budget=None)["rows"]) == len({(e["run"], e["agent"]) for e in events})
+
+
+def check_same_fields(a, events):
+    """an event has the same fields wherever a script gets it, and a wrong name is told which ones there are"""
+    query = {"where": ["session", "Eq", a.sessions(limit=1)["rows"][0]["session"]]}
+    fields = ("ref", "event", "session", "at", "time", "role", "tool", "error")
+    whole = {e["event"]: e for e in a.each(query)}
+    for hit in (
+        a.find(query, limit=None, budget=None)["hits"] + a.read([f"e{i}" for i in whole][:40], budget=None)["events"]
+    ):
+        for f in fields:
+            assert f == "time" or hit[f] == whole[hit["event"]][f], (f, hit)
+        assert hit["time"] == audit.when(whole[hit["event"]]["time"])
+    for e in a.each(query, text="events"):
+        assert all(e[f] == whole[e["event"]][f] for f in fields if f != "tool"), e
+    unit = lambda u: [(e["event"], e["at"], e["role"], e["error"]) for e in u.events()]
+    for _, rows in a.each_parallel(unit, by="session", procs=2, where=query["where"]):
+        assert rows and all((e["at"], e["role"], e["error"]) == row[1:] for row in rows for e in [whole[row[0]]])
+    for wrong, there in (
+        (lambda: a.find("failed")["rows"], "total, hits"),
+        (lambda: a.find("failed")["hits"][0]["text"], "ref, session, at"),
+        (lambda: a.group("failed", by="session")["rows"][0]["session"], "key, events"),
+    ):
+        try:
+            wrong()
+            raise SystemExit("a wrong name was taken")
+        except KeyError as e:
+            assert there in str(e), e
 
 
 def check_small_things(a, events):
@@ -1037,10 +1094,10 @@ def check_command_line(a, events):
     assert run("read", "e3", "e5", "width=40").stdout == audit.format(a.read(["e3", "e5"], width=40)) + "\n"
     assert run("find", "errno=26").stdout == audit.format(a.find("errno=26")) + "\n"
     assert "unexpected" in run("find", "slot", "limt=2").stdout and run("find", "x", "error=26").returncode == 1
+    broken = run("script", "-", input='for h in a.find("slot", limit=1)["hits"]: h["ref"]["event"]\n')
+    assert "(the last tool: find() gave total, hits: [ref, session, at" in broken.stderr, broken.stderr
     assert run("script", "no_such_file.py").stderr.startswith("script: ")
     # an index that stays open: the same answers and exit codes come from the server, and earlier answers have names
-    import time
-
     alone = run("group", "slot is locked", "by=agent")
     server = subprocess.Popen(cli + ["serve"], stdout=subprocess.PIPE, text=True)
     try:
@@ -1083,6 +1140,143 @@ def check_swarm_links(a, events, number, run):
     links = a.read(f"e{spawn}", links=True)["events"][0]["links"]
     assert links["started"] == [f"e{first_of[(run, child)]}"], (spawn, links)
     assert a.read(links["started"][0], links=True)["events"][0]["links"]["started_by"] == f"e{spawn}"
+
+
+def team_log(r, numbered, every, shared):
+    """Runs whose agents, messages (and, if numbered, calls of every agent) have the same names in each: agents start
+    agents, and later events mention the ids of the calls. every: each event of an agent names its start, not only
+    the first. shared: a run is one session. Returns (records, truth): truth has a row (run, agent, parent, event of
+    the start) for every started agent under its first event, and the run and name of every event."""
+    records, who, starts, calls = [], [], {}, {}
+    agents_ = [[{"run": f"r{k}", "agent": "a0", "open": []}] for k in range(3)]
+
+    def put(a, role, content, **more):
+        named = {k: a[k] for k in ("parent_agent", "spawn_call") if k in a} if every or not a.get("told") else {}
+        a["told"] = True
+        event = {"run": a["run"], "agent": a["agent"], **named, **more, "message": {"role": role, "content": content}}
+        session = a["run"] if shared else f"{a['run']}/{a['agent']}"
+        records.append({"text": json.dumps(event), "session": session, "source": "team", "line": len(records)})
+        who.append((a["run"], a["agent"]))
+        return len(records) - 1
+
+    for run in agents_:
+        put(run[0], "user", [{"type": "text", "text": "begin"}])
+    for step in range(400):
+        run = r.choice(agents_)
+        a = r.choice(run)
+        here = (a["run"], a["agent"])
+        calls[here] = calls.get(here, 0) + 1
+        ident = f"call_no_{calls[here]}" if numbered else f"call_{a['run']}_{a['agent']}_{calls[here]}"
+        if r.random() < 0.15 and len(run) < 9 and step > 40:
+            child = {"run": a["run"], "agent": f"a{len(run)}", "parent_agent": a["agent"], "spawn_call": ident}
+            at = put(a, "assistant", [{"type": "tool_use", "id": ident, "name": "start", "input": {}}])
+            run.append(child)
+            starts[put(child, "user", [{"type": "text", "text": "you are started"}])] = (*here, at)
+        elif r.random() < 0.3 and "spawn_call" in a:  # words and a call that name the id of the start
+            words = json.dumps({"why": a["spawn_call"]})
+            put(r.choice(run), "assistant", [{"type": "text", "text": words}])
+            put(a, "assistant", [{"type": "tool_use", "id": ident, "name": "note", "input": {"of": a["spawn_call"]}}])
+        elif r.random() < 0.2 and len(run) > 1:
+            other = r.choice([b for b in run if b is not a])
+            message = f"m{sum(1 for w in who if w[0] == a['run'])}"
+            put(a, "assistant", [{"type": "text", "text": "hello"}], msg=message)
+            put(other, "user", [{"type": "text", "text": "hello"}], msg=message)
+        else:
+            put(a, "assistant", [{"type": "tool_use", "id": ident, "name": "shell", "input": {"command": "ls"}}])
+            put(a, "user", [{"type": "tool_result", "tool_use_id": ident, "content": "ok"}])
+    return records, who, starts
+
+
+def check_team_links(work, r):
+    """read(links=True) and "started by" of outline() where names and ids are used again in every run, over a log that
+    came in two parts, of which the first can lack the fields of the started agents"""
+    from add import build
+
+    for case in range(8):
+        numbered, every, shared = bool(case & 1), bool(case & 2), bool(case & 4)
+        folder = f"{work}/team{case}"
+        os.makedirs(folder + "/new")
+        records, who, starts = team_log(r, numbered, every, shared)
+        events = [json.loads(x["text"]) for x in records]
+        first_start = min(starts)
+        for name, part in (("p0", records[:first_start]), ("p1", records[first_start:])):
+            write(part, f"{folder}/{name}.jsonl")
+        build(folder + "/p0.jsonl", folder + "/index", 4)
+        search = Search(folder + "/index", new_dir=folder + "/new", threads=4)
+        search.add([folder + "/p1.jsonl"])
+        a = Audit(search, threads=4)
+        started = {}
+        for first, (_, _, call) in starts.items():
+            started.setdefault(call, []).append(first)
+        begun = {who[first]: call for first, (_, _, call) in starts.items()}
+        for i, e in enumerate(events):
+            links = a.read(f"e{i}", links=True)["events"][0].get("links", {})
+            assert links.get("started", []) == [f"e{x}" for x in started.get(i, [])], (case, i, links)
+            if "spawn_call" in e:
+                assert links["started_by"] == f"e{begun[who[i]]}", (case, i, links)
+            if "msg" in e:
+                same = [j for j, o in enumerate(events) if o.get("msg") == e["msg"] and o["run"] == e["run"] and j != i]
+                key = "received" if e["message"]["role"] == "assistant" else "sent"
+                assert links[key] == ([f"e{j}" for j in same] if key == "received" else f"e{same[0]}"), (case, i, links)
+        for run in (None, "r1"):  # the names of agents in several runs are said to be
+            of_run = [name for k, name in who if run in (None, k)]
+            both = sum(len({k for k, name in who if name == x}) > 1 for x in set(of_run))
+            query = {"where": ["run", "Eq", run]} if run else None
+            said = a.group(query, by="agent", limit=None, budget=None).get("names", "")
+            assert said.startswith(f"{both} of these names") if both and run is None else not said, (case, run, said)
+        for run in (None, "r1"):
+            of = {}
+            for first, (its_run, parent, _) in sorted(starts.items()):
+                if run in (None, its_run):
+                    of.setdefault((its_run, parent), []).append(first)
+            where = ["run", "Eq", run] if run else None
+            sections = a.outline(where=where, budget=100_000)["sections"]
+            section = next(x for x in sections if x["title"].startswith("started by"))
+            assert section["total"] == sum(map(len, of.values())) and len(section["rows"]) == min(4, len(of))
+            assert [x["started"] for x in section["rows"]] == sorted(map(len, of.values()), reverse=True)[:4]
+            for row in section["rows"]:
+                several = run is None and len({k for k, name in who if name == row["key"]}) > 1
+                assert ("run" in row) == several, (case, row)
+                runs = [row["run"]] if several else [k for k, name in of if name == row["key"]]
+                children = of[runs[0], row["key"]]
+                assert (row["started"], row["first"]) == (len(children), f"e{children[0]}"), (case, row)
+                assert row["text"].split() == [who[x][1] for x in children], (case, row)
+
+
+def check_order_without_times(work):
+    """outline(): a write over the newer change of another session in logs without times. The order of the log counts
+    where the sessions overlap in it; where they stand one after the other, or in two parts, a note says so."""
+    from add import build
+
+    def event(session, tool, path, stamp):
+        call = {"type": "tool_use", "id": f"c{stamp}", "name": tool, "input": {"path": path}}
+        d = {"run": "r", "agent": session, "message": {"role": "assistant", "content": [call]}}
+        return {"text": json.dumps(d), "session": session, "source": "x", "line": stamp}
+
+    a = [("a", "read_file", "src/x.py"), ("a", "write_file", "src/y.py"), ("a", "write_file", "src/x.py")]
+    b = [("b", "write_file", "src/x.py"), ("b", "read_file", "src/z.py")]
+    logs = {
+        "mixed": ([a[0], b[0], a[1], b[1], a[2]], None),
+        "files": ([*b, *a], None),
+        "parts": ([a[0], a[1], b[0], b[1]], [a[2]]),
+    }
+    for name, (first, second) in logs.items():
+        folder = f"{work}/untimed_{name}"
+        os.makedirs(folder + "/new")
+        write([event(*x, i) for i, x in enumerate(first)], folder + "/p0.jsonl")
+        build(folder + "/p0.jsonl", folder + "/index", 2)
+        search = Search(folder + "/index", new_dir=folder + "/new", threads=2)
+        if second:
+            write([event(*x, i + len(first)) for i, x in enumerate(second)], folder + "/p1.jsonl")
+            search.add([folder + "/p1.jsonl"])
+        answer = Audit(search, threads=2).outline(budget=10**5)
+        audit.format(answer)
+        rows = [row for x in answer["sections"] if x["title"].startswith("wrote a file over") for row in x["rows"]]
+        if name == "mixed":
+            assert [(x["ref"], x["over"], x["last_look"]) for x in rows] == [("e4", "e1", "e0")], (name, rows)
+            assert "order between" not in answer["scope"].get("note", ""), answer["scope"]
+        else:
+            assert not rows and "(1 files)" in answer["scope"]["note"], (name, answer["scope"], rows)
 
 
 def check_socket_owner(folder):
@@ -1142,7 +1336,14 @@ def check_server(search, m):
     ]
     lines.insert(1, json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))  # no answer to this one
     out = io.StringIO()
-    audit_mcp.serve(Audit(search, keep=audit_mcp.KEPT_RESULTS), lines + ["not json"], out)
+
+    def one_by_one():  # a client that names an earlier answer has waited for it
+        for number, line in enumerate(lines + ["not json"]):
+            while out.getvalue().count("\n") < number - (number > 1):  # one line has no answer
+                time.sleep(0.001)
+            yield line
+
+    audit_mcp.serve(Audit(search, keep=audit_mcp.KEPT_RESULTS), one_by_one(), out)
     replies = [json.loads(x) for x in out.getvalue().splitlines()]
     assert [x.get("id") for x in replies] == [0, 1, 2, 3, 4, 5, 6, 7, 8, None]
     direct = Audit(search)
@@ -1166,6 +1367,97 @@ def check_server(search, m):
         and replies[6]["error"]["code"] == -32601
         and replies[9]["error"]["code"] == -32700
     )
+
+
+class SlowTools:
+    """the engine with a search that takes a second for one text"""
+
+    def __init__(self, tools):
+        self.tools, self.asked = tools, 0
+
+    def __getattr__(self, name):
+        return getattr(self.tools, name)
+
+    def events(self, ix, arguments, limit):
+        if "alpha" in arguments[0]:
+            self.asked += 1
+            time.sleep(1)
+        return self.tools.events(ix, arguments, limit)
+
+
+def check_time_limit(search, m):
+    """A call that reaches its time limit says what it read and shows what is there; calls do not wait for others."""
+    import io
+
+    import audit_mcp
+
+    a = Audit(search, threads=4)
+    said = m.where(lambda i: said_by(m.text[i]))
+    has, piece = audit.PartLines.has, audit.LIMITED_PIECE
+    audit.LIMITED_PIECE = 50
+    audit.PartLines.has = lambda self, events: time.sleep(0.05) or has(self, events)
+    try:
+        start = time.monotonic()
+        part = a.find(part="said", limit=None, budget=None, time_limit=0.5)
+        assert time.monotonic() - start < 3, "a call went on after its time"
+        back_to = int(re.search(r"back to e(\d+)", part["incomplete"])[1])
+        assert refs(part["hits"]) == [i for i in said if i >= back_to][::-1] and 0 < part["total"] < len(said), part
+        assert "incomplete=" in audit.format(a.group(part="said", by="session", time_limit=0.5))
+    finally:
+        audit.PartLines.has, audit.LIMITED_PIECE = has, piece
+    names = {m.session[i] for i in m.where(lambda i: True)} - {""}
+    units = a.each_parallel(lambda u: len(u.event), by="session", procs=1)
+    assert a.each_parallel(lambda u: len(u.event), by="session", procs=2) == units and {k for k, _ in units} == names
+    assert len(names) >= 32, "each process gets several sessions at a time only when there are many"
+    whole = a.find(part="said", limit=None, budget=None)
+    assert refs(whole["hits"]) == said[::-1] and "incomplete" not in whole, "a part was kept for the whole"
+    a._tools = slow = SlowTools(a._tools)
+    for _ in range(2):  # the second one waits for the search of the first
+        try:
+            a.find("alpha", time_limit=0.1)
+            raise SystemExit("no time limit")
+        except AuditError as e:
+            assert "within the time limit of 0.1 s" in str(e), e
+    assert a.find("alpha", time_limit=5)["total"] == len(m.has("alpha")) and slow.asked == 1, slow.asked
+    some = a.group(regex=["bravo", "cedar"], text="", by="session", time_limit=5)
+    assert "incomplete" not in some
+    a = Audit(search, threads=4, keep=8, time_limit=20)
+    a._tools = SlowTools(a._tools)
+    lines = [
+        json.dumps({"id": i, "method": "tools/call", "params": {"name": "find", "arguments": {"query": word}}})
+        for i, word in enumerate(["alpha", "bravo", "cedar", "delta"])
+    ]
+    out = io.StringIO()
+    audit_mcp.serve(a, lines, out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert sorted(x["id"] for x in replies) == [0, 1, 2, 3] and replies[-1]["id"] == 0, "calls waited for a slow one"
+    for x in replies:
+        word = ["alpha", "bravo", "cedar", "delta"][x["id"]]
+        assert f"total={len(m.has(word))} " in x["result"]["content"][0]["text"], x
+
+
+def check_together(search, m):
+    """many calls at the same time: each has its own answer and its own setting for copied history"""
+    a, wrong = Audit(search, threads=2, keep=4, time_limit=60), []
+    want = {word: len(m.has(word)) for word in WORDS}
+    said = {word: sum(word in said_by(m.text[i]) for i in m.has(word)) for word in WORDS[:4]}
+
+    def some(seed):
+        r = random.Random(seed)
+        for _ in range(12):
+            word = r.choice(WORDS)
+            if a.find(word, own=r.random() < 0.5)["total"] != want[word]:
+                wrong.append(word)
+            word = r.choice(WORDS[:4])
+            if a.group(word, part="said", by="session")["total"] != said[word]:
+                wrong.append(word)
+
+    threads = [threading.Thread(target=some, args=(seed,)) for seed in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(120)
+    assert not wrong and not any(t.is_alive() for t in threads), wrong
 
 
 def check_errors(a):
@@ -1242,6 +1534,7 @@ def main():
         check_scan,
         check_filters,
         check_few,
+        check_context,
         check_group,
         check_kinds,
         check_near,
@@ -1280,12 +1573,17 @@ def main():
         pass
     check_errors(a)
     check_server(search, m)
+    check_time_limit(search, m)
+    check_together(search, m)
+    print("time limit, calls at the same time ok", flush=True)
     check_socket_owner(work)
     check_calls(a, m, r)
     print("call hashes ok", flush=True)
     check_without_files(a, m, r, work, rounds)
     check_format(a)
     check_swarm(work, seed)
+    check_team_links(work, r)
+    check_order_without_times(work)
     print("names, errors, server, format ok")
     print("ok")
 

@@ -41,7 +41,7 @@ struct Looks {
             w.rx = nullptr;
             return w;
         }
-        w.rx->backward_too(s.h.C);
+        w.rx->back = w.rx->fw && !w.rx->wide(w.rx->T.root);
         w.re_implies = w.all.empty();
         if (Strs p; !w.rx->never && !w.rx->one && !w.rx->any && rx_pieces(s, w.rx->T, p)) {
             w.own = (int)w.all.size();

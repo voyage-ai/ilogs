@@ -226,7 +226,10 @@ int main(int argc, char** argv) {
     wr("/samp.bin", sp.data(), m * sb);
     wr("/hdr.bin", &h, sizeof(h));
     for (const char* x : {"/wt.bin", "/samp.bin", "/hdr.bin"})
-        rename((d + x + ".tmp").c_str(), (d + x).c_str());
+        if (rename((d + x + ".tmp").c_str(), (d + x).c_str())) {
+            perror(x);
+            exit(1);
+        }
     unlink((d + "/mk8.bin").c_str());
     printf("{\"stride\": %llu, \"samples\": %llu, \"wt_bytes\": %llu, \"samples_bytes\": %llu, \"seconds\": %.1f}\n",
            (unsigned long long)S, (unsigned long long)m, (unsigned long long)bytes, (unsigned long long)(m * sb),

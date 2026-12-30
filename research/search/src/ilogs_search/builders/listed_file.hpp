@@ -3,6 +3,8 @@
 #pragma once
 #include "prefixes.hpp"
 #include "index/listed.hpp"
+#include "starts_file.hpp"
+#include <functional>
 
 namespace ilogs_search {
 
@@ -80,6 +82,39 @@ private:
     }
 };
 
+// The codes of the bytes: the bytes are split where both sides are about equally frequent, again and again
+static void make_codes(const u64* C, ListingHeader& h) {
+    u64 w[257] = {1};  // [0] is for a code of zeros only, which no byte gets
+    for (int i = 0; i < 256; i++)
+        w[i + 1] = C[i + 1] - C[i] + 1;
+    const std::function<void(int, int, u32, u32)> split = [&](int a, int b, u32 code, u32 n) {
+        if (b - a == 1) {
+            if (a) {
+                h.code[a - 1] = code << (32 - n);
+                h.bits[a - 1] = (u8)n;
+            }
+            return;
+        }
+        int m = (a + b) / 2;
+        if (n < 14) {
+            u64 all = 0, left = 0, best = ~0ULL;
+            for (int i = a; i < b; i++)
+                all += w[i];
+            for (int i = a; i + 1 < b; i++) {
+                left += w[i];
+                const u64 d = left > all - left ? 2 * left - all : all - 2 * left;
+                if (d < best) {
+                    best = d;
+                    m = i + 1;
+                }
+            }
+        }
+        split(a, m, code << 1, n + 1);
+        split(m, b, code << 1 | 1, n + 1);
+    };
+    split(0, 257, 0, 0);
+}
+
 // Pages of strings that follow each other
 struct ListingPages {
     struct Text {
@@ -94,6 +129,7 @@ struct ListingPages {
         u64 lo, hi;
         u32 length;
     };
+    const ListingHeader* header = nullptr;  // the codes
     std::vector<u8> bytes;
     std::vector<About> about;
     std::vector<Node> open;  // the listed nodes that hold the current rows, the outermost first
@@ -112,76 +148,264 @@ struct ListingPages {
             last = t;
         }
     }
-    void add(const Text& t, u64 lo, u64 rows, u32 docs, u32 record) {
+    // pos: a place in the text
+    void add(const Text& t, u64 lo, u64 rows, u32 docs, u32 record, u64 pos) {
         const u32 shared = common(last, t);
         if (shared == t.n)
             return;  // cut to the string of a node around it
         while (!open.empty() && open.back().hi <= lo)
             open.pop_back();
-        while (true) {
-            const u32 same = count ? shared : 0;
-            item.clear();
-            Listing::put(t.s, t.n, same, item);
-            Listing::put(lo - (count ? last_lo : 0), item);
-            Listing::put(rows, item);
-            Listing::put(rows - docs, item);
-            if (rows >= Listing::MANY)
-                for (int i = 0; i < 4; i++)
-                    item.push_back((u8)(record >> 8 * i));
-            if (count && page.size() + item.size() > Listing::PAGE) {
+        const Item x{t, lo, rows, pos, (u32)(rows - docs), record};
+        for (int i = 0; i < 2; i++) {
+            if (page.empty()) {
+                nodes.clear();
+                for (auto& y : open) {
+                    nodes.push_back((u8)y.length);
+                    Listing::put(y.lo, nodes);
+                    Listing::put(y.hi - y.lo, nodes);
+                }
+                done = sizeof(Listing::PageHead) + nodes.size();
+            }
+            const bool next = page.size() % Listing::BLOCK == 0;
+            Size y = next ? Size() : size;
+            if (next)
+                y.lo = lo;
+            y.text += string_bytes(x, next ? 0 : shared);
+            y.records += rows >= Listing::MANY;
+            y.n++;
+            y.w0 = std::max(y.w0, width(lo - y.lo));
+            y.w1 = std::max(y.w1, width(rows));
+            y.w2 = std::max(y.w2, width(x.again));
+            const u64 before = next && !page.empty() ? done + size.all() : done;
+            // all strings of the page start with the same bytes, which are there once and not in the first of every
+            // block
+            const u64 same = std::min((page.empty() ? t : page[0].t).n - 1, common((page.empty() ? t : page[0].t), t));
+            const u64 blocks = page.size() / Listing::BLOCK + 1;
+            if (before + y.all() + same > Listing::PAGE + blocks * same) {
                 end();
                 continue;
             }
+            done = before;
+            size = y;
             break;
         }
-        if (!count) {
-            page.assign(Listing::HEAD, 0);
-            page[Listing::HEAD - 1] = (u8)open.size();
-            for (auto& x : open) {
-                page.push_back((u8)x.length);
-                Listing::put(x.lo, page);
-                Listing::put(x.hi - x.lo, page);
-            }
-            about.push_back({t, t, lo, lo, lo + rows});
-        }
-        page.insert(page.end(), item.begin(), item.end());
-        about.back().last = last = t;
-        about.back().last_lo = last_lo = lo;
-        about.back().last_hi = lo + rows;
+        page.push_back(x);
+        last = t;
         open.push_back({lo, lo + rows, t.n});
-        count++;
         strings++;
     }
     void end() {
-        if (!count)
+        if (page.empty())
             return;
-        page[0] = (u8)count;
-        page[1] = (u8)(count >> 8);
-        page.resize(Listing::PAGE, 0);
-        bytes.insert(bytes.end(), page.begin(), page.end());
-        count = 0;
+        about.push_back({page[0].t, page.back().t, page[0].lo, page.back().lo, page.back().lo + page.back().rows});
+        const u64 at = bytes.size();
+        bytes.resize(at + Listing::PAGE);
+        write(&bytes[at]);
+        page.clear();
+    }
+    static u64 code(const ListingHeader& h, const Text& t, u32 n, u32 from) {
+        return Listing::Coded(h, t.s, n).get(from);
+    }
+    static u32 code_bits(const ListingHeader& h, const Text& t, u32 n) {
+        u32 k = 0;
+        for (u32 i = 0; i < n; i++)
+            k += h.bits[t.s[i]];
+        return k;
     }
 
 private:
-    std::vector<u8> page, item;
+    struct Item {
+        Text t;
+        u64 lo, rows, pos;
+        u32 again, record;
+    };
+    struct Size {  // of a block
+        u32 text = 0, records = 0, n = 0, w0 = 0, w1 = 0, w2 = 0;
+        u64 lo = 0;
+        u64 all() const {
+            return 6 + 8 + text + 9 * records + 4 * (records > 0) + (n * (w0 + w1 + w2) + 7) / 8;
+        }  // with its key and end
+    };
+    std::vector<Item> page;
+    std::vector<u8> nodes;
     Text last;
-    u64 last_lo = 0;
-    u32 count = 0;
+    Size size;     // of the last block
+    u64 done = 0;  // bytes of the page without it
+
+    static u32 width(u64 x) { return x ? 64 - __builtin_clzll(x) : 0; }
+    static u32 string_bytes(const Item& x, u32 same) { return x.t.n - same + (x.t.n - same > 3 ? 2 : 1); }
+
+    void write(u8* p) const {
+        Listing::PageHead h = {};
+        const u32 blocks = (u32)(page.size() + Listing::BLOCK - 1) / Listing::BLOCK;
+        h.blocks = (u8)blocks;
+        h.same = (u8)std::min(common(page[0].t, page.back().t), page[0].t.n - 1);  // each string has a byte more
+        h.skip = (u16)code_bits(*header, page[0].t, h.same);
+        const u64 first = sizeof h + h.same + 6 * blocks + nodes.size();
+        h.first = (u16)first;
+        memcpy(p, &h, sizeof h);
+        memcpy(p + sizeof h, page[0].t.s, h.same);
+        u8* const keys = p + sizeof h + h.same;
+        std::copy(nodes.begin(), nodes.end(), keys + 6 * blocks);
+        std::vector<u8> o;
+        u64 at = first;
+        for (u32 b = 0; b < blocks; b++) {
+            const Item* const v = &page[b * Listing::BLOCK];
+            const u32 n = (u32)std::min<u64>(Listing::BLOCK, page.size() - b * Listing::BLOCK);
+            u32 key = 0;
+            if (b) {
+                const u32 bytes = common(v[-1].t, v[0].t) + 1;
+                key = Listing::second(code(*header, v[0].t, bytes, h.skip),
+                                      code_bits(*header, v[0].t, bytes) > h.skip + 31u);
+            }
+            memcpy(keys + 4 * b, &key, 4);
+            o.clear();
+            u32 w0 = 0, w1 = 0, w2 = 0;
+            for (u32 i = 0; i < n; i++) {
+                const u32 same = i ? common(v[i - 1].t, v[i].t) : h.same;
+                o.push_back((u8)(same | std::min(v[i].t.n - same - 1, 3u) << 6));
+                w0 = std::max(w0, width(v[i].lo - v[0].lo));
+                w1 = std::max(w1, width(v[i].rows));
+                w2 = std::max(w2, width(v[i].again));
+            }
+            for (int bytes = 0; bytes < 3; bytes++)
+                for (u32 i = 0; i < n; i++) {
+                    const u32 at = (o[i] & 63) + 1, more = v[i].t.n - at;
+                    if (!bytes)
+                        o.push_back(v[i].t.s[at - 1]);
+                    else if (bytes == 2)
+                        o.insert(o.end(), v[i].t.s + at, v[i].t.s + v[i].t.n);
+                    else if (more >= 3)
+                        o.push_back((u8)(more - 3));
+                }
+            u32 has = 0;
+            const auto four = [&](u32 x) {
+                o.insert(o.end(), (const u8*)&x, (const u8*)&x + 4);
+            };
+            for (u32 i = n; i-- > 0;)
+                if (v[i].rows >= Listing::MANY)
+                    o.insert(o.end(), (const u8*)&v[i].pos, (const u8*)&v[i].pos + 5);
+            for (u32 i = n; i-- > 0;)
+                if (v[i].rows >= Listing::MANY) {
+                    four(v[i].record);
+                    has |= 1u << i;
+                }
+            if (has)
+                four(has);
+            const u64 z = o.size() * 8, w = w0 + w1 + w2;
+            o.resize(o.size() + (n * w + 7) / 8);
+            const auto put = [&](u64 x, u64 to, u32 bits) {
+                for (u32 i = 0; i < bits; i++)
+                    o[(to + i) / 8] |= (u8)((x >> i & 1) << (to + i) % 8);
+            };
+            for (u32 i = 0; i < n; i++) {
+                put(v[i].lo - v[0].lo, z + i * w, w0);
+                put(v[i].rows, z + i * w + w0, w1);
+                put(v[i].again, z + i * w + w0 + w1, w2);
+            }
+            const u64 head = Listing::BlockHead::make(v[0].lo, w0, w1, w2, n);
+            memcpy(p + at, &head, 8);
+            std::copy(o.begin(), o.end(), p + at + 8);
+            at += 8 + o.size();
+            const u16 e = (u16)at;
+            memcpy(keys + 4 * blocks + 2 * b, &e, 2);
+        }
+        if (at > Listing::PAGE)
+            throw std::runtime_error("listed.bin: a page is too long");
+    }
 };
 
-// v, parent: the nodes with MANY rows or more and the innermost around each; record: per node the number of its record
-// (NO_RECORD: a string over the end of the text, not listed); events_of(number): of a record; records: how many ev.bin
-// has; few: the other nodes in any order
-template <class Events>
-static u64 write_listed(const std::string& f, const Shard& s, const Items<HeavyNode>& v, const std::vector<u32>& parent,
-                        const std::vector<u32>& record, Events events_of, u64 records, Items<SmallNode> few,
-                        int threads) {
-    constexpr u64 STEP = 1 << 22;
-    const u64 n = s.h.n, parts = n / STEP + 1;
-    // few by stretches of rows
-    std::vector<u64> at(parts + 1, 0);
-    Items<SmallNode> sorted(few.size());
-    {
+// The file from its pages in parts that follow each other, and starts.bin
+static u64 write_listing(const std::string& f, const std::string& starts, ListingHeader h,
+                         std::vector<ListingPages>& part, int threads) {
+    const u64 parts = part.size();
+    std::vector<u64> first(parts + 1, 0);
+    for (u64 p = 0; p < parts; p++) {
+        first[p + 1] = first[p] + part[p].about.size();
+        h.strings += part[p].strings;
+    }
+    h.pages = first[parts];
+    if (!h.pages)
+        return 0;
+    const u64 key_bytes = Listing::key_bytes(h.pages);  // of the numbers
+    // what a page needs to know of the ones beside it, and its key
+    u64 size[ListingHeader::LEVELS];
+    const u32 levels = Listing::plan(h.pages, size);
+    BigArray<u8> keys(key_bytes);
+    std::vector<u64*> level;
+    u8* at = &keys[0];
+    for (u32 k = 0; k < levels; k++) {
+        level.push_back((u64*)at);
+        std::fill(level[k] + size[k], level[k] + Listing::padded(size[k]), ~0ULL);
+        at += Listing::padded(size[k]) * 8;
+    }
+    u32* const more = (u32*)at;
+    std::vector<Listing::Key> longer;
+    std::vector<u32> longer_before;
+    const auto five = [](u8* p, u64 x) {
+        memcpy(p, &x, 5);
+    };
+    const ListingPages::About* before = nullptr;
+    Listing::PageHead* head_before = nullptr;
+    for (u64 p = 0; p < parts; p++)
+        for (size_t i = 0; i < part[p].about.size(); i++) {
+            const auto& x = part[p].about[i];
+            Listing::PageHead* const head = (Listing::PageHead*)&part[p].bytes[i * Listing::PAGE];
+            const u64 k = first[p] + i;
+            if (k % Listing::STEP == 0)
+                longer_before.push_back((u32)longer.size());
+            if (before) {
+                const u32 same = ListingPages::common(before->last, x.first);
+                if (same == x.first.n)
+                    throw std::runtime_error("listed.bin: strings out of order");
+                head->key = (u8)(same + 1);
+                level[0][k] = ListingPages::code(h, x.first, same + 1, 0);
+                more[k] = Listing::second(ListingPages::code(h, x.first, same + 1, 64),
+                                          ListingPages::code_bits(h, x.first, same + 1) > 64 + 31);
+                if (more[k] & 1) {
+                    longer.push_back({head->key, {}});
+                    memcpy(longer.back().s, x.first.s, head->key);
+                }
+                five(head->before, before->last_hi > x.lo ? before->last_lo : before->last_hi);
+                five(head_before->after, x.lo);
+            }
+            before = &x;
+            head_before = head;
+        }
+    if (head_before)
+        five(head_before->after, h.n);
+    for (u32 k = 1; k < levels; k++)
+        for (u64 i = 0; i < size[k]; i++)
+            level[k][i] = level[k - 1][i * Listing::FAN];
+    h.longer = longer.size();
+    h.key_bytes = key_bytes + Listing::longer_bytes(h.pages, h.longer);
+    const u64 end = Listing::PAGE * (1 + h.pages), bytes = end + h.key_bytes;
+    FilePieces to(f, bytes);
+    to.put(&h, sizeof h, 0);
+#pragma omp parallel for schedule(dynamic, 16) num_threads(threads)
+    for (u64 p = 0; p < parts; p++)
+        if (!part[p].bytes.empty())
+            to.put(part[p].bytes.data(), part[p].bytes.size(), Listing::PAGE * (1 + first[p]));
+    to.put(&keys[0], key_bytes, end);
+    to.put(longer_before.data(), longer_before.size() * 4, end + key_bytes);
+    if (h.longer)
+        to.put(longer.data(), h.longer * sizeof(Listing::Key), bytes - h.longer * sizeof(Listing::Key));
+    to.close();
+    printf("{\"listed\": %lu, \"pages\": %lu, \"keys_mb\": %.1f}\n", h.strings, h.pages, h.key_bytes / 1e6);
+    std::vector<const u8*> page(h.pages);
+    for (u64 p = 0; p < parts; p++)
+        for (u64 i = first[p]; i < first[p + 1]; i++)
+            page[i] = part[p].bytes.data() + (i - first[p]) * Listing::PAGE;
+    return bytes + write_starts(starts, h.n, h.pages, [&](u64 i) { return page[i]; }, threads);
+}
+
+// the nodes with fewer than MANY rows, by their rows
+struct SortedFew {
+    static constexpr u64 STEP = 1 << 22;
+    const u64 parts;
+    std::vector<u64> at;  // where those that start in each STEP rows are
+    Items<SmallNode> sorted;
+    SortedFew(Items<SmallNode> few, u64 n, int threads) : parts(n / STEP + 1), at(parts + 1, 0), sorted(few.size()) {
         const u64 C = few.size() / threads + 1;
         std::vector<std::vector<u32>> k(threads, std::vector<u32>(parts, 0));
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
@@ -203,7 +427,27 @@ static u64 write_listed(const std::string& f, const Shard& s, const Items<HeavyN
             for (u64 i = C * t; i < std::min<u64>(few.size(), C * (t + 1)); i++)
                 sorted[to[t][few[i].lo() / STEP]++] = few[i];
         Items<SmallNode>().swap(few);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (u64 p = 0; p < parts; p++)
+            std::sort(sorted.data() + at[p], sorted.data() + at[p + 1], [](const SmallNode& x, const SmallNode& y) {
+                return x.lo() != y.lo() ? x.lo() < y.lo() : x.rows() > y.rows();
+            });
     }
+};
+
+// v, parent: the nodes with MANY rows or more and the innermost around each; record: per node the number of its record;
+// events_of(number): of a record; records: how many ev.bin has; few: the others
+template <class Events>
+static u64 write_listed(const std::string& f, const std::string& starts, const Shard& s, const Items<HeavyNode>& v,
+                        const std::vector<u32>& parent, const std::vector<u32>& record, Events events_of, u64 records,
+                        const SortedFew& few, int threads) {
+    constexpr u64 STEP = SortedFew::STEP;
+    const u64 n = s.h.n, parts = few.parts;
+    const std::vector<u64>& at = few.at;
+    const Items<SmallNode>& sorted = few.sorted;
+    ListingHeader h;
+    h.n = n;
+    make_codes(s.h.C, h);
     std::vector<ListingPages> part(parts);
 #pragma omp parallel num_threads(threads)
     {
@@ -211,16 +455,12 @@ static u64 write_listed(const std::string& f, const Shard& s, const Items<HeavyN
         std::vector<u32> docs;
         std::string text;
 #pragma omp for schedule(dynamic, 1)
-        for (u64 p = 0; p < parts; p++)
-            std::sort(sorted.data() + at[p], sorted.data() + at[p + 1], [](const SmallNode& x, const SmallNode& y) {
-                return x.lo() != y.lo() ? x.lo() < y.lo() : x.rows() > y.rows();
-            });
-#pragma omp for schedule(dynamic, 1)
         for (u64 p = 0; p < parts; p++) {
             const SmallNode *const a = sorted.data() + at[p], *const e = sorted.data() + at[p + 1];
             docs.resize(e - a);
             events.count(s.row_events, a, e - a, docs.data());
             ListingPages& to = part[p];
+            to.header = &h;
             const auto from = [&](u64 row) {
                 return std::lower_bound(v.begin(), v.end(), row, [](const HeavyNode& x, u64 r) { return x.lo < r; }) -
                        v.begin();
@@ -257,74 +497,19 @@ static u64 write_listed(const std::string& f, const Shard& s, const Items<HeavyN
                     s.text.fetch(v[b + 8].pos);
                 if (x == e || (b < b1 && v[b].lo <= x->lo())) {
                     const HeavyNode& y = v[b];
-                    if (record[b] != Listing::NO_RECORD)
-                        to.add(string(y.pos, y.d), y.lo, y.hi - y.lo, events_of(record[b]), record[b]);
+                    if (y.pos + y.d <= s.text.end())
+                        to.add(string(y.pos, y.d), y.lo, y.hi - y.lo, events_of(record[b]), record[b], y.pos);
                     b++;
                 } else {
-                    to.add(string(x->pos(), x->depth()), x->lo(), x->rows(), docs[x - a], Listing::NO_RECORD);
+                    to.add(string(x->pos(), x->depth()), x->lo(), x->rows(), docs[x - a], Listing::NO_RECORD, 0);
                     x++;
                 }
             }
             to.end();
         }
     }
-    // what a page needs to know of the ones beside it
-    ListingHeader h;
-    h.n = n;
-    std::vector<u32> key_at;
-    ListingPages::Text key;  // the last one
-    std::vector<u8> keys;
-    std::vector<u64> first(parts + 1, 0);
-    const ListingPages::About* before = nullptr;
-    u8* page_before = nullptr;
-    const auto five = [](u8* p, u64 x) {
-        memcpy(p, &x, 5);
-    };
-    for (u64 p = 0; p < parts; p++) {
-        first[p] = h.pages;
-        for (size_t i = 0; i < part[p].about.size(); i++) {
-            const auto& x = part[p].about[i];
-            u8* const page = &part[p].bytes[i * Listing::PAGE];
-            ListingPages::Text now;
-            if (before) {
-                const u32 same = ListingPages::common(before->last, x.first);
-                if (same == x.first.n)
-                    throw std::runtime_error("listed.bin: strings out of order");
-                now = x.first;
-                now.n = same + 1;
-                five(page + 2, before->last_hi > x.lo ? before->last_lo : before->last_hi);
-                five(page_before + 7, x.lo);
-            }
-            const bool first_of_group = (h.pages + i) % Listing::GROUP == 0;
-            if (first_of_group)
-                key_at.push_back((u32)keys.size());
-            Listing::put(now.s, now.n, first_of_group ? 0 : ListingPages::common(key, now), keys);
-            key = now;
-            before = &x;
-            page_before = page;
-        }
-        h.pages += part[p].about.size();
-        h.strings += part[p].strings;
-    }
-    first[parts] = h.pages;
-    if (!h.pages)
-        return 0;
-    five(page_before + 7, n);
     h.records = records;
-    h.key_bytes = keys.size();
-    const u64 end = Listing::PAGE * (1 + h.pages), bytes = end + key_at.size() * 4 + keys.size();
-    FilePieces to(f, bytes);
-    to.put(&h, sizeof h, 0);
-#pragma omp parallel for schedule(dynamic, 16) num_threads(threads)
-    for (u64 p = 0; p < parts; p++)
-        if (!part[p].bytes.empty())
-            to.put(part[p].bytes.data(), part[p].bytes.size(), Listing::PAGE * (1 + first[p]));
-    to.put(key_at.data(), key_at.size() * 4, end);
-    to.put(keys.data(), keys.size(), end + key_at.size() * 4);
-    to.close();
-    printf("{\"listed\": %lu, \"pages\": %lu, \"keys_mb\": %.1f}\n", h.strings, h.pages,
-           (keys.size() + 4 * key_at.size()) / 1e6);
-    return bytes;
+    return write_listing(f, starts, h, part, threads);
 }
 
 }  // namespace ilogs_search

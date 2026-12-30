@@ -16,8 +16,9 @@
 // of the phrases, 4 bytes each with the highest first, are a text again (`unit` 4), about an eighth as long in phrases.
 //
 // The phrase suffixes are sorted in many small buckets, each by one thread within its own cache: a bucket holds those
-// between two of the strings of 10 bytes that a sample gave. A suffix goes to its bucket with 8 of its bytes, read
-// while the phrases are gone through in order, so that the text is read again only for suffixes that share more. The
+// between two of the strings of 16 bytes that a sample gave. A suffix goes there in two steps, by way of a shelf of
+// some buckets, with 16 of its bytes, read while the phrases are gone through in the order of the text, so that the
+// text is read again only for suffixes that share more. The
 // rows of a bucket (their BWT, stored places, events and frequent strings) are read off as soon as it is sorted.
 #pragma once
 #include "libsais.h"
@@ -26,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <malloc.h>
+#include <map>
 #include <memory>
 #include <parallel/algorithm>
 
@@ -38,7 +40,8 @@ struct Phrases {
     static_assert(LONG >= 255);          // (what suffixes of these share is not known better than 255: see share)
     static constexpr u64 PLACE = (1ULL << 56) - 1;
     static constexpr u64 PAIRS = 65536;
-    static constexpr u64 BUCKET = 1 << 15;  // suffixes per bucket, about
+    static constexpr u64 BUCKET = 1 << 14;  // suffixes per bucket, about
+    static constexpr u64 SHELVES = 1024;    // shelves per range, about
     static constexpr u64 HUGE = 1 << 20;    // a bucket of more is sorted and read by all threads
     static constexpr u64 STEP = 1 << 14;    // suffixes of it that one thread reads at a time
     static constexpr u64 TASK = 1 << 20;    // rows that one thread reads at a time
@@ -68,18 +71,34 @@ struct Phrases {
     // A phrase suffix: with it goes all that its rows need, as far as it fits, so that the phrases are not looked up
     // once more for most of them
     struct Ref {
-        enum Kind { ONE, SOME, MANY, MIXED };  // one row; up to 254, or more, all of one phrase; of several phrases
-        static constexpr u8 WHOLE = 0xFE;      // instead of the byte before it, if it is the phrase; not in the text
-        u64 a;  // its place in the text (one of them): 43 | the byte before it: 8 | kind: 2 | length >> 25: 6
-        u64 b;  // ONE: event. SOME: first occurrence: 31 | length: 25 | rows: 8. Else: phrase: 31 | length: 25
-        static u64 place(u64 a) { return a & Occurrence::END; }
+        // one row; two; up to 254, or more, all of one phrase; of several phrases
+        enum Kind { ONE, TWO, SOME, MANY, MIXED };
+        static constexpr u8 WHOLE = 0xFE;  // instead of the byte before it, if it is the phrase; not in the text
+        u64 a;  // its place in the text (one of them; TWO: of the first row): 40 | the byte before it: 8 | kind: 3 |
+                // length >> 25, TWO: length: 13
+        u64 b;  // ONE: event. TWO: the events. SOME: first occurrence: 31 | length: 25 | rows: 8. Else: phrase: 31 |
+                // length: 25
+        static constexpr u64 PLACES = (1ULL << 40) - 1;
+        static u64 place(u64 a) { return a & PLACES; }
         u64 place() const { return place(a); }
-        u8 before() const { return a >> 43; }
-        Kind kind() const { return (Kind)(a >> 51 & 3); }
+        u8 before() const { return a >> 40; }
+        Kind kind() const { return (Kind)(a >> 48 & 7); }
         u32 event() const { return (u32)b; }
+        u32 second() const { return b >> 32; }
         u32 number() const { return b & 0x7FFFFFFF; }
-        u32 length() const { return (b >> 31 & 0x1FFFFFF) | (u32)(a >> 53) << 25; }
+        u32 length() const { return (b >> 31 & 0x1FFFFFF) | (u32)(a >> 51) << 25; }
+        u32 length_of_two() const { return a >> 51; }
         u32 some() const { return b >> 56; }
+    };
+    // What of a phrase its suffixes need, in the order of the text, which is read once per range
+    struct Source {
+        static constexpr u32 LONG = 8191;  // so long or longer: look at the phrase
+        u64 a;                             // where it ends: 40 | the byte before it, if it occurs once: 8 | length: 13
+        u32 q;                             // the phrase
+        u32 c;  // bytes that it shares with the one before: 13, with the one after: 13 | Ref::Kind: 3 (not MIXED)
+        u64 b;  // ONE, TWO: as in Ref. SOME: first occurrence: 31 | 0: 25 | rows: 8
+        u64 end() const { return a & Ref::PLACES; }
+        u32 length() const { return a >> 48; }
     };
 
     template <class X> using Big = Zeros<X>;
@@ -94,10 +113,15 @@ struct Phrases {
     Big<Phrase> phrase;  // the distinct phrases, in back order
     Big<u32> common;     // what each shares with the one before (from the end)
     Big<Occurrence> occ;
-    // The buckets of a pair of first bytes: from[pair] and on; split: the 8 bytes after the pair that each starts with.
-    // The suffixes are listed in a few ranges of pairs, one after the other in the same memory
-    std::vector<u32> from, range;
-    std::vector<u64> split;
+    // The buckets of a pair of first bytes: from[pair] and on; split: the 16 bytes that each starts with. The suffixes
+    // are listed in a few ranges of pairs, one after the other in the same memory. Shelves are buckets that follow each
+    // other: `shelf` has the first bucket of each, shelf_from[pair] the shelf that holds the first bucket of a pair
+    typedef unsigned __int128 Key;
+    static Key key_of(u64 k1, u64 k2) { return (Key)k1 << 64 | k2; }
+    std::vector<u32> from, range, shelf, shelf_from;
+    std::vector<Key> split, shelf_key;  // shelf_key: the 16 bytes that each shelf starts with
+    Big<Source> source;
+    u64 stored = 0;  // places in the text that are multiples of it are asked for (a power of two): no TWO at these
     // The phrases that are LONG; by place, where each ends in the text and k: its suffix of l units is number k + l;
     // and the order of the suffixes with these numbers
     std::vector<u32> longs;
@@ -162,65 +186,130 @@ struct Phrases {
         return false;
     }
 
+    u64 hash_of(u64 a, u64 e) const {  // of the text there
+        u64 h = 0x9E3779B97F4A7C15ULL ^ (e - a), x;
+        for (; a + 8 <= e; a += 8) {
+            memcpy(&x, T + a, 8);
+            h = mix(h, x);
+        }
+        memcpy(&x, T + a, 8);
+        return e > a ? mix(h, x << (64 - 8 * (e - a))) : h;
+    }
+
+    // Where phrases may start: a number per byte, from the hashes of the W bytes from there on, of which the last bits
+    // of each leave after W bytes: 1024 at a time. A bit for each that starts one if the text does not repeat there
+    struct Starts1024 {
+        static constexpr u64 N = 1024;
+        u32 G[256], least;
+        void find(const u8* t, u64* bits) const {
+            alignas(64) u32 g[N + 64];
+            for (u64 i = 0; i < N + 16; i += 16)
+                _mm512_store_si512(g + i, _mm512_i32gather_epi32(
+                                              _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(t + i))), G, 4));
+            _mm512_store_si512(g + N + 16, _mm512_setzero_si512());
+            // sums over 2, 4, 8 and 16 bytes
+            const auto twice = [&](u32 k) {
+                for (u64 i = 0; i < N + 16; i += 16)
+                    _mm512_store_si512(g + i, _mm512_add_epi32(_mm512_slli_epi32(_mm512_load_si512(g + i), 2 * k),
+                                                               _mm512_loadu_si512(g + i + k)));
+            };
+            static_assert(W == 16);
+            for (u32 k = 1; k < W; k *= 2)
+                twice(k);
+            const __m512i all = _mm512_set1_epi8((char)0xFF), some = _mm512_set1_epi32((int)least);
+            for (u64 i = 0; i < N; i += 64) {
+                u64 x = _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(t + i), all);
+                for (u64 k = 0; k < 64; k += 16)
+                    x |= (u64)_mm512_cmplt_epu32_mask(_mm512_load_si512(g + i + k), some) << k;
+                bits[i / 64] = x;
+            }
+        }
+    };
+
+    // f(place) for the places from a on, a multiple of the unit, where a phrase starts, in order, until it is false;
+    // the end of the text is the last one
+    template <class F> void each_start(const Starts1024& s, u64 a, F f) const {
+        if (unit > 1) {
+            for (;; a += unit) {
+                u32 symbol;
+                memcpy(&symbol, T + a, 4);
+                if ((a >= n || T[a] == 0xFF || ((u32)(mix(1, symbol) >> 32) < s.least && !repeats(T + a))) && !f(a))
+                    return;
+            }
+        }
+        u64 bits[Starts1024::N / 64];
+        for (;; a += Starts1024::N) {
+            // (readable for 128 bytes after the text)
+            u8 last[Starts1024::N + 128];
+            const u8* t = T + a;
+            if (a + Starts1024::N > n) {
+                memset(last, 0, sizeof last);
+                memcpy(last, t, n - std::min(a, n));
+                t = last;
+            }
+            s.find(t, bits);
+            for (u64 w = 0; w < Starts1024::N / 64; w++)
+                for (u64 x = bits[w]; x; x &= x - 1) {
+                    const u64 i = a + 64 * w + __builtin_ctzll(x);
+                    if (i < n && (T[i] == 0xFF || !repeats(T + i)) && !f(i))
+                        return;
+                }
+            if (a + Starts1024::N >= n) {
+                f(n);
+                return;
+            }
+        }
+    }
+
     // 1. the phrases, about `every` units long, and their hashes to `hash`
     void cut(Big<u64>& hash, u64 every) {
-        u32 G[256];
+        Starts1024 s;
         u64 x = 88172645463325252ULL;
-        for (u32& g : G) {
+        for (u32& g : s.G) {
             x ^= x << 13;
             x ^= x >> 7;
             x ^= x << 17;
             g = x >> 16;
         }
-        const u32 least = ~0u / every * unit;
+        s.least = ~0u / every * unit;
         constexpr u64 C = 1 << 24;
         const u64 nc = (n + C - 1) / C;
+#pragma pack(push, 4)
+        struct One {
+            u64 start, hash;
+            u32 event;
+        };
+#pragma pack(pop)
         struct Part {
-            std::vector<u64> start, hash;
-            std::vector<u32> event;
+            Chain<One> phrase;
             u32 events = 0;
         };
+        Memory memory;
         std::vector<Part> part(nc);
         // the phrases that start in [c * C, (c + 1) * C)
-#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-        for (u64 c = 0; c < nc; c++) {
-            const u64 a = c * C, e = std::min(n, a + C);
-            Part& o = part[c];
-            for (auto* v : {&o.start, &o.hash})
-                v->reserve(C / every * 5 / 4);
-            o.event.reserve(C / every * 5 / 4);
-            u32 g = 0;  // the last bits of a byte leave it after W bytes
-            for (u32 k = 0; k + 1 < W; k++)
-                g = (g << 2) + G[T[a + k]];
-            u64 h = 0;
-            for (u64 i = a;; i += unit) {
-                u32 symbol = T[i];
-                if (unit == 4) {
-                    memcpy(&symbol, T + i, 4);
-                    g = mix(1, symbol) >> 32;
-                } else if (i < n)
-                    g = (g << 2) + G[T[i + W - 1]];
-                if (i >= n || T[i] == 0xFF || (g < least && !repeats(T + i))) {
-                    if (!o.start.empty()) {
-                        u64 w[2];
-                        memcpy(w, T + i, W);
-                        o.hash.push_back(mix(mix(h, w[0]), w[1]));
-                    }
+#pragma omp parallel num_threads(threads)
+        {
+            Memory::Part mem(memory);
+#pragma omp for schedule(dynamic, 1)
+            for (u64 c = 0; c < nc; c++) {
+                const u64 e = std::min(n, (c + 1) * C);
+                Part& o = part[c];
+                u64 last = ~0ULL;  // where the phrase starts that has begun
+                each_start(s, c * C, [&](u64 i) {
+                    if (last != ~0ULL)
+                        o.phrase.push({last | (u64)T[last ? last - 1 : n - 1] << 56, hash_of(last, i + W), o.events},
+                                      mem);
                     if (i >= e)
-                        break;
-                    h = 0x9E3779B97F4A7C15ULL;
+                        return false;
+                    last = i;
                     o.events += T[i] == 0xFF;
-                    o.start.push_back(i | (u64)T[i ? i - 1 : n - 1] << 56);
-                    o.event.push_back(o.events);
-                }
-                if (i >= e && o.start.empty())
-                    break;
-                h = mix(h, symbol);
+                    return true;
+                });
             }
         }
         std::vector<u64> pa(nc + 1, 0), ea(nc + 1, 0);
         for (u64 c = 0; c < nc; c++) {
-            pa[c + 1] = pa[c] + part[c].start.size();
+            pa[c + 1] = pa[c] + part[c].phrase.n;
             ea[c + 1] = ea[c] + part[c].events;
         }
         m = pa[nc];
@@ -229,14 +318,16 @@ struct Phrases {
         hash.make(m);
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
         for (u64 c = 0; c < nc; c++) {
-            Part& o = part[c];
-            std::copy(o.start.begin(), o.start.end(), start + pa[c]);
-            std::copy(o.hash.begin(), o.hash.end(), hash + pa[c]);
-            for (size_t k = 0; k < o.event.size(); k++)
-                event[pa[c] + k] = (u32)(ea[c] + o.event[k] - 1);
-            o = Part();
+            u64 at = pa[c];
+            part[c].phrase.each([&](const One* x, u64 k) {
+                for (u64 i = 0; i < k; i++, at++) {
+                    start[at] = x[i].start;
+                    hash[at] = x[i].hash;
+                    event[at] = (u32)(ea[c] + x[i].event - 1);
+                }
+            });
         }
-        malloc_trim(0);  // (half as much as the text)
+        memory.clear();  // (more than half as much as the text)
         start[m] = n;
     }
     u64 begin(u64 i) const { return start[i] & PLACE; }
@@ -254,8 +345,9 @@ struct Phrases {
         return at;
     }
 
-    // 2. the distinct phrases: `id` is any number of its own; an occurrence of each, and how many there are (by id).
-    // Equal hashes are not enough: the bytes are compared
+    // 2. the distinct phrases: `id` is the first occurrence of the same phrase, `one` has these in order, `many` how
+    // often each occurs (by id). They are found by their hashes. Equal hashes are not enough: the bytes are compared
+    // afterwards, in the order of the text, as what follows a repeated phrase mostly repeats too, and lies next to it
     void distinct(Big<u64>& hash, Big<u64>& one, Big<u32>& many) {
         constexpr u64 SH = 4096;
         struct Item {
@@ -277,54 +369,84 @@ struct Phrases {
                 item[count[p][hash[i] >> 52]++] = {hash[i], i};
         hash.drop();
         many.make(m);
-        std::vector<std::vector<u64>> first(SH);
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
         for (u64 s = 0; s < SH; s++) {
-            const Item* x = item + sh[s];
+            const Item* x = item + sh[s];  // by i
             const u64 k = sh[s + 1] - sh[s];
             u64 size = 64;
             while (size < 2 * k)
                 size *= 2;
-            std::vector<u32> table(size, ~0u);
-            std::vector<u64> hashes;
-            u32* const times = many + sh[s];
+            struct Slot {
+                u64 hash;
+                u32 first, times;
+            };
+            std::vector<Slot> table(size, {0, 0, 0});
             for (u64 j = 0; j < k; j++) {
-                if (j + 16 < k) {
-                    __builtin_prefetch(start + x[j + 16].i);
+                if (j + 16 < k)
                     __builtin_prefetch(id + x[j + 16].i, 1);
-                }
                 if (j + 8 < k)
-                    __builtin_prefetch(T + begin(x[j + 8].i));
-                const u64 i = x[j].i, a = begin(i), l = begin(i + 1) + W - a;
-                for (u64 y = x[j].hash & (size - 1);; y = (y + 1) & (size - 1)) {
-                    const u32 r = table[y];
-                    if (r == ~0u) {
-                        table[y] = (u32)hashes.size();
-                        id[i] = (u32)(sh[s] + hashes.size());
-                        times[hashes.size()] = 1;
-                        hashes.push_back(x[j].hash);
-                        first[s].push_back(i);
-                        break;
-                    }
-                    if (hashes[r] == x[j].hash) {
-                        const u64 o = first[s][r], b = begin(o);
-                        if (begin(o + 1) + W - b == l && !memcmp(T + a, T + b, l)) {
-                            id[i] = (u32)(sh[s] + r);
-                            times[r]++;
-                            break;
-                        }
-                    }
+                    __builtin_prefetch(&table[x[j + 8].hash & (size - 1)], 1);
+                u64 y = x[j].hash & (size - 1);
+                while (table[y].times && table[y].hash != x[j].hash)
+                    y = (y + 1) & (size - 1);
+                Slot& t = table[y];
+                if (!t.times++) {
+                    t.hash = x[j].hash;
+                    t.first = (u32)x[j].i;
                 }
+                id[x[j].i] = t.first;
             }
+            for (const Slot& t : table)
+                if (t.times)
+                    many[t.first] = t.times;
         }
-        std::vector<u64> to(SH + 1, 0);
-        for (u64 s = 0; s < SH; s++)
-            to[s + 1] = to[s] + first[s].size();
-        d = to[SH];
+        item.drop();
+        std::vector<u64> other;  // whose bytes are not those of the first with their hash
+        std::vector<u64> to(P + 1, 0);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (u64 p = 0; p < P; p++)
+            for (u64 i = m * p / P; i < m * (p + 1) / P; i++) {
+                const u64 o = id[i];
+                if (i + 16 < m) {
+                    __builtin_prefetch(start + id[i + 16]);
+                    __builtin_prefetch(T + begin(id[i + 8]));
+                }
+                if (o == i) {
+                    to[p + 1]++;
+                    continue;
+                }
+                const u64 a = begin(i), l = begin(i + 1) + W - a, b = begin(o);
+                if (begin(o + 1) + W - b != l || memcmp(T + a, T + b, l))
+#pragma omp critical
+                    other.push_back(i);
+            }
+        if (!other.empty()) {
+            std::sort(other.begin(), other.end());
+            std::map<std::string, u32> firsts;
+            for (u64 i : other) {
+                many[id[i]]--;
+                const std::string text((const char*)T + begin(i), begin(i + 1) + W - begin(i));
+                id[i] = firsts.emplace(text, (u32)i).first->second;
+                if (many[id[i]]++ == 0)
+                    to[upper_part(i, P) + 1]++;
+            }
+            printf("[stat] %zu phrases have the hash of another\n", other.size());
+        }
+        for (u64 p = 0; p < P; p++)
+            to[p + 1] += to[p];
+        d = to[P];
         one.make(d);
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-        for (u64 s = 0; s < SH; s++)
-            std::copy(first[s].begin(), first[s].end(), one + to[s]);
+        for (u64 p = 0; p < P; p++)
+            for (u64 i = m * p / P, z = to[p]; i < m * (p + 1) / P; i++)
+                if (id[i] == i)
+                    one[z++] = i;
+    }
+    u64 upper_part(u64 i, u64 P) const {  // the part [m * p / P, m * (p + 1) / P) that has i
+        u64 p = 0;
+        while (m * (p + 1) / P <= i)
+            p++;
+        return p;
     }
 
     // 3. the sequence of phrases as their ranks (for its suffixes), then all about the distinct phrases in back order;
@@ -345,11 +467,9 @@ struct Phrases {
             sort_all(strings, a, d);
 #pragma omp parallel for schedule(static) num_threads(threads)
             for (u64 i = 0; i < d; i++) {
-                if (i + 2 * AHEAD < d)
-                    __builtin_prefetch(id + a[i + 2 * AHEAD]);
                 if (i + AHEAD < d)
-                    __builtin_prefetch(rank + id[a[i + AHEAD]], 1);
-                rank[id[a[i]]].*which = (u32)i;
+                    __builtin_prefetch(rank + a[i + AHEAD], 1);
+                rank[a[i]].*which = (u32)i;
             }
         };
         sorted(Whole{T, start}, &Rank::order);
@@ -359,16 +479,14 @@ struct Phrases {
         std::atomic<bool> ok{true};
 #pragma omp parallel for schedule(static) num_threads(threads)
         for (u64 i = 0; i < d; i++) {
-            if (i + 2 * AHEAD < d) {
-                __builtin_prefetch(id + a[i + 2 * AHEAD]);
-                __builtin_prefetch(start + a[i + 2 * AHEAD]);
+            if (i + AHEAD < d) {
+                __builtin_prefetch(start + a[i + AHEAD]);
+                __builtin_prefetch(many + a[i + AHEAD]);
             }
-            if (i + AHEAD < d)
-                __builtin_prefetch(many + id[a[i + AHEAD]]);
             const u64 x = begin(a[i]), l = begin(a[i] + 1) + W - x;
             if (l >> 31)
                 ok = false;
-            const u32 k = many[id[a[i]]];
+            const u32 k = many[a[i]];
             phrase[i] = {{x + l, 0, 0}, (u32)l, k > 1 ? k : 0};
         }
         std::vector<u64> before(threads * 4 + 1, 0);
@@ -574,13 +692,23 @@ struct Phrases {
                 }
             }
         }
-        for (u32 q : large)
-            __gnu_parallel::sort(occ + phrase[q].at, occ + phrase[q + 1].at, less);
+        for (u32 q : large) {
+            Occurrence* const o = occ + phrase[q].at;
+            const u64 k = phrase[q + 1].at - phrase[q].at;
+            __gnu_parallel::sort(o, o + k, less);
+            if (unit > 1)
+                continue;
+            Items<u64> ends(k);
+#pragma omp parallel for schedule(static) num_threads(threads)
+            for (u64 j = 0; j < k; j++)
+                ends[j] = o[j].end();
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
-        for (size_t i = 0; i < large.size(); i++) {
-            std::vector<u64> ends;
-            std::vector<uint16_t> same;
-            facts(large[i], ends, same);
+            for (u64 a = 0; a < k; a += PART) {
+                std::vector<uint16_t> same(PART + 4 * Prefixes::GAP);
+                const u64 e = std::min(k, a + PART), from = shared_part(ends.data(), k, same.data(), a, e);
+                for (u64 j = std::max<u64>(a, 1); j < e; j++)
+                    o[j].set_same(same[j - from]);
+            }
         }
     }
 
@@ -618,28 +746,101 @@ struct Phrases {
         }
     }
 
+    // the same for the rows [a, e) alone, a a multiple of PART: same[j - from] for row j. Returns from
+    static constexpr u64 PART = 1 << 16;
+    static_assert(PART % Prefixes::GAP == 0);
+    u64 shared_part(const u64* at, u64 k, uint16_t* same, u64 a, u64 e) const {
+        // (what a row shares depends on the rows up to two gaps away)
+        const u64 from = a ? a - Prefixes::GAP : 0, to = std::min(k, e + 2 * Prefixes::GAP);
+        shared(at + from, to - from, same);
+        return from;
+    }
+
     u32 times(u64 q) const { return std::max(1u, phrase[q + 1].at - phrase[q].at); }
     const Occurrence* first(u64 q) const {  // the occurrences of phrase q
         const Phrase& p = phrase[q];
         return p.at == (&p)[1].at ? &p.only : occ + p.at;
     }
-    // f(pair of bytes, the 8 bytes after it, suffix) for the suffixes of phrase q that start with pairs lo to hi
-    template <class F> void each_suffix(u64 q, u32 lo, u32 hi, F f) const {
+    Source source_of(u64 q) const {
         const Phrase& p = phrase[q];
-        const u32 l = p.length, next = common[q + 1], i0 = std::max(common[q], W) / unit * unit + unit;
-        const u8 *const e = T + p.only.end(), *const s = e - l;
-        const u32 k = times(q);
+        const u32 k = times(q), most = Source::LONG;
+        const Occurrence* const o = first(q);
+        Source x;
+        Ref::Kind kind = k == 1 ? Ref::ONE : k < 255 ? Ref::SOME : Ref::MANY;
+        if (unit == 1 && k == 2 && p.length < LONG && (o[1].end() & (stored - 1)) >= p.length)
+            kind = Ref::TWO;  // (the second one holds no place that is asked for)
+        x.a = (kind == Ref::TWO ? o->end() : p.only.end()) | (u64)p.only.before() << 40 |
+              (u64)std::min(p.length, most) << 48;
+        x.q = (u32)q;
+        x.c = std::min(common[q], most) | std::min(common[q + 1], most) << 13 | (u32)kind << 26;
+        x.b = kind == Ref::ONE    ? p.only.event
+              : kind == Ref::TWO  ? o->event | (u64)o[1].event << 32
+              : kind == Ref::SOME ? p.at | (u64)k << 56
+                                  : 0;
+        return x;
+    }
+    // all of them by where they are in the text, in two steps, as most of the time would go into waiting for memory
+    void sources() {
+        constexpr u64 PART = 1 << 24, PAGE = 1 << 13;
+        const u64 B = n / PART + 1, P = threads * 4;
+        source.make(d);
+        const auto place = [&](const Source& x) {
+            return x.end() - 1;
+        };
+        std::vector<std::vector<u64>> count(P, std::vector<u64>(B, 0));
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (u64 p = 0; p < P; p++)
+            for (u64 q = d * p / P; q < d * (p + 1) / P; q++)
+                count[p][place(source_of(q)) / PART % B]++;
+        const std::vector<u64> to = places(count, B);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+        for (u64 p = 0; p < P; p++)
+            for (u64 q = d * p / P; q < d * (p + 1) / P; q++) {
+                const Source x = source_of(q);
+                source[count[p][place(x) / PART % B]++] = x;
+            }
+#pragma omp parallel num_threads(threads)
+        {
+            std::vector<Source> own;
+            std::vector<u32> at;
+#pragma omp for schedule(dynamic, 1)
+            for (u64 b = 0; b < B; b++) {
+                Source* const x = source + to[b];
+                const u64 k = to[b + 1] - to[b];
+                own.assign(x, x + k);
+                at.assign(PART / PAGE + 1, 0);
+                for (const Source& y : own)
+                    at[place(y) % PART / PAGE + 1]++;
+                for (u64 i = 0; i < PART / PAGE; i++)
+                    at[i + 1] += at[i];
+                for (const Source& y : own)
+                    x[at[place(y) % PART / PAGE]++] = y;
+            }
+        }
+    }
+    // f(first 16 bytes, suffix) for the suffixes of a phrase that start with pairs of bytes lo to hi
+    template <class F> void each_suffix(const Source& x, u32 lo, u32 hi, F f) const {
+        const bool look = x.length() == Source::LONG;
+        const u32 l = look ? phrase[x.q].length : x.length(), next = look ? common[x.q + 1] : x.c >> 13 & 8191,
+                  i0 = std::max(look ? common[x.q] : x.c & 8191, W) / unit * unit + unit;
+        const u8 *const e = T + x.end(), *const s = e - l;
+        const Ref::Kind own = (Ref::Kind)(x.c >> 26);
         const auto one = [&](u32 o) {
             const u32 i = l - o;
-            u64 key;
-            memcpy(&key, s + o + 2, 8);
-            const Ref::Kind kind = next >= i ? Ref::MIXED : k == 1 ? Ref::ONE : k < 255 ? Ref::SOME : Ref::MANY;
-            const u8 before = o ? s[o - 1] : kind == Ref::ONE ? p.only.before() : Ref::WHOLE;
-            f((u32)s[o] << 8 | s[o + 1], __builtin_bswap64(key),
-              Ref{(p.only.end() - i) | (u64)before << 43 | (u64)kind << 51 | (u64)(i >> 25) << 53,
-                  kind == Ref::ONE    ? p.only.event
-                  : kind == Ref::SOME ? p.at | (u64)(i & 0x1FFFFFF) << 31 | (u64)k << 56
-                                      : q | (u64)(i & 0x1FFFFFF) << 31});
+            u64 k1, k2;
+            memcpy(&k1, s + o, 8);
+            memcpy(&k2, s + o + 8, 8);
+            Ref::Kind kind = next >= i ? Ref::MIXED : own;
+            if (kind == Ref::TWO && !o)
+                kind = Ref::SOME;  // the bytes before the two may differ
+            const u8 before = o ? s[o - 1] : kind == Ref::ONE ? (u8)(x.a >> 40) : Ref::WHOLE;
+            const u64 low = (u64)(i & 0x1FFFFFF) << 31;
+            f(__builtin_bswap64(k1), __builtin_bswap64(k2),
+              Ref{(x.end() - i) | (u64)before << 40 | (u64)kind << 48 | (u64)(kind == Ref::TWO ? i : i >> 25) << 51,
+                  kind < Ref::SOME                   ? x.b
+                  : kind == Ref::SOME && own == kind ? x.b | low
+                  : kind == Ref::SOME                ? phrase[x.q].at | low | 2ULL << 56
+                                                     : x.q | low});
         };
         if (l < i0)
             return;
@@ -665,29 +866,25 @@ struct Phrases {
     // 5. the buckets and the ranges, from the suffixes of some phrases
     void plan() {
         constexpr u64 PER = 32;  // suffixes of the sample per bucket
-        struct Some {
-            u64 key;
-            u32 pair;
-            bool operator<(const Some& x) const { return pair != x.pair ? pair < x.pair : key < x.key; }
-        };
         const u64 every = std::max<u64>(1, std::min<u64>(BUCKET / PER, d >> 12));
-        std::vector<std::vector<Some>> part(threads);
+        std::vector<std::vector<Key>> part(threads);
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
         for (int t = 0; t < threads; t++)
             for (u64 i = d / every * t / threads; i < d / every * (t + 1) / threads; i++)
                 if (const u64 q = i * every + mix(1, i) % every; phrase[q].length < LONG)
-                    each_suffix(q, 0, PAIRS - 1, [&](u32 pair, u64 key, Ref) { part[t].push_back({key, pair}); });
+                    each_suffix(source_of(q), 0, PAIRS - 1,
+                                [&](u64 k1, u64 k2, Ref) { part[t].push_back(key_of(k1, k2)); });
         // of the long ones some suffixes of each, as one may have many
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
         for (u32 q : longs) {
             const u8 *const e = T + phrase[q].only.end(), *s = e - phrase[q].length + mix(1, q) % every * unit;
             for (; s + std::max(common[q], W) < e; s += every * unit) {
-                u64 key;
-                memcpy(&key, s + 2, 8);
-                part[omp_get_thread_num()].push_back({__builtin_bswap64(key), (u32)s[0] << 8 | s[1]});
+                u64 k[2];
+                memcpy(k, s, 16);
+                part[omp_get_thread_num()].push_back(key_of(__builtin_bswap64(k[0]), __builtin_bswap64(k[1])));
             }
         }
-        std::vector<Some> some;
+        std::vector<Key> some;
         for (auto& p : part)
             some.insert(some.end(), p.begin(), p.end());
         __gnu_parallel::sort(some.begin(), some.end());
@@ -699,15 +896,21 @@ struct Phrases {
         // What was read off takes memory (the BWT, events and strings), and every range costs a look at all phrases. So
         // the first ranges are the largest
         const auto most = [&] {
-            const double bytes = (1.8 - 1.2 * before / (some.size() + 1)) * n;
-            return std::max(bytes, 6e9) / sizeof(Listed) / every;
+            const double bytes = (1.8 - 1.2 * before / (some.size() + 1)) * n - (double)d * sizeof(Source);
+            return std::max(bytes, 4e9) / sizeof(Listed) / every;
         };
+        std::vector<u64> size;  // of every bucket, in the sample
         for (u64 b = 0; b < PAIRS; b++) {
-            split.push_back(0);
+            split.push_back((Key)b << 112);
             const u64 a = i;
-            for (; i < some.size() && some[i].pair == b; i++)
-                if (i > a && (i - a) % per == 0 && some[i].key > split.back())
-                    split.push_back(some[i].key);
+            u64 last = i;
+            for (; i < some.size() && some[i] >> 112 == b; i++)
+                if (i > a && (i - a) % per == 0 && some[i] > split.back()) {
+                    split.push_back(some[i]);
+                    size.push_back(i - last);
+                    last = i;
+                }
+            size.push_back(i - last);
             from.push_back((u32)split.size());
             in_range += i - a;
             if (b + 1 == PAIRS || in_range > most()) {
@@ -716,25 +919,59 @@ struct Phrases {
                 in_range = 0;
             }
         }
+        // a bucket of very many suffixes (long equal starts) has a shelf of its own
+        shelf.clear();
+        shelf_key.clear();
+        shelf_from.assign(PAIRS + 1, 0);
+        for (size_t g = 0; g + 1 < range.size(); g++) {
+            const u32 lo = from[range[g]], hi = from[range[g + 1]];
+            u64 z = 0, here = 0;
+            for (u32 b = lo; b < hi; b++)
+                z += size[b];
+            const u64 much = HUGE / 2 / every;
+            for (u32 b = lo; b < hi; here += size[b++])
+                if (b == lo || here >= z / SHELVES || size[b] > much || size[b - 1] > much) {
+                    shelf.push_back(b);
+                    shelf_key.push_back(split[b]);
+                    here = 0;
+                }
+        }
+        for (u64 b = 0, x = 0; b < PAIRS; b++) {
+            while (x + 1 < shelf.size() && shelf[x + 1] <= from[b])
+                x++;
+            shelf_from[b] = (u32)x;
+        }
+        shelf_from[PAIRS] = (u32)shelf.size() - 1;
+        shelf.push_back((u32)split.size());
         printf("[stat] phrase suffixes, about %llu in %zu buckets, %zu ranges\n", (unsigned long long)all, split.size(),
                range.size() - 1);
     }
-    u32 bucket(u32 pair, u64 key) const {
-        const u64* x = &split[from[pair]];
-        for (u32 k = from[pair + 1] - from[pair]; k > 1; k -= k / 2)
-            x += x[k / 2] <= key ? k / 2 : 0;
-        return (u32)(x - split.data());
+    // the last bucket of [lo, hi) that starts with x or less
+    u32 bucket(Key x, u32 lo, u32 hi) const {
+        const Key* p = &split[lo];
+        for (u32 k = hi - lo; k > 1; k -= k / 2)
+            p += p[k / 2] <= x ? k / 2 : 0;
+        return (u32)(p - split.data());
+    }
+    u32 shelf_of(Key x) const {
+        const u32 pair = (u32)(x >> 112), lo = shelf_from[pair];
+        const Key* p = &shelf_key[lo];
+        for (u32 k = shelf_from[pair + 1] - lo + 1; k > 1; k -= k / 2)
+            p += p[k / 2] <= x ? k / 2 : 0;
+        return (u32)(p - shelf_key.data());
     }
 
-    // The suffixes per bucket, as threads list them: every thread has a chain of small pieces for each bucket
+    // The suffixes per shelf, as threads list them: every thread has a chain of pieces for each shelf. Two suffixes go
+    // to memory at a time, past the caches: with pages of 4 KB, every write to one of many places far apart may wait
+    // for the page table
     struct Listed {
-        u64 key;
+        u64 k1, k2;
         Ref ref;
     };
+    static_assert(sizeof(Listed) == 32);
     struct Lists {
-        static constexpr u64 PIECE = 1024, TAKE = 1 << 24;  // bytes; a piece starts with where the one before ends
-        static constexpr u64 HEAD = PIECE % sizeof(Listed);
-        static_assert(HEAD >= 8);
+        static constexpr u64 PIECE = 1 << 14, TAKE = 1 << 24;  // bytes; the first line of a piece: where the one before
+        static constexpr u64 LINE = 64;                        // ends
         std::mutex mu;
         std::vector<u8*> all;
         size_t used = 0;
@@ -742,18 +979,28 @@ struct Phrases {
             Lists& to;
             u8 *at = nullptr, *end = nullptr;
             struct List {
-                Listed* last;  // where the next one goes, or null
-                u64 rows;
+                u8* last;  // where the next line goes, or null
+                u64 n, rows;
             };
-            std::vector<List> of;  // per bucket
+            std::vector<List> of;  // per shelf
+            struct alignas(64) Line {
+                Listed x[2];
+            };
+            std::vector<Line> line;  // per shelf: the next two
             explicit Thread(Lists& to) : to(to) {}
-            void start(size_t buckets) {
+            void start(size_t shelves) {
                 at = end = nullptr;
-                of.assign(buckets, {nullptr, 0});
+                of.assign(shelves, {nullptr, 0, 0});
+                line.resize(shelves);
             }
-            void put(u32 b, const Listed& x, u64 k) {
-                Listed* p = of[b].last;
-                if (((u64)p & (PIECE - 1)) == 0) {  // none yet, or the piece is full
+            void put(u32 s, const Listed& x, u64 k) {
+                List& o = of[s];
+                Line& l = line[s];
+                l.x[o.n++ & 1] = x;
+                o.rows += k;
+                if (o.n & 1)
+                    return;
+                if (((u64)o.last & (PIECE - 1)) == 0) {  // none yet, or the piece is full
                     if (at == end) {
                         at = to.take();
                         get_pages(at, TAKE);
@@ -761,18 +1008,21 @@ struct Phrases {
                     }
                     u8* const q = at;
                     at += PIECE;
-                    memcpy(q, &p, 8);
-                    p = (Listed*)(q + HEAD);
+                    memcpy(q, &o.last, 8);
+                    o.last = q + LINE;
                 }
-                *p = x;
-                of[b].last = p + 1;
-                of[b].rows += k;
+                _mm512_stream_si512((__m512i*)o.last, _mm512_load_si512(&l));
+                o.last += LINE;
             }
-            // f(items, how many) for the pieces of bucket b, the last one first
-            template <class F> void each(u32 b, F f) const {
-                for (const Listed* e = of[b].last; e;) {
+            // f(items, how many) for the pieces of shelf s, the last one first
+            template <class F> void each(u32 s, F f) const {
+                if (of.empty())
+                    return;
+                if (of[s].n & 1)
+                    f((const Listed*)&line[s], (u64)1);
+                for (const u8* e = of[s].last; e;) {
                     const u8* const p = (const u8*)(((u64)e - 1) & ~(PIECE - 1));
-                    f((const Listed*)(p + HEAD), (u64)(e - (const Listed*)(p + HEAD)));
+                    f((const Listed*)(p + LINE), (u64)(e - p - LINE) / sizeof(Listed));
                     memcpy(&e, p, 8);
                 }
             }
@@ -783,7 +1033,8 @@ struct Phrases {
                 return all[used++];
             // many at a time: all threads wait while the system finds room for one
             constexpr u64 MANY = 256;
-            u8* const p = big_alloc(MANY * TAKE);
+            u8* p = big_alloc(MANY * TAKE + PIECE);
+            p += -(u64)p & (PIECE - 1);  // a piece ends where the address says so
             for (u64 i = 0; i < MANY; i++)
                 all.push_back(p + i * TAKE);
             return all[used++];
@@ -1004,6 +1255,8 @@ struct Phrases {
         tm.step("occurrences of the phrases");
         groups();
         tm.step("groups");
+        sources();
+        tm.step("phrases by place");
         plan();
         return true;
     }
@@ -1059,7 +1312,7 @@ struct Phrases {
         for (; all() > 2 * m; often *= 2)
             group.erase(std::remove_if(group.begin(), group.end(), [&](const Group& g) { return g.rows < 2 * often; }),
                         group.end());
-        std::sort(group.begin(), group.end());
+        __gnu_parallel::sort(group.begin(), group.end());
         u64 z = 0;
         std::vector<u32> by(group.size());
         for (size_t i = 0; i < group.size(); i++) {
@@ -1068,7 +1321,7 @@ struct Phrases {
             by[i] = (u32)i;
         }
         turn.make(z);
-        std::sort(by.begin(), by.end(), [&](u32 a, u32 b) { return group[a].rows > group[b].rows; });
+        __gnu_parallel::sort(by.begin(), by.end(), [&](u32 a, u32 b) { return group[a].rows > group[b].rows; });
         const auto list = [&](const Group& g, u64* key, u64* end) {
             for (u32 p = 0; p < g.phrases; p++) {
                 const Occurrence* const o = first(g.q + p);
@@ -1079,29 +1332,37 @@ struct Phrases {
             }
         };
         const auto put = [&](const Group& g, const u64* key, const u64* end, uint16_t* same, u64 a, u64 e) {
-            // (what a row shares depends on the rows up to two gaps away)
-            const u64 from = a ? a - Prefixes::GAP : 0, to = std::min(g.rows, e + 2 * Prefixes::GAP);
-            if (unit == 1)
-                shared(end + from, to - from, same);
+            const u64 from = unit == 1 ? shared_part(end, g.rows, same, a, e) : a;
             for (u64 i = a; i < e; i++)
                 turn[g.at + i] = {(u32)key[i], same[i - from]};
         };
         size_t large = 0;
-        constexpr u64 PART = 1 << 20;
-        static_assert(PART % Prefixes::GAP == 0);
-        for (; large < by.size() && group[by[large]].rows > 4 * PART; large++) {
+        for (; large < by.size() && group[by[large]].rows > 1 << 22; large++) {
             const Group& g = group[by[large]];
-            std::vector<std::pair<u64, u64>> x(g.rows);
+            struct Row {
+                u64 key, end;
+                bool operator<(const Row& r) const { return key != r.key ? key < r.key : end < r.end; }
+            };
+            Items<Row> x(g.rows);
             Items<u64> key(g.rows), end(g.rows);
-            list(g, key.data(), end.data());
-#pragma omp parallel for schedule(static) num_threads(threads)
-            for (u64 i = 0; i < g.rows; i++)
-                x[i] = {key[i], end[i]};
+            std::vector<u64> to(g.phrases + 1, 0);  // where the rows of each phrase go
+            for (u32 p = 0; p < g.phrases; p++)
+                to[p + 1] = to[p] + times(g.q + p);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
+            for (u64 a = 0; a < g.rows; a += PART) {
+                u32 p = (u32)(std::upper_bound(to.begin(), to.end(), a) - to.begin()) - 1;
+                for (u64 i = a; i < std::min(g.rows, a + PART); i++) {
+                    for (; to[p + 1] <= i; p++) {
+                    }
+                    const Occurrence& o = first(g.q + p)[i - to[p]];
+                    x[i] = {(u64)o.rank << 32 | p, o.end()};
+                }
+            }
             __gnu_parallel::sort(x.begin(), x.end());
 #pragma omp parallel for schedule(static) num_threads(threads)
             for (u64 i = 0; i < g.rows; i++) {
-                key[i] = x[i].first;
-                end[i] = x[i].second;
+                key[i] = x[i].key;
+                end[i] = x[i].end;
             }
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
             for (u64 a = 0; a < g.rows; a += PART) {
@@ -1174,7 +1435,7 @@ struct Phrases {
     }
     u64 rows_of(const Ref& r) const {  // how many
         if (r.kind() < Ref::MANY)
-            return r.kind() == Ref::ONE ? 1 : r.some();
+            return r.kind() == Ref::SOME ? r.some() : r.kind() + 1;
         u64 q = r.number(), k = times(q);
         if (r.kind() == Ref::MIXED)
             while (common[++q] >= r.length())
@@ -1242,15 +1503,13 @@ struct Phrases {
 
     // Suffixes in order, a bucket or a part of one
     struct Sorted {
-        const u64 *a, *b, *key;  // Ref; the 8 bytes after the pair of the bucket
+        const u64 *a, *b, *key;  // Ref; the first 8 bytes
         const u8* share;         // the bytes that each shares with the one before; 255: or more. Not of the first one
         u64 n, row;              // row: the first of theirs
-        u32 pair;
     };
     // The rows of these suffixes: rows(first row, how many, their occurrences, the byte before all of them or -1 if
-    // each has its own, length of the suffix, its first 8 bytes); and the frequent strings
-    template <class Rows>
-    void read(const Sorted& v, Prefixes* strings, Prefixes::Block* B, Mixed& x, Rows& rows) const {
+    // each has its own, length of the suffix, its first 8 bytes); and the frequent strings. Returns the row after
+    template <class Rows> u64 read(const Sorted& v, Prefixes* strings, Prefixes::Block* B, Mixed& x, Rows& rows) const {
         const int thread = omp_get_thread_num();
         u64 row = v.row, before = 0;  // before: the place of the last row
         Prefixes::Bits late;
@@ -1261,7 +1520,7 @@ struct Phrases {
                 const Ref r{v.a[i + 32], v.b[i + 32]};
                 if (r.kind() == Ref::SOME)
                     __builtin_prefetch(occ + r.number());
-                else if (r.kind() != Ref::ONE)
+                else if (r.kind() > Ref::SOME)
                     __builtin_prefetch(phrase + r.number());
                 if (r.kind() == Ref::MIXED)
                     __builtin_prefetch(common + r.number() + 1);
@@ -1270,13 +1529,14 @@ struct Phrases {
                 if (const Ref r{v.a[i + 16], v.b[i + 16]}; r.kind() > Ref::SOME)
                     __builtin_prefetch(first(r.number()));
             const Ref r{v.a[i], v.b[i]};
-            const u64 text = (u64)v.pair << 48 | v.key[i] >> 16;
+            const u64 text = v.key[i];
             const bool one = r.kind() != Ref::MIXED;  // of one phrase
-            const Occurrence only{r.place(), r.event(), 0};
-            const Occurrence* o = &only;
+            // (the second one is at another place, which nobody asks for: source_of)
+            const Occurrence few[2] = {{r.place(), r.event(), 0}, {r.place() | 1, r.second(), 0}};
+            const Occurrence* o = few;
             u32 l = 0;  // from there to the end of the occurrence
-            u64 k = 1;
-            if (r.kind() != Ref::ONE) {
+            u64 k = r.kind() + 1;
+            if (r.kind() > Ref::TWO) {
                 l = r.length();
                 k = one ? rows_of(r) : mixed(r, x);
                 o = !one ? x.sorted.data() : r.kind() == Ref::SOME ? occ + r.number() : first(r.number());
@@ -1307,7 +1567,7 @@ struct Phrases {
                     before = p;
                 }
                 // what the rows share beyond the suffix matters only if a string or a node can be within them
-                if (k >= NODE_ROWS || (l < 32 && k >= START_ROWS)) {
+                if (k >= NODE_ROWS || (l < Listing::SHORT && k >= Listing::FEW)) {
                     if (!one && k < often) {
                         for (u64 j = 0; j < k; j++)
                             x.ends[j] = o[j].end();
@@ -1323,11 +1583,13 @@ struct Phrases {
                         strings->range(*B, row + at + j, j ? o[j - 1].end() - l : before, s, thread);
                     }
                 } else if (k > 1) {
-                    strings->range(*B, row + 1, before, std::min(CAP, l), thread);
-                    if (l < Listing::SHORT)
-                        strings->range_of_few(*B, row + 1, before, l, thread);
+                    const u32 length = r.kind() == Ref::TWO ? r.length_of_two() : l;
+                    strings->range(*B, row + 1, before, std::min(CAP, length), thread);
+                    if (length < Listing::SHORT)
+                        strings->range_of_few(*B, row + 1, before, length, thread);
                 }
-                before = o[h - 1].end() - l;
+                if (r.kind() != Ref::TWO)
+                    before = o[h - 1].end() - l;
             }
             row += k;
         }
@@ -1335,6 +1597,7 @@ struct Phrases {
             B->last = before;
             strings->finish(late);
         }
+        return row;
     }
 
     // All rows, by many threads: make(first row) gives a thread what takes rows that follow each other (see read). The
@@ -1342,128 +1605,131 @@ struct Phrases {
     template <class Make> void walk(Prefixes* strings, Make make) {
         Lists lists;
         std::vector<Lists::Thread> by(threads, Lists::Thread(lists));
+        const Suffix s{T, *this};
+        // what a thread needs for a shelf, and for a bucket
+        struct Room {
+            Items<Listed> all;
+            std::vector<u32> bucket;
+            std::vector<u64> at;
+            std::vector<u64> a, b, k1, k2;
+            std::vector<u8> share;
+        };
         u64 row = 0;
         if (strings)
             strings->blocks.resize(split.size());
         for (size_t g = 0; g + 1 < range.size(); g++) {
-            const u32 lo = range[g], hi = range[g + 1] - 1, b0 = from[lo], nb = from[hi + 1] - b0;
+            const u32 lo = range[g], hi = range[g + 1] - 1,
+                      s0 = (u32)(std::lower_bound(shelf.begin(), shelf.end(), from[lo]) - shelf.begin()),
+                      ns = (u32)(std::lower_bound(shelf.begin(), shelf.end(), from[hi + 1]) - shelf.begin()) - s0;
             lists.used = 0;
-            std::vector<u64> count(nb, 0), first_row(nb + 1, 0);
+            std::vector<u64> count(ns, 0), first_row(ns + 1, 0);
 #pragma omp parallel num_threads(threads)
             {
                 Lists::Thread& to = by[omp_get_thread_num()];
-                to.start(nb);
+                to.start(ns);
 #pragma omp for schedule(dynamic, 16384)
-                for (u64 q = 0; q < d; q++) {
-                    if (q + 12 < d)
-                        __builtin_prefetch(T + phrase[q + 12].only.end() - phrase[q + 12].length);
-                    each_suffix(q, lo, hi, [&](u32 pair, u64 key, const Ref& r) {
-                        to.put(bucket(pair, key) - b0, {key, r}, rows_of(r));
+                for (u64 i = 0; i < d; i++) {
+                    if (i + 12 < d) {
+                        const Source& y = source[i + 12];
+                        __builtin_prefetch(T + y.end() - y.length());
+                        if ((y.c >> 13 & 8191) > W) {
+                            __builtin_prefetch(phrase + y.q);
+                            __builtin_prefetch(common + y.q);
+                        }
+                    }
+                    each_suffix(source[i], lo, hi, [&](u64 k1, u64 k2, const Ref& r) {
+                        to.put(shelf_of(key_of(k1, k2)) - s0, {k1, k2, r}, rows_of(r));
                     });
                 }
-#pragma omp for schedule(static)
-                for (u32 b = 0; b < nb; b++)
-                    for (auto& t : by) {
-                        first_row[b + 1] += t.of.empty() ? 0 : t.of[b].rows;
-                        if (!t.of.empty())
-                            t.each(b, [&](const Listed*, u64 k) { count[b] += k; });
-                    }
+                _mm_sfence();
             }
             lists.give_back();
+            for (auto& t : by)
+                for (u32 x = 0; x < ns && !t.of.empty(); x++) {
+                    count[x] += t.of[x].n;
+                    first_row[x + 1] += t.of[x].rows;
+                }
             first_row[0] = row;
-            for (u32 b = 0; b < nb; b++)
-                first_row[b + 1] += first_row[b];
-            row = first_row[nb];
+            for (u32 x = 0; x < ns; x++)
+                first_row[x + 1] += first_row[x];
+            row = first_row[ns];
             if (row > n / unit)
                 break;
-            // what thread t listed of bucket b, to a1, b1 and key
-            const auto take_of = [&](int t, u32 b, u64* a1, u64* b1, u64* key) {
-                if (!by[t].of.empty())
-                    by[t].each(b, [&](const Listed* x, u64 k) {
-                        for (u64 i = 0; i < k; i++) {
-                            *a1++ = x[i].ref.a;
-                            *b1++ = x[i].ref.b;
-                            *key++ = x[i].key;
-                        }
-                    });
-            };
-            const auto listed = [&](int t, u32 b) {
-                u64 z = 0;
-                if (!by[t].of.empty())
-                    by[t].each(b, [&](const Listed*, u64 k) { z += k; });
-                return z;
-            };
-            const auto take = [&](u32 b, u64* a1, u64* b1, u64* key) {
-                std::vector<u64> at(threads + 1, 0);
-                for (int t = 0; t < threads; t++)
-                    at[t + 1] = at[t] + listed(t, b);
-#pragma omp taskloop grainsize(1) default(shared) if (at[threads] > HUGE)
-                for (int t = 0; t < threads; t++)
-                    take_of(t, b, a1 + at[t], b1 + at[t], key + at[t]);
-            };
-            const auto pair_of = [&](u32 b) {
-                return (u32)(std::upper_bound(from.begin() + lo, from.begin() + hi + 1, b + b0) - from.begin()) - 1;
-            };
-            const Suffix s{T, *this};
-            struct Task {  // buckets that follow each other
-                u32 from, to;
-                u64 rows;
-            };
-            std::vector<Task> tasks;
-            std::vector<u32> huge;
-            for (u32 b = 0; b < nb; b++)
-                if (count[b] > HUGE)
-                    huge.push_back(b);
-                else if (const u64 k = first_row[b + 1] - first_row[b]) {
-                    if (tasks.empty() || tasks.back().to != b || tasks.back().rows + k > TASK)
-                        tasks.push_back({b, b, 0});
-                    tasks.back().to = b + 1;
-                    tasks.back().rows += k;
-                }
-            std::stable_sort(tasks.begin(), tasks.end(),
-                             [](const Task& x, const Task& y) { return x.rows / TASK > y.rows / TASK; });
-            // what a thread needs for a bucket
-            struct Room {
-                std::vector<u64> a, b, key;
-                std::vector<u8> share;
-            };
-            const auto one = [&](u32 b, Room& r, Mixed& mixed, auto& rows) {
-                const u64 k = count[b];
+            const auto one = [&](u32 b, const Listed* x, u64 k, u64 row, Room& r, Mixed& mixed, auto& rows) {
                 if (r.a.size() < k) {
-                    for (auto* v : {&r.a, &r.b, &r.key})
+                    for (auto* v : {&r.a, &r.b, &r.k1, &r.k2})
                         v->resize(k + k / 4);
                     r.share.resize(k + k / 4);
                 }
-                take(b, r.a.data(), r.b.data(), r.key.data());
+                for (u64 i = 0; i < k; i++) {
+                    r.a[i] = x[i].ref.a;
+                    r.b[i] = x[i].ref.b;
+                    r.k1[i] = x[i].k1;
+                    r.k2[i] = x[i].k2;
+                }
                 const StringSort<Suffix> sorter(s, r.a.data(), r.b.data(), r.share.data());
-                sorter.keyed(r.a.data(), r.key.data(), k, 2, 0);
+                sorter.keyed(r.a.data(), r.k1.data(), k, 0, 0, r.k2.data());
                 Prefixes::Block* B = nullptr;
                 if (strings) {
-                    strings->blocks[b0 + b].resize(1);
-                    B = &strings->blocks[b0 + b][0];
+                    strings->blocks[b].resize(1);
+                    B = &strings->blocks[b][0];
                 }
-                read({r.a.data(), r.b.data(), r.key.data(), r.share.data(), k, first_row[b], pair_of(b)}, strings, B,
-                     mixed, rows);
+                return read({r.a.data(), r.b.data(), r.k1.data(), r.share.data(), k, row}, strings, B, mixed, rows);
             };
+            const auto one_shelf = [&](u32 x, Room& r, Mixed& mixed) {
+                const u32 b0 = shelf[s0 + x], nb = shelf[s0 + x + 1] - b0;
+                const u64 k = count[x];
+                if (r.all.size() < k) {
+                    Items<Listed>().swap(r.all);
+                    r.all.resize(k + k / 8);
+                }
+                r.bucket.resize(k);
+                r.at.assign(nb + 1, 0);
+                u64 z = 0;
+                for (auto& t : by)
+                    t.each(x, [&](const Listed* y, u64 m) {
+                        for (u64 i = 0; i < m; i++)
+                            r.at[(r.bucket[z++] = bucket(key_of(y[i].k1, y[i].k2), b0, b0 + nb) - b0) + 1]++;
+                    });
+                for (u32 b = 0; b < nb; b++)
+                    r.at[b + 1] += r.at[b];
+                z = 0;
+                for (auto& t : by)
+                    t.each(x, [&](const Listed* y, u64 m) {
+                        for (u64 i = 0; i < m; i++)
+                            r.all[r.at[r.bucket[z++]]++] = y[i];
+                    });
+                auto rows = make(first_row[x]);
+                u64 to = first_row[x];
+                for (u32 b = 0; b < nb; b++)
+                    if (const u64 a = b ? r.at[b - 1] : 0; r.at[b] > a)
+                        to = one(b0 + b, &r.all[a], r.at[b] - a, to, r, mixed, rows);
+                if (to != first_row[x + 1])
+                    throw std::runtime_error("phrases: rows of a shelf");
+            };
+            std::vector<u32> tasks, huge;
+            for (u32 x = 0; x < ns; x++)
+                if (count[x] > HUGE && shelf[s0 + x + 1] - shelf[s0 + x] == 1)
+                    huge.push_back(x);
+                else if (count[x])
+                    tasks.push_back(x);
+            std::stable_sort(tasks.begin(), tasks.end(), [&](u32 x, u32 y) {
+                return first_row[x + 1] - first_row[x] > first_row[y + 1] - first_row[y];
+            });
             std::vector<Mixed> rooms(threads);
 #pragma omp parallel num_threads(threads)
             {
 #pragma omp single nowait
-                for (u32 b : huge)
-#pragma omp task firstprivate(b)
-                    walk_huge(b, count[b], first_row[b], pair_of(b), take, strings,
-                              strings ? &strings->blocks[b0 + b] : nullptr, rooms, make);
+                for (u32 x : huge)
+#pragma omp task firstprivate(x)
+                    walk_huge(by, x, count[x], first_row[x], strings,
+                              strings ? &strings->blocks[shelf[s0 + x]] : nullptr, rooms, make);
                 Room room;
 #pragma omp for schedule(dynamic, 1)
                 for (size_t i = 0; i < tasks.size(); i++)
 // (a task of its own: a sort waits for its own parts only, and does not start on a huge bucket meanwhile)
 #pragma omp task if (0) default(shared) firstprivate(i)
-                {
-                    auto rows = make(first_row[tasks[i].from]);
-                    for (u32 b = tasks[i].from; b < tasks[i].to; b++)
-                        if (count[b])
-                            one(b, room, rooms[omp_get_thread_num()], rows);
-                }
+                    one_shelf(tasks[i], room, rooms[omp_get_thread_num()]);
             }
         }
         if (row != n / unit)
@@ -1472,17 +1738,31 @@ struct Phrases {
         common.drop();
         occ.drop();
         turn.drop();
+        source.drop();
     }
-    // a bucket of so many suffixes that several threads sort and read it, as tasks
-    template <class Take, class Make>
-    void walk_huge(u32 b, u64 k, u64 row, u32 pair, const Take& take, Prefixes* strings,
+    // a shelf of one bucket with so many suffixes that several threads sort and read it, as tasks
+    template <class Make>
+    void walk_huge(const std::vector<Lists::Thread>& by, u32 shelf, u64 k, u64 row, Prefixes* strings,
                    std::vector<Prefixes::Block>* blocks, std::vector<Mixed>& rooms, const Make& make) const {
         Items<u64> ref(k), more(k), key(k);
         Items<u8> share(k);
-        take(b, ref.data(), more.data(), key.data());
+        std::vector<u64> first(by.size() + 1, 0);
+        for (size_t t = 0; t < by.size(); t++)
+            first[t + 1] = first[t] + (by[t].of.empty() ? 0 : by[t].of[shelf].n);
+#pragma omp taskloop grainsize(1) default(shared)
+        for (size_t t = 0; t < by.size(); t++) {
+            u64 i = first[t];
+            by[t].each(shelf, [&](const Listed* x, u64 m) {
+                for (u64 j = 0; j < m; j++, i++) {
+                    ref[i] = x[j].ref.a;
+                    more[i] = x[j].ref.b;
+                    key[i] = x[j].k1;
+                }
+            });
+        }
         const Suffix s{T, *this};
         const StringSort<Suffix> sorter(s, ref.data(), more.data(), share.data());
-        sorter.keyed(ref.data(), key.data(), k, 2, 0);
+        sorter.keyed(ref.data(), key.data(), k, 0, 0);
         // (more than 64 tasks per thread would all be done by this one: a rule of libgomp)
         const u64 steps = (k + STEP - 1) / STEP, tasks = std::min<u64>(steps, 16 * threads);
         std::vector<u64> at(steps + 1, 0);
@@ -1499,7 +1779,7 @@ struct Phrases {
         for (u64 x = 0; x < steps; x++) {
             const u64 a = x * STEP;
             auto rows = make(at[x]);
-            read({&ref[a], &more[a], &key[a], &share[a], std::min(k - a, STEP), at[x], pair}, strings,
+            read({&ref[a], &more[a], &key[a], &share[a], std::min(k - a, STEP), at[x]}, strings,
                  blocks ? &(*blocks)[x] : nullptr, rooms[omp_get_thread_num()], rows);
         }
     }

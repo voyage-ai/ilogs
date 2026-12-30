@@ -83,7 +83,10 @@ int main(int argc, char** argv) {
     wr(d + "/samp.bin", {{sp.data(), tot * nsb}});
     wr(d + "/hdr.bin", {{&h, sizeof(h)}});
     for (const char* f : {"/samp.bin", "/hdr.bin", "/mk8.bin"})
-        rename((d + f + ".tmp").c_str(), (d + f).c_str());
+        if (rename((d + f + ".tmp").c_str(), (d + f).c_str())) {
+            perror(f);
+            exit(1);
+        }
     unlink((d + "/marks.bin").c_str());
     printf("{\"stride\": %llu, \"samples\": %llu, \"marks_bytes\": %llu, \"samples_bytes\": %llu, \"seconds\": %.1f}\n",
            (unsigned long long)S, (unsigned long long)tot, (unsigned long long)((nb + 1) * 4 + tot + 64),

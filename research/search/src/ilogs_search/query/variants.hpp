@@ -81,38 +81,47 @@ struct CaseByEights {
         const Starts& S = s.starts;
         struct Try {
             u32 a, b, len;
-            u64 hash, line;
-            Starts::Hit hit;
+            u32 at;
+            u64 hash;
+            const u8* line;
+            Listing::Hit hit;
         };
         std::vector<Try> tries;
         std::vector<int> best(now.size(), -1);
         char y[64];
-        if (S && !s.text.z)
+        if (S)
             for (u32 j = 0; j < S.nlen; j++) {
                 const u32 len = S.len[j];
                 for (u32 a = 0, b; (int)len <= m - low && a < now.size(); a = b) {
                     for (b = a + 1; b < now.size() && now[b] >> (m - len) == now[a] >> (m - len);)
                         b++;
                     spell(now[a], y);
-                    const u64 g = Starts::hash((const u8*)y + m - len, len), line = reduce(g, S.h->lines);
-                    hint(S.S + 64 * line);
-                    tries.push_back({a, b, len, g, line, {}});
+                    const u64 g = Starts::hash((const u8*)y + m - len, len);
+                    tries.push_back({a, b, len, Starts::NONE, g, S.line(g), {}});
+                    hint(tries.back().line);
                 }
             }
-        for (Try& z : tries)
-            if (Starts::probe(S.S, S.h->lines, z.hash, z.line, z.hit, [](const Starts::Hit&) { return true; }))
-                s.text.fetch(z.hit.at);
-            else
-                z.b = z.a;
-        for (size_t i = 0; i < tries.size(); i++) {
-            const Try& z = tries[i];
-            if (z.a == z.b)
+        for (size_t i = 0; i < tries.size(); i++) {  // the longest first
+            Try& z = tries[i];
+            u32 v = z.a;
+            while (v < z.b && best[v] >= 0)
+                v++;
+            if (v == z.b || (z.at = S.place(z.hash, z.line)) == Starts::NONE)
                 continue;
-            spell(now[z.a], y);
-            if (s.text.eq(z.hit.at, (const u8*)y + m - z.len, z.len))
-                for (u32 v = z.a; v < z.b; v++)
-                    if (best[v] < 0 || tries[best[v]].len < z.len)
-                        best[v] = (int)i;
+            s.listed.fetch_at(z.at);
+            for (; v < z.b; v++)
+                if (best[v] < 0)
+                    best[v] = (int)i;
+        }
+        for (u32 v = 0; v < now.size(); v++) {
+            if (best[v] < 0)
+                continue;
+            Try& z = tries[best[v]];
+            if (!z.hit.found) {
+                spell(now[v], y);
+                if (!s.listed.find_at(z.at, (const u8*)y + m - z.len, z.len, z.hit))
+                    best[v] = -1;  // another string with the same bits
+            }
         }
         for (u32 a = 0, b; a < now.size(); a = b) {
             b = a + 1;
@@ -124,7 +133,7 @@ struct CaseByEights {
                 const Try& w = tries[best[a]];
                 while (b < now.size() && best[b] == best[a])
                     b++;
-                z = {w.hit.lo, w.hit.lo + w.hit.n, now[a], m - w.len, a, b};
+                z = {w.hit.lo, w.hit.hi, now[a], m - w.len, a, b};
             }
             same.push_back(z);
         }

@@ -236,6 +236,8 @@ struct RxShapes {
             w.need |= 64;
         return w;
     }  // need: 1: a capital, 128: a small letter
+    double end = 1e300;  // no longer than until then: std::length_error
+    size_t ways = 0;     // since the clock was read
     void roughly(bool yes) {
         rough = yes;
         limit = yes ? WAYS : ~0ULL;
@@ -258,6 +260,12 @@ struct RxShapes {
         const auto one = [&] {
             if (W.still)
                 return;
+            // a single word can have thousands of ways, which took seconds
+            if ((ways += W.w.size()) > 1024) {
+                ways = 0;
+                if (now() > end)
+                    throw std::length_error("time");
+            }
             if ((W.work += W.w.size()) > limit) {
                 W.still = true;
                 Set y{YES, DEAD};
@@ -563,6 +571,7 @@ struct RxShapes {
             if (!own[0]->start())
                 return false;
             own[0]->roughly(rough);
+            own[0]->end = end;
         } catch (const std::length_error&) {
             return false;
         }
@@ -575,6 +584,7 @@ struct RxShapes {
                     x.reset(new RxShapes(N));
                     x->start();
                     x->roughly(rough);
+                    x->end = end;
                 }
                 x->sure.clear();
                 x->may.clear();

@@ -28,15 +28,48 @@ struct OneTypo {
         return p.size() >= 6 && p.size() <= 64 && std::all_of(p.begin(), p.end(), [](char c) { return (u8)c < 0xFA; });
     }
 
+    static constexpr u32 NONE = ~0u;
+    static constexpr u32 WALK = 2;  // steps after which most strings that do not occur are gone; shorter walks go on
     // the typo is in p[from, to)
     int from = 0, to = 0;
     std::pair<u64, u64> rows[65] = {};  // of p[r, m), for some r
     void places() {
         to = m;
+        // the longest beginning of p that starts.bin has: the shorter ones occur, too, and need no walk. The wait for
+        // the longest end overlaps with that for it
+        const Starts& S = s.starts;
+        const u8 *begin[Starts::MOST_LENS], *end[Starts::MOST_LENS];
+        u32 at = Starts::NONE;
+        int there = 0;
+        for (u32 j = 0; S && j < S.nlen; j++) {
+            const int L = S.len[j];
+            if (L < m && L >= 8)
+                hint(begin[j] = S.line(Starts::hash(q, L)));
+            if (L <= m)
+                hint(end[j] = S.line(Starts::hash(q + m - L, L)));
+        }
+        for (u32 j = 0; S && j < S.nlen; j++)
+            if (const int L = S.len[j]; L <= m)
+                if (const u32 x = S.place(Starts::hash(q + m - L, L), end[j]); x != Starts::NONE) {
+                    s.listed.fetch_at(x, 128);
+                    break;
+                }
+        for (u32 j = 0; S && j < S.nlen && !there; j++)
+            if (const int L = S.len[j]; L < m && L >= 8)
+                if ((at = S.place(Starts::hash(q, L), begin[j])) != Starts::NONE)
+                    there = L;
+        if (there)
+            s.listed.fetch_at(at, 128);
         const int step = 2;
-        for (int e = m; e == m || e >= 8; e -= step)
+        for (int e = m; e == m || (e >= 8 && e > there); e -= step)
             walks.push_back({0, 0, q, (u32)e, (u32)e});
         begin_walks(s, walks);
+        if (Listing::Hit x; there && !s.listed.find_at(at, q, there, x)) {  // it was another string with the same bits
+            walks.clear();
+            for (int e = m; e == m || e >= 8; e -= step)
+                walks.push_back({0, 0, q, (u32)e, (u32)e});
+            begin_walks(s, walks);
+        }
         rows[walks[0].k] = {walks[0].lo, walks[0].hi};
         const auto absent = [&](int a, int e) {
             from = std::max(from, a);
@@ -45,8 +78,10 @@ struct OneTypo {
         walk_all(
             s, walks,
             [&](const BackWalk& x) {
-                if ((int)x.id == m)
-                    rows[x.k] = {x.lo, x.hi};
+                if ((int)x.id != m)
+                    return (int)x.id < to;  // else a shorter beginning is known to be absent
+                rows[x.k] = {x.lo, x.hi};
+                return true;
             },
             [&](const BackWalk& x) {
                 if (x.lo >= x.hi)
@@ -82,7 +117,8 @@ struct OneTypo {
             if (!rows[r].second)
                 walks.push_back({0, 0, q + r, (u32)(m - r), (u32)r});
         begin_walks(s, walks);
-        walk_all(s, walks, [&](const BackWalk&) {}, [&](const BackWalk& x) { rows[x.id] = {x.lo, x.hi}; });
+        walk_all(
+            s, walks, [&](const BackWalk&) { return true; }, [&](const BackWalk& x) { rows[x.id] = {x.lo, x.hi}; });
         struct Place {
             u64 id = ~0ULL;  // of the first 3 bytes of p[r, m), or all: which bytes come before them (typos.bin)
             const TyNext *e = nullptr, *end = nullptr;
@@ -224,55 +260,6 @@ struct OneTypo {
             ways.resize(n);
         }
     }
-    // Goes on at once with the longest end of a string that starts.bin lists, if it has rows enough for that
-    void jump() {
-        const Starts& S = s.starts;
-        if (!S || s.text.z)
-            return;
-        struct Try {
-            u32 walk, len;
-            u64 hash, line;
-        };
-        static thread_local std::vector<Try> all;
-        static thread_local std::vector<std::array<u8, 64 + 1 + 8>> text;
-        all.clear();
-        text.clear();
-        for (u32 i = 0; i < walks.size(); i++) {
-            const Way& x = ways[walks[i].id];
-            const int n = size(x), known = n - (int)walks[i].k;
-            if (walks[i].hi - walks[i].lo < S.h->T || walks[i].k < 3)
-                continue;
-            text.emplace_back();
-            u8* const y = text.back().data();
-            memcpy(y, q, x.left);
-            y[x.left] = x.byte;
-            memcpy(y + x.left + x.more, q + x.r, m - x.r);
-            for (u32 j = 0; j < S.nlen && (int)S.len[j] > known + 1; j++) {
-                const u32 len = S.len[j];
-                if ((int)len > n)
-                    continue;
-                const u64 g = Starts::hash(y + n - len, len), line = reduce(g, S.h->lines);
-                hint(S.S + 64 * line);
-                all.push_back({i | (u32)(text.size() - 1) << 16, len, g, line});
-            }
-        }
-        u32 done = ~0u;
-        for (const Try& y : all) {
-            if (y.walk == done)
-                continue;  // it has a longer one
-            Starts::Hit z;
-            BackWalk& w = walks[y.walk & 65535];
-            const int n = size(ways[w.id]);
-            const u8* const x = text[y.walk >> 16].data() + n - y.len;
-            if (Starts::probe(S.S, S.h->lines, y.hash, y.line, z,
-                              [&](const Starts::Hit& h) { return s.text.eq(h.at, x, y.len); })) {
-                w.lo = z.lo;
-                w.hi = z.lo + z.n;
-                w.k = n - y.len;
-                done = y.walk;
-            }
-        }
-    }
     // Strings of up to 4 bytes have their rows in typos.bin: the first steps of the walks for ends that short
     void short_ends() {
         struct End {
@@ -342,12 +329,44 @@ struct OneTypo {
             walks.push_back(w);
         }
         short_ends();
-        walk_all(
-            s, walks, [](const BackWalk&) {},
-            [&](const BackWalk& x) {
-                if (x.lo < x.hi)
-                    put(ways[x.id], x.lo, x.hi);
-            });
+        const auto each = [](const BackWalk&) {
+            return true;
+        };
+        const auto done = [&](const BackWalk& x) {
+            if (x.lo < x.hi)
+                put(ways[x.id], x.lo, x.hi);
+        };
+        walk_all(s, walks, each, done, WALK);
+        // most that do not occur are gone; those that are listed as a whole need not walk on
+        if (s.starts && !g_on_disk) {
+            static thread_local std::vector<std::array<u8, 72>> text;
+            text.resize(walks.size());
+            s.listed_of(
+                walks.size(),
+                [&](size_t i) {
+                    const BackWalk& w = walks[i];
+                    const Way& x = ways[w.id];
+                    const size_t n = size(x);
+                    u8* const y = text[i].data();
+                    if (w.k < WALK || n > Listing::LONG ||
+                        w.hi - w.lo < (n > Listing::SHORT ? Listing::MANY : Listing::FEW))
+                        return std::make_pair((const u8*)y, (size_t)0);
+                    memcpy(y, q, x.left);
+                    y[x.left] = x.byte;
+                    memcpy(y + x.left + x.more, q + x.r, m - x.r);
+                    return std::make_pair((const u8*)y, n);
+                },
+                false,
+                [&](size_t i, const Listing::Hit& x) {
+                    put(ways[walks[i].id], x.lo, x.hi);
+                    walks[i].id = NONE;
+                });
+            const auto listed = [](const BackWalk& w) {
+                return w.id == NONE;
+            };
+            walks.erase(std::remove_if(walks.begin(), walks.end(), listed), walks.end());
+        }
+        walk_all(s, walks, each, done);
     }
 };
 

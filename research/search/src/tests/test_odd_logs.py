@@ -3,7 +3,7 @@ built, and every event must be found. More than 65,535 different tools and sourc
 calls under the names that other loggers give them. All logs here are made up.
 Usage: python tests/test_odd_logs.py DIR"""
 
-import json, os, sys
+import gzip, json, os, shutil, sys
 
 import common
 
@@ -64,6 +64,11 @@ KINDS = {
     "control bytes": [line("".join(map(chr, range(32))) + "needle\x7f\x80\ufeff\U0010ffff")],
     "text of several lines": [line("first\nneedle\r\nlast")],
     "empty texts": [line("")] * 500,
+    "cut off": [line(call(1))[:-9]],
+    "no JSON": ["needle: this is a line of a plain log", "{needle", "}"],
+    "JSON, no object": ["5", '["needle"]', '"needle"', "null"],
+    "a line 5000 levels deep": ['{"text": "needle", "a": ' + "[" * 5000 + "]" * 5000 + "}"],
+    "5000 digits": ['{"text": "needle", "a": ' + "9" * 5000 + "}"],
 }
 FOUND = {  # filters that must find the odd event
     "session is a number": ["session", "Eq", "5"],
@@ -81,6 +86,66 @@ for name, odd in KINDS.items():
 s = segment("one event", [line("needle")])
 assert count(s) == 1 and s.ix.ndocs() == 1
 print("ok", len(KINDS) + 1, "kinds of odd logs", flush=True)
+
+
+def built(files):
+    """(the events, what the build says) of an index of files, each given as bytes; None and the error: it is refused"""
+    shutil.rmtree(W + "/lines", ignore_errors=True)
+    os.makedirs(W + "/lines")
+    names = [f"{W}/lines/{i}.jsonl" for i in range(len(files))]
+    for f, x in zip(names, files):
+        with open(f, "wb") as o:
+            o.write(x)
+    try:
+        took = add.build(names, W + "/lines/x", 8, several=True)[1]
+    except ValueError as e:
+        assert not os.path.exists(W + "/lines/x"), "something is left of a refused build"
+        return None, str(e)
+    return Search(W + "/lines/x"), took.get("not_json")
+
+
+# lines that are no JSON: found by their text, without fields, counted; a merge takes them along
+whole, cut = [("\n".join(x) + "\n").encode() for x in (NORMAL, [line("one"), line(call(2))[:-9]])]
+s, odd = built([whole, cut[:-1], cut, whole])
+assert odd == (2, W + "/lines/1.jsonl", 2), odd
+assert count(s) == 802 and count(s, "role", "Eq", "assistant") == 800 and count(s, "session", "Eq", "") == 2
+assert s.search('"text": "{\\"type', count=True)["events"] == 2  # as the line has it, with its marks
+s.add([W + "/lines/1.jsonl"])
+s.add([W + "/lines/2.jsonl"])
+s.merge()
+assert count(s) == 804 and count(s, "session", "Eq", "") == 4 and s.ix.ndocs() == 804 + 2 + 2, (count(s), s.ix.ndocs())
+big = b"".join((line("x" * 90 + str(i)) + "\n").encode() for i in range(120000))  # read in pieces, side by side
+at = big.index(b"\n", len(big) * 3 // 4) + 1
+s, odd = built([big[:at] + b"needle, no JSON\n" + big[at:] + b'{"text": "needle'])
+assert odd == (2, W + "/lines/0.jsonl", big[:at].count(b"\n") + 1), odd
+assert count(s) == 2 and s.ix.ndocs() == 120002
+# files of blank lines beside others: they have no events
+for files in ([b"\n", whole], [whole, b" \n\n"], [whole, b"", b"\n", whole]):
+    s, odd = built(files)
+    n = 400 * files.count(whole)
+    assert odd is None and s.ix.ndocs() == n and count(s) == n, (odd, s.ix.ndocs(), count(s))
+# a byte order mark is no part of the first line of a file (with add(), which reads small files, as well); elsewhere it is
+mark = b"\xef\xbb\xbf"
+s, odd = built([mark + whole, whole, mark, mark + b"\n" + whole, mark + big])
+assert odd is None and s.ix.ndocs() == 3 * 400 + 120000 and count(s) == 1200, (odd, s.ix.ndocs(), count(s))
+s.add([W + "/lines/0.jsonl"])
+assert count(s) == 1600 and count(s, "role", "Eq", "assistant") == 1600 and s.ix.ndocs() == 121600
+s, odd = built([whole + mark + whole])
+assert odd == (1, W + "/lines/0.jsonl", 401) and count(s) == 800, odd
+import prepare  # noqa: E402
+
+with open(W + "/lines/0.jsonl", "wb") as f:
+    f.write(mark + whole)
+odd = prepare.Odd("x")
+assert len([x for x in prepare.records(f.name, odd) if x[1]]) == 400 and not odd.number  # with split_key
+# a run that was cut off in its first line, or in a character
+for x in (b'{"text": "needle', b'{"text": "needle\n', b'{"text": "needle \xc3'):
+    s, odd = built([x])
+    assert count(s) == 1 and odd == (1, W + "/lines/0.jsonl", 1)
+for x in (b"a,b\n1,2\n3,4\n", gzip.compress(whole * 9), b"needle in a plain log\n" * 400000, whole + b"no\n" * 500):
+    s, why = built([whole, x])
+    assert not s and why.startswith(W + "/lines/1.jsonl: ") and "no file of JSON lines" in why, why
+print("ok lines that are no JSON", flush=True)
 
 # more values than 16 bits can number: value i of the first 10 stands in i + 2 events, each other in one
 for field in ("tool", "source"):

@@ -94,19 +94,26 @@ AUDITS = [
     ("invented, 18 GB, 4 cores", "52 questions", "52", "52", "362 s", "162 s"),
     ("real, 54 GB", "10 questions", "10, 10", "10, 10", "173 s, 133 s", "131 s, 161 s"),
 ]
-# finished for v15: change, gain, how sure
+P15, S15 = jl("v15/pair.json"), jl("v15/singles.json")
+of15 = lambda v, k: sum(x[k] for x in P15[v]) / len(P15[v])
+cold15 = lambda f: 1e6 * sum(x["s"] for x in jl(f"v15/{f}report_cold.json")["rows"]) / len(jl(f"v15/{f}report_cold.json")["rows"])
+# new in v15: change, gain, how sure
 READY = [
     (
         "Faster build",
-        "50 GB in 261 instead of 326 s, with 25,328 instead of 28,607 CPU seconds",
-        "measured, two builds each in turns on one node",
+        f"50 GB in {of15('v15', 'all'):.0f} instead of {of15('v14', 'all'):.0f} s, with {of15('v15', 'cpu_seconds'):,.0f} instead of {of15('v14', 'cpu_seconds'):,.0f} CPU seconds",
+        "measured, two builds each in turns on one node with 128 threads",
     ),
     (
         "Smaller index",
-        "230.7 instead of 253.6 GB for 50 GB of logs, from denser lists of events and one ordered list of frequent strings",
+        f"{S15['size']['v15'] / 1e9:.1f} instead of {S15['size']['v14'] / 1e9:.1f} GB for 50 GB of logs, from denser lists of events and one ordered list of frequent strings",
         "measured",
     ),
-    ("Fewer waits for a disk", "agents' searches take 564 instead of 674 &micro;s on average", "measured"),
+    (
+        "Fewer waits for a disk",
+        f"counts of the test strings with nothing in memory take {cold15(''):.0f} instead of {cold15('v14_again_'):.0f} &micro;s on average",
+        "measured; the medians of the 12 kinds of searches in report 01 change little, but for those of one session",
+    ),
     (
         "Slowest expressions",
         "slowest of 5,729 real searches 1.9 s instead of 20.3 s; ordered by a score or time, the slowest took 108 s and now 1.9 s",
@@ -149,6 +156,16 @@ READY = [
         "Strings that occur only in long repeated passages",
         "counts in 24 instead of 900 &micro;s, for 0.02 to 0.4% more index",
         "measured on 23.8 GB",
+    ),
+    (
+        "Audit tools for mixed sessions and teams",
+        "links between agents, failed calls, copied events of forks, rare kinds in rule() and storms() over added logs are right now",
+        "compared with a second reader without code of ours: 20.7 million values on 720 invented logs, 25 different, both causes documented",
+    ),
+    (
+        "A limit for the memory of an expression",
+        "0.11 instead of 10.8 GB in the worst case found, on one event of 10 MB",
+        "measured; answers the same in 109,824 searches",
     ),
 ]
 # most useful first: step, expected gain, how sure, first step
@@ -353,7 +370,7 @@ to measure a quality gain. Promote on the workload where an advantage repeats.</
 
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("v14/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v15/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
@@ -384,7 +401,7 @@ def render():
     n_kept, n_drop, n_open, n_old = (
         sum(bool(re.match(k, x["status"])) for x in tested) for k in ("in use(?!.*until)", "dropped", "open", ".*until")
     )
-    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v14", "files.txt")))}
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v15", "files.txt")))}
     parts = [
         (
             "Event of every row",
@@ -484,11 +501,12 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 
 <h2 id=sec-1>1. Plan</h2>
 <p>The aim is 1 PB of logs, about 20,000 segments of 50 GB. We test on a few segments, so we report how CPU work, requests and bytes grow with segment count as well as how long the client waits. A count over 20,000 segments costs about 118 CPU seconds (calculated), nearly all of it in segments with matches.</p>
-<p><b>If you work here too:</b> the steps in <a href="#tab-20">Table 20</a> and <a href="#tab-23">Table 23</a> are taken. Those in <a href="#tab-24">Table 24</a> are free, and <a href="#tab-6">Table 6</a> and <a href="#sec-3">Sec. 3</a> list what was tried and dropped. v15 changes nearly every file of <code>src/ilogs_search</code>, as well as <code>search.py</code>, <code>audit.py</code>, <code>rxparse.py</code> and the tests, and an index of v14 has to be built again for it. Changes made to these files before v15 is on main will have to be moved to the new code. Until then, new work is best kept in files of its own. Take a step by changing its line in <code>results/agent/plan/now.json</code> and running <code>report_00.py</code>.</p>
+<p><b>If you work here too:</b> start with <a href="#tab-27">Table 27</a>. The steps in <a href="#tab-20">Table 20</a> are taken. Those in <a href="#tab-24">Table 24</a> are free, <a href="#tab-23">Table 23</a> is done but not published, and <a href="#tab-6">Table 6</a> and <a href="#sec-3">Sec. 3</a> list what was tried and dropped. v15 is published: start from main. Take a step by changing its line in <code>results/agent/plan/now.json</code> and running <code>report_00.py</code>.</p>
+{table("tab-27", "<b>Table 27.</b> For whoever continues, as of v15.", ["what", "how"], [(x["what"], x["how"]) for x in plan.get("handover", [])])}
 {table("tab-20", f"<b>Table 20.</b> Running, as of {plan['as_of']} ET. Paths are below <code>src/ilogs_search</code> or <code>src</code>.", ["step", "what", "files", "state"], [(x["work"], x["about"], E(x["files"]), x["state"]) for x in plan["running"]])}
 {table("tab-23", "<b>Table 23.</b> Tested, waiting for the version after v15.", ["step", "why it waits", "files"], [(x["work"], x["why"], x["files"]) for x in plan["waiting"]])}
 {table("tab-24", "<b>Table 24.</b> Free: nobody works on these.", ["step", "where it stands"], [(x["work"], x["start"]) for x in plan["free"]])}
-{table("tab-22", "<b>Table 22.</b> Finished for v15, compared with v14. Not published yet. The first three rows are of v15 as a whole, the others of single changes.", ["change", "gain", "how sure"], READY)}
+{table("tab-22", "<b>Table 22.</b> New in v15 of 30 December 2026, compared with v14. The first three rows are of v15 as a whole, the others of single changes.", ["change", "gain", "how sure"], READY)}
 {table("tab-26", "<b>Table 26.</b> Findings, newest first. Entered as they are measured, before the results of a version are published.", ["when (ET)", "finding", "what follows"], [(x["when"], x["finding"], x["then"]) for x in plan.get("findings", [])])}
 {handoff_v13()}
 {object_rx_section(jl, table)}

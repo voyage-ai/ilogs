@@ -138,8 +138,10 @@ struct Variants {
                     hint(t->at + (id[4 * j + l] = t->id(y, l)));
                 }
             for (u64 i : id)
-                if (i != ~0ULL)
+                if (i != ~0ULL) {
+                    also_read(t->at + i + 1);
                     hint(t->e + (t->at[i] + t->at[i + 1]) / 2);
+                }
             for (; len <= 4 && !a.empty(); len++) {
                 b.clear();
                 for (auto& x : a) {
@@ -236,7 +238,7 @@ struct Variants {
             for (int j = 1; j <= m; j++) {
                 int w = 0;
                 const auto may = [&](int i) {
-                    return e < k && i >= 0 && (i == 0 || A[e + 1] >> (m - 1 - i) & 1);
+                    return e < k && i >= 0 && i < m && (i == 0 || A[e + 1] >> (m - 1 - i) & 1);
                 };
                 if (e == k)
                     w = j;
@@ -575,10 +577,13 @@ struct Variants {
                 allow(q);
             if (q.e0) {
                 const u32* z = (const u32*)q.e0;
+                also_read(z);
+                also_read(z + 1);
                 q.e0 = t->e + z[0];
                 q.e1 = t->e + z[1];
                 for (const char* x = (const char*)q.e0; x < (const char*)q.e1; x += 64)
                     hint(x);
+                also_read(q.e1 - 1);
                 continue;
             }
             if (rl)

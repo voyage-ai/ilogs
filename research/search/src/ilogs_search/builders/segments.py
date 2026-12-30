@@ -14,13 +14,13 @@ import argparse, fcntl, glob, json, os, queue, shutil, signal, subprocess, sys, 
 
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, H)
-from add import SHM, WITH_PARENT
+from add import WITH_PARENT, finish, not_json
 
 ONE = """import json, resource, sys
 sys.path.insert(0, sys.argv[1])
 from add import build
 out, threads, mean, scores, files = json.loads(sys.argv[2])
-took = build(files, out, threads, mean, scores, several=True)[1]
+took = build(files, out, threads, mean, scores, several=True, last=False)[1]
 used = resource.getrusage(resource.RUSAGE_CHILDREN)
 took["cpu"] = round(used.ru_utime + used.ru_stime)
 json.dump(took, open(out + ".json", "w"))"""
@@ -41,10 +41,8 @@ def sockets():
 
 
 def remove(part):
-    """What the build of the segment `part` (a path that ends with .part) left, here and in memory"""
-    for f in glob.glob(glob.escape(part) + "*") + glob.glob(
-        glob.escape(SHM["ILOGS_DA_DIR"] + "/ilogs_da" + os.path.realpath(part).replace("/", "_")) + "*"
-    ):
+    """What the build of the segment `part` (a path that ends with .part) left"""
+    for f in glob.glob(glob.escape(part) + "*"):
         if os.path.isdir(f):
             shutil.rmtree(f)
         elif os.path.exists(f):
@@ -103,14 +101,11 @@ class Queue:
         part = self.path(name) + ".part"
         try:
             shutil.rmtree(part + ".prep", ignore_errors=True)
-            for f in [*glob.glob(glob.escape(part) + "/*"), part]:
-                fd = os.open(f, os.O_RDONLY)
-                os.fsync(fd)
-                os.close(fd)
+            finish([part])
             os.replace(part + ".json", self.path(name) + ".json")
             os.rename(part, self.path(name))
             self.say(f"{name}: finished")
-        except OSError as e:  # as a full disk
+        except (OSError, RuntimeError) as e:  # as a full disk
             self.say(f"{name}: not written: {e}")
             self.failed.append(name)
         remove(part)
@@ -202,6 +197,13 @@ def main():
         for name, _ in segments:
             remove(q.path(name) + ".part")
     q.say(f"{len(segments) - len(q.failed)} of {len(segments)} segments are there")
+    odd = []
+    for name, _ in segments:
+        if os.path.exists(q.path(name) + ".json"):
+            with open(q.path(name) + ".json") as f:
+                odd.append(json.load(f).get("not_json", (0,)))
+    if odd := [x for x in odd if x[0]]:
+        q.say(not_json(sum(x[0] for x in odd), *odd[0][1:]))
     sys.exit(bool(q.failed))
 
 

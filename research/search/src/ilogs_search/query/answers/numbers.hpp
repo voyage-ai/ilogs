@@ -50,7 +50,7 @@ struct ZoneSum {
         }
         if (x->w)
             return hits(*y, x->w, t);
-        const bool lx = ZoneSets::is_list(*x->at, all), ly = ZoneSets::is_list(*y->at, all);
+        const bool lx = ZoneSets::as_list(*x->at, all), ly = ZoneSets::as_list(*y->at, all);
         if (ly && (!lx || y->n < x->n))
             std::swap(x, y);
         if ((lx || ly) && ZoneSets::places(*x->at, a)) {
@@ -84,7 +84,9 @@ struct ZoneSum {
     u32 add(const ZonePart& x, bool last) {
         if (last)
             return x.n - hits(x, u, t);
-        if (!x.w && ZoneSets::is_list(*x.at, all) && ZoneSets::places(*x.at, a)) {
+        // event by event only if they are few or their bits take several steps
+        if (!x.w && ZoneSets::as_list(*x.at, all) && (x.at->n > 1 || x.n <= Sets::SHORT) &&
+            ZoneSets::places(*x.at, a)) {
             u32 have = 0;
             for (u32 i = 0; i < a.n; i++) {
                 u64& w = u[a.p[i] >> 6];
@@ -195,8 +197,7 @@ inline u64 Runner::number(const std::vector<Op*>& ops, bool filter) const {
     for (size_t i = 0; i < yes; i++) {
         std::fill(one.begin(), one.end(), 0);
         for (auto& y : order[i]->v)
-            for (u64 d = 0; d * Sets::PER < nz; d++)
-                put14(one.data(), d * Sets::PER, zones_with(y.g[0][d]));
+            y.zones(z0, z1 + 1, one.data());
         if (order[i]->s) {
             const u8* z = order[i]->s->z.data();
             for (u64 b = 0; b < nz; b += 64) {
@@ -250,11 +251,10 @@ inline u64 Runner::number(const std::vector<Op*>& ops, bool filter) const {
             const u64 b = v[i];
             S.all = (u32)std::min<u64>(Cols::Z, n - b * Cols::Z);
             const Sets::View::At* a = &ring[(i & 7) * views];
-            size_t k = 0;
             for (size_t j = 0; j < order.size(); j++) {
                 P[j].clear();
-                for (size_t y = 0; y < order[j]->v.size(); y++, k++, a++)
-                    if (const u32 c = at[k].count(b))
+                for (size_t y = 0; y < order[j]->v.size(); y++, a++)
+                    if (const u32 c = ZoneSets::count(*a))
                         P[j].push_back({a, nullptr, c});
                 if (order[j]->s && order[j]->s->z[b]) {
                     const u64* w = &order[j]->s->w[b * 64];

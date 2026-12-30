@@ -8,7 +8,7 @@ import shutil
 import sys
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [H, H + "/ilogs_search", H + "/ilogs_search/builders"]  # builders: up to v14
+sys.path[:0] = [H, H + "/ilogs_search/builders", H + "/ilogs_search/builders"]  # builders: up to v14
 from add import build
 from search import Search
 

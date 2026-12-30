@@ -5,18 +5,18 @@ LAYOUT.md describes them. A Collector reads the events of one part, in parallel;
 """
 
 import argparse
+import concurrent.futures
 import itertools
 import json
 import multiprocessing as mp
 import os
 import time
-import zlib
 
 import agents
 import arrays
 import forks
 import numpy as np
-import orjson
+import processes
 
 NONE = 0xFFFFFFFF
 BLOCK, STORED = 256, 0xFFFFFFFF  # of the swarm columns
@@ -26,63 +26,19 @@ AGENT_NAMES = ("agent", "parent_agent", "sender", "receiver")
 
 # ---- per part
 class Collector:
-    """What the events of one part say, as lists; add() is called for every event that is JSON, plain() for the
-    others"""
+    """What the events of one stretch say, as columns, from forms.read(). An event without JSON says only what the
+    metadata of its line does"""
 
-    def __init__(self):
-        self.call = []  # (event, hash, id, outcome, tool), ids and tools as numbers, 0: no id
-        self.result = []  # (event, id, failed)
-        self.ident, self.parent = [], []  # (event, id)
-        self.code = {k: {"": 0} for k in agents.FIELDS}
-        self.value = {k: [] for k in agents.FIELDS}  # (event, code)
-        self.session = []  # (event, {field: value}), what holds for the whole session of this event
-        self.spawned = []  # (event, agent, call, sure)
-        self.copy = []  # (event, key, mark) for forks.py: what tells copied history
-
-    def add(self, j, d, raw, meta, error, seconds):
-        made, held = agents.calls(d, seconds, raw), agents.results(d, error)
-        for c in made:
-            ident = agents.number(c.ident.encode()) if c.ident else 0
-            self.call.append((j, agents.call_hash(c.name, c.arguments), ident, c.outcome, zlib.crc32(c.name.encode())))
-        for ident, failed in held:
-            self.result.append((j, agents.number(ident.encode()) if ident else 0, failed))
-        facts = agents.swarm(d, meta)
-        self._swarm(j, facts)
-        key, mark = forks.key(d, raw, facts.ident if facts else None, seconds, forks.made(d, made, held))
-        if key or mark & (forks.COPIED | forks.FORK_HEAD):
-            self.copy.append((j, key, mark))
-
-    def plain(self, j, meta):
-        """an event that is no JSON: only the metadata of its line can say something"""
-        self._swarm(j, agents.swarm({}, meta))
-
-    def _swarm(self, j, f):
-        if f is None:
-            return
-        for k, v in f.event.items():
-            self.value[k].append((j, self.code[k].setdefault(v, len(self.code[k]))))
-        if f.session:
-            self.session.append((j, f.session))
-        self.spawned += [(j, a, c, True) for a, c in f.spawned] + [(j, a, c, False) for a, c in f.maybe]
-        for name in ("ident", "parent"):
-            if getattr(f, name):
-                getattr(self, name).append((j, agents.number(getattr(f, name).encode())))
-
-    def packed(self):
-        """as arrays, which pass between processes much faster than lists"""
-        self.call = _columns(self.call, (np.int64, np.uint64, np.uint64, np.uint8, np.uint32))
-        self.result = _columns(self.result, (np.int64, np.uint64, np.uint8))
-        self.ident, self.parent = (_columns(x, (np.int64, np.uint64)) for x in (self.ident, self.parent))
-        self.copy = _columns(self.copy, (np.int64, np.uint64, np.uint8))
-        self.value = {k: _columns(v, (np.int64, np.uint32)) for k, v in self.value.items() if v}
-        self.code = {k: list(self.code[k]) for k in self.value}
-        return self
-
-
-def _columns(rows, types):
-    if not rows:
-        return [np.zeros(0, t) for t in types]
-    return [np.array(c, t) for c, t in zip(zip(*rows), types)]
+    def __init__(self, r):
+        self.call = r["call"]  # event, hash, id, outcome, tool: ids and tools as numbers, 0: no id
+        self.result = r["result"]  # event, id, failed
+        self.ident, self.parent = r["ident"], r["parent"]  # event, id
+        self.value = {k: v for k, v in zip(agents.FIELDS, r["said"]) if len(v[0])}  # event, code
+        self.code = {k: v for k, v in zip(agents.FIELDS, r["said_values"]) if k in self.value}
+        # (event, {field: value}), what holds for the whole session of this event
+        self.session = [(j, {agents.FIELDS[k]: v for k, v in x.items()}) for j, x in r["session"]]
+        self.spawned = r["spawned"]  # (event, agent, call, sure)
+        self.copy = r["copy"]  # event, key, mark for forks.py: what tells copied history
 
 
 def _joined(parts, base, name):
@@ -213,15 +169,21 @@ class Calls:
         event, failed = event[ident == 0], failed[ident == 0]
         if not len(event) or not len(self.event):
             return
-        before = np.searchsorted(self.event, event, "left") - 1
+        # by session, and there in the order of the log: events of other sessions can be between those of one
+        place = lambda e: session[e].astype(np.uint64) << np.uint64(32) | e.astype(np.uint64)  # noqa: E731
+        results, calls = place(event), place(self.event)
+        by, order = np.argsort(results, kind="stable"), np.argsort(calls, kind="stable")
+        event, failed, results, calls = event[by], failed[by], results[by], calls[order]
+        before = np.searchsorted(calls, results, "left") - 1
         ok = before >= 0
-        ok[ok] = self.session[before[ok]] == session[event[ok]]
+        ok[ok] = calls[before[ok]] >> np.uint64(32) == results[ok] >> np.uint64(32)
         event, failed, before = event[ok], failed[ok], before[ok]
-        start = np.searchsorted(self.event, self.event[before], "left")  # the first call of that event
+        start = np.searchsorted(calls, calls[before], "left")  # the first call of that event
         nth = np.arange(len(start)) - np.searchsorted(start, start, "left")
         target = start + nth
-        ok = (target <= before) & (self.ident[np.minimum(target, before)] == 0)
-        ok[ok] = self.result[target[ok]] == NONE
+        ok = target <= before
+        target, event, failed = order[target[ok]], event[ok], failed[ok]
+        ok = (self.ident[target] == 0) & (self.result[target] == NONE)
         self.result[target[ok]], self.failed[target[ok]] = event[ok], failed[ok]
 
     def arrays(self, ndocs):
@@ -333,8 +295,13 @@ class Swarm:
             to_run = np.array([self.index["run"].get(v, 0) for v in self.values[k]], np.uint32)
             for codes, run in ((self.codes[k], self.codes["run"]), (self.own.get(k), self.own["run"])):
                 if codes is not None:
-                    hit = np.flatnonzero((codes > 0) & (to_run[codes] > 0))
-                    hit = hit[to_run[codes[hit]] == run[hit]]
+
+                    def same(a, b, codes=codes, run=run, to_run=to_run):
+                        hit = np.flatnonzero(codes[a:b])
+                        c = to_run[codes[a:b][hit]]
+                        return a + hit[(c > 0) & (c == run[a:b][hit])]
+
+                    hit = np.concatenate([np.zeros(0, np.int64), *arrays.by_parts(same, len(codes))])
                     if len(hit):
                         codes[hit] = self.code(k, ROOT)
                         to_run = np.append(to_run, np.zeros(len(self.values[k]) - len(to_run), np.uint32))
@@ -342,7 +309,7 @@ class Swarm:
     def _constant(self):
         """What the session files do not say as a whole, but all events: the run if they name only one, and the agent if
         every event names the same"""
-        start = np.flatnonzero(np.concatenate([[True], self.session[1:] != self.session[:-1]])[: self.n])
+        start = arrays.starts(self.session)
         ses = self.session[start]
         for k, own in self.own.items():
             if k not in self.codes:
@@ -421,22 +388,21 @@ class Swarm:
         at, lines = 0, []
         with open(path + ".bin", "wb") as f, open(path + ".vals", "wb") as g:
             for k, x in used.items():
-                count = np.bincount(x, minlength=len(self.values[k]))
+                count = arrays.counted(x, len(self.values[k]))
                 order = np.concatenate([[0], 1 + np.argsort(-count[1:], kind="stable")])  # the most frequent first
                 order = order[: 1 + np.count_nonzero(count[1:])]
                 to = np.zeros(len(count), np.uint32)
                 to[order] = np.arange(len(order))
-                x = to[x]
                 if k in self.own:
                     self.own[k] = to[self.own[k]]
-                x = x.astype(np.uint8 if len(order) <= 256 else np.uint16 if len(order) <= 65536 else np.uint32)
+                to = to.astype(np.uint8 if len(order) <= 256 else np.uint16 if len(order) <= 65536 else np.uint32)
                 f.write(b"\0" * (-at % 64))
                 at += -at % 64
-                lines.append(f"{k} blocks{8 * x.itemsize} {at} {len(x)} {len(order)}\n")
-                code, stored = in_blocks(x)
-                f.write(code.data)
-                f.write(stored.tobytes())
-                at += code.nbytes + stored.nbytes
+                lines.append(f"{k} blocks{8 * to.itemsize} {at} {len(x)} {len(order)}\n")
+                blocks = arrays.by_parts(lambda a, b, x=x, to=to: in_blocks(to[x[a:b]]), len(x))
+                for part in (*(code for code, _ in blocks), *(stored for _, stored in blocks)):
+                    f.write(part.tobytes())
+                    at += part.nbytes
                 for i in order.tolist():
                     b = self.values[k][i].encode("utf-8", "replace")
                     g.write(len(b).to_bytes(4, "little") + b)
@@ -470,8 +436,8 @@ def sessions(calls, session, bounds, role, roles, error, errors, seconds, sizes,
     n = len(bounds)
     count = lambda pick: np.bincount(session[pick], minlength=n).astype(np.uint32)  # noqa: E731
     t = {"first": np.where(bounds[:, 1] > 0, bounds[:, 0], NONE).astype(np.uint32)}
-    t["events"] = np.bincount(session, minlength=n).astype(np.uint32)
-    t["bytes"] = np.bincount(session, sizes, minlength=n).astype(np.uint64)
+    t["events"] = arrays.counted(session, n).astype(np.uint32)
+    t["bytes"] = arrays.counted(session, n, sizes).astype(np.uint64)
     t["calls"] = np.bincount(calls.session, minlength=n).astype(np.uint32)
     t["failed"] = np.bincount(calls.session, calls.failed, minlength=n).astype(np.uint32)
     t["open"] = np.bincount(calls.session[calls.result == NONE], minlength=n).astype(np.uint32)
@@ -550,15 +516,21 @@ def _times(session, seconds, n):
     e = np.flatnonzero(seconds)
     first, last, gap = np.full(n, NONE, np.uint32), np.zeros(n, np.uint32), np.zeros(n, np.uint32)
     if len(e):
-        ses, sec = session[e].astype(np.int64), seconds[e]
-        if np.any(np.diff(ses) < 0):
-            order = np.argsort(ses, kind="stable")
-            ses, sec = ses[order], sec[order]
-        a, _ = _rows_of(np.concatenate([[False], ses[1:] == ses[:-1]]))
-        first[ses[a]], last[ses[a]] = np.minimum.reduceat(sec, a), np.maximum.reduceat(sec, a)
-        step = np.concatenate([[0], np.diff(sec.astype(np.int64))])
+        ses, sec = session[e], seconds[e]
+        a = arrays.starts(ses)  # the events of a session lie in few stretches: each at once, then these together
+        step = np.zeros(len(e), np.int64)
+        np.subtract(sec[1:], sec[:-1], out=step[1:], dtype=np.int64)
+        begins, ends = sec[a].astype(np.int64), sec[np.append(a[1:], len(e)) - 1].astype(np.int64)
         step[a] = 0  # not from one session to the next
-        gap[ses[a]] = np.maximum(np.maximum.reduceat(step, a), 0)
+        order = np.argsort(ses[a], kind="stable")
+        of, ends = ses[a][order], ends[order]
+        head = arrays.starts(of)
+        step_to = np.concatenate([[0], begins[order][1:] - ends[:-1]])
+        step_to[head] = 0
+        of = of[head]
+        first[of] = np.minimum.reduceat(np.minimum.reduceat(sec, a)[order], head)
+        last[of] = np.maximum.reduceat(np.maximum.reduceat(sec, a)[order], head)
+        gap[of] = np.maximum.reduceat(np.maximum(np.maximum.reduceat(step, a)[order], step_to), head).clip(0)
     first[first == NONE] = 0
     return {"time_first": first, "time_last": last, "max_gap": gap}
 
@@ -569,20 +541,22 @@ def write(index, parts, counts, session, names, role, roles, error, errors, seco
     segment; roles and errors are the values of their codes. Returns numbers for the log"""
     base = [0, *itertools.accumulate(counts)][:-1]
     ndocs, stamp = len(session), arrays.stamp_of(session)
-    bounds = np.zeros((names, 2), np.int64)  # first and last + 1 event of a session
-    reverse = np.unique(session[::-1], return_index=True)
-    bounds[reverse[0], 1] = ndocs - reverse[1]
-    forward = np.unique(session, return_index=True)
-    bounds[forward[0], 0] = forward[1]
-    calls = Calls(_joined(parts, base, "call"), _joined(parts, base, "result"), session, names)
-    links, named, found = _parents(_joined(parts, base, "ident"), _joined(parts, base, "parent"), session, names)
-    swarm = Swarm(parts, base, session, bounds)
-    spawn_event = swarm.link(parts, base, calls)
-    size = {"swarm": swarm.write(index)}
-    size["calls"] = arrays.write(os.path.join(index, "calls.bin"), {**calls.arrays(ndocs), **links}, ndocs, stamp)
-    table = sessions(calls, session, bounds, role, roles, error, errors, seconds, sizes, swarm, spawn_event)
-    size["sess"] = arrays.write(os.path.join(index, "sess.bin"), table, ndocs, stamp)
-    copied = forks.write(index, session, seconds, *_joined(parts, base, "copy"), names, stamp)
+    bounds = np.stack(arrays.spans(session, names), 1)  # first and last + 1 event of a session
+    # side by side, as numpy lets other threads run while it sorts and looks up
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        copied = pool.submit(lambda: forks.write(index, session, seconds, *_joined(parts, base, "copy"), names, stamp))
+        links = pool.submit(lambda: _parents(*(_joined(parts, base, x) for x in ("ident", "parent")), session, names))
+        swarm = pool.submit(Swarm, parts, base, session, bounds)
+        calls = Calls(_joined(parts, base, "call"), _joined(parts, base, "result"), session, names)
+        links, named, found = links.result()
+        file = os.path.join(index, "calls.bin")
+        called = pool.submit(lambda: arrays.write(file, {**calls.arrays(ndocs), **links}, ndocs, stamp))
+        swarm = swarm.result()
+        spawn_event = swarm.link(parts, base, calls)
+        size = {"swarm": swarm.write(index)}
+        table = sessions(calls, session, bounds, role, roles, error, errors, seconds, sizes, swarm, spawn_event)
+        size["sess"] = arrays.write(os.path.join(index, "sess.bin"), table, ndocs, stamp)
+        size["calls"], copied = called.result(), copied.result()
     return {
         "calls": len(calls.event),
         "echoes": calls.logged - len(calls.event),
@@ -595,33 +569,12 @@ def write(index, parts, counts, session, names, role, roles, error, errors, seco
     }
 
 
-def _part(task):
-    prefix, error, seconds = task
-    text = np.memmap(prefix + ".text", np.uint8, "r")
-    off = np.fromfile(prefix + ".doff", np.uint64).astype(np.int64)
-    end = np.append(off[1:], len(text))
-    c, buf = Collector(), memoryview(text)
-    with open(prefix + ".meta", "rb") as meta:
-        for j, line in enumerate(meta):
-            raw, said = buf[off[j] + 1 : end[j]], orjson.loads(line)["metadata"]
-            try:
-                d = orjson.loads(raw) if len(raw) and raw[0] == 123 else None
-            except orjson.JSONDecodeError:
-                d = None
-            if d is None:
-                c.plain(j, said)
-            else:
-                c.add(j, d, raw, said, error[j], int(seconds[j]))
-    return c.packed(), end - off - 1
+def _part(prefix):
+    import fields
 
-
-def _tasks(index, prefixes, cols, column):
-    """the parts with their stretch of the columns; read when a worker is free"""
-    at, words = 0, np.array(cols["error"]["values"])
-    for prefix in prefixes:
-        n = os.path.getsize(prefix + ".doff") // 8
-        yield prefix, words[column("error")[at : at + n]].tolist(), np.array(column("time")[at : at + n])
-        at += n
+    n = os.path.getsize(prefix + ".doff") // 8
+    *_, seen, sizes = fields.read((prefix, 0, n))
+    return seen, sizes
 
 
 def main():
@@ -636,8 +589,8 @@ def main():
     prefixes = [line.split(None, 2)[2].strip() for line in open(a.index + "/parts.txt")]
     out = a.out or a.index
     os.makedirs(out, exist_ok=True)
-    with mp.Pool(min(a.procs, len(prefixes))) as pool:
-        got = list(pool.imap(_part, _tasks(a.index, prefixes, cols, column), chunksize=1))
+    with processes.Pool(min(a.procs, len(prefixes))) as pool:
+        got = pool.map(_part, prefixes)
     parts, sizes = [g[0] for g in got], [g[1] for g in got]
     t1 = time.time()
     names = len(json.load(open(a.index + "/sessions.json")))

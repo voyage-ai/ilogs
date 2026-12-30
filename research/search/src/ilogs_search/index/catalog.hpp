@@ -133,6 +133,8 @@ struct Catalog {
     const Facts* facts = nullptr;
     std::vector<std::string> fields, scores;  // the names of the fields that a segment has; of the classifiers in best
     size_t words = 0;                         // per row, for the bits of all segments
+    const u8* text = nullptr;                 // the text table of a file with one segment (kept here: the header is
+    u64 last_row = 0;                         // on another page), and its rows less one
     std::string path;
 
     // false: no file, or not one of this kind
@@ -148,6 +150,8 @@ struct Catalog {
         h = x;
         facts = (const Facts*)(x + 1);
         words = (h->width + 63) / 64;
+        text = h->width == 1 ? file.p + h->text : nullptr;
+        last_row = h->text_rows - 1;
         std::vector<std::string>* to = &scores;
         for (const char *a = (const char*)file.p + h->names, *e = a + h->names_bytes; a < e; a += strlen(a) + 1)
             if (*a)
@@ -171,6 +175,8 @@ struct Catalog {
         for (u64 i = 0; i < std::max<u64>(1, words * 8); i += 64)
             hint(p + i);
     }
+    // the byte with the bit of the row, where the file has one segment
+    const u8* single(u64 x) const { return text + ((x & last_row) >> 3); }
     // and: keeps in o[0, words) the segments that have the row
     void keep(bool text, u64 x, u64* o) const {
         const u8* p = at(text, x);
@@ -292,6 +298,11 @@ struct Sieved {
             v.push_back(std::move(c));
         }
         ways = std::move(v);
+    }
+    // one string and nothing else
+    bool plain() const {
+        return clauses.size() == 1 && clauses[0].size() == 1 && ways.empty() && fuzzy.empty() && values.empty() &&
+               !never;
     }
     void fetch(const Catalog& c) const {
         for (auto& x : rows)

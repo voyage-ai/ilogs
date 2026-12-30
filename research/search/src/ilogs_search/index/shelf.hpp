@@ -61,20 +61,23 @@ struct Shelf {
         const std::string f = dir + name();
         if (switches().no_shelf || access(f.c_str(), F_OK) || file_size(f) < sizeof(Head))
             return false;
-        r.open_file(f, ram);
+        r.open_empty(f, ram);  // each shelf is opened by itself, and reads its own part
+        r.load(0, sizeof(Head));
         const Head* h = (const Head*)r.p;
         const u64 parts = h->first[KINDS];
-        if (h->magic != MAGIC || h->mark[k] != mark(dir, files) || r.n < sizeof(Head) + parts * sizeof(Part))
+        if (h->magic != MAGIC || h->mark[k] != mark(dir, files) || r.n < sizeof(Head) + parts * sizeof(Part)) {
+            Region::left_aside(f);
             return false;
+        }
+        r.load(sizeof(Head), parts * sizeof(Part));
         const Part* p = (const Part*)(h + 1);
         if (parts && r.n < p[parts - 1].at + p[parts - 1].bytes)
             return false;
         next = p + h->first[k];
         end = p + h->first[k + 1];
-        if (r.on_disk) {
-            madvise(r.p, r.n, MADV_NORMAL);  // neighbors are read next, and nobody asks for them ahead
-            if (next < end)
-                read_ahead(f, next->at, end[-1].at + end[-1].bytes);
+        if (next < end)
+            r.load(next->at, end[-1].at + end[-1].bytes - next->at);
+        if (!ram) {
             for (auto* x : files)  // and for what the arrays are used with
                 if (strcmp(x, "/wt.bin"))
                     read_ahead(dir + x, 0, std::numeric_limits<off_t>::max());

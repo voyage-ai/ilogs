@@ -1,23 +1,23 @@
-// The records of ev.bin (tree.hpp), for ilogs_heavy and ilogs_evunique: the events of every node of the tree of
-// frequent strings, equal records once
+// The records of ev.bin (tree.hpp), for ilogs_heavy: the events of every node of the tree of frequent strings, equal
+// records once
 #pragma once
 #include "builders.hpp"
 #include <parallel/algorithm>
 namespace ilogs_search {
 // Strings that always occur together have the same record: each different record is kept once, in order of first use.
-// slot: the record of every slot of ht.bin. full: per node the number of its record in counts.bin, or 0 (may be empty)
+// to: the number of the record of every node, or that in `full` where it is not 0 (a record in counts.bin)
 template <class Records>  // vector, or BigArray
-static void unique_records(Records& rec, std::vector<uint32_t>& slot, int T, const std::vector<uint32_t>& full = {}) {
+static void unique_records(Records& rec, const std::vector<uint32_t>& full, std::vector<uint32_t>& to, int T) {
     static_assert(sizeof(EvRec) == 48);
     const u64 n = rec.size();
+    to.assign(n + 1, 0);
     if (!n)
         return;
     struct K {
         u64 h;
         uint32_t i;
     };
-    std::vector<K> k(n);
-    std::vector<uint32_t> to(n);
+    Items<K> k(n);
 #pragma omp parallel for schedule(static) num_threads(T)
     for (u64 i = 0; i < n; i++) {
         u64 w[6], h = 0;
@@ -27,29 +27,43 @@ static void unique_records(Records& rec, std::vector<uint32_t>& slot, int T, con
         k[i] = {h, (uint32_t)i};
     }
     __gnu_parallel::sort(k.begin(), k.end(), [](const K& a, const K& b) { return a.h != b.h ? a.h < b.h : a.i < b.i; });
-    std::vector<u64> st;
-    for (u64 i = 0; i < n; i++)
-        if (!i || k[i].h != k[i - 1].h)
-            st.push_back(i);
-    st.push_back(n);
-    const size_t groups = st.size() - 1;
-#pragma omp parallel for schedule(dynamic, 4096) num_threads(T)
-    for (size_t g = 0; g < groups; g++)
-        for (u64 i = st[g]; i < st[g + 1]; i++) {
-            const uint32_t a = k[st[g]].i, b = k[i].i;
-            to[b] = memcmp(&rec[a], &rec[b], 48) ? b : a;
+    // stretch t of [0, n), up to where the next group of equal hashes starts
+    const auto from = [&](int t) {
+        u64 i = n * t / T;
+        while (i && i < n && k[i].h == k[i - 1].h)
+            i++;
+        return i;
+    };
+#pragma omp parallel for schedule(static, 1) num_threads(T)
+    for (int t = 0; t < T; t++)
+        for (u64 a = from(t), e = from(t + 1), i = a; i < e; i++) {
+            if (i > a && k[i].h != k[i - 1].h)
+                a = i;
+            to[k[i].i] = memcmp(&rec[k[a].i], &rec[k[i].i], 48) ? k[i].i : k[a].i;
         }  // equal hashes, different records: both stay
-    uint32_t m = 0;
-    for (u64 i = 0; i < n; i++)
-        if (to[i] == i) {
-            rec[m] = rec[i];
-            to[i] = m++;
-        } else
-            to[i] = to[to[i]];  // the first copy comes earlier and has its new place
-    rec.resize(m);
+    // the records that stay, in their order: each goes to its place or before it
+    std::vector<u64> before(T + 1, 0);
+#pragma omp parallel for schedule(static, 1) num_threads(T)
+    for (int t = 0; t < T; t++)
+        for (u64 i = n * t / T; i < n * (t + 1) / T; i++)
+            before[t + 1] += to[i] == i;
+    for (int t = 0; t < T; t++)
+        before[t + 1] += before[t];
+    const uint32_t m = (uint32_t)before[T];
+    Items<K>().swap(k);
+    Items<uint32_t> place(n);
+    Records kept(m);
+#pragma omp parallel for schedule(static, 1) num_threads(T)
+    for (int t = 0; t < T; t++)
+        for (u64 i = n * t / T, z = before[t]; i < n * (t + 1) / T; i++)
+            if (to[i] == i) {
+                kept[z] = rec[i];
+                place[i] = (uint32_t)z++;
+            }
 #pragma omp parallel for schedule(static) num_threads(T)
-    for (u64 i = 0; i < slot.size(); i++)
-        slot[i] = !full.empty() && full[slot[i]] ? full[slot[i]] : to[slot[i]];
+    for (u64 i = 0; i < n; i++)
+        to[i] = full[i] ? full[i] : place[to[i]];
+    rec.swap(kept);
 }
 template <class Records>
 static bool write_events(const std::string& fn, u64 nnodes, const Records& rec, const std::vector<uint32_t>& slot,

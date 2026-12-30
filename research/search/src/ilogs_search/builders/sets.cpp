@@ -1,5 +1,6 @@
 // ilogs_sets SHARD THREADS check: compares sets.bin (sets.hpp) with the index, some strings of it (check: how many, 600
 // if 1 or no number). ilogs_sets test: the zones of a set, written and read back. ilogs_heavy writes the file.
+#include "index/zone_sets.hpp"
 #include "sets_file.hpp"
 using namespace ilogs_search;
 
@@ -66,10 +67,22 @@ static u64 test_zones() {
                 for (u32 i = 0; i < all; i++)
                     m[i >> 6] ^= 1ULL << (i & 63);
             const u32 c = ones(m);
-            std::vector<u8> o(512 + 64, 0xA5);
+            std::vector<u8> o(512 + 128, 0xA5);
             bad += put_raw(m, c, all, o.data()) != &o[Sets::raw_bytes(c, all)];
             Sets::raw(o.data(), c, all, back);
             bad += memcmp(m, back, 512) != 0;
+            Sets::View::At a;  // and as a list
+            a.n = 1;
+            a.p[0] = o.data();
+            a.e[0] = c;
+            Places p;
+            if (ZoneSets::is_list(a, all)) {
+                u32 k = ZoneSets::places(a, p) && p.n == c ? 0 : ~0u;
+                for (u32 x = 0; x < all && k < c; x++)
+                    if (m[x >> 6] >> (x & 63) & 1 && p.p[k++] != x)
+                        k = ~0u;
+                bad += k != c;
+            }
             n++;
         }
     printf("%lu zones written and read back, %lu wrong\n", n, bad);

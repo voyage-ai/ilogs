@@ -4,7 +4,7 @@ search counts the events that Python's re finds. python tests/test_groups.py WOR
 import json, os, re, shutil, sys
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [H, H + "/ilogs_search", H + "/ilogs_search/builders"]
+sys.path[:0] = [H, H + "/ilogs_search/builders", H + "/ilogs_search/builders"]
 from add import build
 from search import Search
 

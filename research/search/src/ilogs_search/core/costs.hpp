@@ -31,8 +31,6 @@ constexpr u64 LISTED_FEW_ROWS = 64, LISTED_MOST_ROWS = 256, LISTED_MOST_PAGES = 
 constexpr u64 FEW_ROWS = 256;      // more rows than this are never turned into events during a search
 constexpr u64 FEW_ROWS_LONG = 32;  // the same when the anchor table finds long strings first
 constexpr u64 LONG_PATTERN = 44;   // from this length on a string is looked up by its rarest part
-constexpr u32 PARTS = 8;           // at most this many parts of a long string are looked up, one per 12 bytes
-constexpr u32 PART_STEPS = 24;     // steps back from a part before the search gives up on it
 
 // ---- a long string through the anchor table: candidates that are compared with the text before the search goes
 // back to the text index instead. A step back costs about 600 ns, a comparison 40 and 10 per line of 64 bytes
@@ -51,6 +49,8 @@ constexpr double STORED_MOST_S = 1.2e-3;  // a stored set never takes longer
 constexpr double ROW_READ_S = 5e-9;       // per row with rows.bin
 constexpr double ROW_LOOK_S = 4e-9;       // per row that is only tested for being of a wanted event
 constexpr double ROW_WALK_S = 8e-7;       // per row without it: a walk to a stored position
+constexpr double ORDER_EVENT_S = 1e-7;    // to see that an event holds pieces in this order: per event
+constexpr double ORDER_BYTE_S = 6e-11;    // and byte of it up to there (the lists leave out half of them)
 
 constexpr u64 ZONES_ONE_THREAD = 512;  // counting: fewer zones times sets than this on one thread,
 constexpr u64 ZONES_PER_THREAD = 128;  // else so many for each
@@ -58,9 +58,11 @@ constexpr u64 ZONES_PER_THREAD = 128;  // else so many for each
 // ---- the newest events with several strings (query/routes/meet.hpp)
 constexpr double MEET_FIRST_S = 1e-5;    // the first stretch of events of the rarest string; then 4 times as long
 constexpr u64 MEET_ALL_ROWS = 1024;      // up to so many rows of the rarest string: all its events at once
-constexpr u32 MEET_MISSES = 2;          // texts are read while no more than this and twice the matches so far
+constexpr u32 MEET_MISSES = 2;           // texts are read while no more than this and twice the matches so far
 constexpr double MEET_TEXT_S = 5e-7;     // to look for a string in the text of an event,
 constexpr double MEET_BYTE_S = 1e-10;    // and per byte of it
+constexpr double MEET_NEXT_S = 3e-8;     // each further string of a choice in the same text, now in the cache,
+constexpr double MEET_NEXT_BYTE_S = 2e-11;  // and per byte of it
 constexpr u64 MEET_LISTS = 24;           // from so many events on the lists of 3 bytes choose what is read,
 constexpr double MEET_LISTS_S = 1e-5;    // after this long what they save is known better than guessed
 constexpr double MEET_OPEN_S = 8e-6;     // reading that is over sooner: without a look at the rows of the string
@@ -74,6 +76,9 @@ constexpr double TYPO_NEWEST_S = 2e-5;  // the least time for the newest events 
 
 // ---- ranking by words (rank.hpp)
 constexpr double RANK_ROW_S = 6e-9;        // per row of a phrase whose events are read from rows.bin
+constexpr double RANK_WALK_ROW_S = 1e-6;    // without rows.bin: a walk to a stored place, at least
+constexpr double RANK_READ_BYTE_S = 3e-10;  // per byte when a string is counted in all texts instead,
+constexpr double RANK_READ_DISK_S = 2e-9;   // and from a disk
 constexpr double RANK_ROWS_MOST_S = 1e-2;  // phrases that take longer are compared with the text of the candidates
 constexpr double RANK_FEW_PASS = 0.005;  // share of the events: when fewer pass the filter, all of them are found first
 constexpr double RANK_FEW_PASS_MOST = 5000;  // but at most this many: finding more takes longer than the ranking
@@ -104,7 +109,8 @@ constexpr int PLAIN_DELETED = 20000;     // a query stays "plain" with at most s
 constexpr int PLAIN_DELETED_SETS = 256;  // or so many when the stored sets count
 constexpr int BRIEF_MATCHES = 64;        // a filter that leaves fewer than BRIEF_ZONES zones of the lists and more
 constexpr int BRIEF_ZONES = 4;           // matches than this: only the lists,
-constexpr double BRIEF_MATCH_S = 1e-7;   // unless the sets take less than this per match that it leaves
+constexpr double BRIEF_MATCH_S = 1e-7;   // unless the sets take less than this per match that it leaves,
+constexpr double SETS_LEAST_S = 5e-6;    // and for the newest this long before the first string
 // few matches: all their events are tested, up to
 constexpr double RARE_COUNT = 4096;          // for a count without sets
 constexpr double RARE_SETS_ALONE = 512;      // with sets, one clause
@@ -114,12 +120,13 @@ constexpr double RARE_ROWS_FILTERED = 128;   // the same under a filter: divided
 constexpr double RARE_ON_DISK = 4095;        // on a disk: more have a full record (record.hpp)
 constexpr double RARE_LEFT_ON_DISK = 16384;  // the same for the newest, when the stored ones are not enough
 constexpr double RARE_LOCATE = 256;          // without rows.bin
-constexpr int STORED_RARE_MATCHES = 4096;    // the stored newest are used when the rare strings have at most so many
+constexpr int STORED_RARE_MATCHES = 8192;    // the stored newest are used when the rare strings have at most so many
 constexpr int STORED_LONG_TEXT = 327680;     // bytes: a longer event is left to the lists when it has to be read,
 constexpr int STORED_LONG_TEXT_CLAUSES = 32768;  // with several clauses
 // the newest in turns between the lists and the rows
 constexpr int TURNS_ROWS = 4000;              // at most so many rows are all turned into events first,
 constexpr int TURNS_ROWS_RX = 20000;          // for an expression
+constexpr double TURNS_ROW_S = 1e-6;          // for so long per row: their events can be long,
 constexpr double TURNS_FIRST_S = 5e-4;        // the first budget of a turn,
 constexpr double TURNS_FIRST_ALONE_S = 6e-5;  // for one clause with rows.bin
 constexpr double PROVE_AFTER_S = 1.5e-2;      // per string of the lists: after so long the lists are proved exact
@@ -140,7 +147,17 @@ constexpr double PROVE_PER_STRING_S = 3e-2;      // rows that take longer per st
 constexpr double LIST_ENTRY_S = 5e-7;            // per entry of a list
 constexpr double LISTS_PER_STRING_S = 1e-2;      // fixed part of counting through the lists, per string
 // an expression through its rows
-constexpr int RX_RARE_PIECE = 32;             // so few matches of its rarest piece: read them all
+constexpr int RX_RARE_PIECE = 32;               // so few matches of its rarest piece: read them all
+constexpr double RX_SHAPES_S = .1;              // to find the shapes, on one thread
+constexpr double RX_SHAPES_DISK_S = 5;          // the same when their files come from a disk
+constexpr double RX_RANK_COUNT_S = 4e-3;        // the highest scores: the plan of a count is made after so long
+constexpr double RX_ALL_ROWS_S = 3e-2;          // its plan of all rows, when a short one did not reach its end
+constexpr double RX_COUNT_READS = .2;           // of the time for reading events as a whole: what a count needs
+constexpr double RX_COUNT_LEAST_S = 4e-3;       // to open the sets of a count, which its plan leaves out
+constexpr double RX_COUNT_LEAST_DISK_S = 4e-2;  // the same from a disk
+constexpr double RX_COUNT_LONG_S = .1;          // a count that takes longer is estimated too high
+constexpr double RX_NEW_SHARE = .5;             // the way of a count: of the time of the older ways
+constexpr double RX_TRY_SHARE = .125;  // a way that is mostly in vain: the same (the order by time; rows of long texts)
 constexpr double RX_SHAPES_READING_S = 5e-3;  // the shapes of words are tried when reading would take longer
 constexpr int RX_COUNT_STEPS = 3000;          // steps of the cover per thread for a count, and
 constexpr int RX_COUNT_FOLLOW = 1500;         // for following its strings
@@ -148,6 +165,13 @@ constexpr double ROW_FOLLOW_S = 7e-8;         // per open row that is followed i
 constexpr double EVENT_READ_S = 1e-7;         // per event that is read instead
 constexpr double EVENT_LEFT_S = 4e-7;         // per event that may match and is read
 constexpr double ROW_OPEN_S = 1.2e-7;         // per row that is followed until it is known to be of a match
+constexpr double RX_READ_EVENT_S = 2.5e-7;    // to read an event by its pieces, and
+constexpr double RX_READ_BYTE_S = 4.5e-10;    // per byte of it
+constexpr double RX_DEEP_READ_S = 2.5e-10;    // per byte of long texts to read, at best. Before that, the rows of all
+constexpr double RX_DEEP_LEAST_S = 4e-3;      // matches are looked for when it takes longer than this,
+constexpr double RX_DEEP_ROW_S = 5e-7;        // and per row that is then followed on its own
+constexpr double RX_DEEP_ROW_DISK_S = 1e-4;   // from a disk: one read
+constexpr double RX_FOLLOW_MOST_S = 5e-3;     // for so long rows that need their places (100 us each) are followed
 constexpr double RX_LARGEST_LEAST_S = .11;    // the strings with the most rows first: when reading would take longer
 constexpr u64 MANY_ROWS = 1500000;            // more rows of one piece than this are no short list of events
 constexpr int RX_NEWEST_STEPS = 1000;         // the same for the newest,

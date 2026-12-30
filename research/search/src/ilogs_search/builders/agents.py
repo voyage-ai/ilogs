@@ -71,6 +71,10 @@ def _call(block, ident=None, outcome=0):
     return [Call(_first(block, IDENTS) or ident, name, args, outcome)]
 
 
+def _joined(texts):
+    return "".join(texts)
+
+
 def _message(d):
     m = d.get("message")
     return m if isinstance(m, dict) else d
@@ -103,7 +107,7 @@ def _harmony(d):
     to = d.get("recipient")
     if d.get("role") != "assistant" or not _text(to) or to == "all" or not isinstance(d.get("content"), list):
         return []
-    text = "".join(b["text"] for b in _dicts(d, "content") if isinstance(b.get("text"), str))
+    text = _joined(b["text"] for b in _dicts(d, "content") if isinstance(b.get("text"), str))
     return [Call(None, to.split("<", 1)[0], text)]
 
 
@@ -185,7 +189,7 @@ def _codex_result(p):
     if kind in CODEX_RESULTS:
         out = p.get("output")
         if isinstance(out, list):
-            out = "".join(b["text"] for b in out if isinstance(b, dict) and isinstance(b.get("text"), str))
+            out = _joined(b["text"] for b in out if isinstance(b, dict) and isinstance(b.get("text"), str))
         if not isinstance(out, str):
             return [(ident, False)]
         if out[:1] == "{" and '"exit_code"' in out:
@@ -206,6 +210,8 @@ def _codex_result(p):
 
 def _tagged_results(text):
     out = []
+    if "<tool_response>" not in text:
+        return out
     for block in TAGGED_RESULT.findall(text):
         failed = False
         try:
@@ -252,6 +258,10 @@ FIELDS = ("run", "agent", "parent_agent", "spawn_call", "msg", "thread", "sender
 NATIVE = {**{k: k for k in FIELDS}, "from": "sender", "to": "receiver"}  # the schema that ilogs asks for
 
 
+def _said(facts):
+    return {k: v if isinstance(v, str) else str(v) for k, v in facts.items() if isinstance(v, (str, int)) and v != ""}
+
+
 class Facts:
     """event: values of FIELDS for this event. session: values for the whole session, unless an event says otherwise.
     spawned: (agent, call) pairs, this event says that the call started the agent. maybe: the same, if the call is
@@ -261,15 +271,15 @@ class Facts:
     __slots__ = ("event", "session", "spawned", "maybe", "ident", "parent")
 
     def __init__(self, ident=None, parent=None, **event):
-        self.event = {k: str(v) for k, v in event.items() if isinstance(v, (str, int)) and v != ""}
+        self.event = _said(event)
         self.session, self.spawned, self.maybe = {}, [], []
         self.ident, self.parent = _text(ident), _text(parent)
 
     def whole_session(self, **facts):
-        self.session = {k: str(v) for k, v in facts.items() if isinstance(v, (str, int)) and v != ""}
+        self.session = _said(facts)
 
     def message(self, **facts):
-        self.event.update({k: str(v) for k, v in facts.items() if isinstance(v, (str, int)) and v != ""})
+        self.event.update(_said(facts))
 
 
 def _started(facts, d, result):

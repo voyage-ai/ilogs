@@ -117,10 +117,12 @@ static inline Shard::Hits search2(const Shard& s, const u8* q, size_t m);
 static inline u64 count_anchor(const Shard& s, const u8* q, size_t m) {
     static thread_local std::vector<u64> pos;
     Anchors::Run a, b;
-    u64 c, p;
+    u64 c;
     s.anchors.probe(q, m, a, b);
-    if (a.n > g_params.anchor_few && g_params.tree && s.ht_count(q, m, c, p))
-        return c;
+    if (a.n > g_params.anchor_few && g_params.tree) {
+        if (s.record_of(q, m, c) != Listing::NO_RECORD)
+            return c;
+    }
     if (s.an_check(q, m, a, b, pos, cost::anchor_checks(m)))
         return pos.size();
     return s.search(q, m).count();
@@ -161,107 +163,174 @@ template <class V> static inline void newest_first(V& d) {
     }
     d.erase(std::unique(d.begin(), d.end()), d.end());
 }
-// One string by the fastest way there is: anchors (long ones), the table of starts, the tree of common strings,
-// backward search. rec: also the tree's slot of a common string
+
+// The newest of some events d, one after the other, each once, from the last one below `end` on. A look at all of them
+// per event takes less time than sorting them if only a few are asked for. With a filter it is not known how many it
+// takes: after two looks per event that is wanted, they are sorted. d may be sorted
+template <class V> class NewestEvents {
+    typedef typename V::value_type X;
+    V& d;
+    u64 last;
+    u64 looks;  // so many more, then they are sorted
+    bool sorted = false;
+    size_t at = 0;  // the next one then
+
+public:
+    static constexpr u64 LOOKS = 64;  // at most; if more events are wanted, there are none
+    NewestEvents(V& d, u64 wanted, u64 end = ~0ULL)
+        : d(d), last(end), looks(wanted > LOOKS ? 0 : std::min(2 * wanted, LOOKS)) {}
+    // ~0: there are no more
+    u64 next() {
+        if (looks) {
+            looks--;
+            return last = look();
+        }
+        if (!sorted) {
+            sorted = true;
+            newest_first(d);
+        }
+        while (at < d.size() && d[at] >= last)
+            at++;
+        return last = at < d.size() ? d[at] : ~0ULL;
+    }
+
+private:
+    u64 look() const {
+        const size_t n = d.size();
+        u32 any = 0;
+        if constexpr (sizeof(X) == 4) {
+            // (all are below 2^32 - 1)
+            const __m512i below = _mm512_set1_epi32((int)(u32)std::min<u64>(last, ~0u));
+            __m512i most = _mm512_setzero_si512();
+            for (size_t i = 0; i < n; i += 16) {
+                const __m512i x = _mm512_maskz_loadu_epi32(n - i < 16 ? (1u << (n - i)) - 1 : 0xFFFF, &d[i]);
+                const __mmask16 m = _mm512_mask_cmplt_epu32_mask(n - i < 16 ? (1u << (n - i)) - 1 : 0xFFFF, x, below);
+                any |= m;
+                most = _mm512_mask_max_epu32(most, m, most, x);
+            }
+            return any ? _mm512_reduce_max_epu32(most) : ~0ULL;
+        }
+        const __m512i below = _mm512_set1_epi64((long long)last);
+        __m512i most = _mm512_setzero_si512();
+        for (size_t i = 0; i < n; i += 8) {
+            const __m512i x = _mm512_maskz_loadu_epi64(n - i < 8 ? (1u << (n - i)) - 1 : 0xFF, &d[i]);
+            const __mmask8 m = _mm512_mask_cmplt_epu64_mask(n - i < 8 ? (1u << (n - i)) - 1 : 0xFF, x, below);
+            any |= m;
+            most = _mm512_mask_max_epu64(most, m, most, x);
+        }
+        return any ? _mm512_reduce_max_epu64(most) : ~0ULL;
+    }
+};
+
+// One string by the fastest way there is: anchors (long ones), the list of common strings, the tree of long common
+// ones, backward search
 struct One {
     u64 occ = 0;
-    const HtSlot* z = nullptr;
-    Shard::Hits H;                  // not set when only the tree answered
-    long long docs = -1;            // on a disk, if listed.bin tells: its events,
-    const EvRec* listed = nullptr;  // and the record of a common string
-    const EvRec* record(const Shard& s) const { return listed ? listed : s.record(z); }
+    Shard::Hits H;                    // not set when only the tree answered
+    long long docs = -1;              // its events, if they are known
+    u32 number = Listing::NO_RECORD;  // of the record of a common string
+    const EvRec* record(const Shard& s) const { return number == Listing::NO_RECORD ? nullptr : s.tree.at(number); }
+    bool common() const { return number != Listing::NO_RECORD; }
 };
-static inline void find_one(const Shard& s, const u8* q, size_t m, bool rec, One& o) {
-    u64 pos;
+static inline void find_one(const Shard& s, const u8* q, size_t m, One& o) {
     o.occ = 0;
-    o.z = nullptr;
     o.H.lo = o.H.hi = 0;
     o.H.direct = false;
     o.H.pos.clear();
     o.H.docs.clear();
     o.docs = -1;
-    o.listed = nullptr;
-    if (Listing::Hit x; s.listed && g_params.tree == 1 && m && s.by_list(q, m, x, o.H)) {
-        if (x.found) {
-            o.H.lo = x.lo;
-            o.H.hi = x.hi;
-            o.docs = x.docs;
-            if (x.record != Listing::NO_RECORD)
-                o.listed = s.tree.at(x.record);
-        } else
-            o.H.direct = !o.H.pos.empty();
-        o.occ = o.H.count();
-        return;
-    }
-    if (g_params.tree != 1 || !m) {
+    o.number = Listing::NO_RECORD;
+    const auto listed = [&](const Listing::Hit& x) {
+        o.H.lo = x.lo;
+        o.H.hi = x.hi;
+        o.occ = x.hi - x.lo;
+        o.docs = x.docs;
+        o.number = x.record;
+    };
+    if (!s.listed || g_params.tree != 1 || !m) {
         o.H = search2(s, q, m);
         o.occ = o.H.count();
-        if (rec && s.tree)
-            o.z = s.ht_find(q, m, o.occ, pos);
         return;
     }
-    if (s.an_fits(q, m)) {
+    const auto tree = [&] {
+        return (o.number = s.record_of(q, m, o.occ)) != Listing::NO_RECORD;
+    };
+    const auto list = [&] {
+        return s.starts && !g_on_disk && m >= 4 && Listing::fits(q, m);
+    };
+    std::optional<Shard::End> end;  // the rows of an end of it
+    if (g_on_disk && Listing::fits(q, m)) {
+        if (Listing::Hit x; s.by_list(q, m, x, o.H)) {
+            if (x.found)
+                return listed(x);
+            o.H.direct = !o.H.pos.empty();
+            o.occ = o.H.count();
+            return;
+        }
+    } else if (s.an_fits(q, m)) {
         Anchors::Run a, b;
         s.anchors.probe(q, m, a, b);
-        if (a.n > g_params.anchor_few && (o.z = s.ht_find(q, m, o.occ, pos)))
-            return;
+        // q has at most a.n rows, and one of more than SHORT bytes needs MANY to be listed or in the tree
+        if (a.n > g_params.anchor_few && (m <= Listing::SHORT || a.n > Listing::MANY)) {
+            Listing::Hit x, whole;
+            if (list()) {
+                if (const size_t k = s.list_or_end(q, m, true, x, whole); k < m)
+                    end = {x.lo, x.hi, k};
+                if (whole.found)
+                    return listed(whole);
+            } else if (Listing::fits(q, m)) {
+                if (x = s.list_find(q, m); x.found)
+                    return listed(x);
+            } else if (tree())
+                return;
+        }
         if (s.an_check(q, m, a, b, o.H.pos, cost::anchor_checks_or_steps(m))) {
             o.H.direct = true;
             o.occ = o.H.pos.size();
             return;
         }
-        o.H = s.search(q, m);
-        o.occ = o.H.count();
+    } else if (list()) {
+        Listing::Hit x, whole;
+        const size_t k = s.list_or_end(q, m, true, x, whole);
+        if (whole.found)
+            return listed(whole);
+        end = {x.lo, x.hi, k};
+        if (k == m)
+            end->k = s.start_unlisted(q, m, end->lo, end->hi);
+    } else if (m < 4 && Shard::in_event(q, m)) {
+        if (Listing::Hit x = s.list_find(q, m); x.found)
+            return listed(x);
+    } else if (!Listing::fits(q, m) && tree())  // longer than the listed ones, or with an end of an event
         return;
-    }
-    const bool part = s.parts_fit(q, m);
-    if (part && s.by_part(q, m, o.H.pos)) {
-        o.H.direct = true;
-        o.occ = o.H.pos.size();
-        return;
-    }
-    bool tree = s.tree && (rec || m >= 2);
-    const u64 T = s.tree ? s.tree.header->T : 0;
-    if (s.starts && m >= 4 && !s.text.z) {
-        u32 L;
-        Starts::Hit x;
-        // the text is compared only where the entry is of use
-        const auto whole = [&](const Starts::Hit& x, u32 l) {
-            return l == m && (x.n < T || !rec || !tree);
-        };
-        const auto rare = [&](const Starts::Hit& x, u32 l) {
-            return !whole(x, l) && tree && x.n < T;
-        };
-        if (s.starts.find(q, m, L, x, [&](const Starts::Hit& x, u32 l) {
-                const bool w = whole(x, l), r = rare(x, l);
-                if (g_on_disk && (w || r)) {  // what comes next, with the text
-                    s.text.fetch(x.at);
-                    if (r)
-                        s.fetch_step(q[m - l - 1], x.lo, x.lo + x.n);
-                    else if (rec && s.row_events)
-                        s.row_events.ask(x.lo, x.n);
-                }
-                return !(w || r) || s.text.eq(x.at, q + m - l, l);
-            })) {
-            if (whole(x, L)) {
-                o.H.lo = x.lo;
-                o.H.hi = o.H.lo + x.n;
-                o.occ = x.n;
-                return;
-            } else if (rare(x, L))
-                tree = false;
-        } else if (g_on_disk && tree && s.starts.all_from(T) && s.tables.last3(q, m) < Starts::MOST)
-            tree = false;  // its last 4 bytes already have fewer rows
-    }
-    if (tree && (rec || m > 8) && (o.z = s.ht_find(q, m, o.occ, pos)))
-        return;
-    o.H = s.search(q, m, true, !part);
+    o.H = s.search(q, m, true, end ? &*end : nullptr);
     o.occ = o.H.count();
+}
+// The rows of a common string of a length that a table has, in memory: found with a few looks, no search. False: it is
+// rare, or of another length
+static inline bool count_at_once(const Shard& s, const u8* q, size_t m, u64& rows) {
+    if (g_on_disk || g_params.tree != 1 || (m >= 4 && !s.starts.has((u32)std::min<size_t>(m, 33))))
+        return false;
+    if (m < 4)
+        return s.tables.rows(q, m, rows);
+    const u64 g = Starts::hash(q, (u32)m);
+    const u8* const line = s.starts.line(g);
+    hint(line);
+    const u32 at = s.starts.place(g, line);
+    if (at == Starts::NONE)
+        return false;
+    s.listed.fetch_at(at);
+    Listing::Hit x;
+    if (!s.listed.find_at(at, q, (u32)m, x))
+        return false;
+    rows = x.hi - x.lo;
+    return true;
 }
 static inline u64 count2(const Shard& s, const u8* q, size_t m) {
     if (g_params.tree == 1) {
+        if (u64 rows; count_at_once(s, q, m, rows))
+            return rows;
         static thread_local One o;
-        find_one(s, q, m, false, o);
+        find_one(s, q, m, o);
         return o.occ;
     }
     if (s.an_fits(q, m))
@@ -285,9 +354,8 @@ static inline Shard::Hits search2(const Shard& s, const u8* q, size_t m) {
     return s.search(q, m);
 }
 
-// Counts of a block of queries on one shard by one thread, as count2 but with G queries in flight: the lookups of the
-// tree advance in turn, each fetching its next slot (or text line) ahead, so the waits of different queries overlap;
-// the others go through interleaved backward searches. Adds to cnt[].
+// Counts of a block of queries on one shard by one thread, as count2 but with G queries in flight, so that the waits of
+// different queries overlap: first the list of common strings, then interleaved backward searches. Adds to cnt[].
 struct BQ {
     const u8* q;
     uint32_t m;
@@ -295,99 +363,22 @@ struct BQ {
 static inline void count_block(const Shard& s, const BQ* Q, size_t n, int G, u64* cnt) {
     std::vector<uint32_t> rest;
     rest.reserve(n);
-    const bool ht = s.tree && g_params.tree && !s.text.z;
-    if (!ht)
-        for (size_t i = 0; i < n; i++)
-            rest.push_back((uint32_t)i);
-    else {
-        struct W {
-            uint32_t i, a, b, f, have, last;
-            u64 h;
-            const HtSlot* z;
-            std::array<u64, HT_MAXD / 8 + 1> st;
-        };
-        std::vector<W> w(G);
-        std::vector<uint32_t> act;
-        size_t nx = 0;
-        auto ask = [&](W& x) {  // choose the next prefix length, hash it, fetch its slot
-            const BQ& q = Q[x.i];
-            x.last = x.a >= x.b;
-            x.f = x.last ? x.a + 1 : fattest(x.a, x.b);
-            for (; x.have < x.f / 8; x.have++) {
-                u64 v;
-                memcpy(&v, q.q + 8 * x.have, 8);
-                x.st[x.have + 1] = ht_mix(x.st[x.have], v);
-            }
-            x.h = ht_tail(x.st[x.f / 8], q.q, x.f);
-            hint(&s.tree.slots[s.tree.slot_of(x.h)]);
-        };
-        auto next = [&](W& x) {
-            while (nx < n) {
-                const uint32_t i = (uint32_t)nx++;
-                if (s.an_fits(Q[i].q, Q[i].m)) {
-                    cnt[i] += count_anchor(s, Q[i].q, Q[i].m);
-                    continue;
-                }
-                if (Q[i].m <= 8 || Q[i].m > s.tree.header->maxd) {
-                    rest.push_back(i);
-                    continue;
-                }
-                x.i = i;
-                x.a = 0;
-                x.b = Q[i].m;
-                x.have = 0;
-                x.z = nullptr;
-                x.st[0] = 0x243F6A8885A308D3ULL;
-                ask(x);
-                return true;
-            }
-            return false;
-        };
-        for (int g = 0; g < G; g++)
-            if (next(w[g]))
-                act.push_back(g);
-        while (!act.empty()) {
-            for (size_t j = 0; j < act.size();) {
-                W& x = w[act[j]];
-                const uint32_t m = Q[x.i].m;
-                bool done = false;
-                if (x.z) {  // text line fetched: confirm
-                    const u64 p = x.z->b & ((1ULL << 36) - 1);
-                    if (s.text.eq(p, Q[x.i].q, m))
-                        cnt[x.i] += ((x.z->a & 255) << 28) | (x.z->b >> 36);
-                    else
-                        rest.push_back(x.i);
-                    done = true;
-                } else {
-                    const HtSlot* z = s.tree.probe(x.h);
-                    const uint32_t d = z ? (z->a >> 21) & 8191 : 0, pd = z ? (z->a >> 8) & 8191 : 0;
-                    if (z && d >= m) {  // locus candidate
-                        if (pd < m) {
-                            x.z = z;
-                            s.text.fetch(z->b & ((1ULL << 36) - 1));
-                        } else {
-                            rest.push_back(x.i);
-                            done = true;
-                        }
-                    } else if (x.last || (z && d < x.f)) {
-                        rest.push_back(x.i);
-                        done = true;
-                    } else {
-                        if (z)
-                            x.a = d;
-                        else
-                            x.b = x.f - 1;
-                        ask(x);
-                    }
-                }
-                if (done && !next(x)) {
-                    act[j] = act.back();
-                    act.pop_back();
-                } else
-                    j++;
-            }
-        }
-    }
+    std::vector<bool> found(n);
+    if (s.listed && g_params.tree)
+        s.listed_of(
+            n,
+            [&](size_t i) {
+                const bool in = !s.an_fits(Q[i].q, Q[i].m) && Listing::fits(Q[i].q, Q[i].m);
+                return std::make_pair(Q[i].q, in ? (size_t)Q[i].m : 0);
+            },
+            false,
+            [&](size_t i, const Listing::Hit& x) {
+                found[i] = true;
+                cnt[i] += x.hi - x.lo;
+            });
+    for (uint32_t i = 0; i < n; i++)
+        if (!found[i])
+            rest.push_back(i);
     std::vector<uint32_t> fm;
     for (uint32_t i : rest) {
         if (s.an_fits(Q[i].q, Q[i].m)) {
@@ -396,13 +387,13 @@ static inline void count_block(const Shard& s, const BQ* Q, size_t n, int G, u64
         }
         fm.push_back(i);
     }
-    size_t k = 0;
+    size_t next = 0;
     run_tasks(
         G, true,
         [&](Task& t) {
-            if (k >= fm.size())
+            if (next >= fm.size())
                 return false;
-            const uint32_t i = fm[k++];
+            const uint32_t i = fm[next++];
             t = Task{&s, Q[i].q, Q[i].m, false, 0, 0, i};
             return true;
         },

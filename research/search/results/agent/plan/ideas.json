@@ -1933,5 +1933,95 @@
   "status": "dropped",
   "why": "A few very slow texts among many are mostly not seen, and a long walk is not ended. Taking turns holds in these cases.",
   "source": "exp/r8/main/v15c.patch"
+ },
+ {
+  "area": "build",
+  "idea": "One ordered list of frequent strings",
+  "how": "Strings that occur often are kept once, in alphabetical order, for counts, rows and filters.",
+  "result": "Smaller index and less work for the build; measured with v15 as a whole.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "A time limit for reading candidate events",
+  "how": "The search stops trying one way when it took longer than the other could.",
+  "result": "93 slowest searches: 570 instead of 688 CPU seconds (v14: 916).",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "A limit for the states of an automaton",
+  "how": "An automaton may hold 64 MB, all of a process 1 GB.",
+  "result": "0.11 instead of 10.8 GB on one event of 10 MB; 0 of 109,824 answers changed.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "Expressions with \\K, \\cX and \\e",
+  "how": "They are rewritten for our parser instead of being asked of PCRE2 for every event.",
+  "result": "0.2 instead of 400 ms on 100 MB.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Server in C++",
+  "how": "The server answers without Python.",
+  "result": "2 to 4 times as many searches per second.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Short searches first",
+  "how": "Long searches give way to short ones.",
+  "result": "Slowest 1% of short searches 41 to 53 ms instead of 126 to 133 ms at a fixed rate.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "many segments and servers",
+  "idea": "Checksums for every page, and other copies",
+  "how": "A damaged page is noticed when it is read, and another copy is asked.",
+  "result": "No wrong answer in 778,000 searches on damaged copies; opening 50 GB takes about twice as long.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "ranking and typos",
+  "idea": "Phrases with any number of places in a ranking",
+  "how": "Very frequent phrases are ranked by blocks.",
+  "result": "A phrase with 20 million places takes 22 ms with 16 threads; v14 left out those with more than 5 million.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "new and changing logs",
+  "idea": "Room behind every mapped file",
+  "how": "1 MB of addresses behind each file belongs to nobody.",
+  "result": "A damaged neighbour in memory no longer makes a good index report errors.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
+ },
+ {
+  "area": "tools for agents",
+  "idea": "Events of one session in mixed logs",
+  "how": "The numbers of a session's events are kept, so that near, read and the survey pass by events of others.",
+  "result": "Right against a second reader; an overview of 1 million events in 10,000 sessions takes 0.5 s.",
+  "status": "in use since v15",
+  "why": "",
+  "source": "keep_notes/r8"
  }
 ]

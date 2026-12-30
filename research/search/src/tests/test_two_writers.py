@@ -5,7 +5,7 @@ changes nothing. python tests/test_two_writers.py INDEX WORK"""
 import contextlib, fcntl, json, os, random, shutil, subprocess, sys, threading
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H + "/../ilogs_search", H + "/../ilogs_search/builders"]
+sys.path[:0] = [H + "/..", H + "/../ilogs_search/builders", H + "/../ilogs_search/builders"]
 import add
 from search import Changed, Search
 

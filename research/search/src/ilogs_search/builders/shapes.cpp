@@ -1,5 +1,5 @@
 // ilogs_shapes SHARD THREADS [LEAST [OUT]]: writes shapes.bin (shapes.hpp) from the text, into OUT if given. Shapes
-// that fewer than LEAST events have (16) are joined into shorter ones.
+// that fewer than LEAST events have (16) are joined into shorter ones. Also writes longest.bin (longest.hpp).
 #include "index/shapes.hpp"
 #include "builders.hpp"
 #include <map>
@@ -463,10 +463,54 @@ struct ShapeBuilder {
         for (size_t i = 0; i < v.size(); i++)
             memcpy(o + h.at_data + at[i], v[i]->v.data(), v[i]->v.size());
         pwrite_all(f + ".tmp", o, h.bytes, std::min(P, 32));
-        rename((f + ".tmp").c_str(), f.c_str());
+        if (rename((f + ".tmp").c_str(), f.c_str()))
+            throw std::runtime_error("cannot write " + f);
         return h;
     }
 };
+
+// longest.bin (longest.hpp)
+static u64 write_longest(const Shard& s, const std::string& file, int threads) {
+    const std::vector<Longest::Kind> kinds = Longest::usual();
+    const Longest::Counter count(kinds);
+    const u64 n = s.h.ndocs, K = kinds.size();
+    LoHeader h = {LO_MAGIC, s.h.n, n, K, 4096, (n + Longest::ZONE - 1) / Longest::ZONE * Longest::ZONE};
+    std::vector<u8> all(K * h.step);
+#pragma omp parallel num_threads(threads)
+    {
+        std::string own;
+#pragma omp for schedule(dynamic, 1)
+        for (u64 z = 0; z < h.step / Longest::ZONE; z++)
+            for (u64 d = z * Longest::ZONE; d < std::min(n, (z + 1) * Longest::ZONE); d++) {
+                const u64 a = s.doc_start[d] + 1,
+                          e = d + 1 < n ? s.doc_start[d + 1] : s.text.end() - (s.text.end() == s.h.n ? 1 : 0);
+                const u8* p = nullptr;
+                if (!s.text.z) {
+                    const auto& B = s.text.base;
+                    const auto next = std::upper_bound(B.begin(), B.end(), a);  // none: an empty event at the end
+                    if (next != B.end() && e <= *next)
+                        p = s.text.addr(a);
+                }
+                if (!p) {
+                    own.clear();
+                    s.text.copy(a, e - a, own);
+                    p = (const u8*)own.data();
+                }
+                alignas(16) u8 most[16];
+                _mm_store_si128((__m128i*)most, count.longest(p, e - a));
+                for (u64 k = 0; k < K; k++)
+                    all[k * h.step + d] = most[k];
+            }
+    }
+    std::string head((const char*)&h, sizeof h);
+    head.append((const char*)kinds.data(), K * sizeof(Longest::Kind));
+    head.resize(h.at_data);
+    const FilePieces f(file, h.at_data + all.size());
+    f.put(head.data(), head.size(), 0);
+    f.put(all.data(), all.size(), h.at_data);
+    f.close();
+    return h.at_data + all.size();
+}
 
 int main(int argc, char** argv) {
     if (argc < 3)
@@ -484,9 +528,14 @@ int main(int argc, char** argv) {
     for (u32 k = 0; k < PARTS; k++)
         b.settle_part(k);
     b.settle_rest();
+    const std::string out = argc > 4 ? argv[4] : dir;
+    const double t2 = now();
+    const u64 bytes = write_longest(s, out + "/longest.bin", threads);
+    printf("longest.bin %.3f GB, %.1f s\n", bytes / 1e9, now() - t2);
+    text_read(s);
     if (b.bad)
         throw std::runtime_error("shapes: two with the same hash");
-    const ShHeader h = b.write((argc > 4 ? std::string(argv[4]) : dir) + "/shapes.bin");
+    const ShHeader h = b.write(out + "/shapes.bin");
     printf(
         "shapes.bin %.2f GB (%.1f MB of names): %.2f M shapes in the text, %.1f per event; %.2f M kept, %.1f per event; read in %.1f s, all %.1f s\n",
         h.bytes / 1e9, h.at_data / 1e6, b.kinds / 1e6, (double)b.posts / b.n, h.count / 1e6, (double)b.kept / b.n,

@@ -11,10 +11,12 @@ struct BackWalk {
     u32 k;  // bytes of q still to step over
     u32 id;
 };
-// each(walk) after a step that left rows; done(walk) at the end: with its rows, or none (lo = hi) when q[k - 1 ..] does
-// not occur
-template <class E, class F> static inline void walk_all(const Shard& s, std::vector<BackWalk>& w, E each, F done) {
-    while (!w.empty()) {
+// each(walk) after a step that left rows: false: this walk is not needed any more. done(walk) at the end: with its
+// rows, or none (lo = hi) when q[k - 1 ..] does not occur. After `steps` steps those that are not at the end are left
+// in w
+template <class E, class F>
+static inline void walk_all(const Shard& s, std::vector<BackWalk>& w, E each, F done, u32 steps = ~0u) {
+    for (; steps && !w.empty(); steps--) {
         size_t n = 0;
         for (BackWalk& x : w) {
             if (x.k && !s.occurs(x.q[x.k - 1]))
@@ -42,8 +44,8 @@ template <class E, class F> static inline void walk_all(const Shard& s, std::vec
                 continue;
             }
             x.k--;
-            each(x);
-            w[n++] = x;
+            if (each(x))
+                w[n++] = x;
         }
         w.resize(n);
     }
@@ -51,46 +53,63 @@ template <class E, class F> static inline void walk_all(const Shard& s, std::vec
 
 // Where walks for the whole q[0, k) start: at the rows of the longest end that starts.bin lists
 struct Begin {
-    u32 walk, len;
-    u64 hash, line;
-    Starts::Hit hit;
+    u32 walk, length;  // length: its number in Starts::len
+    u32 at;
+    u64 hash;
+    const u8* line;
 };
 static inline void begin_walks(const Shard& s, std::vector<BackWalk>& walks) {
     static thread_local std::vector<Begin> begins;
     const Starts& S = s.starts;
-    if (!S || s.text.z) {
+    if (!S) {
         for (BackWalk& w : walks)
             w.k = (u32)s.start(w.q, w.k, w.lo, w.hi);
         return;
     }
+    // Every other length first, and then the one between the longest that is there and the next longer one: an end of a
+    // listed string is listed, too
     begins.clear();
+    const auto ask = [&](u32 i, u32 j) {
+        const u32 len = S.len[j];
+        const u64 g = Starts::hash(walks[i].q + walks[i].k - len, len);
+        begins.push_back({i, j, 0, g, S.line(g)});
+        hint(begins.back().line);
+    };
     for (u32 i = 0; i < walks.size(); i++)
-        for (u32 j = 0; j < S.nlen; j++)
-            if (const u32 len = S.len[j]; len <= walks[i].k) {
-                const u64 g = Starts::hash(walks[i].q + walks[i].k - len, len), line = reduce(g, S.h->lines);
-                hint(S.S + 64 * line);
-                begins.push_back({i, len, g, line, {}});
-            }
-    size_t n = 0;
-    for (Begin& b : begins) {
-        if (n && begins[n - 1].walk == b.walk)
-            continue;  // it has a longer one
-        if (Starts::probe(S.S, S.h->lines, b.hash, b.line, b.hit, [](const Starts::Hit&) { return true; })) {
-            s.text.fetch(b.hit.at);
-            begins[n++] = b;
+        for (u32 j = 0; j < S.nlen; j += 2)
+            if (S.len[j] <= walks[i].k)
+                ask(i, j);
+    const size_t half = begins.size();
+    static thread_local std::vector<Begin> best;
+    best.assign(walks.size(), {0, S.nlen, Starts::NONE, 0, nullptr});
+    const auto take = [&](const Begin& b) {
+        if (b.length >= best[b.walk].length)
+            return;
+        if (const u32 at = S.place(b.hash, b.line); at != Starts::NONE) {
+            best[b.walk] = b;
+            best[b.walk].at = at;
         }
-    }
-    size_t i = 0;
-    for (u32 x = 0; x < walks.size(); x++) {
-        BackWalk& w = walks[x];
-        const bool any = i < n && begins[i].walk == x;
-        if (any && s.text.eq(begins[i].hit.at, w.q + w.k - begins[i].len, begins[i].len)) {
-            w.lo = begins[i].hit.lo;
-            w.hi = w.lo + begins[i].hit.n;
-            w.k -= begins[i].len;
+    };
+    for (size_t i = 0; i < half; i++)
+        take(begins[i]);
+    for (u32 i = 0; i < walks.size(); i++)
+        if (const u32 j = best[i].length; j && S.len[j - 1] <= walks[i].k)
+            ask(i, j - 1);
+    for (size_t i = half; i < begins.size(); i++)
+        take(begins[i]);
+    for (const Begin& b : best)
+        if (b.at != Starts::NONE)
+            s.listed.fetch_at(b.at, 128);
+    for (u32 i = 0; i < walks.size(); i++) {
+        BackWalk& w = walks[i];
+        const Begin& b = best[i];
+        const u32 len = b.at == Starts::NONE ? 0 : S.len[b.length];
+        if (Listing::Hit y; len && s.listed.find_at(b.at, w.q + w.k - len, len, y)) {
+            w.lo = y.lo;
+            w.hi = y.hi;
+            w.k -= len;
         } else
-            w.k = (u32)s.start(w.q, w.k, w.lo, w.hi);
-        i += any;
+            w.k = (u32)(len ? s.start(w.q, w.k, w.lo, w.hi) : s.start_unlisted(w.q, w.k, w.lo, w.hi));
     }
 }
 
@@ -145,6 +164,7 @@ struct Before {
         }
     }
     static u64 rank(const Shard& s, u64 row, u8 c, u32 n) {
+        also_read(&s.bwt.supers[row / RSB * 256 + c]);
         const u64 e = s.bwt.supers[row / RSB * 256 + c];
         return s.h.C[c] + (e >> 8) +
                ((e & 255) == 255 ? 0 : ((const uint16_t*)s.bwt.block_runs(row))[2 + (e & 255)] + n);

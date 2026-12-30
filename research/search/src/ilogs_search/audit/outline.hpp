@@ -109,8 +109,10 @@ inline std::vector<size_t> stretch_starts(const Segment& s, const std::vector<u6
 }
 }  // namespace detail
 
-// Events [from, to) of segment `s` (numbers inside it) that belong to the session of event `from`.
-inline Outline outline(const Segment& s, u64 from, u64 to, size_t max_lines, size_t width, int threads) {
+// Events [from, to) of segment `s` (numbers inside it) that belong to the session of event `from`. skip: events of the
+// index, ascending, that the numbers of the whole do not count (copied history); the lines have them.
+inline Outline outline(const Segment& s, u64 from, u64 to, size_t max_lines, size_t width, int threads,
+                       const std::vector<u64>& skip = {}) {
     Outline o;
     max_lines = std::max<size_t>(1, max_lines);
     const u32 session = s.session_of(from);
@@ -133,7 +135,8 @@ inline Outline outline(const Segment& s, u64 from, u64 to, size_t max_lines, siz
         Tally part;
         for (size_t i = a; i < e; i++) {
             part.add(s, events[i]);
-            o.all.add(s, events[i]);
+            if (skip.empty() || !std::binary_search(skip.begin(), skip.end(), s.base + events[i]))
+                o.all.add(s, events[i]);
         }
         OutlineLine& line = o.lines[k];
         line.first = s.base + events[a];

@@ -84,9 +84,7 @@ template <class F> inline void Runner::zones(EvSet* a, bool filter, int T, F f, 
     const u64 z0 = filter ? q.f.d0 / Cols::Z : 0, z1 = filter ? (q.f.d1 - 1) / Cols::Z : (n - 1) / Cols::Z;
     const bool test = filter && (q.f.k != Filt::ALL || q.f.dead);
     if (a) {
-        for (u64 b = 0; b < a->zones(); b++)
-            if (a->z[b])
-                v.push_back((u32)b);
+        a->each([&](u64 b) { v.push_back((u32)b); });
     } else
         for (u64 b = z0; b <= z1; b++)
             if (!test || q.f.zone_may(b))
@@ -158,39 +156,64 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
         (o->no ? no : yes).push_back(o);
         views += o->v.size();
         for (auto& y : o->v)
-            y.ask_counts(z0, z1 + 1);
+            y.ask_counts();
     }
     const EvSet* in = old ? a.get() : nullptr;
     for (auto* o : yes)
         if (!in && o->v.empty())
             in = o->s.get();
+    // the filter leaves so few zones that it is faster to look each of them up in the sets
+    std::vector<u32> passed;
+    const size_t FEW = (z1 - z0 + 1) / (2 * Sets::PER);
+    for (u64 b = z0; b <= z1 && !in && test && passed.size() <= FEW; b++)
+        if (f.zone_may(b))
+            passed.push_back((u32)b);
+    const bool few = !in && test && passed.size() <= FEW;
+    std::vector<u64> none;  // the zones with events of a condition that must not hold, if they are known
     const auto put = [&](u64 b) {
-        if (test && !f.zone_may(b))
-            return;
         for (auto* o : yes)
             if (!o->may(b))
                 return;
         v.push_back((u32)b);
     };
     if (in) {
-        for (u64 b = z0; b <= z1; b++)
-            if (in->z[b])
+        for (u64 b = in->next(z0, z1 + 1); b <= z1; b = in->next(b + 1, z1 + 1))
+            if (!test || f.zone_may(b))
                 put(b);
-    } else
-        for (u64 b = z0; b <= z1; b++)
+    } else if (few) {
+        for (u32 b : passed)
             put(b);
+    } else {  // the zones of all conditions at once, from their sets
+        const size_t W = z1 / 64 + 1;
+        std::vector<u64> all(W, ~0ULL), w((n - 1) / Cols::Z / 64 + 2);
+        none.assign(w.size(), 0);
+        for (auto* o : ops) {
+            if (!o->no)
+                std::fill(w.begin(), w.end(), 0);
+            std::vector<u64>& to = o->no ? none : w;
+            for (auto& y : o->v)
+                y.zones(z0, z1 + 1, to.data());
+            if (o->s)
+                o->s->each([&](u64 b) { to[b / 64] |= 1ULL << b % 64; });
+            for (size_t i = 0; i < W && !o->no; i++)
+                all[i] &= w[i];
+        }
+        for (u64 i = z0 / 64; i < W; i++)
+            for (u64 x = all[i]; x; x &= x - 1)
+                if (const u64 b = 64 * i + __builtin_ctzll(x); b >= z0 && b <= z1 && (!test || f.zone_may(b)))
+                    v.push_back((u32)b);
+    }
     if (old) {
         u64 k = 0;
         std::vector<u32> out;
-        for (u64 b = 0; b < a->zones(); b++)
-            if (a->z[b]) {
-                while (k < v.size() && v[k] < b)
-                    k++;
-                if (k >= v.size() || v[k] != b) {
-                    memset(&a->w[b * 64], 0, 512);
-                    a->z[b] = 0;
-                }
+        a->each([&](u64 b) {
+            while (k < v.size() && v[k] < b)
+                k++;
+            if (k >= v.size() || v[k] != b) {
+                memset(&a->w[b * 64], 0, 512);
+                a->z[b] = 0;
             }
+        });
     }
     const Slots S = g ? slots(*gc) : Slots();
     if (S.shared)
@@ -210,9 +233,9 @@ inline u64 Runner::zones(const std::vector<Op*>& ops, EvSet::P& a, bool filter, 
                     return -1;
                 c = k;
             }
-        for (auto* o : no)
-            if (o->may(b))
-                return -1;
+        if (!none.empty() ? none[b / 64] >> b % 64 & 1
+                          : std::any_of(no.begin(), no.end(), [&](const Op* o) { return o->may(b); }))
+            return -1;
         return !filter || (f.zone_all(b) && b * Cols::Z >= f.d0 && b * Cols::Z + Cols::Z <= f.d1) ? (int)c : -1;
     };
     std::vector<int> found;  // alone(b) of each zone of v, on a disk
@@ -663,16 +686,14 @@ inline Runner::Nums Runner::meet(std::vector<Op>& ops, const Col* gc, u64 gn, in
         std::vector<u64> some;
         const u64 Z = a->zones(), step = std::max<u64>(1, Z / 64);
         for (u64 b0 = 0; b0 < Z; b0 += step)
-            for (u64 b = b0; b < std::min(Z, b0 + step); b++)
-                if (a->z[b]) {
-                    int j = 0;
-                    while (!a->w[b * 64 + j])
-                        j++;
-                    const u64 d = b * 4096 + 64 * j + __builtin_ctzll(a->w[b * 64 + j]);
-                    hint(&s.doc_start[d]);
-                    some.push_back(d);
-                    break;
-                }
+            if (const u64 e = std::min(Z, b0 + step), b = a->next(b0, e); b < e) {
+                int j = 0;
+                while (!a->w[b * 64 + j])
+                    j++;
+                const u64 d = b * 4096 + 64 * j + __builtin_ctzll(a->w[b * 64 + j]);
+                hint(&s.doc_start[d]);
+                some.push_back(d);
+            }
         for (u64 d : some)
             len += (double)((d + 1 < n ? s.doc_start[d + 1] : s.h.n) - s.doc_start[d]);
         len /= std::max<u64>(1, some.size());
@@ -698,13 +719,12 @@ inline Runner::Nums Runner::meet(std::vector<Op>& ops, const Col* gc, u64 gn, in
 // strings
 inline void Runner::read(EvSet& a, const std::vector<Op*>& ops, bool parts, std::string& plan) const {
     std::vector<u32> d;
-    for (u64 b = 0; b < a.zones(); b++)
-        if (a.z[b])
-            for (u64 y = nonzero(&a.w[b * 64]); y; y &= y - 1) {
-                const u64 j = b * 64 + __builtin_ctzll(y);
-                for (u64 x = a.w[j]; x; x &= x - 1)
-                    d.push_back((u32)(j * 64 + __builtin_ctzll(x)));
-            }
+    for (u64 e = a.zones(), b = a.next(0, e); b < e; b = a.next(b + 1, e))
+        for (u64 y = nonzero(&a.w[b * 64]); y; y &= y - 1) {
+            const u64 j = b * 64 + __builtin_ctzll(y);
+            for (u64 x = a.w[j]; x; x &= x - 1)
+                d.push_back((u32)(j * 64 + __builtin_ctzll(x)));
+        }
     // on a disk more threads, as each waits most of the time
     const int U = d.size() < 32 ? 1 : g_on_disk ? std::max(q.T, 16) : q.T;
     Query rest;
@@ -780,6 +800,7 @@ inline void Runner::read(EvSet& a, const std::vector<Op*>& ops, bool parts, std:
             }
             u64 len;
             const u8* p = text(d[j], len, ths[who]);
+            hint_pages(p, len);
             for (auto& t : ts) {
                 bool any = false;
                 for (auto& x : t.x)
@@ -1031,15 +1052,19 @@ inline void Runner::by_sets(Out& o, const Col* gc, int force, EvSet::P given,
     if (!q.k)
         return;
     o.top.clear();
+    if (best) {
+        if (a)
+            rx_take(*a);
+        return;
+    }
     if (a)
-        for (u64 b = a->zones(); b-- > 0 && o.top.size() < q.k;)
-            if (a->z[b])
-                for (int i = 63; i >= 0; i--)
-                    for (u64 x = a->w[b * 64 + i]; x && o.top.size() < q.k;) {
-                        const int j = 63 - __builtin_clzll(x);
-                        x ^= 1ULL << j;
-                        o.top.push_back(b * 4096 + 64 * i + j);
-                    }
+        for (u64 b = a->zones(); o.top.size() < q.k && (b = a->before(b)) != ~0ULL;)
+            for (int i = 63; i >= 0; i--)
+                for (u64 x = a->w[b * 64 + i]; x && o.top.size() < q.k;) {
+                    const int j = 63 - __builtin_clzll(x);
+                    x ^= 1ULL << j;
+                    o.top.push_back(b * 4096 + 64 * i + j);
+                }
 }
 
 }  // namespace ilogs_search

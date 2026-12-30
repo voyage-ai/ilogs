@@ -10,15 +10,24 @@ import atexit, contextlib, fcntl, glob, json, os, shutil, subprocess, sys, tempf
 HERE = os.path.dirname(os.path.abspath(__file__))
 H = os.path.dirname(HERE)  # ilogs_search, with the programs in build/
 BIN = os.environ.get("ILOGS_BIN", "build")
-SHM = dict(ILOGS_DA_DIR="/dev/shm")  # ilogs_build2 leaves lists of the frequent strings there for two builders
 # malloc of glibc takes memory from the system and gives it back in small steps, one thread at a time: with many
 # threads that fill and free vectors, most of them wait (the sets took 3 times as long). So each thread's heap grows
 # by 256 MB at once and keeps what is freed
 MALLOC = dict(MALLOC_TOP_PAD_=str(1 << 28), MALLOC_TRIM_THRESHOLD_=str(1 << 36), MALLOC_MMAP_THRESHOLD_=str(1 << 25))
 MOST = 1 << 36  # bytes of text of a segment: several files hold places in the text in 36 bits
-# Memory that a build needs at its peak, about: bytes per byte of text and per event (measured from 0.5 to 54 GB of text
-# and up to 240 M events, with 48 and 128 threads)
-PER_BYTE, PER_EVENT = 6, 350
+# Memory that a build needs at its peak, about. Either the sort of the text needs most (PER_BYTE), or, with many events,
+# the pass over the rows with its tables of all events (PER_BYTE_LATER, PER_EVENT). BESIDE: what other steps hold at the
+# same time; and every thread reads 4096 events at once. Measured with 12 to 10,000 bytes per event, 2.7 to 50 GB of
+# text, 48 and 112 threads, 13 builds: 1.00 to 1.33 times what was needed
+PER_BYTE, PER_BYTE_LATER, PER_EVENT, BESIDE, PER_THREAD = 6.5, 2, 700, 15e9, 1e4
+# bytes of text from which a segment gets all files; tests make small ones large
+LARGE = float(os.environ.get("ILOGS_LARGE", 5e8))
+
+
+def memory_needed(size, events, threads):
+    """bytes of memory that it takes to build a segment of `size` bytes of text, about"""
+    most = max(PER_BYTE * size, PER_BYTE_LATER * size + PER_EVENT * events)
+    return most + min(BESIDE, 5 * size) + threads * PER_THREAD * min(4096, size / max(1, events))
 
 
 # a builder ends when this process ends, however it ends: one that is left behind would run on for hours
@@ -114,25 +123,30 @@ class Helper:
 atexit.register(Helper.end_all)
 
 
-def run_python(python, name, *args, live, keep, **env):
-    """Runs main(args) of a module here; keep: the process stays for the next one"""
+def run_python(python, name, *args, live, keep, held=None, **env):
+    """Runs main(args) of a module here; keep: the process stays for the next one; held (InMemory): it stays with the
+    files that it holds in memory"""
     done = False
     while not done:
         h = Helper.get(python)
         try:
             done = h.do(name, [str(x) for x in args], environment(env), live)
         finally:
-            if done and keep:
+            if done and held:
+                held.texts = h
+            elif done and keep:
                 h.back()
             else:
                 h.end()
 
 
-def run(*a, on_line=None, live=None, **env):
-    """Runs a builder; on_line gets every line it prints, as it prints them; live: the set it is in while it runs"""
+def run(*a, on_line=None, live=None, low=0, **env):
+    """Runs a builder; on_line gets every line it prints, as it prints them; live: the set it is in while it runs;
+    low: by how much it steps back (nice) for others that want the same CPUs"""
     env = environment(env)
     with tempfile.TemporaryFile("w+") as err:
-        p = subprocess.Popen(WITH_PARENT + [str(x) for x in a], stdout=subprocess.PIPE, stderr=err, text=True, env=env)
+        first = WITH_PARENT + (["nice", "-n", str(low)] if low else [])
+        p = subprocess.Popen(first + [str(x) for x in a], stdout=subprocess.PIPE, stderr=err, text=True, env=env)
         if live is not None:
             live.add(p)
         try:
@@ -153,15 +167,69 @@ def run(*a, on_line=None, live=None, **env):
             raise RuntimeError(f"{a[0]}: {err.read()[-500:]}")
 
 
-class Steps:
-    """Steps of a build that depend on each other: each starts, in a thread of its own, when the steps it needs are
-    done. The first one that fails stops the builders that run and is raised by wait()"""
+def others_can_open():
+    """whether other processes of the same user can open what this one has open, as /proc/PID/fd/N: not without /proc,
+    nor if Linux protects this process, as one with rights of its own (PR_SET_DUMPABLE): its folder is root's then"""
+    try:
+        return os.stat(f"/proc/{os.getpid()}/fd").st_uid == os.geteuid()
+    except OSError:
+        return False
+
+
+class InMemory:
+    """Files of a build in memory (/dev/shm) without a name there: a process holds them open, others open them as
+    /proc/PID/fd/N, and they are gone when it ends, however it does. With a name they could vanish during the build:
+    systemd removes the files of a user there when the last login of this user on the machine ends (RemoveIPC in
+    logind.conf). The process that prepared the texts of a segment holds them (prepare.py), this one holds the lists"""
 
     def __init__(self):
-        self.done, self.threads, self.failed, self.live = {}, [], [], set()
+        self.lists, self.texts = [], None
 
-    def after(self, needs, name, fn):
-        self.done[name] = threading.Event()
+    def list(self, name):
+        """NAME=FILE for ILOGS_LISTS; nothing if others can not open it: who wants the list makes it itself then"""
+        if not others_can_open():
+            return ""
+        self.lists.append(os.open("/dev/shm", os.O_RDWR | os.O_TMPFILE, 0o600))
+        return f"{name}=/proc/{os.getpid()}/fd/{self.lists[-1]}"
+
+    def forget_texts(self):
+        if self.texts:
+            self.texts.end()
+        self.texts = None
+
+    def close(self):
+        self.forget_texts()
+        while self.lists:
+            os.close(self.lists.pop())
+
+
+class Live(set):
+    """The processes of a build that run. One that starts when a step has just failed is stopped too: the others that it
+    waits for do not come any more"""
+
+    def __init__(self, failed):
+        self.failed = failed
+
+    def add(self, p):
+        super().add(p)
+        if self.failed:
+            p.kill()
+
+
+class Steps:
+    """Steps of a build that depend on each other: each starts, in a thread of its own, when the steps it needs are
+    done. The first one that fails stops the builders that run and is raised by wait(). What a step says is said at
+    its end at the latest, also when it fails, or is left out as another one has failed: so nobody waits for ever"""
+
+    def __init__(self):
+        self.done, self.threads, self.failed = {}, [], []
+        self.live = Live(self.failed)
+
+    def after(self, needs, name, fn, says=()):
+        """says: more names that others can need, which fn sets in self.done while it runs"""
+        says = [name, *says]
+        for x in says:
+            self.done[x] = threading.Event()
 
         def work():
             try:
@@ -170,11 +238,12 @@ class Steps:
                 if not self.failed:
                     fn()
             except BaseException as e:
-                self.failed.append(e)
+                self.failed.append(e)  # before the steps that wait for this one look
                 for p in list(self.live):
                     p.kill()
             finally:
-                self.done[name].set()
+                for x in says:
+                    self.done[x].set()
 
         self.threads.append(threading.Thread(target=work, name=name))
         self.threads[-1].start()
@@ -192,19 +261,35 @@ class Steps:
             raise self.failed[0]
 
 
-def prepare(files, out, threads, python):
-    """jsonl files to the text, offsets and metadata of the segment (prepare.py); returns the parts"""
+def prepare(files, out, prep, held, threads, python):
+    """jsonl files to the text, offsets and metadata of the segment (prepare.py), in the folder prep; held (InMemory):
+    the text only in memory. Returns them, and of the lines that are no JSON their number, the file and number of the
+    first one"""
     src = out + ".in"
     shutil.rmtree(src, ignore_errors=True)
     os.makedirs(src)
     for i, f in enumerate(files):
         os.symlink(os.path.abspath(f), f"{src}/{i:06d}.jsonl")
-    prep = out + ".prep"
     shutil.rmtree(prep, ignore_errors=True)  # of an earlier build, maybe of other files
-    python("prepare", sys.executable, "prepare", "--data_dir", src, "--out", prep, "--procs", threads,
-         "--chunk_bytes", 250000000)  # fmt: skip
-    shutil.rmtree(src)
-    return sorted(p[:-5] for p in glob.glob(prep + "/*.moff"))
+    odd, name = {}, lambda x: files[int(x.split(".")[0])]
+    try:
+        python("prepare", sys.executable, "prepare", "--data_dir", src, "--out", prep, "--procs", threads,
+             "--chunk_bytes", 250000000, *["--hold"] * bool(held), held=held)  # fmt: skip
+    finally:
+        shutil.rmtree(src)
+        if os.path.exists(prep + "/not_json.json"):
+            with open(prep + "/not_json.json") as f:
+                odd = json.load(f)
+        for x, why in odd.get("refused", ()):
+            for d in (prep, out):
+                shutil.rmtree(d)
+            raise ValueError(f"{name(x)}: {why}") from None
+    first = (name(odd["first"][0]), odd["first"][1]) if odd["lines"] else ()
+    return sorted(p[:-5] for p in glob.glob(glob.escape(prep) + "/*.moff")), (odd["lines"], *first)
+
+
+def not_json(lines, file, line):
+    return f"ilogs: lines that are no JSON objects, indexed as plain text: {lines}; the first: {file}, line {line}"
 
 
 def leave_out(parts, gone, to):
@@ -236,35 +321,81 @@ def leave_out(parts, gone, to):
     return new
 
 
-def keep_text(out):
-    """The text of the segment into the segment itself (text.bin), so that it can be moved and no longer needs the
-    prepared parts. parts.txt names them, by their paths; the builders read them through it, until it is removed"""
-    names = out + "/parts.txt"
-    with open(out + "/text.bin", "wb") as to:
-        for line in open(names):
-            base, _, part = line.split(None, 2)
-            to.seek(int(base))
-            with open(part.strip() + ".text", "rb") as f:
-                shutil.copyfileobj(f, to, 1 << 24)
-
-
-def in_memory(out):
-    """how the files begin that the build of the segment `out` has in memory, as da_name of builders.hpp"""
-    return SHM["ILOGS_DA_DIR"] + "/ilogs_da" + os.path.realpath(out).replace("/", "_")
-
-
-def forget_lists(out):
-    for x in (".starts", ".nodes", ".few", ".filter"):
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(in_memory(out) + x)
-
-
 def this_system():
     """The running system, as it is written into the lock of a segment: the name of the machine and the number that Linux
     draws at every start, which also differs between machines of the same name. Empty when it is not known"""
     with contextlib.suppress(OSError), open("/proc/sys/kernel/random/boot_id") as f:
         return f"{os.uname().nodename} {f.read().strip()}"
     return ""
+
+
+def unnamed(out):
+    """of the folder of the segment `out` and that of its prepared parts, those that state.json does not name"""
+    state, name = "", os.path.basename(out)
+    with contextlib.suppress(FileNotFoundError), open(os.path.join(os.path.dirname(out), "state.json")) as f:
+        state = f.read()
+    here = (out, (f'{name}"', f"{name}/")), (out + ".prep", (f"{name}.prep",))
+    return [d for d, names in here if not any(x in state for x in names)]
+
+
+def remove(out):
+    """What there is of the segment `out` and its prepared parts, on the disk and in memory, but nothing that state.json
+    names. Its lock goes last, and stays as long as a folder does: a network drive keeps those of open files"""
+    left = unnamed(out)
+    for d in left:
+        shutil.rmtree(d, ignore_errors=True)
+    left = [d for d in left if os.path.lexists(d)]
+    for f in [out + ".plan", out + ".lock.tmp"] + [out + ".lock"] * (not left):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(f)
+    return left
+
+
+def discard(segments):
+    """Removes segments that a merge has replaced: those that state.json, which that merge wrote, does not name now. One
+    that cannot be deleted yet, as a search has it open on a network drive, or as this process is killed, has the lock of
+    an unfinished segment, by which the next place() removes it. Returns the folders that are still there"""
+    left = []
+    for out in segments:
+        if not os.path.exists(os.path.join(os.path.dirname(out), "state.json")):
+            left.append(out)  # what is needed is not known
+        elif gone := unnamed(out):
+            if out in gone:
+                with contextlib.suppress(OSError):
+                    with open(out + ".lock.tmp", "w") as lock:
+                        lock.write(this_system())
+                    os.rename(lock.name, out + ".lock")  # an empty one would count as another machine's
+                for f in ("text.bin", "wt.bin", "meta.zst"):  # the text of the events first
+                    with contextlib.suppress(OSError):
+                        os.remove(os.path.join(out, f))
+            left += remove(out)
+    return [d for d in left if os.path.lexists(d)]
+
+
+def sweep(folder):
+    """Removes the unfinished segments in `folder` that no process of this machine is making. Returns the folders that
+    are still there, and whether there are segments of another machine, which stay"""
+    here, others, left = this_system(), False, []
+    for f in glob.glob(glob.escape(folder) + "/new_*.lock"):
+        with contextlib.suppress(FileNotFoundError), open(f, "r+") as lock:  # (NFS locks only what can be written)
+            if not here or lock.read() != here:
+                others = True
+                continue
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:  # it is being made
+                continue
+            left += remove(f[: -len(".lock")])
+    return left, others
+
+
+def sync_folder(folder):
+    """brings the names in it to the disk"""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 @contextlib.contextmanager
@@ -276,30 +407,7 @@ def place(folder):
     before it was started again: on some network drives a lock is only seen on the machine that has it"""
     os.makedirs(folder, exist_ok=True)
 
-    def remove(out):
-        state = ""
-        with contextlib.suppress(FileNotFoundError), open(os.path.join(folder, "state.json")) as f:
-            state = f.read()
-        if os.path.basename(out) not in state:
-            for d in (out, out + ".prep"):
-                shutil.rmtree(d, ignore_errors=True)
-        shutil.rmtree(in_memory(out) + ".texts", ignore_errors=True)
-        forget_lists(out)
-        for f in (out + ".plan", out + ".lock"):  # the lock last
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(f)
-
-    here, others = this_system(), False
-    for f in glob.glob(glob.escape(folder) + "/new_*.lock"):
-        with contextlib.suppress(FileNotFoundError), open(f, "r+") as lock:  # (NFS locks only what can be written)
-            if not here or lock.read() != here:
-                others = True
-                continue
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:  # it is being made
-                continue
-            remove(f[: -len(".lock")])
+    here, (_, others) = this_system(), sweep(folder)
     if others:
         warnings.warn(
             f"{folder} has segments (new_*.lock) that another machine is making, or that were left unfinished there or "
@@ -315,6 +423,11 @@ def place(folder):
             os.rename(out + ".lock.tmp", out + ".lock")  # locked from the moment that it has this name
         except OSError:  # a file system without locks: what a killed process leaves stays there
             os.remove(out + ".lock.tmp")
+        if not os.path.exists(os.path.join(folder, "state.json")):
+            # after a power loss a segment without its lock would count as one that was added (Search._finished)
+            with contextlib.suppress(OSError):
+                os.fsync(lock.fileno())
+                sync_folder(folder)
         try:
             yield out
         except BaseException:
@@ -324,8 +437,59 @@ def place(folder):
             os.remove(out + ".lock")
 
 
-def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
-    """Returns the prepared parts of the segment (only a merge reads them again) and the seconds of each step.
+def finish(paths, threads=16):
+    """Brings finished folders or files to the disk and writes their checksums as the last file (sums.bin, or FILE.sums;
+    check.cpp): from then on they survive a power loss, and nothing else is taken for them"""
+    if paths:
+        run(os.path.join(H, BIN, "ilogs_check"), "write", *paths, min(threads, 8))  # more wait for each other
+
+
+def write_early(folders, done, failed):
+    """While a build runs: brings files to the disk that nobody writes any more, so that finish() has little to wait
+    for. done: an Event that ends it. failed: gets what could not be written. Linux says so only once per file, so
+    finish() would not hear of it, and the memory of the system has the bytes that the disk does not"""
+    seen = {}
+    while not done.wait(1):
+        for f in [x for d in folders for x in glob.glob(glob.escape(d) + "/*")]:
+            with contextlib.suppress(OSError):  # it is gone
+                s = os.stat(f)
+                if time.time() - s.st_mtime > 1 and seen.get(f) != s.st_mtime_ns and not done.is_set():
+                    fd = os.open(f, os.O_RDONLY)
+                    try:
+                        os.fdatasync(fd)
+                    except OSError as e:
+                        failed.append(RuntimeError(f"cannot write to the disk: {f}: {e.strerror}"))
+                    finally:
+                        os.close(fd)
+                    seen[f] = s.st_mtime_ns
+
+
+def whole(parts, threads):
+    """Compares prepared parts with their checksums, if they have some, before a merge makes a segment of them. What was
+    found in their events is found again if its file is damaged; a damaged text ends the merge"""
+    for ends in ((".fields", ".scores"), (".text", ".meta", ".doff", ".moff")):
+        have = [p + x for p in parts for x in ends if os.path.exists(p + x)]
+        todo = [f for f in have if os.path.exists(os.path.dirname(f) + "/sums.bin")]
+        while todo:
+            have = todo[:1000]  # Linux takes at most 2 MB of arguments, and there is a part for every small file
+            try:
+                run(os.path.join(H, BIN, "ilogs_check"), "used", *have, threads)
+                todo = todo[1000:]
+            except RuntimeError as e:
+                bad = [f for f in have if f + " " in str(e)]
+                if ends[0] == ".text" or not bad:
+                    raise
+                for f in bad:
+                    os.remove(f)
+                todo = [f for f in todo if f not in bad]
+
+
+def build(files, out, threads=16, mean=0, scores=(), several=False, gone=(), again=False, last=True):
+    """Returns the prepared parts of the segment and the seconds of each step.
+
+    again: the prepared parts will be read again (by a merge), so they stay, in OUT.prep, and those made of jsonl files
+    get their checksums. Else the texts of a large segment are only in memory (InMemory), as a disk would be as busy
+    with them as with a fifth of the segment, and all parts are removed as soon as text.bin and the columns are there.
 
     mean: bytes per event of the index that the segment is added to, for the scores of words; scores: its classifiers.
     Without the ilogs package or its classifiers (ILOGS_PYTHON: a Python that has them) the new events get no such
@@ -333,12 +497,43 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     per byte of text) by which a search skips the segments that cannot match, and ranks.bin (0.04 to 0.16 bytes) with
     the highest score that each word can give in it; a search of one segment never reads them.
     gone: events of prepared parts to leave out (deleted ones, in a merge), as ascending numbers.
+    last: False leaves the last step, finish([out]), to the caller. Before it nothing opens the segment.
 
     The steps overlap: a builder starts when the files it reads are there. Those that read only the events run while
     the suffixes are sorted; of the others, those that read the same finished files run side by side. Every builder
     gets all the threads, as when they ran in turn (their files do not depend on what runs beside them). The seconds
-    of the steps therefore add up to more than "all"."""
+    of the steps therefore add up to more than "all".
+
+    After an error nothing of the segment is left."""
     files = [files] if isinstance(files, str) else list(files)
+    index = os.path.dirname(os.path.abspath(out))
+    if os.path.exists(index + ".new/state.json"):
+        warnings.warn(
+            f"{index}.new has the segments that were added to an earlier index at this place: Search({index!r}) opens "
+            "them with the new one. Remove that folder if their events are in the new one, too"
+        )
+    begun, held = [], InMemory()
+    try:
+        return _build(files, out, threads, mean, scores, several, gone, again, last, begun, held)
+    except BaseException as e:
+        if begun:  # else what is there is an earlier one
+            mine = out + ".prep"
+            for d in (out, out + ".in", *([mine] * (not within(files, mine)))):
+                shutil.rmtree(d, ignore_errors=True)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(out + ".plan")
+        if held.texts and (code := held.texts.p.poll()) is not None and isinstance(e, Exception):
+            raise RuntimeError(f"the process that held the texts of the segment in memory has ended ({code})") from e
+        raise
+    finally:
+        held.close()
+
+
+def within(files, folder):
+    return any(os.path.dirname(os.path.realpath(f)) == os.path.realpath(folder) for f in files)
+
+
+def _build(files, out, threads, mean, scores, several, gone, again, last, begun, held):
     X = os.path.join(H, BIN)
     t0 = time.time()
     took = {}
@@ -357,21 +552,31 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
     def after(needs, name, *a, **env):
         steps.after(needs, name, lambda: step(name, *a, **env))
 
-    small = sum(map(os.path.getsize, files if files[0].endswith(".jsonl") else [p + ".text" for p in files])) < 5e8
+    size = sum(map(os.path.getsize, files if files[0].endswith(".jsonl") else [p + ".text" for p in files]))
+    small = size < LARGE
+    if not files[0].endswith(".jsonl"):
+        whole(files, threads)  # also: of this version
+    begun.append(out)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    parts = (
-        prepare(files, out, threads, python) if files[0].endswith(".jsonl") else leave_out(files, gone, out + ".prep")
-    )
+    open(out + "/unfinished", "w").close()  # goes when sums.bin is there
+    odd = (0,)
+    prep = out + ".prep"
+    if prep_new := files[0].endswith(".jsonl"):
+        roomy = shutil.disk_usage("/dev/shm").free > 3 * size and memory() > 2 * PER_BYTE * size
+        passing = not again and not small and roomy
+        # (the metadata of short events may be as large as their text: it goes to the disk, which has time at first)
+        parts, odd = prepare(files, out, prep, held if passing else None, threads, python)
+    else:
+        passing = False
+        parts = leave_out(files, gone, out + ".prep")
     with open(out + ".plan", "w") as f:
-        f.write(" ".join([out] + parts) + "\n")
+        f.write("\t".join([out] + parts) + "\n")
     size = sum(os.path.getsize(p + ".text") for p in parts)
     events = sum(os.path.getsize(p + ".doff") for p in parts) // 8
-    need, there = PER_BYTE * size + PER_EVENT * events, memory()
-    if not events or size >= MOST or need > there:
-        shutil.rmtree(out)
-        shutil.rmtree(out + ".prep", ignore_errors=True)
-        os.remove(out + ".plan")
+    threads = min(threads, max(4, int(2.5 * (size / 1e6) ** 0.5)))  # more would only wait for each other
+    need, there = memory_needed(size, events, threads), memory()
+    if not events or size >= MOST or need > there:  # build() removes what is there, but not the parts it was given
         if size >= MOST:
             raise ValueError(
                 f"{size / 1e9:.0f} GB of text are too much for one segment (about 50 GB are best): split them"
@@ -383,95 +588,131 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=()):
                 f"and here are {there / 1e9:.0f} GB: split the logs, or build on a larger machine"
             )
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
-    small = size < 5e8
-    threads = min(threads, max(4, int(2.5 * (size / 1e6) ** 0.5)))  # more would only wait for each other
-    da = in_memory(out)
-    forget_lists(out)  # of an earlier build that was killed
+    small = size < LARGE
     TEXT = dict(ILOGS_TEXT_ONLY="1")  # for the builders that open the segment before its text index is there
+
+    LISTS = dict(ILOGS_LISTS=held.list("filter"))  # that ilogs_build2 leaves for ilogs_typos
 
     # 1. The text index. ilogs_build2 says "[early]" when the events of the segment can be read, "[index]" when the text
     # index is written, with a stored place for every 1024th byte of the text, and "[rows]" when the event of every row
-    # (rows.bin) is, and the frequent strings are in memory (SHM)
-    marks = {"[early]": "events", "[index]": "index", "[rows]": "rows"}
-    steps.done = {name: threading.Event() for name in marks.values()}
+    # (rows.bin) is, and "[done]" when all its files are: giving back its memory takes seconds more
+    marks = {"[early]": "events", "[text]": "text", "[index]": "index", "[rows]": "rows", "[done]": "files"}
 
     def mark(line):
         if line.split(" ")[0] in marks:
             steps.done[marks[line.split(" ")[0]]].set()
 
     def text_index():
-        try:
-            step("index", X + "/ilogs_build2", "cpu", threads, 1024, 1, out + ".plan", 1, **SHM, on_line=mark)
-            os.remove(out + ".plan")
-        except BaseException as e:
-            steps.failed.append(e)  # before the steps that wait for the events look
-            raise
-        finally:
-            for name in marks.values():
-                steps.done[name].set()
+        step("index", X + "/ilogs_build2", "cpu", threads, 1024, 1, out + ".plan", 1, ILOGS_TREE="1", **LISTS,
+             on_line=mark)  # fmt: skip
+        os.remove(out + ".plan")
 
-    steps.after("", "text index", text_index)
+    steps.after("", "text_index", text_index, says=marks.values())
 
-    # 2. What reads only the events (text, metadata), meanwhile: in three rows, one after the other in each, so that
-    # they are done before the index and at most two hold much memory beside it (all at once took a third more memory
-    # than the index alone)
-    after("events", "anchors", X + "/ilogs_anchor", out, threads, 24, 24, **TEXT)
-    after("anchors", "shapes", X + "/ilogs_shapes", out, threads, **TEXT)  # the events of the shapes of words
+    # What stands on the longest way through the steps (the text index and what follows from it) goes first; the steps
+    # that nothing waits for take the CPUs that it leaves free. Those with much memory are to be done soon: else they
+    # would hold it when the text index needs the most
+    kept = ["--keep", int(not passing)]
+    LAST, LATER = (dict(low=0), dict(low=0)) if small else (dict(low=19), dict(low=5))
+    # 2. What reads only the events (text, metadata), meanwhile. Those that hold much memory while they read the text do
+    # so one after the other, whatever each of them takes: a builder that has read it goes on with much less
+    def reader(needs, name, *a, **env):
+        """a step whose builder says "[read]" when it needs the text no more: this is the step NAME_read"""
+        read = name + "_read"
+        on_line = lambda x: x.startswith("[read]") and steps.done[read].set()
+        steps.after(needs, name, lambda: step(name, *a, **env, on_line=on_line), says=[read])
 
-    def text():
-        t = time.time()
-        keep_text(out)
-        took["text"] = round(time.time() - t, 2)
+    reader("events", "anchors", X + "/ilogs_anchor", out, threads, 24, 24, **LATER, **TEXT)
 
-    steps.after("shapes", "text", text)
     after("events", "metadata", X + "/ilogs_ztext", out, 9, 1024, 0 if small else 64, threads, "meta", **TEXT)
-    steps.after("metadata", "fields", lambda: python("fields", sys.executable, "fields", out, "--procs", threads))
-    after("fields", "patterns", X + "/ilogs_patterns", out, threads)  # the pattern of every event, for audits
-    after("events", "words", X + "/ilogs_words", out, threads, WD_MEAN=repr(mean), WD_RANKS=str(int(several)), **TEXT)
-    after("words", "pieces", X + "/ilogs_grams", out, threads, **TEXT)
+    fields = (sys.executable, "fields", out, "--procs", threads, *kept)
+    steps.after("metadata", "fields", lambda: python("fields", *fields))
+    # the pattern of every event, for audits
+    after("fields text", "patterns", X + "/ilogs_patterns", out, threads, **LAST)
+    reader("anchors_read", "words", X + "/ilogs_words", out, threads, **LATER, WD_MEAN=repr(mean),
+           WD_RANKS=str(int(several)), **TEXT)  # fmt: skip
+    # the events of the shapes of words
+    reader("words_read", "shapes", X + "/ilogs_shapes", out, threads, **LATER, **TEXT)
+    after("words text", "pieces", X + "/ilogs_grams", out, threads, **LATER, **TEXT)
 
     def score():
         try:
-            python("scores", os.environ.get("ILOGS_PYTHON", sys.executable), "scores", out, "--classifiers", ",".join(scores), "--procs", threads,
-                 ILOGS_BUILD=BIN, **TEXT)  # fmt: skip
+            python("scores", os.environ.get("ILOGS_PYTHON", sys.executable), "scores", out, "--classifiers",
+                   ",".join(scores), "--procs", threads, "--nice", LAST["low"], *kept,
+                   ILOGS_BUILD=BIN, **TEXT)  # fmt: skip
         except (RuntimeError, OSError) as e:
             if steps.failed:
                 raise
             why = str(e).strip().splitlines()[-1][:200]
             warnings.warn(f"the added events have no classifier scores: {why}")
             return
-        step("best", X + "/ilogs_grams", out, threads, "best", **TEXT)  # the 3 bytes of those with the highest scores
-        step("peaks", X + "/ilogs_peaks", out, threads, **TEXT)  # the best events per value of a field
+        steps.done["fields"].wait()
+        if steps.failed:
+            return
+        # the 3 bytes of those with the highest scores
+        step("best", X + "/ilogs_grams", out, threads, "best", **LAST, **TEXT)
+        step("peaks", X + "/ilogs_peaks", out, threads, **LAST, **TEXT)  # the best events per value of a field
 
     if scores:
-        steps.after("fields", "scores", score)  # best.bin reads the columns
+        steps.after("text", "scores", score)  # best.bin reads the columns
     if several:  # what its text and fields have: which segments a search can skip
-        after("text fields" + (" scores" if scores else ""), "route", X + "/ilogs_route", out, threads, **TEXT)
+        # (for a large one after "rows", as it can use all CPUs and the text index leaves some free from then on. A small
+        # one, as of add(), would wait for this step alone)
+        needs = "text fields" + ("" if small else " rows") + (" scores" if scores else "")
+        after(needs, "route", X + "/ilogs_route", out, threads, **LAST, **TEXT)
+
+    if again and prep_new:  # a merge reads them; nobody writes them any more
+        check = (X + "/ilogs_check", "write", prep, min(threads, 8))
+        after("text fields" + (" scores" if scores else ""), "sums of parts", *check)
 
     # 3. What reads the text index or the events of the rows
     if not small:  # 270 MB whatever the size of the segment; saves the first steps of a search
         after("index", "tables", X + "/ilogs_qtab", out, threads)
     else:
         steps.after("index", "tables", lambda: None)
-    # starts: where a backward search starts; tree: the frequent strings with their events, numbers of events per class
-    # and sets of events, and the newest events per value of a field
-    after("rows fields", "tree", X + "/ilogs_heavy", out, threads, 256, 4096, "write", **SHM)
-    after("rows", "starts", X + "/ilogs_starts", out, threads, **SHM)
-    after("tables tree" + (" scores" if scores else ""), "open", X + "/ilogs_open", out, threads)  # when all others are
+    # when all others are
+    after("tables files" + (" scores" if scores else ""), "open", X + "/ilogs_open", out, threads)
     if not small:
-        after("tables starts", "typos", X + "/ilogs_typos", out, threads, **SHM)  # what search with typos needs
+        after("tables rows", "typos", X + "/ilogs_typos", out, threads, **LISTS)  # what search with typos needs
+
+    def parts_read():
+        # fields.py starts cols.bin once it has read them all
+        while not (os.path.exists(out + "/cols.bin.tmp") or os.path.exists(out + "/cols.bin")):
+            if steps.failed or steps.done["fields"].is_set():
+                return
+            time.sleep(0.1)
+        shutil.rmtree(prep)
+        held.forget_texts()
+
+    if passing:
+        steps.after("text anchors_read words_read shapes_read metadata", "parts read", parts_read)
 
     def forget(f):
         if os.path.exists(f):
             os.remove(f)
 
+    built, unwritten = threading.Event(), []
+    early = threading.Thread(target=write_early, args=([out, out + ".prep"], built, unwritten), daemon=True)
+    early.start()
     try:
         steps.wait()
     finally:
-        forget_lists(out)
+        built.set()
+        if passing:
+            shutil.rmtree(prep, ignore_errors=True)
         forget(out + ".plan")
+    early.join()
+    if unwritten:
+        raise unwritten[0]
     os.remove(out + "/parts.txt")  # the text is in text.bin, the metadata in meta.zix: a search reads no part any more
+    if last:
+        t = time.time()
+        finish([out], threads)
+        took["sums"] = round(time.time() - t, 2)
     took["all"] = round(time.time() - t0, 2)
+    if odd[0]:
+        took["not_json"] = odd
+        print(not_json(*odd), file=sys.stderr)
     return parts, took
 
 

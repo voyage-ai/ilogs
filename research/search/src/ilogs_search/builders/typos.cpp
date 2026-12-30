@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
     const Bytes bytes(s);
     h.syms = bytes.byte.size();
 
-    Items<u64> filter = take_list<u64>(list_name(dir, "filter"), h.n, 8, h.words + Typos::SPLIT, threads);
+    Items<u64> filter = take_list<u64>(list_name("filter"), h.n, 8, h.words + Typos::SPLIT, threads);
     if (filter.empty())
         filter = text_filter(s, h, threads);
     const double t1 = now();
@@ -200,7 +200,8 @@ int main(int argc, char** argv) {
 
     const std::string f = out + "/typos.bin";
     pwrite_all(f + ".tmp", file, size, std::min(threads, 32));
-    rename((f + ".tmp").c_str(), f.c_str());
+    if (rename((f + ".tmp").c_str(), f.c_str()))
+        throw std::runtime_error("cannot write " + f);
     printf(
         "typos.bin %.2f GB: filter %.2f GB, %.0f%% of its bits set, in %.1f s; %.1fM short strings in %.1f s; written in %.1f s\n",
         size / 1e9, h.words * 8 / 1e9, 100. * bits_set / (64. * h.words), t1 - t0, entries.size() / 1e6, t2 - t1,

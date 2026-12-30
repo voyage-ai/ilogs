@@ -3,6 +3,7 @@
 // of frequent strings are read from sets.bin one zone at a time; the events of the other rows are looked up for a
 // newest stretch at first, then for all.
 #pragma once
+#include <atomic>
 #include <vector>
 #include "core/types.hpp"
 #include "index/sets.hpp"
@@ -65,8 +66,10 @@ struct ZoneWalk {
     std::vector<Source> sources;
     std::vector<Need> need;
     int sure = -1;       // the source of events that match, if there is one
+    Need beside{{}, 0};  // sources that events of `sure` are in too: the conditions next to the expression
     u64 plan = 0;        // candidates that are likely to be read; 0: as many as next() is asked for
     double filled = 0;   // seconds for looking up rows
+    bool met = false;    // the last candidates of `sure` were in all sources of `beside`
     u64 most_zones = 8;  // in the next step; doubles
 
     ZoneWalk(const Shard& s, const Sets& E, const Filt& f, bool near)
@@ -106,17 +109,29 @@ struct ZoneWalk {
         return cost(unit * x.each * (1 + (older - x.sample.begin())), x, T);
     }
 
+    // the same for all loose rows of those sources of `beside` that are not in use
+    double beside_seconds(int T) const {
+        double t = 0;
+        for (size_t i = beside.used; i < beside.of.size(); i++)
+            t += seconds(sources[beside.of[i].source], 0, T);
+        return t;
+    }
     // seconds for rows that have to be looked up before the events before `from` are known
     double due(u64 from, int T) const {
         double t = 0;
         const auto add = [&](const Source& x) {
             t += due(x, from, T);
         };
-        if (sure >= 0)
-            add(sources[sure]);
-        for (auto& m : need)
-            for (size_t i = 0; i < m.used; i++)
+        const auto add_used = [&](const Need& m) {
+            for (size_t i = 0; i < std::min(m.used, m.of.size()); i++)
                 add(sources[m.of[i].source]);
+        };
+        if (sure >= 0) {
+            add(sources[sure]);
+            add_used(beside);
+        }
+        for (auto& m : need)
+            add_used(m);
         return t;
     }
 
@@ -124,6 +139,7 @@ struct ZoneWalk {
     // from: all from there on are in `out`
     void next(u64& from, size_t want, int T, double end, std::vector<Candidate>& out) {
         out.clear();
+        met = true;
         for (auto& m : need)
             m.held = ~0u;
         for (bool first = true; from > f.d0 && out.size() < want; first = false) {
@@ -251,8 +267,10 @@ private:
             for (u64 b = r.first / unit; b * unit < r.second; b++) {
                 if (!tables.empty() && b % Near::L2 == 0) {  // a group of blocks without such an event
                     u32 x = 0;
-                    for (const NearCol& t : tables)
+                    for (const NearCol& t : tables) {
+                        also_read(t.top + b / Near::L2);
                         x = std::max(x, t.top[b / Near::L2]);
+                    }
                     if (lo && x <= lo) {
                         b += Near::L2 - 1;
                         continue;
@@ -278,15 +296,22 @@ private:
                 fill(x, floor(x, from, T), T);
             low = std::max(low, x.low);
         };
-        if (sure >= 0)
-            ready(sources[sure]);
-        for (auto& m : need) {
-            ready(sources[m.of[0].source]);
+        const auto use = [&](Need& m, size_t least) {
             const double reading =
                 m.spent + (plan ? plan : want) * m.each(1e-6);  // one more source must take less than reading does
-            m.used = 1;
+            m.used = least;
             while (m.used < m.of.size() && reading >= due(sources[m.of[m.used].source], from, T))
                 m.used++;
+        };
+        if (sure >= 0) {
+            ready(sources[sure]);
+            use(beside, 0);
+            for (size_t i = 0; i < beside.used; i++)
+                ready(sources[beside.of[i].source]);
+        }
+        for (auto& m : need) {
+            ready(sources[m.of[0].source]);
+            use(m, 1);
             u32 held = 0;
             for (size_t i = 0; i < m.used; i++)
                 held |= m.of[i].pieces;
@@ -311,15 +336,17 @@ private:
         return std::max(z * Z, f.d0);
     }
     bool may(u64 z) const {
-        if (sure >= 0 && sources[sure].may(z))
+        const auto all = [&](const Need& m) {
+            for (size_t i = 0; i < std::min(m.used, m.of.size()); i++)
+                if (!sources[m.of[i].source].may(z))
+                    return false;
             return true;
-        for (auto& m : need) {
-            bool all = true;
-            for (size_t i = 0; i < m.used && all; i++)
-                all = sources[m.of[i].source].may(z);
-            if (all)
+        };
+        if (sure >= 0 && sources[sure].may(z) && all(beside))
+            return true;
+        for (auto& m : need)
+            if (all(m))
                 return true;
-        }
         return false;
     }
 
@@ -344,18 +371,29 @@ private:
     // the candidates of every alternative in the zones
     void meet(u64 hi, u64 low, int T) {
         const size_t N = columns(), K = zones.size();
+        std::atomic<bool> all{!beside.of.empty()};
         words.resize((N + 1) * K * 64);
         live.assign((N + 1) * K, 0);
         par(T, (K + GROUP - 1) / GROUP, [&](size_t p, int) {
             const size_t a = p * GROUP, k = std::min(GROUP, K - a);
+            for (size_t i = a; i < a + k && g_on_disk && !any; i++)
+                if (f.zone_may(zones[i]))
+                    f.ask_zone(zones[i]);
             for (size_t i = a; i < a + k; i++)
                 *live_of(N, i) = filter(zones[i], hi, words_of(N, i));
             for (size_t y = 0; y < N; y++) {
                 memcpy(words_of(y, a), words_of(N, a), k * 512);
                 memcpy(live_of(y, a), live_of(N, a), k);
-                if (y == need.size())
+                if (y == need.size()) {
                     keep(sources[sure], a, k, y);
-                else
+                    for (size_t j = 0; j < beside.of.size(); j++) {
+                        const Source& x = sources[beside.of[j].source];
+                        if (j < beside.used || (x.low <= low && saves(beside, x, a, k, y)))
+                            keep(x, a, k, y);
+                        else
+                            all = false;
+                    }
+                } else
                     for (size_t j = 0; j < need[y].of.size(); j++) {
                         const Source& x = sources[need[y].of[j].source];
                         if (j < need[y].used || (x.low <= low && saves(need[y], x, a, k, y)))
@@ -363,6 +401,7 @@ private:
                     }
             }
         });
+        met = all && met;
     }
     // is reading the candidates that are left slower than one more source that needs no rows looked up?
     bool saves(const Need& m, const Source& x, size_t a, size_t k, size_t column) {

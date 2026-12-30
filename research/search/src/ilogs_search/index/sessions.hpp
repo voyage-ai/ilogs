@@ -13,10 +13,12 @@ public:
     bool open(const std::string& path, bool ram, u64 ndocs, u64 stamp) {
         if (access(path.c_str(), F_OK))
             return false;
-        file.open_file(path, ram);
+        file.open_whole(path, ram);
         const u64* head = (const u64*)file.p;
-        if (file.n < HEADER || head[0] != MAGIC || head[1] != ndocs || head[3] != file.n || head[4] != stamp)
+        if (file.n < HEADER || head[0] != MAGIC || head[1] != ndocs || head[3] != file.n || head[4] != stamp) {
+            Region::left_aside(path);
             return false;
+        }
         if (head[2] > (file.n - HEADER) / sizeof(Entry))
             return false;
         entries = (const Entry*)(file.p + HEADER);

@@ -64,6 +64,11 @@ struct RunLengthBwt {
         }
         return blocks + (u64)pointers[b] * 16;
     }
+    // on a disk: the pages of the block at p, with row i, are compared before its numbers are used (at most 2.5 KB)
+    [[gnu::noinline, gnu::cold]] void sure_block(const u8* p, u64 i) const {
+        also_read(p);
+        also_read(p + std::max(std::min(block_units(i), 160u), 1u) * 16 - 1);
+    }
     uint32_t block_units(u64 i) const {
         const u64 b = i >> block_shift;
         return lines ? lines[b / PointerLine::BLOCKS].size[b % PointerLine::BLOCKS] : pointers[b + 1] - pointers[b];
@@ -85,6 +90,8 @@ struct RunLengthBwt {
     }
     inline const u8* block_runs(u64 i) const {
         const u8* p = block_start(i);
+        if (__builtin_expect(g_on_disk, 0))
+            sure_block(p, i);
         return marks ? p + 12 + ((((const Marks*)p)->q[3] + 1) & ~1) : p;
     }
     // the run of a block that holds row o (o = rows of the block: one past the last run), and the rows before that run
@@ -155,6 +162,7 @@ struct RunLengthBwt {
         return count_runs(h, l, k, c) + (k < nr && h[k] == c ? o - at : 0);
     }
     inline u64 rank(u8 c, u64 i) const {  // occurrences of c in rows [0, i)
+        also_read(&supers[(i / RSB) * 256 + c]);
         const u64 e = supers[(i / RSB) * 256 + c];
         const uint32_t x = e & 255;
         if (x == 255)
@@ -181,6 +189,7 @@ struct RunLengthBwt {
         return c;
     }
     inline u64 head(u8 c, u64 i) const {
+        also_read(&supers[(i / RSB) * 256 + c]);
         const u64 e = supers[(i / RSB) * 256 + c];
         return (e >> 8) + ((const uint16_t*)block_runs(i))[2 + (e & 255)];
     }  // c occurs near i

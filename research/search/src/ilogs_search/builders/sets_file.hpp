@@ -40,7 +40,7 @@ static Nesting nest(const std::vector<SetString>& v) {
 struct SetBuilder {
     const Shard& s;
     const int threads;
-    const u64 n, N, nz, nd;    // rows, events, zones of 4096 events, directory entries per set
+    const u64 n, N, nz;        // rows, events, zones of 4096 events
     std::vector<SetString> v;  // the strings
     size_t m = 0;
     Nesting nesting;
@@ -51,8 +51,7 @@ struct SetBuilder {
     std::vector<int> ref;     // the string whose set its set is stored against, or -1
     std::vector<int> deep;    // steps from its set to one stored on its own
 
-    SetBuilder(const Shard& s, int threads)
-        : s(s), threads(threads), n(s.h.n), N(s.h.ndocs), nz((N + 4095) / 4096), nd((nz + Sets::PER - 1) / Sets::PER) {}
+    SetBuilder(const Shard& s, int threads) : s(s), threads(threads), n(s.h.n), N(s.h.ndocs), nz((N + 4095) / 4096) {}
 
     // strings with the same events share a set; the sets are numbered with the most events first
     void number_sets() {
@@ -61,14 +60,15 @@ struct SetBuilder {
         for (size_t i = 0; i < m; i++)
             k[i] = {raw[i]->hash, (int)i};
         std::sort(k.begin(), k.end());
-        for (size_t i = 0; i < m; i++) {
-            const int b = k[i].second, a = i && k[i].first == k[i - 1].first ? to[k[i - 1].second] : b;
-            to[b] =
-                a != b && (raw[a] == raw[b] || (raw[a]->size == raw[b]->size && !memcmp(raw[a]->c, raw[b]->c, nz * 2) &&
-                                                !memcmp(raw[a]->d, raw[b]->d, raw[a]->size)))
-                    ? a
-                    : b;
+        std::vector<u8> same(m, 0);  // the same events as the string before it in k
+#pragma omp parallel for schedule(dynamic, 64)
+        for (size_t i = 1; i < m; i++) {
+            const Raw &x = *raw[k[i - 1].second], &y = *raw[k[i].second];
+            same[i] = k[i].first == k[i - 1].first &&
+                      (&x == &y || (x.size == y.size && !memcmp(x.c, y.c, nz * 2) && !memcmp(x.d, y.d, x.size)));
         }
+        for (size_t i = 0; i < m; i++)
+            to[k[i].second] = same[i] ? to[k[i - 1].second] : k[i].second;
         for (size_t i = 0; i < m; i++)
             if (to[i] == (int)i)
                 ord.push_back((int)i);
@@ -78,14 +78,29 @@ struct SetBuilder {
             num[ord[i]] = (u32)i;
     }
 
-    // bytes of set i if it is stored against set t
-    double bytes_against(int i, int t) const {
-        const uint16_t *a = raw[i]->c, *p = raw[t]->c;
+    // per zone the bytes of set i on its own
+    void bytes_alone(int i, std::vector<uint16_t>& own) const {
+        own.resize(nz);
+        for (u64 z = 0; z < nz; z++)
+            own[z] = (uint16_t)Sets::raw_bytes(raw[i]->c[z], 4096);
+    }
+
+    // bytes of set i if it is stored against set t; own: from bytes_alone(i)
+    double bytes_against(int i, int t, const std::vector<uint16_t>& own) const {
+        const auto all = [](int x) {
+            return _mm512_set1_epi16((short)x);
+        };
         u64 b = 0;
-        for (u64 z = 0; z < nz; z++) {
-            const int c = a[z], P = p[z], f = std::min(c, 4096 - c), r = (int)Sets::raw_bytes(f, 4096),
-                      l = (3 * (P - c) + 1) / 2, x = (P + 7) / 8, e = std::min(r, std::min(l, x));
-            b += c ? e : 0;
+        for (u64 z = 0; z < nz; z += 32) {
+            const __mmask32 in = nz - z < 32 ? (1U << (nz - z)) - 1 : ~0U;
+            const __m512i c = _mm512_maskz_loadu_epi16(in, raw[i]->c + z),
+                          P = _mm512_maskz_loadu_epi16(in, raw[t]->c + z), r = _mm512_maskz_loadu_epi16(in, &own[z]);
+            // as the places that go (3 bytes for two), and with a bit per event of the other
+            const __m512i go = _mm512_sub_epi16(P, c), go3 = _mm512_add_epi16(go, _mm512_slli_epi16(go, 1)),
+                          l = _mm512_srli_epi16(_mm512_add_epi16(go3, all(1)), 1),
+                          x = _mm512_srli_epi16(_mm512_add_epi16(P, all(7)), 3);
+            const __m512i e = _mm512_maskz_min_epu16(_mm512_test_epi16_mask(c, c), r, _mm512_min_epu16(l, x));
+            b += _mm512_reduce_add_epi32(_mm512_madd_epi16(e, all(1)));
         }
         return (double)b;
     }
@@ -124,22 +139,29 @@ struct SetBuilder {
 #pragma omp parallel
         {
             std::vector<int> seen(m, -1), q, o;
+            std::vector<uint16_t> own;
 #pragma omp for schedule(dynamic, 64)
             for (size_t j = 0; j < ord.size(); j++) {
                 const int i = ord[j];
                 nearest_sets(i, 32, [](int) { return true; }, seen, q, o);
+                if (o.size())
+                    bytes_alone(i, own);
                 for (int t : o)
-                    counted[i].push_back({t, bytes_against(i, t)});
+                    counted[i].push_back({t, bytes_against(i, t, own)});
             }
         }
         std::vector<int> seen(m, -1), q, o;  // o: the sets that may be referred to
+        std::vector<uint16_t> own;
         for (int i : ord) {
             nearest_sets(i, 24, [&](int t) { return deep[t] < (int)Sets::DEPTH; }, seen, q, o);
             double best = (double)raw[i]->size;
+            own.clear();
             for (size_t k = 0; k < o.size(); k++) {
                 const auto c = std::find_if(counted[i].begin(), counted[i].end(),
                                             [&](const std::pair<int, double>& x) { return x.first == o[k]; });
-                const double b = c != counted[i].end() ? c->second : bytes_against(i, o[k]);  // bytes against o[k]
+                if (c == counted[i].end() && own.empty())
+                    bytes_alone(i, own);
+                const double b = c != counted[i].end() ? c->second : bytes_against(i, o[k], own);  // bytes against o[k]
                 if (const double x = b * (1.7 + 0.6 * deep[o[k]]); x < best) {
                     best = x;
                     ref[i] = o[k];
@@ -190,17 +212,31 @@ struct SetBuilder {
         return bad + (b.size() != b0 + size);
     }
 
-    // the set of string i as it is stored: its bytes to b, its directory d (empty); every zone in its smallest form.
+    // the zones of entry q of set i have events
+    bool any(int i, u64 q) const {
+        const uint16_t* c = raw[i]->c;
+        return std::any_of(c + q * Sets::PER, c + std::min(nz, (q + 1) * Sets::PER), [](u32 x) { return x > 0; });
+    }
+
+    // the set of string i as it is stored: its bytes to b, its directory to d (empty); every zone in its smallest form.
     // Returns the number of faults.
-    u64 encode(int i, std::vector<u8>& b, StDir* d) const {
+    u64 encode(int i, std::vector<u8>& b, u8* d) const {
+        StSome* const some = (StSome*)d;
+        StDir *g = nullptr, *next = (StDir*)(d + Sets::some_bytes(nz));
         const int r = ref[i];
         const Raw &x = *raw[i], *y = r < 0 ? nullptr : raw[r].get();
         const size_t b0 = b.size();
         u64 ax = 0, ay = 0, mx[64], my[64], bad = 0;
         for (u64 z = 0; z < nz; z++) {
-            StDir& g = d[z / Sets::PER];
-            if (z % Sets::PER == 0)
-                g.at = (u32)(b.size() - b0);
+            if (const u64 q = z / Sets::PER; z % Sets::PER == 0) {
+                if (q % 64 == 0)
+                    some[q / 64].at = (u32)(next - (StDir*)(d + Sets::some_bytes(nz)));
+                if (any(i, q)) {
+                    some[q / 64].has |= 1ULL << (q % 64);
+                    g = next++;
+                    g->at = (u32)(b.size() - b0);
+                }
+            }
             const u32 all = events_of(z, N), c = x.c[z], P = y ? y->c[z] : 0;
             const u32 lx = Sets::raw_bytes(c, all), ly = Sets::raw_bytes(P, all);
             const u64 px = ax, py = ay;
@@ -210,7 +246,7 @@ struct SetBuilder {
                 continue;
             if (P == c) {  // the same events, and so the same bytes
                 bad += lx && memcmp(&x.d[px], &y->d[py], lx) != 0;
-                g.e[z % Sets::PER] = (uint16_t)(c | Sets::SAME << 13);
+                g->e[z % Sets::PER] = (uint16_t)(c | Sets::SAME << 13);
                 continue;
             }
             u32 kind = Sets::RAW, size = lx;
@@ -220,7 +256,7 @@ struct SetBuilder {
                         size = l;
                         kind = q;
                     }
-            g.e[z % Sets::PER] = (uint16_t)(c | kind << 13);
+            g->e[z % Sets::PER] = (uint16_t)(c | kind << 13);
             if (kind == Sets::RAW) {
                 b.insert(b.end(), &x.d[px], &x.d[px + lx]);
                 continue;
@@ -244,9 +280,18 @@ struct SetBuilder {
         StHeader h{ST_MAGIC, n, N, m, K, 0, 0, 0, 0};
         h.at_sets = line(sizeof h + m * sizeof(StTop));
         h.at_dir = line(h.at_sets + K * sizeof(StSet));
-        h.at_data = line(h.at_dir + K * nd * sizeof(StDir));
         std::vector<StTop> top(m);
-        std::vector<StSet> st(K);
+        std::vector<StSet> st(K, StSet{});
+#pragma omp parallel for schedule(dynamic, 64)
+        for (size_t j = 0; j < K; j++)
+            for (u64 q = 0; q < Sets::most_entries(nz); q++)
+                st[j].ndir += any(ord[j], q);
+        u64 dirs = 0;
+        for (auto& x : st) {
+            x.dir = dirs;
+            dirs += Sets::some_bytes(nz) + x.ndir * sizeof(StDir);
+        }
+        h.at_data = line(h.at_dir + dirs);
         for (size_t i = 0; i < m; i++)
             top[i] = {v[i].lo, v[i].hi, num[to[i]], raw[i]->docs};
         u64 e = 0, bad = 0;
@@ -254,16 +299,19 @@ struct SetBuilder {
 #pragma omp parallel reduction(+ : bad)
         {
             std::vector<u8> o;
-            std::vector<StDir> dr;
+            std::vector<u8> dr;
 #pragma omp for ordered schedule(dynamic, 1)
             for (size_t a = 0; a < K; a += SOME) {
                 const size_t b = std::min(K, a + SOME);
                 o.clear();
-                dr.assign((b - a) * nd, StDir{});
+                const u64 d0 = st[a].dir;
+                dr.assign((b < K ? st[b].dir : dirs) - d0, 0);
                 for (size_t j = a; j < b; j++) {
                     const int i = ord[j];
-                    st[j] = {o.size(), ref[i] < 0 ? Sets::NOREF : num[ref[i]], raw[i]->docs};
-                    bad += encode(i, o, &dr[(j - a) * nd]);
+                    st[j].at = o.size();
+                    st[j].ref = ref[i] < 0 ? Sets::NOREF : num[ref[i]];
+                    st[j].docs = raw[i]->docs;
+                    bad += encode(i, o, &dr[st[j].dir - d0]);
                 }
                 u64 at;
 #pragma omp ordered
@@ -273,7 +321,7 @@ struct SetBuilder {
                 }
                 for (size_t j = a; j < b; j++)
                     st[j].at += at;
-                to_file.put(dr.data(), dr.size() * sizeof(StDir), h.at_dir + a * nd * sizeof(StDir));
+                to_file.put(dr.data(), dr.size(), h.at_dir + d0);
                 to_file.put(o.data(), o.size(), h.at_data + at);
             }
         }

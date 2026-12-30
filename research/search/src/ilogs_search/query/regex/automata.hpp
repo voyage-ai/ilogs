@@ -7,6 +7,7 @@
 #pragma once
 #include "index/grams.hpp"
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <set>
@@ -39,6 +40,11 @@ struct BSet {
     }
     bool operator==(const BSet& o) const { return !memcmp(w, o.w, 32); }
     bool in(const BSet& o) const { return (*this & ~o).none(); }
+    template <class F> void each(F f) const {
+        for (int i = 0; i < 4; i++)
+            for (u64 x = w[i]; x; x &= x - 1)
+                f((u8)(64 * i + __builtin_ctzll(x)));
+    }
     int count() const {
         int n = 0;
         for (u64 x : w)
@@ -54,6 +60,9 @@ static inline BSet word_set() {
     return b;
 }
 constexpr u64 RXINF = 1ULL << 40;
+}  // namespace ilogs_search
+#include "query/regex/reach.hpp"
+namespace ilogs_search {
 struct RxTree {
     enum K : u8 {
         SET,
@@ -85,6 +94,7 @@ struct RxTree {
     }
     int cat(std::vector<int> v) { return v.size() == 1 ? v[0] : add({CAT, std::move(v)}); }
     int alt(std::vector<int> v) { return v.size() == 1 ? v[0] : add({ALT, std::move(v)}); }
+    int same(int n, const Node& x) { return x.v == t[n].v ? n : add(x); }  // n with other parts
     int never() { return add({ALT, {}}); }
     int empty() { return add({CAT, {}}); }
     bool is_never(int n) const { return t[n].k == ALT && t[n].v.empty(); }
@@ -180,6 +190,15 @@ struct RxTree {
                 return true;
         return false;
     }
+    // the bytes that node n can take
+    void bytes(int n, BSet& o) const {
+        const auto& x = t[n];
+        if (x.k == SET)
+            o = o | x.s;
+        if (x.k != BEHIND && x.k != AHEAD)
+            for (int c : x.v)
+                bytes(c, o);
+    }
     u64 beyond(int n) const {
         const Node& x = t[n];
         u64 r = x.k == AHEAD && !x.v.empty() ? longest(x.v[0]) : 0;
@@ -263,20 +282,19 @@ struct RxTree {
                 return true;
         return false;
     }
-    // ---- without what can not match or says nothing
+    // ---- without what can not match or says nothing. A part that stays as it is keeps its number
     int simple(int n) {
+        if (t[n].k == SET && t[n].s.in(P) && !t[n].s.none())
+            return n;
+        if (t[n].k == AT && (nl || (t[n].at != '^' && t[n].at != '$')))
+            return n;
         Node x = t[n];
         switch (x.k) {
         case SET:
             x.s = x.s & P;
             return x.s.none() ? never() : add(x);
         case AT:
-            if (!nl) {
-                if (x.at == '^')
-                    x.at = 'A';
-                if (x.at == '$')
-                    x.at = 'Z';
-            }
+            x.at = x.at == '^' ? 'A' : 'Z';
             return add(x);
         case CAT: {
             std::vector<int> v;
@@ -284,7 +302,9 @@ struct RxTree {
                 const int y = simple(c);
                 if (is_never(y))
                     return y;
-                for (int z : t[y].k == CAT ? std::vector<int>(t[y].v) : std::vector<int>{y}) {
+                const bool some = t[y].k == CAT;
+                for (size_t j = 0; j < (some ? t[y].v.size() : 1); j++) {
+                    const int z = some ? t[y].v[j] : y;
                     bool old = false;
                     if (t[z].k == AT)
                         for (size_t i = v.size(); i-- > 0 && t[v[i]].k == AT;)
@@ -293,7 +313,7 @@ struct RxTree {
                         v.push_back(z);
                 }
             }
-            return cat(v);
+            return v == x.v && v.size() != 1 ? n : cat(std::move(v));
         }  // $$ is $
         case ALT: {
             std::vector<int> v;
@@ -304,7 +324,7 @@ struct RxTree {
                 else
                     v.push_back(y);
             }
-            return alt(v);
+            return v == x.v && v.size() != 1 ? n : alt(std::move(v));
         }
         case REP: {
             x.v[0] = simple(x.v[0]);
@@ -316,7 +336,7 @@ struct RxTree {
                 return x.lo ? x.v[0] : empty();
             if (x.lo == 1 && x.hi == 1)
                 return x.v[0];
-            return add(x);
+            return x.v[0] == t[n].v[0] ? n : add(x);
         }
         default: {
             if (x.lo == UNSURE)
@@ -347,7 +367,7 @@ struct RxTree {
                     return add({ALT, {o, w}});
                 }
                 x.v[0] = y;
-                return add(x);
+                return same(n, x);
             }
             if (is_never(y))
                 return y;
@@ -360,13 +380,25 @@ struct RxTree {
                 return alt(v);
             }
             x.v[0] = y;
-            return add(x);
+            return same(n, x);
         }
         }
+    }
+    // has it something that its neighbors could decide?
+    bool asserts(int n) const {
+        const Node& x = t[n];
+        if (x.k == AT || x.k == BEHIND || x.k == AHEAD)
+            return true;
+        for (int c : x.v)
+            if (asserts(c))
+                return true;
+        return false;
     }
     // assertions that their neighbors decide. prev: sets of the bytes before (nearest first, as far as known), next: of
     // the byte after (known: there is one)
     int decide(int n, const std::vector<BSet>& prev, const BSet& next, bool known) {
+        if (t[n].k == SET)
+            return n;
         Node x = t[n];
         BSet N;
         N.add('\n');
@@ -434,15 +466,15 @@ struct RxTree {
         case ALT: {
             for (int& c : x.v)
                 c = decide(c, prev, next, known);
-            return add(x);
+            return same(n, x);
         }
         case REP:
             x.v[0] = decide(x.v[0], {}, BSet(), false);
-            return add(x);
+            return same(n, x);
         case CAT: {
             const std::vector<int> v = x.v;
             for (size_t i = 0; i < v.size(); i++) {
-                if (t[v[i]].k == SET)
+                if (!asserts(v[i]))
                     continue;
                 std::vector<BSet> pr;
                 bool open = true;
@@ -472,7 +504,7 @@ struct RxTree {
                 }
                 x.v[i] = decide(v[i], pr, nx, kn);
             }
-            return add(x);
+            return same(n, x);
         }
         default:
             return n;
@@ -523,6 +555,8 @@ struct RxTree {
                 return empty();
             if (x.lo == 1)
                 return trim(x.v[0], left, edge);
+            if (x.hi == x.lo)
+                return n;
             x.hi = x.lo;
             return add(x);
         case ALT:
@@ -531,7 +565,7 @@ struct RxTree {
                 if (is_empty(c))
                     return c;
             }
-            return add(x);
+            return same(n, x);
         case BEHIND:
             return !left ? n : x.lo ? beside(n) : trim(x.v[0], left, edge);
         case AHEAD:
@@ -577,7 +611,7 @@ struct RxTree {
             v.erase(v.begin(), v.begin() + i);
             if (!left)
                 std::reverse(v.begin(), v.end());
-            return cat(v);
+            return v == x.v && v.size() != 1 ? n : cat(std::move(v));
         }
         default:
             return n;
@@ -596,12 +630,32 @@ struct RxTree {
         nl = P.has('\n');
         const u8* p = (const u8*)prog.data();
         root = parse(p, p + prog.size());
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0, was = -1; i < 3 && root != was; i++) {
+            was = root;
             root = simple(decide(simple(root), {}, BSet(), false));
             root = simple(trim(trim(root, true), false));
         }
         if (always(root))
             root = empty();
+        *this = part(root);
+    }
+    // only the nodes below n, which is the root
+    RxTree part(int n) const {
+        RxTree o;
+        o.P = P;
+        o.nl = nl;
+        std::vector<int> at(t.size(), -1);
+        o.root = copy(n, o, at);
+        return o;
+    }
+    int copy(int n, RxTree& o, std::vector<int>& at) const {
+        if (at[n] < 0) {
+            Node x = t[n];
+            for (int& c : x.v)
+                c = copy(c, o, at);
+            at[n] = o.add(std::move(x));
+        }
+        return at[n];
     }
     bool always(int n) const {
         const Node& x = t[n];
@@ -727,15 +781,16 @@ struct RxNfa {
         for (int c : T.t[n].v)
             find(T, c);
     }
-    void open(const RxTree& T, bool backwards, const u64* C) {
+    void open(const RxTree& T, bool backwards, const u64* C) { open(T, T.root, backwards, C); }
+    void open(const RxTree& T, int root, bool backwards, const u64* C) {
         back = backwards;
         if (!back) {
-            find(T, T.root);
+            find(T, root);
             for (u32 i = 0; i < bat.size(); i++)
                 bstart.push_back(build(T, T.t[bat[i]].v[0], add(BACC, i, 0)));
             behind = (u32)v.size();
         }
-        start = build(T, T.root, add(ACC, 0, 0));
+        start = build(T, root, add(ACC, 0, 0));
         std::vector<BSet> all = sets;
         if (borders)
             all.push_back(word_set());
@@ -747,6 +802,8 @@ struct RxNfa {
         u32 c[256], n = 2;
         for (int i = 0; i < 256; i++)
             c[i] = T.P.has((u8)i);  // class 0: bytes that do not occur
+        u32 to[1024];
+        memset(to, 255, sizeof to);
         const auto compact = [&] {
             u32 id[1024];
             memset(id, 255, sizeof id);
@@ -762,15 +819,21 @@ struct RxNfa {
         for (auto& s : all) {
             if (s.count() == 1)
                 continue;
-            u32 to[256];
-            memset(to, 255, sizeof to);
-            for (int i = 0; i < 256; i++)
-                if (c[i] && s.has((u8)i)) {
-                    if (to[c[i]] == ~0u)
-                        to[c[i]] = n++;
-                    c[i] = to[c[i]];
+            u32 moved[256], k = 0;
+            s.each([&](u8 i) {
+                if (!c[i])
+                    return;
+                u32& x = to[c[i]];
+                if (x == ~0u) {
+                    moved[k++] = c[i];
+                    x = n++;
                 }
-            compact();
+                c[i] = x;
+            });
+            for (u32 i = 0; i < k; i++)
+                to[moved[i]] = ~0u;
+            if (n > 700)
+                compact();
         }
         for (auto& s : all)
             if (s.count() == 1)
@@ -860,6 +923,9 @@ struct RxDfa {
     };
     std::vector<Lut> luts;
     u32 begin[4] = {NEW, NEW, NEW, NEW};
+    typedef std::vector<u32> All;  // a set of places, see below
+    std::vector<All> sets;
+    std::map<All, u32> setid;
     RxDfa(const RxNfa& N) : N(N), S(N.W + 1), mark(N.v.size(), 0) {}
     u32 state(std::vector<u32>& k, u8 ctx) {  // k: sorted
         if (N.back && k.empty())
@@ -892,13 +958,76 @@ struct RxDfa {
         const u32 s = begin[c] & ~FAST;
         return s | (co[st[s / S].core].how && st[s / S].ctx != RxNfa::EDGE ? FAST : 0);
     }
+    // The states take too many bytes, about: a[^x]{900}b can have a new one of 7 KB for every byte of an event. Asked
+    // before a new state is made, so that one long event does not take all memory either. An automaton may take MOST; when
+    // those of all threads and searches have ALL together it may only fill what it has already, or LEAST
+    static constexpr u64 MOST = 64 << 20, LEAST = 8 << 20, ALL = 1 << 30;
+    struct Held {  // the most bytes that an automaton had, as its vectors keep them
+        static inline std::atomic<u64> all{0};
+        u64 n = 0;
+        Held() {}
+        Held(const Held&) {}
+        ~Held() {
+            if (n)
+                all.fetch_sub(n, std::memory_order_relaxed);
+        }
+    } held_bytes;
+    u64 in_sets = 0;  // bytes
+    bool full() {
+        const u64 b = 8 * pool.size() + 4 * tr.size() + 160 * co.size() + 16 * st.size() + in_sets;
+        if (b < LEAST)
+            return false;
+        if (b > held_bytes.n) {
+            if (b > MOST || Held::all.load(std::memory_order_relaxed) > ALL)
+                return true;
+            const u64 more = std::min(MOST, b + LEAST / 8) - held_bytes.n;
+            held_bytes.n += more;
+            Held::all.fetch_add(more, std::memory_order_relaxed);
+        }
+        return false;
+    }
+    void clear() {
+        tr.clear();
+        st.clear();
+        co.clear();
+        pool.clear();
+        ids.clear();
+        luts.clear();
+        sets.clear();
+        setid.clear();
+        in_sets = 0;
+        for (u32& x : begin)
+            x = NEW;
+    }
+    // forgets all states but s and returns its new number, without FAST
+    u32 alone(u32 s) {
+        const St x = st[(s & ~FAST) / S];
+        const Core c = co[x.core];
+        std::vector<u32> k(pool.begin() + c.at, pool.begin() + c.at + c.n);
+        std::vector<All> of;
+        for (u32& i : k)
+            if (i >= N.v.size()) {
+                of.push_back(std::move(sets[i - N.v.size()]));
+                i = (u32)(N.v.size() + of.size() - 1);
+            }
+        clear();
+        for (All& a : of)
+            number(a);
+        return state(k, x.ctx) & ~FAST;  // k is still sorted: the sets have the last numbers, in this order
+    }
+    // of a set of places
+    u32 number(const All& a) {
+        const auto it = setid.emplace(a, (u32)sets.size());
+        if (it.second) {
+            sets.push_back(a);
+            in_sets += 160 + 8 * a.size();
+        }
+        return it.first->second;
+    }
     u8 ctx(RxNfa::Kind k) const { return k == RxNfa::EDGE && !N.edges ? RxNfa::OTHER : k; }
     // ---- Lookarounds of any length. A place with a number from N.v.size() on is a set of places that all have to lead
     // to a match, or (NEG) must not: the automaton is an alternating one, its states are sets of such sets
     static constexpr u32 NEG = 1u << 31;
-    typedef std::vector<u32> All;
-    std::vector<All> sets;
-    std::map<All, u32> setid;
     bool hard = false;
     bool told = false, held = false;  // slow has read the event: whether it matches
     std::vector<All> open;
@@ -1088,12 +1217,7 @@ struct RxDfa {
                 next.push_back(x[0]);
                 continue;
             }
-            auto it = setid.find(x);
-            if (it == setid.end()) {
-                it = setid.emplace(x, (u32)sets.size()).first;
-                sets.push_back(x);
-            }
-            next.push_back((u32)N.v.size() + it->second);
+            next.push_back((u32)N.v.size() + number(x));
         }
         return false;
     }
@@ -1466,13 +1590,20 @@ struct RxDfa {
     // does [a, e) of the event p with n bytes hold a match, or one that begins there and ends before z? (one that only
     // ends or starts outside may be missed)
     bool run(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) {
+        hit = 0;
+        gave_up = false;
         if (hard || told)
             return sure(p, n);
-        const bool r = find(p, a, e, n, z) != ~0ULL;
-        return hard || (r && N.doubt) ? sure(p, n) : r;
+        const u64 i = find(p, a, e, n, z);
+        if (hard || (i != ~0ULL && N.doubt))
+            return sure(p, n);
+        hit = i;
+        return i != ~0ULL;
     }
-    // the event as a whole: asked once, however many parts of it have a match (next_event() comes before every one)
+    // the event as a whole: asked once, however many parts of it have a match (next_event() comes before every one, in
+    // Runner::rx_run)
     bool sure(const u8* p, u64 n) {
+        far = n;
         if (told)
             return held;
         if (!slow) {
@@ -1485,26 +1616,29 @@ struct RxDfa {
         return held;
     }
     void next_event() { told = false; }
-    u64 far = 0;  // after find() without a match: none that ends before z begins before this byte
+    u64 far = 0;  // after find() or run() without a match: none that ends before z begins before this byte
+    // From byte `check` on find() looks at the clock, ever less often. Behind the time `until` it gives up, and nothing is
+    // known then: far is how far it read
+    u64 check = ~0ULL, until = 0;
+    bool gave_up = false;
+    u64 hit = 0;  // after run() with a match: where it ends; 0: not known
     // where the first match to end does, or ~0
     u64 find(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) {
-        if (st.size() > 20000) {
-            tr.clear();
-            st.clear();
-            co.clear();
-            pool.clear();
-            ids.clear();
-            luts.clear();
-            sets.clear();
-            setid.clear();
-            for (u32& x : begin)
-                x = NEW;
-        }
+        if (st.size() > 20000 || full())
+            clear();
         u32 s = first(a ? N.kind(p[a - 1]) : RxNfa::EDGE);
         u64 i = a;
         const u8* cls = N.cls;
         bool past = false;
         for (;;) {
+            if (i >= check) {
+                if (__rdtsc() > until) {
+                    far = i;
+                    gave_up = true;
+                    return ~0ULL;
+                }
+                check = i + std::max<u64>(512, (i - a) / 4);
+            }
             if (past && !co[st[(s & ~FAST) / S].core].n) {
                 far = i;
                 return ~0ULL;  // behind the last place where a match may begin, and none has
@@ -1534,8 +1668,11 @@ struct RxDfa {
                 i++;
             }
             if (t >= FAST && i < stop) {
-                if (t == NEW)
+                if (t == NEW) {
+                    if (full())
+                        s = alone(s);
                     t = step(s, cls[p[i]]);
+                }
                 if (t == MATCH)
                     return i;
                 s = t;
@@ -1644,10 +1781,14 @@ static inline bool rx_rows(const Shard& s, const RxNfa& N, u64 most, std::vector
 struct RxRun {
     std::vector<BSet> s;
     u64 before = 0, after = 0;
+    u64 len = 0;    // when s is cut (RxGate)
+    RxPath gap;     // from the end of the run before it, or the start of the match
+    u64 again = 0;  // so many of its first bytes can be the last of the run before it: of (abc)+ both have one abc
 };  // most bytes of a match before the run, and from its first byte to the end of the match
 struct RxChain {
     std::vector<RxRun> r;
     int alt = 0;
+    RxPath rest;  // from the end of the last run to the end of the match
 };  // alt: which of the alternatives at the top
 struct RxChains {
     const RxTree& T;
@@ -1659,7 +1800,8 @@ struct RxChains {
         bool gap;
         BSet s;
         u64 len;
-        u8 look = IN;  // BEFORE, AFTER: a byte next to a match, only known as long as nothing else stands there
+        u8 look = IN;   // BEFORE, AFTER: a byte next to a match, only known as long as nothing else stands there
+        u64 again = 0;  // of a gap: RxRun::again of what follows
     };
     typedef std::vector<Item> Items;
     // a = a b. The byte that ^ or $ stands at is one byte, also when both ask for it
@@ -1679,8 +1821,11 @@ struct RxChains {
     }
     std::vector<Items> of(int n, size_t lim) const {
         const auto& x = T.t[n];
-        const auto gap = [](u64 l) {
-            return Item{true, BSet(), l};
+        const auto gap = [&](u64 l) {
+            Item o{true, BSet(), l};
+            if (l >= RXINF)
+                T.bytes(n, o.s);
+            return o;
         };
         switch (x.k) {
         case RxTree::SET:
@@ -1701,6 +1846,11 @@ struct RxChains {
             std::vector<Items> r(1);
             for (int c : x.v) {
                 auto y = of(c, std::max<size_t>(1, lim / r.size()));
+                if (y.size() == 1) {
+                    for (auto& a : r)
+                        join(a, y[0]);
+                    continue;
+                }
                 std::vector<Items> z;
                 for (auto& a : r)
                     for (auto& b : y) {
@@ -1735,8 +1885,11 @@ struct RxChains {
                 bool solid = true;
                 for (auto& i : y[0])
                     solid &= !i.gap;
-                if (solid)
+                if (solid) {
+                    for (auto& i : y[0])
+                        r.back().again += i.len;
                     join(r, y[0]);
+                }
             }
             return {r};
         }  // the last one stands before what follows; it may be the first one too
@@ -1774,8 +1927,8 @@ struct RxChains {
             if (pieces && x.k == RxTree::AHEAD && !x.lo) {
                 auto y = of(x.v[0], lim);
                 for (auto& i : y) {
-                    i.insert(i.begin(), gap(RXINF));
-                    i.push_back(gap(RXINF));
+                    i.insert(i.begin(), {true, BSet(), RXINF});
+                    i.push_back({true, BSet(), RXINF});
                 }
                 return y;
             }
@@ -1799,14 +1952,19 @@ struct RxChains {
                 RxChain ch;
                 ch.alt = (int)t;
                 auto& c = ch.r;
-                u64 at = 0;
+                u64 at = 0, again = 0;
                 bool open = false;
                 for (auto& i : I) {
-                    if (i.gap)
+                    if (i.gap) {
+                        again += i.again;
                         open = open && !i.len;
-                    else {
-                        if (!open)
-                            c.push_back({{}, at, tot >= RXINF ? RXINF : tot - at});
+                        ch.rest.add({i.len, i.s});
+                    } else {
+                        if (!open) {
+                            c.push_back({{}, at, tot >= RXINF ? RXINF : tot - at, 0, std::move(ch.rest), again});
+                            ch.rest = RxPath();
+                            again = 0;
+                        }
                         open = true;
                         c.back().s.push_back(i.s);
                     }
@@ -1832,8 +1990,10 @@ struct RxChains {
                         c[r].after = a;
                     }
                 if (const u64 far = T.far(T.root) ? T.beyond(T.root) : 0)
-                    for (auto& r : c)
+                    for (auto& r : c) {
                         r.after = std::min(RXINF, r.after + far);
+                        ch.rest.any = true;
+                    }
                 o.push_back(std::move(ch));
             }
         return o;
@@ -1860,14 +2020,11 @@ static inline bool rx_pieces(const Shard& s, const RxTree& T, std::vector<std::s
                 b--;
             if (b - a < 2 && !(b > a && r.s[a].count() == 1 && ch.r.size() == 1))
                 continue;
-            std::vector<std::string> sets;
+            std::vector<std::string> sets(b - a);
             bool wide = false;
             for (size_t i = a; i < b; i++) {
-                sets.emplace_back();
-                for (int c = 0; c < 256; c++)
-                    if (r.s[i].has((u8)c))
-                        sets.back().push_back((char)c);
-                wide |= sets.back().size() > 1;
+                r.s[i].each([&](u8 c) { sets[i - a].push_back((char)c); });
+                wide |= sets[i - a].size() > 1;
             }
             auto it = memo.find(sets);
             if (it == memo.end()) {
@@ -1930,11 +2087,16 @@ struct RxGate {
         std::vector<std::vector<u32>> f;
         std::vector<std::vector<Grams::Cur>> c;
         Map m;
+        RxPath from;  // from the start of the group before it, or of the match, to its own
+        mutable RxPath::Seen seen;
+        mutable u32 at = 0;  // spans(): the part that was last found, 0: none. It only goes on
     };
     struct Way {
         std::vector<Group> g;
         u64 before, after;
         bool on = false;
+        RxPath rest;  // from the start of the last group to the end of the match
+        mutable RxPath::Seen seen;
     };
     std::vector<Way> w;
     bool on = false, never = false;
@@ -1944,7 +2106,8 @@ struct RxGate {
     const std::vector<u64>* plus = nullptr;  // rest: alternatives at the top without a usable piece; plus: a bitmap of
                                              // the events that match one of those
     // pairs: events of one or two bytes are looked at elsewhere, so that a piece of two bytes has a neighbor
-    void open(const Grams& G, const RxTree& T, u64 lookbehind, bool pairs) {
+    // C: how often the bytes occur
+    void open(const Grams& G, const RxTree& T, const u64* C, u64 lookbehind, bool pairs) {
         if (!G.h)
             return;
         behind = lookbehind;
@@ -1952,8 +2115,10 @@ struct RxGate {
         if (all.size() > 2048)
             return;
         for (auto& c : all)
-            for (auto& x : c.r)
+            for (auto& x : c.r) {
                 RxChains::bare(x);
+                x.len = x.s.size();
+            }
         const u64 parts = G.h->nz * GZ;
         const size_t per = std::max<size_t>(3, std::min<size_t>(10, 64 / std::max<size_t>(1, all.size())));
         std::vector<u8> free;
@@ -1966,7 +2131,9 @@ struct RxGate {
         };
         const u64 any = mask(T.P);
         // one alternative; two: also with pieces of two bytes. false: it can not match
-        const auto make = [&](std::vector<RxRun>& ch, bool two, Way& y) {
+        const auto make = [&](RxChain& chain, bool two, Way& y) {
+            std::vector<RxRun>& ch = chain.r;
+            RxPath path;  // since the start of the last group in y
             u64 from = 0;
             y.before = y.after = 0;
             size_t i = 0;
@@ -2042,7 +2209,16 @@ struct RxGate {
                         one.push_back(std::move(x));
                         extra--;
                     }
+                path.add(ch[i].gap);
+                RxPath inside;
+                for (size_t r = i; r < j; r++) {
+                    if (r > i)
+                        inside.add(ch[r].gap);
+                    inside.add(RxStep{ch[r].len, BSet()});
+                }
                 if (!one.empty() && one[0].first < parts) {
+                    g.from = std::move(path);
+                    path = RxPath();
                     for (auto& x : one)
                         g.f.push_back(std::move(x.second));
                     if (y.g.empty())
@@ -2050,19 +2226,22 @@ struct RxGate {
                     y.g.push_back(std::move(g));
                     from = ch[i].after;
                 }
+                path.add(inside);
                 i = j;
             }
             y.after = from;
+            path.add(chain.rest);
+            y.rest = std::move(path);
             return true;
         };
         std::vector<int> alts;
         for (auto& ch : all) {
             Way y;
-            if (!make(ch.r, false, y))
+            if (!make(ch, false, y))
                 continue;
             if (y.g.empty() && pairs) {
                 y = Way();
-                if (!make(ch.r, true, y))
+                if (!make(ch, true, y))
                     continue;
             }
             if (y.g.empty()) {
@@ -2078,6 +2257,9 @@ struct RxGate {
                     if (eq) {
                         o.before = std::max(o.before, y.before);
                         o.after = std::max(o.after, y.after);
+                        o.rest.any |= !o.rest.same(y.rest);
+                        for (size_t k = 0; k < o.g.size(); k++)
+                            o.g[k].from.any |= !o.g[k].from.same(y.g[k].from);
                         twin = true;
                         break;
                     }
@@ -2105,6 +2287,11 @@ struct RxGate {
                         g.c.back().push_back(G.cur(k));
                 }
         rest.erase(std::unique(rest.begin(), rest.end()), rest.end());
+        for (auto& x : w) {
+            x.rest.limit(T.P, C);
+            for (auto& g : x.g)
+                g.from.limit(T.P, C);
+        }
         on = true;
     }
     // on a disk: asks for the lists of zone z: where they are (data: false), then what they hold
@@ -2114,6 +2301,13 @@ struct RxGate {
                 for (auto& f : g.c)
                     for (auto& c : f)
                         data ? G.ask_data(c, z) : G.ask(c, z);
+    }
+    void ask(const Grams& G, u64 z, bool data, Round& r) const {
+        for (auto& x : w)
+            for (auto& g : x.g)
+                for (auto& f : g.c)
+                    for (auto& c : f)
+                        data ? G.ask_data(c, z, r) : G.ask(c, z, r);
     }
     static bool parts(Group& g, u64 z, const Map& lim) {
         g.m = lim;
@@ -2163,15 +2357,19 @@ struct RxGate {
         }
         return ~0u;
     }
-    // the bytes of the event with parts [u, z) and len bytes where a match can be; empty: none
+    // the bytes of the event with parts [u, z) and len bytes where a match can be; empty: none. p: its text. Of that
+    // only the bytes at the end of a part are looked at, when the next piece is not in the same part and a loop may
+    // reach it (null: every loop does)
     typedef std::vector<std::pair<u64, u64>> Spans;
-    void spans(u64 d, u32 u, u32 z, u64 len, u64 part, Spans& o,
+    void spans(u64 d, u32 u, u32 z, u64 len, u64 part, const u8* p, Spans& o,
                u64* to = nullptr) const {  // to: a match begins in one of the spans and ends before *to
         o.clear();
         if (to)
             *to = 0;
         if (z == u + 1 || (plus && (*plus)[d >> 6] >> (d & 63) & 1)) {
             o.push_back({0, len});
+            if (to)
+                *to = len;
             return;
         }
         u32 n;
@@ -2183,43 +2381,52 @@ struct RxGate {
         for (auto& x : w) {
             if (!x.on)
                 continue;
-            u32 v = u;
-            if (x.g.size() == 1) {
-                while ((v = next(x.g[0].m, v, z)) < z) {
-                    const u64 a = (v - u) * step, b = x.before + behind, z = std::min(len, end(v) + x.after + 1);
-                    if (to)
-                        *to = std::max(*to, z);
-                    o.push_back({a > b ? a - b : 0, to ? end(v) : z});
-                    v++;
-                }
-                continue;
-            }
-            u32 a = ~0u;
-            bool good = true;
+            const RxPath& lead = x.g[0].from;
+            const size_t was = o.size();
+            x.seen.clear();
             for (auto& g : x.g) {
-                v = next(g.m, v, z);
-                if (v >= z) {
-                    good = false;
-                    break;
-                }
-                if (a == ~0u)
-                    a = v;
+                g.seen.clear();
+                g.at = 0;
             }
-            if (!good)
-                continue;
-            const u64 s = (a - u) * step, b = x.before + behind;
-            if (to) {
-                const u32 l = last(x.g.back().m, u, z);
-                *to = std::max(*to, std::min(len, end(l) + x.after + 1));
-                for (v = a; v <= l; v = next(x.g[0].m, v + 1, z)) {
-                    const u64 r = (v - u) * step;
-                    o.push_back({r > b ? r - b : 0, end(v)});
-                    if (v + 1 >= z)
+            // a match whose first group starts in part v
+            for (u32 v = u; (v = next(x.g[0].m, v, z)) < z; v++) {
+                const u64 r = (v - u) * step;
+                u64 e = v - u + 1 >= n ? len : r + step;  // the last place where the next group can start
+                bool good = true;
+                u32 last = v;
+                for (size_t i = 1; i < x.g.size(); i++) {
+                    u32& k = x.g[i].at;
+                    if (!k || k < last)
+                        k = next(x.g[i].m, last, z);
+                    if (k >= z) {
+                        v = z;  // nor after another v
+                        good = false;
                         break;
+                    }
+                    if (to && k == last && i + 1 == x.g.size())
+                        break;
+                    e = x.g[i].from.on(p, len, e, x.g[i].seen);
+                    if (k - u > e / step) {
+                        good = false;
+                        break;
+                    }
+                    last = k;
                 }
-                continue;
+                if (v >= z)
+                    break;
+                if (!good)
+                    continue;
+                const u64 a = x.before < RXINF ? r - std::min(r, x.before) : lead.back(p, r, x.g[0].seen);
+                u64 stop = end(v);
+                if (!to)
+                    stop = std::min(len, (x.after < RXINF ? e + x.after : x.rest.on(p, len, e, x.seen)) + 1);
+                o.push_back({a - std::min(a, behind), stop});
             }
-            o.push_back({s > b ? s - b : 0, std::min(len, end(last(x.g.back().m, u, z)) + x.after + 1)});
+            if (to && o.size() > was) {  // (without a span no match of x is here: its last piece says nothing)
+                const u32 l = RxGate::last(x.g.back().m, u, z);
+                if (l != ~0u)
+                    *to = std::max(*to, std::min(len, end(l) + x.after + 1));
+            }
         }
         if (o.size() > 1) {
             std::sort(o.begin(), o.end());
@@ -2236,9 +2443,11 @@ struct RxGate {
 // the expression on one segment
 struct Rx {
     RxTree T;
-    std::unique_ptr<RxNfa> fw, bw;
+    std::unique_ptr<RxNfa> fw;
     bool pairs = false, ok = false, never = false, any = false, one = false, far = false;
-    u64 behind = 0;  // far: with lookarounds of any length, or not regular
+    u64 behind = 0;             // far: with lookarounds of any length, or not regular
+    mutable bool back = false;  // there may be an automaton that reads backward
+    mutable std::unique_ptr<RxNfa> bw;
     void check(const std::function<std::function<bool(const u8*, u64)>()>& f) {
         if (fw)
             fw->slow = f;
@@ -2270,9 +2479,7 @@ struct Rx {
                 }
                 pairs |= l == 2;
             }  // pairs: has an alternative with pieces of two bytes only
-            if (wide(T.root))
-                return;
-            bw = backward(T, C);
+            back = !wide(T.root);
         } catch (const std::length_error&) {
             if (!ok)
                 fw.reset();
@@ -2315,9 +2522,9 @@ struct Rx {
         return o;
     }
     // some alternatives of the same expression: only the automaton that reads events
-    Rx(const Rx& o, const RxTree& X, int root, const u64* C) {
-        T = X;
-        T.root = root;
+    Rx(const Rx& o, const RxTree& X, int part, const u64* C) {
+        T = X.part(part);
+        const int root = T.root;
         never = T.is_never(root);
         any = T.is_empty(root);
         one = T.t[root].k == RxTree::SET && T.t[root].s == T.P;
@@ -2548,12 +2755,15 @@ struct Rx {
                 return false;
         return !x.empty();
     }
-    void backward_too(const u64* C) {
-        if (fw && !wide(T.root))
+    // the automaton that reads backward, made when first asked for (by one thread); nullptr: there is none
+    const RxNfa* backward(const u64* C) const {
+        if (back && !bw)
             try {
                 bw = backward(T, C);
             } catch (const std::length_error&) {
+                back = false;
             }
+        return bw.get();
     }
     static std::unique_ptr<RxNfa> backward(const RxTree& T, const u64* C) {
         std::unique_ptr<RxNfa> b(new RxNfa());

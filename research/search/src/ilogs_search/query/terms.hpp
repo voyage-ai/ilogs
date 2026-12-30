@@ -81,7 +81,10 @@ struct Terms {
             add({&b[i], j - i}, false);
             if (have && i > end && i - end <= 2 && a[end] != '\\' && a[i - 1] != '\\') {
                 const std::string_view x(&a[last], j - last);
-                add(x, !std::all_of(x.begin(), x.end(), [](char c) { return in((u8)c); }));
+                // two pieces of one long word are a word, but the lists of all segments (ranks.hpp) have none of over 64
+                const bool two = !std::all_of(x.begin(), x.end(), [](char c) { return in((u8)c); });
+                if (two || x.size() <= 64)
+                    add(x, two);
             }
             have = true;
             last = i;

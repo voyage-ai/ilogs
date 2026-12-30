@@ -6,6 +6,11 @@
 // Every segment has its own patterns.bin with its own numbers. The view joins them by the hash of a pattern, which
 // is the same in every segment, into one numbering for the index. It is made at the first call that needs it, so an
 // index opens as fast as without the files.
+//
+// An event whose labels fewer than 3 events of its segment share is "(other)" there: common in a small segment. Its own
+// text is read when the view is made. If the index knows one of its patterns from another segment, it has that one;
+// else it gets a pattern of its own, numbered from `patterns` on, which a condition on the text of a pattern finds as
+// every other. Counts per pattern still have it under "(other)", its parent.
 #pragma once
 #include "audit/events.hpp"
 #include "index/pattern_text.hpp"
@@ -112,6 +117,8 @@ public:
     std::vector<u8> level;
     std::vector<u64> first, last, example, hash;
     std::vector<std::pair<u32, u32>> text_at;  // (segment, number there) of the text of a pattern
+    std::vector<std::string> own_text;         // of the patterns from number `patterns` on
+    u64 numbers() const { return patterns + own_text.size(); }
 
     // The view of an index; null if a segment has no patterns.bin (or one made for other events)
     static std::shared_ptr<PatternView> of(const Index& ix) {
@@ -127,7 +134,15 @@ public:
         return view->patterns ? view : nullptr;
     }
 
-    std::string_view text_of(u32 id) const { return files[text_at[id].first]->text_of(text_at[id].second); }
+    std::string_view text_of(u32 id) const {
+        return id >= patterns ? own_text[id - patterns] : files[text_at[id].first]->text_of(text_at[id].second);
+    }
+
+    // the pattern of event d of segment i
+    u32 at(size_t i, u64 d) const {
+        const u32 local = files[i]->pattern[d];
+        return local == others_[i].local ? others_[i].of.find((u32)d)->second : to_index[i][local];
+    }
 
     // for every pattern the one of the tree above it that is at `wanted` or coarser (the finest level: itself)
     const std::vector<u32>& level_map(int wanted) const {
@@ -135,9 +150,9 @@ public:
         std::lock_guard<Lock> guard(lazy_);
         std::vector<u32>& map = level_maps_[wanted];
         if (map.empty()) {
-            map.resize(patterns);
-            for (u32 id = 0; id < patterns; id++) {
-                u32 up = id;
+            map.resize(numbers());
+            for (u32 id = 0; id < map.size(); id++) {
+                u32 up = id < patterns ? id : parent[id];
                 while (level[up] > wanted && parent[up] != NO_PATTERN)
                     up = parent[up];
                 map[id] = up;
@@ -148,16 +163,16 @@ public:
 
     // The set of `ids`, with `finer` also every pattern below one of them in the tree
     std::shared_ptr<PatternBits> bits(const std::vector<u32>& ids, bool finer) const {
-        PatternBits wanted(patterns);
+        PatternBits wanted(numbers());
         for (u32 id : ids) {
-            if (id >= patterns)
+            if (id >= numbers())
                 throw std::runtime_error("no such pattern: p" + std::to_string(id));
             wanted.set(id);
         }
         auto out = std::make_shared<PatternBits>(wanted);
         if (!finer)
             return out;
-        for (u32 id = 0; id < patterns; id++) {
+        for (u32 id = 0; id < numbers(); id++) {
             for (u32 up = parent[id]; up != NO_PATTERN && !out->has(id); up = parent[up]) {
                 if (wanted.has(up))
                     out->set(id);
@@ -168,9 +183,9 @@ public:
 
     // The patterns whose text holds every one of `pieces`, ascending
     std::vector<u32> with_text(const std::vector<std::string>& pieces) const {
-        std::vector<u8> hit(patterns, 0);
+        std::vector<u8> hit(numbers(), 0);
 #pragma omp parallel for schedule(static) num_threads(8)
-        for (u32 id = 0; id < patterns; id++) {
+        for (u32 id = 0; id < hit.size(); id++) {
             const std::string_view text = text_of(id);
             bool all = true;
             for (const std::string& piece : pieces)
@@ -178,7 +193,7 @@ public:
             hit[id] = all;
         }
         std::vector<u32> out;
-        for (u32 id = 0; id < patterns; id++) {
+        for (u32 id = 0; id < hit.size(); id++) {
             if (hit[id])
                 out.push_back(id);
         }
@@ -187,7 +202,7 @@ public:
 
     u32 pattern_of(const Segments& segments, u64 event) const {
         const size_t i = segments.index_of(event);
-        return to_index[i][files[i]->pattern[event - segments.list[i].base]];
+        return at(i, event - segments.list[i].base);
     }
 
     // Which events failed, one bit each: a tool call whose result is an error (calls.bin), or an event that says it
@@ -448,12 +463,11 @@ public:
                     u64 looked_at = 0;
                     for (const auto& [i, code] : where[number]) {
                         const Segment& s = segments.list[i];
-                        const u32* pattern = files[i]->pattern;
                         const auto [from, to] = s.cols->ses[code];
                         for (u64 d = from; d < to; d++) {
                             if (s.session->at(d) != code || s.deleted(d))
                                 continue;  // the events of a session are consecutive as a rule, not always
-                            const u32 id = to_index[i][pattern[d]];
+                            const u32 id = this->at(i, d);
                             const bool is_a = on(a, s, id, s.base + d), is_b = on(b, s, id, s.base + d);
                             if (is_a || is_b) {
                                 events.push_back({s.base + d, is_a, is_b});
@@ -498,7 +512,7 @@ public:
                         const u64 event = by_session[i].second;
                         const size_t at = segments.index_of(event);
                         const Segment& s = segments.list[at];
-                        const u32 id = to_index[at][files[at]->pattern[event - s.base]];
+                        const u32 id = this->at(at, event - s.base);
                         const bool is_a = on(a, s, id, event), is_b = on(b, s, id, event);
                         if (is_a || is_b) {
                             events.push_back({event, is_a, is_b});
@@ -552,16 +566,21 @@ private:
     // f(pattern number of the index, event) for the events of a piece that are not deleted
     template <class F> void each(const Segments& segments, const Piece& piece, F&& f) const {
         const Segment& s = segments.list[piece.segment];
-        const u32* pattern = files[piece.segment]->pattern;
-        const std::vector<u32>& number = to_index[piece.segment];
+        const u32* const pattern = files[piece.segment]->pattern;
+        const u32* const number = to_index[piece.segment].data();
+        const u32 other = others_[piece.segment].local;
+        const auto at = [&, pattern, number, other](u64 d) {
+            const u32 local = pattern[d];
+            return local == other ? this->at(piece.segment, d) : number[local];
+        };
         if (piece.ids) {
             for (u64 i = piece.begin; i < piece.end; i++)
-                f(number[pattern[piece.ids[i] - s.base]], piece.ids[i]);
+                f(at(piece.ids[i] - s.base), piece.ids[i]);
             return;
         }
         for (u64 d = piece.begin; d < piece.end; d++) {
             if (!s.deleted(d))
-                f(number[pattern[d]], s.base + d);
+                f(at(d), s.base + d);
         }
     }
 
@@ -631,12 +650,98 @@ private:
             }
             session.push_back(std::move(codes));
         }
-        frame.resize(patterns);
-        for (u32 id = 0; id < patterns; id++) {
+        find_others(ix, by_hash);
+        frame.resize(numbers());
+        for (u32 id = 0; id < numbers(); id++) {
             u32 top = id;
             while (parent[top] != NO_PATTERN)
                 top = parent[top];
             frame[id] = top;
+        }
+    }
+
+    // The events that are "(other)" in their segment
+    struct Others {
+        u32 local = NO_PATTERN;           // the number of "(other)" there; NO_PATTERN: it has none
+        std::unordered_map<u32, u32> of;  // event of the segment -> number of its pattern
+    };
+    std::vector<Others> others_;
+
+    void find_others(const Index& ix, std::unordered_map<u64, u32>& by_hash) {
+        others_.resize(files.size());
+        std::unordered_map<u64, u32> own_number;  // of the finest text
+        for (size_t i = 0; i < files.size(); i++) {
+            const PatternFile& f = *files[i];
+            for (u32 local = 0; local < f.patterns; local++)
+                if (!f.hash[local])
+                    others_[i].local = local;
+            if (others_[i].local == NO_PATTERN)
+                continue;
+            const u32 local = others_[i].local, other = to_index[i][local];
+            const Shard& shard = *ix.shards[i];
+            std::vector<u32> events;
+            for (u64 d = f.first[local]; d <= f.last[local]; d++)
+                if (f.pattern[d] == local)
+                    events.push_back((u32)d);
+            Vocabulary vocabulary;
+            vocabulary.read_names(shard.dir);
+            PatternOptions options;
+            options.vocabulary = &vocabulary;
+            struct Made {
+                u64 hash[PATTERN_LEVELS];
+                std::string text;
+            };
+            std::vector<Made> made(events.size());
+#pragma omp parallel num_threads((int)std::min<size_t>(8, events.size() / 256 + 1))
+            {
+                PatternMaker maker(options);
+                EventPatterns patterns_of;
+                std::string own;
+#pragma omp for schedule(dynamic, 64)
+                for (size_t k = 0; k < events.size(); k++) {
+                    u64 length = 0;
+                    const u8* const p = event_text(shard, events[k], length, own);
+                    maker.make({(const char*)p, (size_t)length}, patterns_of);
+                    std::copy_n(patterns_of.hash, PATTERN_LEVELS, made[k].hash);
+                    made[k].text = std::move(patterns_of.text[PATTERN_LEVELS - 1]);
+                }
+            }
+            for (size_t k = 0; k < events.size(); k++) {
+                const u64 event = ix.doc_base[i] + events[k];
+                const u64* const h = made[k].hash;
+                u32 id = NO_PATTERN;
+                for (int l = PATTERN_LEVELS - 1; l >= 0 && id == NO_PATTERN && files.size() > 1; l--)
+                    if (const auto known = by_hash.find(h[l]); known != by_hash.end())
+                        id = known->second;
+                if (id != NO_PATTERN) {
+                    own[id]++;
+                    own[other]--;
+                    total[other]--;
+                    for (u32 up = id; up != NO_PATTERN; up = parent[up]) {
+                        total[up]++;
+                        first[up] = std::min(first[up], event);
+                        last[up] = std::max(last[up], event);
+                    }
+                } else {
+                    const auto [x, fresh] = own_number.emplace(h[PATTERN_LEVELS - 1], (u32)numbers());
+                    id = x->second;
+                    if (fresh) {
+                        own_text.push_back(std::move(made[k].text));
+                        total.push_back(0);
+                        own.push_back(0);
+                        level.push_back(1);
+                        hash.push_back(h[PATTERN_LEVELS - 1]);
+                        first.push_back(event);
+                        last.push_back(event);
+                        example.push_back(event);
+                        parent.push_back(other);
+                    }
+                    total[id]++;
+                    own[id]++;
+                    last[id] = event;
+                }
+                others_[i].of.emplace(events[k], id);
+            }
         }
     }
 

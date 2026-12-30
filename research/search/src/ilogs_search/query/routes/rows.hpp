@@ -17,30 +17,58 @@ inline bool Runner::rows(const std::string& x, u64& lo, u64& hi) const {
 }
 
 // The rows of several strings into q.rows, those that are not there yet: their searches take turns, so that their
-// waits for memory overlap
-inline void Runner::look_up(const Strs& x) const {
+// waits for memory overlap. numbers: gets the records of those that listed.bin has, if it is in memory
+inline void Runner::look_up(const Strs& x, std::vector<std::pair<const std::string*, u32>>* numbers) const {
     if (!q.rows || x.size() < 2)
         return;
     std::vector<const std::string*> v;
     for (auto& y : x)
         if (!y.empty() && !q.rows->count(y))
             v.push_back(&y);
-    if (s.listed) {  // on a disk: one page for each of the common ones
-        const auto listed = [&](const std::string* y) {
-            return Listing::fits((const u8*)y->data(), y->size());
-        };
-        for (auto* y : v)
-            if (listed(y))
-                s.listed.page_of((const u8*)y->data(), y->size());
-        const auto known = [&](const std::string* y) {
-            if (!listed(y))
-                return false;
-            const Listing::Hit x = s.listed.find((const u8*)y->data(), y->size());
-            if (x.found || x.lo >= x.hi)
+    const auto drop = [&] {  // those that are known now
+        v.erase(std::remove(v.begin(), v.end(), nullptr), v.end());
+    };
+    const auto fits = [&](const std::string* y) {
+        return s.listed && Listing::fits((const u8*)y->data(), y->size());
+    };
+    if (s.starts && !g_on_disk) {  // the common ones
+        s.listed_of(
+            v.size(), [&](size_t i) { return std::make_pair((const u8*)v[i]->data(), fits(v[i]) ? v[i]->size() : 0); },
+            false,
+            [&](size_t i, const Listing::Hit& x) {
+                q.rows->emplace(*v[i], std::make_pair(x.lo, x.hi));
+                if (numbers)
+                    numbers->push_back({v[i], x.record});
+                v[i] = nullptr;
+            });
+        drop();
+    } else if (s.listed) {  // and those that listed.bin tells to be nowhere
+        std::vector<Listing::Coded> code;
+        std::vector<Listing::End> at;
+        std::vector<size_t> of;
+        for (size_t i = 0; i < v.size(); i++)
+            if (fits(v[i])) {
+                const u8* const p = (const u8*)v[i]->data();
+                if (g_on_disk)
+                    s.listed.ask(p, v[i]->size());
+                code.emplace_back(*s.listed.h, p, (u32)v[i]->size());
+                of.push_back(i);
+            }
+        for (auto& c : code)
+            at.emplace_back(c, 0);
+        if (!at.empty())
+            s.listed.look(at.data(), (u32)at.size());
+        for (size_t i = 0; i < at.size(); i++) {
+            Listing::Hit x = at[i].hit;
+            if (!x.found)
+                Listing::around(at[i].page, at[i].at, x);
+            const std::string*& y = v[of[i]];
+            if (x.found || x.lo >= x.hi) {
                 q.rows->emplace(*y, x.found ? std::make_pair(x.lo, x.hi) : std::pair<u64, u64>(0, 0));
-            return x.found || x.lo >= x.hi;
-        };
-        v.erase(std::remove_if(v.begin(), v.end(), known), v.end());
+                y = nullptr;
+            }
+        }
+        drop();
     }
     size_t i = 0;
     run_tasks(
@@ -58,42 +86,74 @@ inline void Runner::look_up(const Strs& x) const {
 // of string i of the driving clause
 inline bool Runner::rows(int i, u64& lo, u64& hi) const {
     const One& g = got[i];
-    if (!g.z && !g.H.direct) {
+    if (g.H.hi > g.H.lo) {
         lo = g.H.lo;
         hi = g.H.hi;
-        return lo < hi;
+        return true;
     }
+    if (!g.H.direct && !g.common())
+        return false;
     return rows(D()[i], lo, hi);
 }
 
-// documents of the driving clause, all of them, sorted from the newest
-inline std::vector<u64> Runner::locate_docs() const {
+// documents of the driving clause, all of them, sorted from the newest; or else in any order and with repeats
+inline std::vector<u64> Runner::locate_docs(bool in_order) const {
     std::vector<u64> d;
     std::vector<u32> p;
     if (drv == ROWS) {
         s.docs_of(found.data(), found.size(), p);
         d.assign(p.begin(), p.end());
-    } else
+    } else {
+        std::vector<Shard::Span> rows_of;  // read together, as the waits then overlap
         for (size_t i = 0; i < D().size(); i++)
             if (occ[i]) {
                 Shard::Hits tmp;
-                if (got[i].z)
+                const bool unknown = got[i].common() && got[i].H.lo == got[i].H.hi;  // only the tree answered
+                if (unknown)
                     rows((int)i, tmp.lo, tmp.hi);
-                const Shard::Hits& H = got[i].z ? tmp : got[i].H;
+                const Shard::Hits& H = unknown ? tmp : got[i].H;
                 if (H.direct) {
                     s.docs_of(H, d);
                     continue;
                 }
-                const Shard::Span x{H.lo, H.hi};
-                s.docs_of(&x, 1, p);
-                d.insert(d.end(), p.begin(), p.end());
+                rows_of.push_back({H.lo, H.hi});
             }
-    newest_first(d);
+        if (!rows_of.empty()) {
+            s.docs_of(rows_of.data(), rows_of.size(), p);
+            d.insert(d.end(), p.begin(), p.end());
+        }
+    }
+    if (in_order)
+        newest_first(d);
     return d;
 }
 
 // newest matches before document `from`: reading events back, checking the fields first. false: budget (bytes of
 // text, or fields at 16 bytes each) used up
+// On a disk: the texts of the events a + i whose bits i are in the words before in[to], from the last one down, about
+// `most` bytes. Returns the word from which on they are asked for
+inline u32 Runner::ask_words(u64 a, const u64* in, u32 to, u64 most) const {
+    if (s.text.z || s.text.parts.size() != 1)
+        return 0;
+    Round r;
+    const u32 w = most > LONG_READ ? 0 : to - 1;
+    u64 bytes = 0;
+    for (u32 i = w; i < to; i++)
+        for (u64 x = in[i]; x; x &= x - 1)
+            r.add(&s.doc_start[a + 64 * i + __builtin_ctzll(x)], 16);
+    r.send();
+    while (to > w && bytes < most) {
+        to--;
+        for (u64 x = in[to]; x; x &= x - 1) {
+            const u64 d = a + 64 * to + __builtin_ctzll(x), at = s.doc_start[d],
+                      len = std::min((d + 1 < n ? s.doc_start[d + 1] : s.h.n) - at, LONG_READ);
+            r.add(s.text.addr(at), len);
+            bytes += len;
+        }
+    }
+    r.send();
+    return to;
+}
 inline bool Runner::back(u64& from, std::vector<u64>& out, int most, double budget) const {
     double used = 0;
     const u64 stop = q.f.d0;
@@ -117,7 +177,10 @@ inline bool Runner::back(u64& from, std::vector<u64>& out, int most, double budg
         from = stop;
         return true;
     }
+    const double t0 = g_on_disk ? now() : 0;
     while (from > stop && out.size() < q.k) {
+        if (g_on_disk)  // the budget is meant for texts in memory: the time counts too
+            used = std::max(used, (now() - t0) / cost::BACK_BYTE_S * most);
         if (used > budget)
             return false;
         const int T = used > 1e5 ? most : 1;  // threads only after about 50 us
@@ -149,7 +212,10 @@ inline bool Runner::back(u64& from, std::vector<u64>& out, int most, double budg
             u64 in[66];
             if (e <= a || !q.f.bits(a, (u32)(e - a), in))
                 return;
-            for (u32 w = (u32)(e - a + 63) / 64; w-- > 0;)
+            u32 asked = (u32)(e - a + 63) / 64;  // on a disk: the texts from this word on, more the further it goes
+            for (u32 w = asked; w-- > 0;) {
+                if (g_on_disk && w < asked && in[w])
+                    asked = ask_words(a, in, w + 1, std::clamp<u64>(used, LONG_READ, 16 * LONG_READ));
                 for (u64 x = in[w]; x;) {
                     const int j = 63 - __builtin_clzll(x);
                     x ^= 1ULL << j;
@@ -161,6 +227,7 @@ inline bool Runner::back(u64& from, std::vector<u64>& out, int most, double budg
                             return;
                     }
                 }
+            }
         });
         for (int i = 0; i < m; i++) {
             used += u[i] / std::min(m, T);

@@ -10,6 +10,7 @@
 // are decided at once, and are one range of numbers.
 #pragma once
 #include <string_view>
+#include "index/longest.hpp"
 #include "index/sets.hpp"
 namespace ilogs_search {
 constexpr u64 SH_MAGIC = 0x3465706168736c69ULL;  // "ilshape4"
@@ -426,6 +427,7 @@ struct Shapes {
     static constexpr u32 MANY = 4096;
     static constexpr u32 FULL = 4096;  // every so many shapes, one is written with all its bytes
     Region r;
+    Longest longest;
     const ShHeader* h = nullptr;
     const u8 *same = nullptr, *str = nullptr, *data = nullptr;
     const u32 *off = nullptr, *docs = nullptr;
@@ -436,13 +438,14 @@ struct Shapes {
         r.open_file(f + "/shapes.bin", ram);
         h = (const ShHeader*)r.p;
         if (h->magic != SH_MAGIC || h->n != s.h.n || h->ndocs != s.h.ndocs)
-            throw std::runtime_error("bad shapes.bin " + f);
+            throw std::runtime_error(Region::unfit(f + "/shapes.bin"));
         same = r.p + h->at_same;
         off = (const u32*)(r.p + h->at_off);
         str = r.p + h->at_str;
         docs = (const u32*)(r.p + h->at_docs);
         at = (const u64*)(r.p + h->at_list);
         data = r.p + h->at_data;
+        longest.open(f, ram, s);
     }
     // a distance in 1, 3 or 5 bytes
     static void put(std::string& o, u32 d) {

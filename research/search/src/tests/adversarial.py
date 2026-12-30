@@ -641,6 +641,7 @@ ROUTES = [dict(ILOGS_PLAN=str(i)) for i in range(1, 9)] + [
     dict(ILOGS_TYPO_STEPS="0", ILOGS_TYPO_WAY="1"),
     dict(ILOGS_TYPO_ROWS="0"),
     dict(ILOGS_RANK_ROWS="1", ILOGS_RANK_PAR="1"),
+    dict(ILOGS_RANK_READ="1", ILOGS_RANK_PAR="1"),
     dict(ILOGS_SMALL="1"),
 ]
 
@@ -948,7 +949,7 @@ def check(S, p):
             and (w is None or ev(w, F[i]))
             and all(lo(x) in D[i] for x in tx)
             and (not an or any(lo(x) in D[i] for x in an))
-            and not any(x in docs[i] for x in no if x)
+            and not any(lo(x) in D[i] for x in no if x)
             and (R is None or R.search(docs[i]))
             and (not fz or close(fz, docs[i], q["typos"]))
         ][::-1]

@@ -39,7 +39,7 @@ struct Totals {
         r.open_file(file, ram);
         h = (const TtHeader*)r.p;
         if (r.n < sizeof(TtHeader) || h->magic != TT_MAGIC || h->bytes != r.n)
-            throw std::runtime_error("bad " + file);
+            throw std::runtime_error(Region::unfit(file));
         seg = (const u64*)(r.p + h->at_seg);
         cl = (const CtClass*)(r.p + h->at_class);
         extra = (const u32*)(cl + h->nclass);

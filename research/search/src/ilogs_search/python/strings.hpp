@@ -12,9 +12,12 @@ inline std::vector<std::pair<u64, u64>> Index::find(const std::string& q) const 
         for (size_t i = 0; i < shards.size(); i++)
             r[i] = shards[i]->find((const u8*)q.data(), q.size());
     } else {
+        Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32))
-        for (size_t i = 0; i < shards.size(); i++)
+        for (size_t i = 0; i < shards.size(); i++) {
+            const Disk::Team::Part pages{team};
             r[i] = shards[i]->find((const u8*)q.data(), q.size());
+        }
     }
     return r;
 }
@@ -42,9 +45,12 @@ inline u64 Index::count_fast(const std::string& q) const {
         for (auto* s : shards)
             c += count2(*s, (const u8*)q.data(), q.size());
     } else {
+        Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32)) reduction(+ : c)
-        for (size_t i = 0; i < shards.size(); i++)
+        for (size_t i = 0; i < shards.size(); i++) {
+            const Disk::Team::Part pages{team};
             c += count2(*shards[i], (const u8*)q.data(), q.size());
+        }
     }
     return c;
 }
@@ -60,17 +66,24 @@ inline std::pair<u64, std::vector<std::pair<size_t, Shard::Snip>>> Index::snippe
                 return {0, {}};
             return {ps.size(), {{0, shards[0]->snippet_at(ps[0], q.size(), ctx)}}};
         }
-        if (shards[0]->ht_count((const u8*)q.data(), q.size(), c, p))
-            return {c, {{0, shards[0]->snippet_at(p, q.size(), ctx)}}};
+        const Shard& s = *shards[0];
+        const u8* const t = (const u8*)q.data();
+        if (const Listing::Hit x = s.list_find(t, q.size()); x.found)
+            return {x.hi - x.lo, {{0, s.snippet_at(s.place(t, q.size(), x), q.size(), ctx)}}};
+        if (q.size() > Listing::LONG && s.ht_find(t, q.size(), c, p))
+            return {c, {{0, s.snippet_at(p, q.size(), ctx)}}};
     }
     std::vector<Shard::Hits> H(shards.size());
     if (shards.size() <= 8) {
         for (size_t i = 0; i < shards.size(); i++)
             H[i] = search2(*shards[i], (const u8*)q.data(), q.size());
     } else {
+        Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(shards.size(), 32))
-        for (size_t i = 0; i < shards.size(); i++)
+        for (size_t i = 0; i < shards.size(); i++) {
+            const Disk::Team::Part pages{team};
             H[i] = search2(*shards[i], (const u8*)q.data(), q.size());
+        }
     }
     u64 total = 0;
     std::vector<std::pair<size_t, Shard::Snip>> out;
@@ -99,8 +112,10 @@ inline std::vector<u64> Index::count_many(const std::vector<std::string>& qs, in
     std::vector<u64> out(qs.size(), 0);
     const double t0 = now();
     const size_t S = shards.size();
+    Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 64) num_threads(threads)
     for (size_t t = 0; t < qs.size() * S; t++) {
+        const Disk::Team::Part pages{team};
         size_t i = t / S, s = t % S;
         __atomic_fetch_add(&out[i], count2(*shards[s], (const u8*)qs[i].data(), qs[i].size()), __ATOMIC_RELAXED);
     }
@@ -113,8 +128,10 @@ inline std::vector<u64> Index::count_batch(const std::vector<std::string>& qs, i
     std::vector<u64> out(qs.size(), 0);
     const double t0 = now();
     const size_t nb = (qs.size() + B - 1) / B;
+    Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
     for (size_t b = 0; b < nb; b++) {
+        const Disk::Team::Part pages{team};
         const size_t a = b * B, e = std::min(qs.size(), a + B);
         std::vector<BQ> q;
         for (size_t i = a; i < e; i++)
@@ -133,8 +150,10 @@ inline std::vector<u64> Index::count_many_il(const std::vector<std::string>& qs,
     std::vector<u64> out(qs.size(), 0);
     const size_t S = shards.size(), NT = qs.size() * S;
     const size_t BLK = (size_t)G * 8;
+    Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
     for (size_t b0 = 0; b0 < NT; b0 += BLK) {
+        const Disk::Team::Part pages{team};
         size_t nx = b0, end = std::min(NT, b0 + BLK);
         run_tasks(
             G, true,
@@ -174,22 +193,22 @@ inline u64 Index::count_il(const std::string& q) const {
     if (S > 1 && shards[0]->tree.header) {  // segments, each with its own tables: one after another, or
                                             // g_params.segment_threads at a time
         u64 c = 0;
+        Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(std::min<size_t>(S, std::max(1u, g_params.segment_threads))) \
     reduction(+ : c) if (g_params.segment_threads > 1)
-        for (size_t i = 0; i < S; i++)
+        for (size_t i = 0; i < S; i++) {
+            const Disk::Team::Part pages{team};
             c += count2(*shards[i], (const u8*)q.data(), q.size());
+        }
         return c;
-    }
-    if (S == 1 && g_params.tree == 1 && q.size() > 8) {
-        u64 c, p;
-        if (shards[0]->ht_count((const u8*)q.data(), q.size(), c, p))
-            return c;
     }
     const int T = (int)std::min<size_t>(g_params.count_threads, S);
     const int G = (int)((S + T - 1) / std::max(1, T));
     u64 total = 0;
+    Disk::Team team;
 #pragma omp parallel for schedule(static) num_threads(std::max(1, T)) reduction(+ : total) if (T > 1)
     for (int j = 0; j < std::max(1, T); j++) {
+        const Disk::Team::Part pages{team};
         size_t a = S * j / std::max(1, T), e = S * (j + 1) / std::max(1, T), nx = a;
         run_tasks(
             G, true,
@@ -249,8 +268,10 @@ inline bool Index::read_back(const Shard& s, const std::string& q, u64& d0, size
         }
         const int n = (int)cut.size() - 1;
         std::vector<std::vector<u64>> hit(n);
+        Disk::Team team;
 #pragma omp parallel for schedule(static, 1) num_threads(T) if (T > 1)
         for (int i = 0; i < n; i++) {
+            const Disk::Team::Part pages{team};
             const u64 a = cut[i + 1], b = cut[i], pa = s.doc_start[a],
                       pb = b < s.h.ndocs ? s.doc_start[b] : s.text.end();
             std::string own;
@@ -340,8 +361,10 @@ inline bool Index::newest_rows(const Shard& s, u64 lo, u64 hi, u64 d0, size_t k,
         std::sort(rows.begin(), rows.end());
         const int U = (int)std::min<size_t>(T, (rows.size() * 64 + few - 1) / few);
         part.assign(U, {});
+        Disk::Team team;
 #pragma omp parallel for schedule(static, 1) num_threads(U) if (U > 1)
         for (int u = 0; u < U; u++) {
+            const Disk::Team::Part pages{team};
             std::vector<u32> p;
             const size_t a = rows.size() * u / U;
             s.docs_of(&rows[a], rows.size() * (u + 1) / U - a, p);
@@ -381,7 +404,7 @@ inline Index::Ev Index::shard_events(const Shard& s, u64 base, const std::string
     u64 c;
     static thread_local One one;
     if (g_params.tree == 1)
-        find_one(s, p, q.size(), true, one);
+        find_one(s, p, q.size(), one);
     const bool rare = g_params.tree == 1 ? one.H.direct : s.an_rare(p, q.size(), pos);
     if (rare && g_params.tree == 1)
         pos.swap(one.H.pos);
@@ -445,7 +468,7 @@ inline Index::Ev Index::shard_events(const Shard& s, u64 base, const std::string
         return e;
     }
     e.groups = -1;
-    if (g_params.tree == 1 && !rare && !one.z) {  // its rows are known
+    if (g_params.tree == 1 && !rare && (!one.common() || q.size() <= Listing::LONG)) {  // its rows are known
         if (later && !s.row_events && one.occ > 16) {
             *later = one.occ;
             return Ev();
@@ -518,8 +541,10 @@ inline std::vector<Index::Ev> Index::all_events(const std::vector<std::string>& 
     }
     std::sort(todo.rbegin(), todo.rend());
     const int U = all - big < 32 ? 1 : (int)std::min<size_t>(T, todo.size());
+    Disk::Team team;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(U) if (U > 1)
     for (size_t y = 0; y < todo.size(); y++) {
+        const Disk::Team::Part pages{team};
         const size_t x = todo[y].second;
         r[x] = shard_events(*shards[x % S], doc_base[x % S], qs[x / S], most, k);
     }

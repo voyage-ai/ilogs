@@ -41,7 +41,7 @@ while len(Q) < 2000:
         a = r.randrange(len(t) - n)
         Q.append(t[a : a + n])
 c = serve.Cluster(plan)
-while c.raw("e", count=True)["missing"]:  # some are loading
+while c.raw("e", count=True, allow_missing=True)["missing"]:  # some are loading
     time.sleep(0.1)
 q = lambda v, a: round(sorted(v)[min(len(v) - 1, int(a * len(v)))] * 1e6, 1)
 R = {"pieces": P}

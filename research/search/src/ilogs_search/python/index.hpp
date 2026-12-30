@@ -3,6 +3,7 @@
 // filters.hpp (the filters of a query, from Python) and queries.hpp (queries and rankings).
 #pragma once
 #include <dirent.h>
+#include <future>
 #include <map>
 #include <pthread.h>
 #include <set>
@@ -37,7 +38,8 @@ struct Share {
     double until = 1e300;
     std::vector<u32> piece;  // per segment; empty: each is one. What is begun of a piece is done
     size_t done = 0;
-    std::vector<u8> begun;  // per piece
+    enum : u8 { BEGUN = 1, LEFT };  // the first of the two that a piece gets stays: all of it is done here, or nothing
+    std::vector<u8> begun;          // per piece
     std::vector<u32> left;
     bool has(size_t i) const { return mine.empty() || mine[i]; }
     // called for a segment that has to be searched: true if it is left
@@ -45,13 +47,22 @@ struct Share {
         const size_t p = of(i);
         if (begun.size() <= p)
             begun.resize(p + 1);
-        if (done && !begun[p] && now() >= until) {
+        if (begun[p] == LEFT || (done && !begun[p] && now() >= until)) {
+            begun[p] = LEFT;
             left.push_back((u32)i);
             return true;
         }
-        done++;
-        begun[p] = 1;
+        passes(i);
         return false;
+    }
+    // called for a segment that is done without looking at the time
+    void passes(size_t i) {
+        const size_t p = of(i);
+        if (begun.size() <= p)
+            begun.resize(p + 1);
+        done++;
+        if (!begun[p])  // else a segment without a match would let the others of a piece that is left be searched
+            begun[p] = BEGUN;
     }
     size_t of(size_t i) const { return piece.empty() ? i : piece[i]; }
     // after the search: whether the piece of segment i is left
@@ -118,6 +129,7 @@ struct RankPart {
 // question sends for those of the AHEAD parts before it. An index with one segment does not ask.
 struct Sifter {
     static constexpr size_t AHEAD = 4;
+    static constexpr size_t FEWEST = 8, MOST = 64;  // parts that are asked at once for a plain string
     const std::vector<Part>* parts = nullptr;
     Sieved pieces;
     bool on = false;
@@ -125,6 +137,8 @@ struct Sifter {
     mutable std::vector<u32> at;
     mutable std::vector<u8> asked;
     mutable size_t sent = 0;  // the parts from here on are on their way or asked
+    bool plain = false;       // a plain string, and every part has one segment
+    mutable size_t next = 0;  // so many are asked at once the next time
     // fill(Sieved&): adds the strings of the query
     template <class F> void open(const std::vector<Part>& all, size_t segments, F fill) {
         parts = &all;
@@ -142,13 +156,57 @@ struct Sifter {
         may.assign(at.back(), ~0ULL);
         asked.assign(all.size(), 0);
         sent = all.size();
-        send(all.size());
+        plain = pieces.plain() && at.back() == all.size() &&
+                std::all_of(all.begin(), all.end(), [](const Part& p) { return p.bits->text; });
+        next = FEWEST;
+        if (!plain)
+            send(all.size());
+    }
+    // Asks part p and those before it. Two rows of each at a time, and the next two only of those that had both: most
+    // segments are refused by the first few of about ten rows. The reads of many parts wait together
+    void several(size_t p) const {
+        static thread_local std::vector<u32> left;
+        static constexpr size_t FAR = 12;
+        left.clear();
+        for (size_t i = p + 1, n = next; i-- > 0 && n; n--)
+            if (!asked[i]) {
+                left.push_back((u32)i);
+                asked[i] = 1;
+                may[i] = 0;
+            }
+        next = std::min(2 * next, MOST);
+        const auto& rows = pieces.rows;
+        for (size_t r = 0; r < rows.size() && !left.empty(); r += 2) {
+            const u64 x = rows[r].h, y = rows[std::min(r + 1, rows.size() - 1)].h;
+            const auto fetch = [&](size_t i) {
+                const Catalog& c = *(*parts)[left[i]].bits;
+                hint(c.single(x));
+                hint(c.single(y));
+            };
+            const size_t n = left.size();
+            for (size_t i = 0; i < std::min(n, FAR); i++)
+                fetch(i);
+            size_t kept = 0;
+            for (size_t i = 0; i < n; i++) {
+                if (i + FAR < n)
+                    fetch(i + FAR);
+                const Catalog& c = *(*parts)[left[i]].bits;
+                const bool both = *c.single(x) >> (x & 7) & *c.single(y) >> (y & 7) & 1;
+                left[kept] = left[i];
+                kept += both;
+            }
+            left.resize(kept);
+        }
+        for (u32 i : left)
+            may[i] = 1;
     }
     void send(size_t p) const {
         while (sent && sent + AHEAD > p)
             pieces.fetch(*(*parts)[--sent].bits);
     }
     const u64* ask(size_t p) const {
+        if (!asked[p] && plain)
+            several(p);
         if (!asked[p]) {
             send(p);
             pieces.keep(*(*parts)[p].bits, &may[at[p]]);
@@ -159,6 +217,10 @@ struct Sifter {
     void ask_all() const {  // before several threads ask
         for (size_t p = on ? parts->size() : 0; p-- > 0;)
             ask(p);
+    }
+    // true: no event of segment i can match, and that is known without reading anything
+    bool refused(size_t i) const {
+        return on && plain && i < parts->size() && (*parts)[i].first == i && asked[i] && !may[i];
     }
     // true: no event of segment i can match
     bool refuses(size_t i) const {
@@ -174,12 +236,57 @@ struct Sifter {
         return !(ask(p - 1)[j >> 6] >> (j & 63) & 1);
     }
 };
+// The strings that an expression needs: a match holds all strings of one of the ways. The bits of the segments say
+// "maybe" too often, as they know only pieces. A segment itself can say for sure that it has no such string, in some
+// lookups; an automaton for it takes many times longer to make
+struct Needed {
+    Strs strings;  // each once
+    std::vector<std::vector<u32>> ways;
+    void set(const std::vector<Strs>& all) {
+        if (std::any_of(all.begin(), all.end(), [](const Strs& x) { return x.empty(); }))
+            return;  // a way that needs none
+        std::map<std::string, u32> at;
+        for (auto& needs : all) {
+            std::vector<u32> way;
+            for (std::string x : needs) {
+                // The index does not count the separator after the last event of a segment, so an end that only this
+                // event has would seem missing: asked without the separator
+                while (!x.empty() && (u8)x.back() == 0xFF)
+                    x.pop_back();
+                if (x.empty())
+                    continue;
+                const auto [i, fresh] = at.emplace(x, (u32)strings.size());
+                if (fresh)
+                    strings.push_back(x);
+                way.push_back(i->second);
+            }
+            // the longest first: it is the one most likely not there
+            std::sort(way.begin(), way.end(), [&](u32 x, u32 y) { return strings[x].size() > strings[y].size(); });
+            ways.push_back(std::move(way));
+        }
+    }
+    // true: no event of the segment can match
+    bool missing_in(const Shard& s) const {
+        if (ways.empty())
+            return false;
+        thread_local std::vector<u8> known;  // per string: 0 not looked up yet, 1 there, 2 not there
+        known.assign(strings.size(), 0);
+        const auto has = [&](u32 i) {
+            if (!known[i])
+                known[i] = count2(s, (const u8*)strings[i].data(), strings[i].size()) ? 1 : 2;
+            return known[i] == 1;
+        };
+        return std::none_of(ways.begin(), ways.end(),
+                            [&](const std::vector<u32>& way) { return std::all_of(way.begin(), way.end(), has); });
+    }
+};
 // The expression and the string with typos of a query, compiled once for all segments, and the segments that its
 // strings leave
 struct Compiled {
     std::shared_ptr<Fuzzy> fuzzy;
     std::shared_ptr<Regex> regex;
     Sifter sift;
+    Needed needed;
 };
 // What one segment gave: its events and numbers, and what shown() needs to mark the matches in their texts
 struct SegmentAnswer {
@@ -328,9 +435,33 @@ struct Index {
                     dirs.push_back(path + "/" + e->d_name);
             closedir(d);
             std::sort(dirs.begin(), dirs.end());
+            if (dirs.empty())
+                throw std::runtime_error("no index at " + path +
+                                         ": it has no hdr.bin, as a segment has, and no folders shard_*");
         }
         for (auto& d : dirs)
             attach(d, ram);
+    }
+    // of every segment what tells its events from others: how many, and the checksum of their text ("": it has none)
+    std::vector<std::pair<u64, std::string>> contents() const {
+        std::vector<std::pair<u64, std::string>> v;
+        for (auto* s : shards) {
+            const SumsFile* const f = s->sums ? s->sums->find("text.bin") : nullptr;
+            v.push_back({s->h.ndocs, f ? std::to_string(f->all) : ""});
+        }
+        return v;
+    }
+    // of every segment what is the same only for copies: the checksums of its text and metadata, with their order
+    // ("": it has none). No file is read for it
+    std::vector<std::string> copy_marks() const {
+        std::vector<std::string> v;
+        for (auto* s : shards) {
+            v.emplace_back();
+            for (const char* x : {"text.bin", "doff.bin", "moff.bin", "meta.zst"})
+                if (const SumsFile* const f = s->sums ? s->sums->find(x) : nullptr)
+                    v.back() += std::to_string(f->size) + "." + std::to_string(f->all) + " ";
+        }
+        return v;
     }
     // one more segment, after the others: its events count as newer
     void attach(const std::string& dir, bool ram) {
@@ -341,14 +472,24 @@ struct Index {
                 fprintf(stderr, "open %s: %.3f s\n", what, now() - open_t);
             open_t = now();
         };
+        // add.py makes this file first, and ilogs_check removes it when all others are on the disk
+        if (!access((dir + "/unfinished").c_str(), F_OK) && access((dir + "/sums.bin").c_str(), F_OK))
+            throw std::runtime_error(dir + " is not finished: its build still runs or was ended. Build it again");
         auto s = std::make_shared<Shard>();
         s->open(dir, ram);
         took("s");
+        // the two that read most, at the same time; a small file is not worth the threads
+        auto w = std::make_shared<Words>();
+        const auto words = [&, n = s->h.ndocs] {
+            w->open(dir, ram, n);
+            g_disk.settle();
+        };
+        const bool beside = !access((dir + "/words.bin").c_str(), F_OK) && file_size(dir + "/words.bin") > 64 << 20;
+        std::future<void> done = std::async(beside ? std::launch::async : std::launch::deferred, words);
         auto c = std::make_shared<Cols>();
         c->open(dir, ram, s->h.ndocs);
         took("c");
-        auto w = std::make_shared<Words>();
-        w->open(dir, ram, s->h.ndocs);
+        done.get();
         took("w");
         auto gr = std::make_shared<Grams>();
         gr->open(dir, ram, s->h.ndocs);
@@ -415,6 +556,7 @@ struct Index {
         odd_of(shards.size() - 1, true);
         bits_of(shards.size() - 1, ram);
         ranks_of(shards.size() - 1, ram);
+        g_disk.settle();
     }
     // the bits of segment i alone, after those of the segments before it; without them the segment is always asked
     void bits_of(size_t i, bool ram) {
@@ -422,7 +564,9 @@ struct Index {
         auto bits = std::make_shared<Catalog>();
         if (!switches().no_route && bits->open(s.dir + "/route.bin", ram) && bits->h->segments == 1 &&
             bits->facts[0].text == s.h.n && bits->facts[0].events == s.h.ndocs)
-            parts.push_back({bits, i});  // else as if it had not been built
+            parts.push_back({bits, i});
+        else if (bits->file.p)  // as if it had not been built
+            Region::left_aside(s.dir + "/route.bin");
     }
     // the same for the words of segment i; without them a ranking opens it always
     void ranks_of(size_t i, bool ram) {
@@ -431,6 +575,8 @@ struct Index {
         if (!switches().no_ranks && lists[i]->h && x->open(s.dir + "/ranks.bin", ram) && x->h->segments == 1 &&
             x->seg[0].text == s.h.n && x->seg[0].events == s.h.ndocs)
             ranks.push_back({x, i});
+        else if (x->file.p)
+            Region::left_aside(s.dir + "/ranks.bin");
     }
     // the same index with the bits of many segments in one file each (ilogs_route merge), in place of their own. A file
     // that is not made from the bits of segments that follow each other here is left out
@@ -548,6 +694,13 @@ struct Index {
         o->grams.resize(n);
         o->sets.resize(n);
         o->marks.resize(n);
+        // those of segments that are gone would keep their files open
+        o->shapes.erase(std::remove_if(o->shapes.begin(), o->shapes.end(),
+                                       [&](const auto& x) {
+                                           return std::none_of(o->shards.begin(), o->shards.end(),
+                                                               [&](const Shard* s) { return s->shapes == x.get(); });
+                                       }),
+                        o->shapes.end());
         while (!o->parts.empty() && o->parts.back().end() > n)
             o->parts.pop_back();
         for (size_t i = o->parts.empty() ? 0 : o->parts.back().end(); i < n; i++)
@@ -628,7 +781,7 @@ struct Index {
                 for (auto& y : c)
                     for (auto& s : shards)
                         if (s->listed && Listing::fits((const u8*)y.data(), y.size()))
-                            s->listed.page_of((const u8*)y.data(), y.size());
+                            s->listed.ask((const u8*)y.data(), y.size());
     }
     void run(Ask& a, Answer& ans) const;
     void compile(const Ask& a, Compiled& c) const;
@@ -691,6 +844,8 @@ struct Index {
                 f.push_back(s->dir + "/mx.bin");
             if (s->row_events)
                 f.push_back(s->dir + "/rows.bin");
+            if (s->listed)
+                f.push_back(s->dir + "/listed.bin");
             if (s->starts)
                 f.push_back(s->dir + "/starts.bin");
             if (std::ifstream(s->dir + "/near.bin").good())

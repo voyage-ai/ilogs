@@ -14,6 +14,7 @@
 //  is read to be sure. What is found nowhere here is in no event, except pairs in MAXP events or more
 #pragma once
 #include "index/shard.hpp"
+#include <exception>
 #include <cmath>
 #include <functional>
 #include <mutex>
@@ -150,7 +151,8 @@ struct Words {
         r.open_file(dir + "/words.bin", ram);
         h = (const WdHeader*)r.p;
         if (h->magic != WD_MAGIC || h->ndocs != ndocs)
-            throw std::runtime_error("bad words.bin " + dir);
+            throw std::runtime_error(Region::unfit(dir + "/words.bin"));
+        h = (const WdHeader*)r.held(0, sizeof(WdHeader));
         nz = zones(ndocs);
         tsize = top_bytes(nz);
         const u8* p = r.p + sizeof(WdHeader);
@@ -170,20 +172,41 @@ struct Words {
         one = (const WdOne*)part(h->nones * sizeof(WdOne));
         d = p;
         most16.assign(h->ntops * size16(), 0);
-#pragma omp parallel for schedule(static) num_threads(16)
-        for (u64 t = 0; t < h->ntops; t++)
-            for (u64 z = 0; z < nz; z++) {
-                u8& m = most16[t * size16() + z / 16];
-                m = std::max(m, tops[t * tsize + z]);
-            }
+        // rows of 2 MB at a time, by several threads: this is the largest part that opening an index reads
+        const u64 rows = std::max<u64>(1, (2 << 20) / tsize);
+        std::exception_ptr failed;
+#pragma omp parallel num_threads(16)
+        {
+            std::vector<u8> room;
+#pragma omp for schedule(dynamic, 1)
+            for (u64 t0 = 0; t0 < h->ntops; t0 += rows)
+                try {
+                    const u64 t1 = std::min(h->ntops, t0 + rows);
+                    const u8* x = r.piece(tops - r.p + t0 * tsize, (t1 - t0) * tsize, room);
+                    for (u64 t = t0; t < t1; t++, x += tsize)
+                        for (u64 z = 0; z < nz; z++) {
+                            u8& m = most16[t * size16() + z / 16];
+                            m = std::max(m, x[z]);
+                        }
+                } catch (...) {
+#pragma omp critical(words_open)
+                    failed = std::current_exception();
+                }
+        }
+        if (failed)
+            std::rethrow_exception(failed);
     }
     const WdWord* find(const std::string& x) const {
         if (!h || !h->nwords)
             return nullptr;
         const u64 q = whash((const u8*)x.data(), (u32)x.size()), g = q >> (64 - h->wbits);
+        hint(wf + g);
+        hint(w + wf[g]);
+        also_read(w + wf[g + 1]);
         for (const WdWord *e = w + wf[g], *z = w + wf[g + 1]; e < z; e++)
             if (e->h == q) {
                 const u8* t = tx + e->text;
+                hint(t);
                 if (t[0] == x.size() && !memcmp(t + 1, x.data(), x.size()))
                     return e;
             }
@@ -218,6 +241,11 @@ struct Words {
         if (!h || !h->nrare)
             return nullptr;
         const u64 q = whash((const u8*)x.data(), (u32)x.size()), g = q >> (64 - h->rbits), f = (q << h->rbits) >> 24;
+        hint(rf + g);
+        also_read(rf + g + 1);
+        hint(ls + rf[g]);
+        hint(ls + rf[g + 1]);
+        hint_pages(ls + rf[g], rf[g + 1] - rf[g] + 8);
         for (const u8 *p = ls + rf[g], *e = ls + rf[g + 1]; p < e;) {
             u64 y;
             memcpy(&y, p, 8);
@@ -239,6 +267,8 @@ struct Words {
             return;
         const u64 q = whash((const u8*)x.data(), (u32)x.size()), g = q >> (64 - h->obits);
         const u8 f = (u8)((q << h->obits) >> 56);
+        hint(of + g);
+        hint(one + of[g]);
         for (u32 i = of[g]; i < of[g + 1]; i++)
             if (one[i].fp == f)
                 d.push_back(one[i].doc);
@@ -353,6 +383,8 @@ struct Words {
     static u32 decode(const WdBlock& k, const u8* data, u32 n, u32* doc, const u8*& fac) {
         const u8* p = data + k.at;
         const u32 z = k.bits;
+        hint(p);
+        hint(p + ((u64)n * z >> 3) + n);
         u32 v = k.first;
         doc[0] = v;
         const u64 mask = z >= 32 ? 0xFFFFFFFFULL : (1ULL << z) - 1;

@@ -10,6 +10,7 @@
 // when others took its core
 #pragma once
 #include <linux/futex.h>
+#include "core/disk.hpp"
 #include "core/switches.hpp"
 #include <sched.h>
 #include <sys/syscall.h>
@@ -255,6 +256,7 @@ struct Crew {
                     wake(*j);
                 try {
                     (*j->f)(++j->id);
+                    g_disk.settle();
                 } catch (...) {
                     if (!j->bad.exchange(true))
                         j->err = std::current_exception();

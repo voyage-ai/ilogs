@@ -5,6 +5,34 @@
 
 namespace ilogs_search {
 
+// For the methods of an index: compares the pages that a call read from a disk before Python gets its answer
+struct Settled {
+    ~Settled() noexcept(false) {
+        if (!std::uncaught_exceptions())
+            g_disk.settle();
+    }
+};
+struct [[gnu::visibility("hidden")]] SettledAlone {  // the same for one that needs no GIL
+    py::gil_scoped_release g;
+    Settled s;
+};
+// A class or module of Python whose functions all do that
+template <class To> struct Checked {
+    To to;
+    template <class... A> Checked& def(const char* name, A&&... a) {
+        constexpr bool own = (std::is_same_v<std::decay_t<A>, py::call_guard<SettledAlone>> || ...);
+        if constexpr (own)
+            to.def(name, std::forward<A>(a)...);
+        else
+            to.def(name, std::forward<A>(a)..., py::call_guard<Settled>());
+        return *this;
+    }
+    template <class F> Checked& def_property_readonly(const char* name, F&& f) {
+        to.def_property_readonly(name, std::forward<F>(f));
+        return *this;
+    }
+};
+
 static bool shown(const Index& ix, const std::vector<u64>& top, std::vector<Shown>& v) {
     v.resize(top.size());
     for (size_t j = 0; j < top.size(); j++) {
@@ -117,6 +145,7 @@ static void answer(const Index& ix, Args& r, Answer& x, std::vector<Shown>* v, s
         shown(ix, x.top, *v);
         show(*v, &r.find, width);
     }
+    g_disk.settle();
 }
 
 }  // namespace ilogs_search

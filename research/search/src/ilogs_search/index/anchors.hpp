@@ -3,24 +3,26 @@
 // occurs, so its occurrences are among the positions of its rarest anchor, and are found by comparing the text there.
 // Layout: header; directory of 2^b buckets (how many strings with several positions and with one come before each);
 // the buckets, each in one piece; the lists. A bucket of S strings with several positions and O with one:
-//   16-bit fingerprints (the hash bits below the bucket) of the S, then of the O, each sorted
-//   S times 2 bytes: the number of positions (0: more than the limit)
-//   S times 9 bytes: the first position (36 bits) and 36 bits more
-//   O times 5 bytes: the position
-// so a string with several takes 13 bytes, one with one 7, and a bucket starts at 13 and 7 times the directory's
+//   the first 8 bits of the fingerprints (the 12 hash bits below the bucket) of the S, then of the O, each sorted
+//   S times 10 bytes: the first position (36 bits), the last 4 bits of the fingerprint; 36 bits more, 4 bits for the
+//                     number of positions (count_of)
+//   O times 5 bytes: the position, the last 4 bits of the fingerprint
+// so a string with several takes 11 bytes, one with one 6, and a bucket starts at 11 and 6 times the directory's
 // numbers. Repeated text makes most strings occur several times, and the positions of many of them differ by the same
-// amounts: a list holds positions 1.. minus the first one, 5 bytes each, once for all strings that share it. The 36
-// bits more are the place of the list, or the second position minus the first for a string with two.
+// amounts, so these are stored once for all strings that share them. The 36 bits more are the place of this list, or
+// the second position minus the first for a string with two. A list: the number of positions (u16) if the 4 bits do not
+// tell it | per position after the first 2 bits, how many bytes less 2 its distance to the one before takes | these
+// distances.
 #pragma once
 #include <unistd.h>
 #include "core/files.hpp"
 
 namespace ilogs_search {
 
-constexpr u64 AN_MAGIC = 0x3272686e61787366ULL;            // "fsxanhr2"
+constexpr u64 AN_MAGIC = 0x3372686e61787366ULL;            // "fsxanhr3"
 constexpr u64 AN_M36 = (1ULL << 36) - 1, AN_MOST = 65534;  // AN_MOST: the highest limit of positions per string
 struct AnHeader {
-    // nent: positions of all strings (at most lim + 1 each); units: 5-byte units of the lists
+    // nent: positions of all strings (at most lim + 1 each); units: bytes of the lists
     u64 magic = AN_MAGIC, k = 0, w = 0, b = 0, nent = 0, lim = 0, all = 0, multi = 0, single = 0, units = 0;
 };
 struct AnBucket {
@@ -157,7 +159,7 @@ struct Anchors {
             throw std::runtime_error("an.bin of an older layout (build it again with ilogs_anchor): " + dir);
         buckets = (const AnBucket*)(file.p + sizeof(AnHeader));
         strings = (const u8*)(buckets + (1ULL << header->b) + 1);
-        lists = strings + (13 * header->multi + 7 * header->single + 7) / 8 * 8;
+        lists = strings + table_bytes(header->multi, header->single);
     }
     explicit operator bool() const { return header; }
     // the shortest pattern that surely holds an anchor
@@ -167,24 +169,77 @@ struct Anchors {
         memcpy(&v, p, 5);
         return v;
     }
-    // The positions of one anchor of a pattern, increasing; off: where the anchor starts in the pattern
+    static constexpr u32 MULTI = 11, SINGLE = 6, FP_BITS = 12;  // bytes per string
+    // the buckets before a place with so many strings before it, and all of them
+    static u64 place(u64 multi, u64 single) { return MULTI * multi + SINGLE * single; }
+    static u64 table_bytes(u64 multi, u64 single) { return (place(multi, single) + 7) / 8 * 8; }
+    // The number of positions in 4 bits: itself up to 12, or the first of 64, 256 and AN_MOST that is not less (the
+    // list starts with the number then); 0: more than the limit
+    static u32 count_code(u64 n) { return n <= 12 ? (u32)n : n <= 64 ? 13 : n <= 256 ? 14 : 15; }
+    static u32 count_of(u32 code, u32 lim) {
+        return code <= 12 ? code : std::min(lim, code == 13 ? 64u : code == 14 ? 256u : lim);
+    }
+    // The positions of one anchor of a pattern; off: where the anchor starts in the pattern
     struct Run {
-        u32 n = 0, off = 0;
+        u32 n = 0, off = 0;        // n: at most so many positions
         u64 first = 0, step = 0;   // step: the second position minus the first when there are two
-        const u8* more = nullptr;  // positions 1.. minus the first (three or more)
-        inline u64 at(u32 i) const { return !i ? first : more ? first + unit(more + 5 * (i - 1)) : first + step; }
-    };
-    // where fingerprint f stands among the n of a bucket (each occurs once), or n
-    static inline u32 find(const u8* p, u32 n, uint16_t f) {
-        const __m512i F = _mm512_set1_epi16((short)f);
-        for (u32 i = 0; i < n; i += 32) {
-            const u32 left = n - i;
-            const __mmask32 in = left >= 32 ? ~0u : (1u << left) - 1;
-            const u32 eq = _mm512_mask_cmpeq_epi16_mask(in, _mm512_maskz_loadu_epi16(in, p + 2 * i), F);
-            if (eq)
-                return i + (u32)__builtin_ctz(eq);
+        const u8* more = nullptr;  // the list (three or more)
+        bool counted = false;      // the list starts with their number
+        // all of them, increasing
+        void get(std::vector<u64>& o) const {
+            u32 k = n;
+            const u8* p = more;
+            if (counted) {
+                k = p[0] | (u32)p[1] << 8;
+                p += 2;
+            }
+            o.resize(k);
+            if (!k)
+                return;
+            u64 x = o[0] = first;
+            if (!more) {
+                if (k == 2)
+                    o[1] = first + step;
+                return;
+            }
+            const u8 *size = p, *d = p + (k + 2) / 4;
+            for (u32 i = 1; i < k; i++) {
+                const u32 s = size[(i - 1) / 4] >> 2 * ((i - 1) % 4) & 3;
+                u64 v;
+                memcpy(&v, d, 8);
+                o[i] = x += v & ((1ULL << (16 + 8 * s)) - 1);
+                d += 2 + s;
+            }
+            hint_pages(more, d + 6 - more);  // on a disk: all that was read is compared
         }
-        return n;
+        // the bytes of a list of these positions, to o
+        static void put(const u64* x, u32 n, std::string& o) {
+            if (count_code(n) > 12) {
+                o.push_back((char)n);
+                o.push_back((char)(n >> 8));
+            }
+            const size_t sizes = o.size();
+            o.resize(sizes + (n + 2) / 4);
+            for (u32 i = 1; i < n; i++) {
+                const u64 v = x[i] - x[i - 1];
+                const u32 s = v < 1ULL << 16 ? 0 : v < 1ULL << 24 ? 1 : v < 1ULL << 32 ? 2 : 3;
+                o[sizes + (i - 1) / 4] = (char)((u8)o[sizes + (i - 1) / 4] | s << 2 * ((i - 1) % 4));
+                o.append((const char*)&v, 2 + s);
+            }
+        }
+        static u64 bytes(const u64* x, u32 n) {
+            u64 k = (count_code(n) > 12 ? 2 : 0) + (n + 2) / 4;
+            for (u32 i = 1; i < n; i++) {
+                const u64 v = x[i] - x[i - 1];
+                k += 2 + (v >= 1ULL << 16) + (v >= 1ULL << 24) + (v >= 1ULL << 32);
+            }
+            return k;
+        }
+    };
+    // the strings among the n of a bucket whose fingerprints start with the 8 bits f, a bit each: from i on, up to 64
+    static inline u64 like(const u8* p, u32 i, u32 n, u8 f) {
+        const u64 in = n - i >= 64 ? ~0ULL : (1ULL << (n - i)) - 1;
+        return _mm512_mask_cmpeq_epi8_mask(in, _mm512_maskz_loadu_epi8(in, p + i), _mm512_set1_epi8((char)f));
     }
     // The two rarest anchors of a pattern of at least min_length() bytes. n of the best one: 0: the pattern does not
     // occur; more than the table's limit: unusable. Every occurrence of the pattern has an entry of each of its
@@ -226,46 +281,70 @@ struct Anchors {
             for (u32 x = round; x < na && np < G; x += st) {
                 const u64 h = an_key(q + sel[x], K);
                 p[np].x = h >> (64 - b);
-                p[np].fp = (u32)(h >> (48 - b)) & 0xFFFF;
+                p[np].fp = (u32)(h >> (64 - FP_BITS - b)) & ((1u << FP_BITS) - 1);
                 p[np].off = sel[x];
                 hint(buckets + p[np].x);
                 np++;
             }
             done += np;
-            for (u32 i = 0; i < np; i++) {  // the whole bucket: about 150 bytes
+            for (u32 i = 0; i < np; i++) {  // the whole bucket: about 120 bytes
                 const AnBucket a = buckets[p[i].x], e = buckets[p[i].x + 1];
                 p[i].nm = e.multi - a.multi;
                 p[i].ns = e.single - a.single;
-                p[i].at = strings + 13 * (u64)a.multi + 7 * (u64)a.single;
-                const u32 len = 13 * p[i].nm + 7 * p[i].ns;
+                p[i].at = strings + place(a.multi, a.single);
+                also_read(&buckets[p[i].x + 1]);
+                const u32 len = (u32)place(p[i].nm, p[i].ns);
                 if (len) {
+                    hint_pages(p[i].at, len);
                     hint(p[i].at);
                     for (u32 y = 64; y < std::min<u32>(len, 384); y += 64)
                         hint(p[i].at + y);
                     hint(p[i].at + std::min<u32>(len, 384) - 1);
                 }
             }
+            Run found[G];
+            u32 least = ~0u;
             for (u32 i = 0; i < np; i++) {
-                Run r;
+                Run& r = found[i];
                 r.off = p[i].off;
-                const u32 nm = p[i].nm, nb = nm + p[i].ns, y = nb ? find(p[i].at, nb, (uint16_t)p[i].fp) : 0;
-                const u8* z = p[i].at + 2 * nb;
-                if (y < nm) {
-                    u64 v;
-                    uint16_t c;
-                    memcpy(&c, z + 2 * y, 2);
-                    memcpy(&v, z + 2 * nm + 9 * y, 8);
-                    const u64 w = v >> 36 | (u64)z[2 * nm + 9 * y + 8] << 28;
-                    r.first = v & AN_M36;
-                    r.n = c ? c : lim;  // 0: too common
-                    if (c == 2)
-                        r.step = w;
-                    else if (c)
-                        r.more = lists + 5 * w;
-                } else if (y < nb) {
-                    r.n = 1;
-                    r.first = unit(z + 11 * nm + 5 * (y - nm));
+                const u32 nm = p[i].nm, nb = nm + p[i].ns, last = p[i].fp & 15;
+                const u8* const z = p[i].at + nb;
+                for (u32 a = 0; a < nb && !r.n; a += 64)
+                    for (u64 eq = like(p[i].at, a, nb, (u8)(p[i].fp >> 4)); eq; eq &= eq - 1) {
+                        const u32 y = a + (u32)__builtin_ctzll(eq);
+                        const u64 v = unit(y < nm ? z + 10 * y : z + 10 * nm + 5 * (y - nm));
+                        if (v >> 36 != last)
+                            continue;
+                        r.first = v & AN_M36;
+                        r.n = 1;
+                        if (y < nm) {
+                            const u64 w = unit(z + 10 * y + 5);
+                            const u32 c = (u32)(w >> 36);
+                            r.n = c ? count_of(c, lim - 1) : lim;  // 0: too common
+                            r.counted = c > 12;
+                            if (c == 2)
+                                r.step = w & AN_M36;
+                            else if (c)
+                                r.more = lists + (w & AN_M36);
+                        }
+                        break;
+                    }
+                if (r.n <= 1) {  // nothing is rarer: the others need no look
+                    r1 = r;
+                    return;
                 }
+                least = std::min(least, r.n);
+            }
+            if (least > 12) {  // none is rare: the exact numbers, at the start of the lists, tell the best
+                for (u32 i = 0; i < np; i++)
+                    if (found[i].counted)
+                        hint(found[i].more);
+                for (u32 i = 0; i < np; i++)
+                    if (found[i].counted)
+                        found[i].n = found[i].more[0] | (u32)found[i].more[1] << 8;
+            }
+            for (u32 i = 0; i < np; i++) {
+                const Run& r = found[i];
                 if (r.n < r1.n) {
                     r2 = r1;
                     r1 = r;

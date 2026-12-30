@@ -29,13 +29,13 @@ struct Typos {
         u64 magic = 0;
         std::ifstream(f, std::ios::binary).read((char*)&magic, 8);
         if (magic == TY_OLD)
-            return;
+            return Region::left_aside(f);
         r.open_file(f, ram);
         if (r.n < PAGE)
-            throw std::runtime_error("bad " + f);
+            throw std::runtime_error(Region::unfit(f));
         set(r.p);
         if (h->magic != TY_MAGIC || h->n != n || r.n < bytes(*h))
-            throw std::runtime_error("bad " + f);
+            throw std::runtime_error(Region::unfit(f));
         h = (const TyHeader*)r.held(0, sizeof(TyHeader));
         num = r.held(num - r.p, 256);
         split = (const u64*)r.held((const u8*)split - r.p, SPLIT * 8);
@@ -96,9 +96,13 @@ struct Typos {
             hint(t.F + at + ((c ^ x) >> 6));
             return true;
         });
+        all_asked();
     }
     static bool eights_occur(const Typos& t, const u8* q, size_t m) {
-        return t.eights(q, m, [&](u64 at, u32 x, u8 c) { return t.has(at, x, c); });
+        return t.eights(q, m, [&](u64 at, u32 x, u8 c) {
+            also_read(t.F + at + ((c ^ x) >> 6));
+            return t.has(at, x, c);
+        });
     }
     // the bytes at a place, bit c for byte c
     __m256i set(u64 at, u32 x) const {
@@ -125,6 +129,9 @@ struct Typos {
     // byte c before string number i, or null
     const TyNext* find(u64 i, u8 c) const {
         const TyNext *a = e + at[i], *b = e + at[i + 1];
+        also_read(at + i);
+        if (a < b)
+            hint_pages(a, (b - a) * sizeof *a);
         const TyNext* x = std::lower_bound(a, b, c, [](const TyNext& t, u8 c) { return (u8)(t.hi >> 24) < c; });
         return x < b && x->hi >> 24 == c ? x : nullptr;
     }

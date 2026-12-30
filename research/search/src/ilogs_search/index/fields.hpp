@@ -2,6 +2,7 @@
 // the fields when it is opened.
 #pragma once
 #include "core/switches.hpp"
+#include <utility>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -37,6 +38,36 @@ struct Counts;
 struct Runs;
 struct SessionFiles;
 struct Peaks;
+// The events of every session of a segment, for logs in which many agents write at the same time and the events of a
+// session are far apart. Made when it is first asked for, 4 bytes per event
+struct SessionEvents {
+    std::vector<u32> start, events;  // those of session number k: events[start[k] .. start[k + 1]), ascending
+    SessionEvents(const Col& s, u64 n) : start(s.values.size() + 1, 0), events(n) {
+        const size_t values = s.values.size();
+        const int pieces = (int)std::max<u64>(1, std::min<u64>(8, n / (4 * values + 100000)));
+        std::vector<std::vector<u32>> at(pieces);
+        const auto from = [&](int p) {
+            return n * p / pieces;
+        };
+#pragma omp parallel for schedule(static, 1) num_threads(pieces)
+        for (int p = 0; p < pieces; p++) {
+            at[p].assign(values, 0);
+            for (u64 d = from(p); d < from(p + 1); d++)
+                at[p][s.at(d)]++;
+        }
+        u32 sum = 0;
+        for (size_t k = 0; k < values; k++) {
+            start[k] = sum;
+            for (auto& x : at)
+                sum += std::exchange(x[k], sum);
+        }
+        start[values] = sum;
+#pragma omp parallel for schedule(static, 1) num_threads(pieces)
+        for (int p = 0; p < pieces; p++)
+            for (u64 d = from(p); d < from(p + 1); d++)
+                events[at[p][s.at(d)]++] = (u32)d;
+    }
+};
 struct Cols {
     std::vector<std::string> scored;       /* fields of scores.bin */
     Region r, r2, r3, names, swarm_names;  // the last two: the names of the values
@@ -47,6 +78,22 @@ struct Cols {
     u64 n = 0;
     Array<u32> tiny;                        // of open.bin, for python/index.hpp
     Array<std::pair<u32, u32>> ses;         // first and last + 1 document of every session number
+    // whether events of other sessions lie between those of a session
+    bool sessions_mixed() const {
+        std::call_once(mixed_once, [&] {
+            const auto x = c.find("session");
+            for (size_t k = 1; x != c.end() && !mixed && k < ses.size(); k++)
+                mixed = ses[k].first < ses[k].second && ses[k].second - ses[k].first != x->second.count[k];
+        });
+        return mixed;
+    }
+    const SessionEvents& session_events() const {
+        std::call_once(events_once, [&] { events = std::make_unique<SessionEvents>(c.at("session"), n); });
+        return *events;
+    }
+    mutable std::once_flag mixed_once, events_once;
+    mutable bool mixed = false;
+    mutable std::unique_ptr<const SessionEvents> events;
     std::map<u32, std::vector<u32>> extra;  // tool code -> events that call it after another one
     static constexpr u64 Z = 4096;
     std::map<std::string, Array<std::pair<u64, u64>>> zone;
@@ -127,10 +174,10 @@ struct Cols {
         std::ifstream f(dir + "/swarm.txt");
         if (!f)
             return;
-        swarm_names.open_file(dir + "/swarm.vals", ram);
+        swarm_names.open_whole(dir + "/swarm.vals", ram);
         Region file;  // needed only while the columns are made
         if (!shelf)
-            file.open_file(dir + "/swarm.bin", false);
+            file.open_whole(dir + "/swarm.bin", false);
         std::string name, type;
         u64 off, cnt, nv, to = 0;
         while (f >> name >> type >> off >> cnt >> nv) {
@@ -162,7 +209,7 @@ struct Cols {
             std::string nm, ty;
             u64 off, cnt, nv;
             if (f)
-                r2.open_file(dir + "/scores.bin", ram);  // classifier scores (scores.py)
+                r2.open_whole(dir + "/scores.bin", ram);  // classifier scores (scores.py)
             if (!shelf)
                 hint_pages(r2.p, r2.n);  // read whole when an index is opened without open.bin
             while (f >> nm >> ty >> off >> cnt >> nv) {
@@ -181,12 +228,12 @@ struct Cols {
         if (!f && !n)
             return;  // name type offset n nvalues
         if (f)
-            r.open_file(dir + "/cols.bin", ram);
+            r.open_whole(dir + "/cols.bin", ram);
         if (!shelf)
             hint_pages(r.p, r.n);
         n = ndocs;
         if (f)
-            names.open_file(dir + "/cols.vals", ram);
+            names.open_whole(dir + "/cols.vals", ram);
         std::string name, type;
         u64 off, cnt, nv, to = 0;
         const u32 *xt = nullptr, *xo = nullptr, *xd = nullptr;

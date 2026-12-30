@@ -2,21 +2,26 @@
 // Builds the text index of the segments listed in PLAN (one line per segment: OUT_DIR PREFIX...): the suffix array of
 // the text (phrases.hpp: only its distinct phrases are sorted), from it the BWT in runs with
 // the marks of the rows whose text position k * S is stored (wt.bin), these positions (samp.bin) and the starts of the
-// events (doff.bin, moff.bin). With ILOGS_DA_DIR also what other files need of the order of the suffixes: rows.bin, and
-// the frequent strings for ilogs_starts and ilogs_heavy, as lists in that directory (use one in memory, such as
-// /dev/shm); then "[rows] OUT_DIR" is printed. TEXTREF=1: write parts.txt (the prepare parts hold text and metadata)
+// events (doff.bin, moff.bin). With ILOGS_LISTS also what other files need of the order of the suffixes: rows.bin, and
+// the frequent strings for ilogs_heavy, in the files that it names (list_name in prefixes.hpp);
+// then "[rows] OUT_DIR" is printed. TEXTREF=1: write parts.txt (the prepare parts hold text and metadata)
 // instead of copying them to text.bin / meta.bin. Prints "[step] name: seconds", "shard ... text_bytes N" and, when
 // the text index is written, "[index] OUT_DIR". The first and fourth argument are fixed (earlier versions had choices).
 // With TEXTREF the files that need no sorting (parts.txt, doff.bin, moff.bin and a first hdr.bin) are written as soon
 // as the text is read, and "[early] OUT_DIR" is printed: from then on the builders that read only the events can run
 // (ILOGS_TEXT_ONLY), while the suffixes are sorted.
+// ILOGS_TREE=1 (with TEXTREF and ILOGS_LISTS): it also does what ilogs_heavy does, from the lists,
+// rows.bin and the BWT that it has in memory while these are written; only the filter for ilogs_typos is left. It needs
+// cols.bin of fields.py and waits for it.
 #include "builders.hpp"
+#include "heavy.hpp"
 #include "phrases.hpp"
 #include "prefixes.hpp"
 #include "rows_table.hpp"
 #include <fstream>
 #include <future>
 #include <map>
+#include <malloc.h>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -24,6 +29,8 @@
 using namespace ilogs_search;
 
 constexpr u64 PAD = 128;  // bytes after the text that can be read
+
+static bool g_textref = false;
 
 struct Job {
     std::string out;
@@ -38,6 +45,7 @@ struct Stage1 {
     u8* Mt = nullptr;
     u64* Mo = nullptr;
     std::vector<u64> tb, mb;  // text / meta base offset of each part
+    std::future<void> text;   // with TEXTREF: writes text.bin
     uint32_t* SP = nullptr;   // the stored positions, divided by S
     u64 nsp = 0;
     Line* MK = nullptr;
@@ -63,7 +71,7 @@ static void read_chunks(Stage1& st, int threads) {
     st.mb = mb;
     st.T = big_alloc(st.n + PAD);
     st.D = (u64*)big_alloc(st.ndocs * 8);
-    st.Mt = big_alloc(st.msz);
+    st.Mt = g_textref ? nullptr : big_alloc(st.msz);  // else read from the parts, by others
     st.Mo = (u64*)big_alloc((st.ndocs + 1) * 8);
     struct Piece {
         const std::string* part;
@@ -80,7 +88,8 @@ static void read_chunks(Stage1& st, int threads) {
     for (size_t k = 0; k < K; k++) {
         add(k, ".text", st.T + tb[k], tsz[k]);
         add(k, ".doff", st.D + db[k], dn[k] * 8);
-        add(k, ".meta", st.Mt + mb[k], msz[k]);
+        if (st.Mt)
+            add(k, ".meta", st.Mt + mb[k], msz[k]);
         add(k, ".moff", st.Mo + db[k], dn[k] * 8);
     }
     std::atomic<bool> ok{true};
@@ -239,8 +248,6 @@ struct RowBlocks {
     }
 };
 
-static bool g_textref = false;
-
 // readers never see half of it
 static void write_header(const std::string& dir, const Header& h) {
     const std::string f = dir + "/hdr.bin";
@@ -251,7 +258,7 @@ static void write_header(const std::string& dir, const Header& h) {
 
 // what write_index writes about the events themselves, already now; the header lacks only what the sorting gives
 // (rows per block, bytes per stored position), which no reader of the events uses
-static void write_early(const Stage1& st, u64 S, int threads) {
+static void write_early(Stage1& st, u64 S, int threads) {
     const u64 n = st.n;
     const std::string& o = st.job.out;
     mkdir(o.c_str(), 0755);
@@ -286,11 +293,21 @@ static void write_early(const Stage1& st, u64 S, int threads) {
                 rp ? rp : st.job.pre[k].c_str());
         free(rp);
     }
-    fclose(pf);
+    if (ferror(pf) | fclose(pf))
+        throw std::runtime_error("cannot write " + o + "/parts.txt");
     pwrite_all(o + "/doff.bin", st.D, st.ndocs * 8, threads);
     pwrite_all(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8, threads);
+    as_file(o + "/doff.bin", st.D, st.ndocs * 8);
+    as_file(o + "/moff.bin", st.Mo, (st.ndocs + 1) * 8);
     write_header(o, h);
     delete hp;
+    st.text = std::async(std::launch::async, [&st, f = o + "/text.bin"] {
+        const FilePieces to(f, st.n - 1);
+        put_all(to, st.T, st.n - 1, 1);
+        to.close();
+        printf("[text] %s\n", f.c_str());
+        fflush(stdout);
+    });
     printf("[early] %s\n", o.c_str());
     fflush(stdout);
 }
@@ -298,21 +315,59 @@ static void write_early(const Stage1& st, u64 S, int threads) {
 static u8* write_index(Stage1& st, RowBlocks& rows, Header& h, u64 S, int threads, u64& bytes,
                        std::future<void>& written);
 
+static const pid_t PARENT = getppid();
+
+// What ilogs_heavy does, from the BWT L and, once `table` has it, rows.bin in memory
+static void write_tree_from(const Stage1& st, const Header& h, const u8* L, Nodes nodes, Items<SmallNode> few,
+                            std::future<const u8*> table, int threads, TreeCalls call) {
+    const std::string& dir = st.job.out;
+    // cols.txt, and swarm.txt if the agents have columns of their own: sessions.py writes sess.bin after both
+    // (add.py kills this program if they do not come, and it ends by itself if add.py is gone)
+    while (access((dir + "/sess.bin").c_str(), F_OK)) {
+        if (getppid() != PARENT)
+            throw std::runtime_error("the build that this is a part of has ended");
+        usleep(20000);
+    }
+    Shard s;
+    memcpy((void*)&s.h, &h, sizeof h);
+    s.dir = dir;
+    s.open_text(false);
+    in_memory({s.text.parts.begin(), s.text.parts.end()}, threads);
+    s.doc_start = st.D;
+    s.meta_start = st.Mo;
+    s.bwt.init(L, h.n, h.nlines);
+    s.bwt.marks = true;
+    call.rows = [&] {
+        s.row_events.set(table.get());
+        malloc_trim(0);  // the pass over the rows needs the most: before it goes back what the threads have freed
+    };
+    write_tree_files(dir, s, std::move(nodes), std::move(few), NODE_ROWS, NODE_DEPTH, threads, Options(), call);
+}
+
 // What is left to do once all rows were gone through: the files. Lists and the text index are written meanwhile
-static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBlocks& rows, Prefixes* strings, u64 S,
-                   int threads) {
+static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBlocks& rows,
+                   std::unique_ptr<Prefixes> strings, u64 S, int threads) {
     Timer tm;
     rows.end();
     stored_places(st, part, threads);
+    const bool all = strings && g_textref && getenv("ILOGS_TREE");  // no list is left for ilogs_heavy
     std::future<void> lists, index;
-    if (strings) {
-        strings->join(threads);
-        lists = std::async(std::launch::async, [&st, strings] { strings->leave(st.job.out, 4); });
-    }
+    if (strings)
+        strings->join(threads);  // (reads the text)
     if (g_textref) {
+        st.text.get();
         big_drop(st.T, st.n + PAD);
         st.T = nullptr;
     }
+    if (strings)
+        lists = std::async(std::launch::async, [&st, &strings, all] {
+            if (all) {
+                strings->leave_filter();
+                return std::vector<u64>().swap(strings->filter);
+            }
+            strings->leave(4);
+            strings->drop();
+        });
     Shard s;  // from memory
     const std::unique_ptr<Header> none(new Header());
     memcpy((void*)&s.h, none.get(), sizeof(Header));  // with zeros between its fields, as it is written to the file
@@ -323,15 +378,54 @@ static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBloc
         s.bwt.init(L, s.h.n, s.h.nlines);
         s.bwt.marks = true;
         RowsBuilder b(s, rows.kept);
+        std::future<void> ready;
+        // Who waits for the rows (add.py) also needs much memory: so not before both rows.bin is there and the pass
+        // over the rows for the tree is done, which takes the most
+        std::atomic<int> left{all ? 2 : 1};
+        const auto rows_there = [&] {
+            if (--left)
+                return;
+            printf("[rows] %s\n", st.job.out.c_str());
+            fflush(stdout);
+        };
+        TreeCalls call;
+        call.passed = rows_there;
+        call.rows_read = [&] {
+            ready.get();
+            b.drop();
+        };
+        call.written = [&] {
+            printf("[done] %s\n", st.job.out.c_str());
+            fflush(stdout);
+        };
+        std::future<void> tree;
+        std::promise<const u8*> table;  // (if this ends with an error, the promises go first and end `tree`)
+        std::promise<void> checked;     // rows.bin is written, and not read here any more
+        ready = checked.get_future();
+        if (all) {
+            tree = std::async(std::launch::async, write_tree_from, std::cref(st), std::cref(s.h), L,
+                              Prefixes::together(strings->nodes), Prefixes::together(strings->few), table.get_future(),
+                              threads, call);
+            tm.step("frequent strings");
+        }
         b.make();
         tm.step("rows.bin");
+        if (all) {
+            table.set_value(b.file);
+            strings->drop();
+        }
         b.write(st.job.out);
         tm.step("rows.bin checked, written");
         lists.get();
         index.get();  // who waits for the rows (ilogs_heavy) opens the text index too
         tm.step("lists and index waited for");
-        printf("[rows] %s\n", st.job.out.c_str());
-        fflush(stdout);
+        rows_there();
+        checked.set_value();
+        if (all) {
+            tree.get();
+            tm.step("frequent strings waited for");
+        } else
+            b.drop();
     } else
         index.get();
     big_drop(L, bytes);
@@ -351,14 +445,17 @@ static void sort_text(Stage1& st, u64 S, int threads) {
     if ((n - 1) / S >> 32)
         throw std::runtime_error("over 2^32 stored positions");
     Phrases ph(st.T, n, threads);
+    ph.stored = S;
     ph.sort();
-    const bool more = getenv("ILOGS_DA_DIR");
+    const bool more = getenv("ILOGS_LISTS");
     Timer tm;
     new_marks(st);
     std::unique_ptr<Prefixes> strings;
     if (more)
         strings = std::make_unique<Prefixes>(st.T, n, threads);
     RowBlocks rows(n, st.ndocs, st.MK);
+    if (g_textref)
+        rows.runs.write_meanwhile(st.job.out + "/wt.bin");
     typedef std::pair<u64, std::vector<uint32_t>> Places;  // the stored places of some rows, with the first row
     std::vector<std::vector<Places>> of(threads);
     std::vector<std::unique_ptr<RowBlocks::Thread>> room(threads);
@@ -397,7 +494,8 @@ static void sort_text(Stage1& st, u64 S, int threads) {
     for (size_t i = 0; i < all.size(); i++)
         part[i] = std::move(all[i]->second);
     room.clear();
-    finish(st, part, rows, strings.get(), S, threads);
+    malloc_trim(0);
+    finish(st, part, rows, std::move(strings), S, threads);
 }
 
 // The BWT with its marks (returned, `bytes` long), the stored positions and the header, which goes last; without
@@ -426,12 +524,13 @@ static u8* write_index(Stage1& st, RowBlocks& rows, Header& h, u64 S, int thread
     h.sb = 1;
     while ((1ULL << (8 * h.sb)) <= n / S)
         h.sb++;
-    written = std::async(std::launch::async, [&st, &h, &o, L, bytes] {
+    written = std::async(std::launch::async, [&st, &rows, &h, &o, L, bytes] {
         std::vector<u8> sp(st.nsp * h.sb + 8);
         for (u64 c = 0; c < st.nsp; c++)
             memcpy(&sp[c * h.sb], &st.SP[c], h.sb);
         big_drop(st.SP, st.nsp * 4);
-        pwrite_all(o + "/wt.bin", L, bytes, 4);
+        rows.runs.write(o + "/wt.bin", L, bytes);
+        as_file(o + "/wt.bin", L, bytes);
         pwrite_all(o + "/samp.bin", sp.data(), st.nsp * h.sb, 1);
         write_header(o, h);
         printf("[index] %s\n", o.c_str());
@@ -458,18 +557,20 @@ int main(int argc, char** argv) {
     u64 S = strtoull(argv[3], nullptr, 10);
     // the index is opened here before its other files are there
     setenv("ILOGS_NOROWS", "1", 1);
-    setenv("ILOGS_NOSTARTS", "1", 1);
     omp_set_num_threads(threads);
     std::vector<Job> jobs;
     std::ifstream in(argv[5]);
     for (std::string line; std::getline(in, line);) {
-        std::istringstream ss(line);
-        Job j;
-        if (!(ss >> j.out))
+        // with tabs between the names (add.py) these can have spaces
+        const char* const between = line.find('\t') == std::string::npos ? " " : "\t";
+        std::vector<std::string> names;
+        for (size_t a, e = 0; (a = line.find_first_not_of(between, e)) != std::string::npos;) {
+            e = std::min(line.find_first_of(between, a), line.size());
+            names.push_back(line.substr(a, e - a));
+        }
+        if (names.empty())
             continue;
-        for (std::string p; ss >> p;)
-            j.pre.push_back(p);
-        jobs.push_back(j);
+        jobs.push_back({names[0], {names.begin() + 1, names.end()}});
     }
     Timer total;
     for (auto& j : jobs) {

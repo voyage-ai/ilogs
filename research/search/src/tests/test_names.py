@@ -3,16 +3,18 @@ python tests/test_names.py FOLDER"""
 
 import json
 import os
+import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + "/.."
-sys.path[:0] = [HERE, HERE + "/ilogs_search", HERE + "/ilogs_search/builders"]  # builders: up to v14
+sys.path[:0] = [HERE, HERE + "/ilogs_search/builders", HERE + "/ilogs_search/builders"]  # builders: up to v14
 from add import build
 from audit import Audit
 from search import Search
 
 W = os.path.abspath(sys.argv[1])
-os.makedirs(W, exist_ok=True)
+shutil.rmtree(W, ignore_errors=True)  # segments that an earlier run added would count
+os.makedirs(W)
 NAMES = ["x", "x\0", "x\0y"]
 events = [{"text": f"foo {i}", "source": "abcd"[i % 4], "session": NAMES[i // 4]} for i in range(12)]
 with open(W + "/names.jsonl", "w") as f:

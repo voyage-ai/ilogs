@@ -128,11 +128,7 @@ static u64 write_q8(const std::string& dir, const std::vector<std::vector<Longer
                 x = x + 1 == slots ? 0 : x + 1;
             slot[x] = Q8Slot{e.key, e.len, 0, e.lo, e.hi};
         }
-    const std::string tmp = dir + "/q8.bin.tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    fwrite(buf.data(), 1, buf.size(), f);
-    fclose(f);
-    rename(tmp.c_str(), (dir + "/q8.bin").c_str());
+    write_whole(dir + "/q8.bin", buf.data(), buf.size(), 1);
     return entries;
 }
 
@@ -151,11 +147,7 @@ int main(int argc, char** argv) {
         s.open(dir, false);
         std::vector<u64> table;
         const u64 occur3 = short_strings(s, threads, table);
-        const std::string tmp = dir + "/q3.bin.tmp";
-        FILE* f = fopen(tmp.c_str(), "wb");
-        fwrite(table.data(), 8, table.size(), f);
-        fclose(f);
-        rename(tmp.c_str(), (dir + "/q3.bin").c_str());
+        write_whole(dir + "/q3.bin", table.data(), table.size() * 8, threads);
 
         const double t8 = now();
         u64 entries8 = 0;

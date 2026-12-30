@@ -7,14 +7,15 @@
 namespace ilogs_search {
 
 // ht.bin: every suffix-tree internal node with at least T rows (every string with >= T
-// occurrences has exactly one such node as its locus), found by hashing prefixes of the pattern. A node N spans the
+// occurrences has exactly one such node as its locus) that is longer than the strings of listed.bin (listed.hpp, up to
+// `above` bytes), found by hashing prefixes of the pattern. A node N spans the
 // lengths (pd, d]: strings of those lengths that are prefixes of N's string occur exactly cnt times. Two keys per node,
 // both prefixes in its span: length pd + 1 and the 2-fattest length (fat binary search of z-fast tries). 16-byte slots,
 // linear probing:
 //   a = fingerprint 30 | d 13 | pd 13 | cnt >> 28 (8)     b = (cnt & (2^28 - 1)) << 36 | text position 36
-constexpr u64 HT_MAGIC = 0x3165657274687366ULL;  // "fshtree1"
+constexpr u64 HT_MAGIC = 0x3265657274687366ULL;  // "fshtree2"
 struct HtHeader {
-    u64 magic = HT_MAGIC, nslots = 0, nnodes = 0, T = 0, maxd = 0, pad[3] = {};
+    u64 magic = HT_MAGIC, nslots = 0, nnodes = 0, T = 0, maxd = 0, any_size = 0, above = 0, pad = 0;
 };
 struct HtSlot {
     u64 a, b;
@@ -76,7 +77,7 @@ struct HeavyTree {
         file.open_file(dir + "/ht.bin", ram);
         header = (const HtHeader*)file.held(0, sizeof(HtHeader));
         if (header->magic != HT_MAGIC)
-            throw std::runtime_error("bad ht.bin " + dir);
+            throw std::runtime_error(Region::unfit(dir + "/ht.bin"));
         slots = (const HtSlot*)(file.p + sizeof(HtHeader));
         if (access((dir + "/ev.bin").c_str(), F_OK) != 0)
             return;
@@ -98,13 +99,14 @@ struct HeavyTree {
         shift = eh->full_shift;
     }
     explicit operator bool() const { return header; }
-    // header->pad[0] = 1: table of any size (slot from the high bits of the hash, fingerprint from the low 30)
-    inline u64 slot_of(u64 h) const { return header->pad[0] ? reduce(h, header->nslots) : h & (header->nslots - 1); }
-    inline u64 fingerprint(u64 h) const { return header->pad[0] ? h & ((1ULL << 30) - 1) : h >> 34; }
+    // header->any_size = 1: table of any size (slot from the high bits of the hash, fingerprint from the low 30)
+    inline u64 slot_of(u64 h) const { return header->any_size ? reduce(h, header->nslots) : h & (header->nslots - 1); }
+    inline u64 fingerprint(u64 h) const { return header->any_size ? h & ((1ULL << 30) - 1) : h >> 34; }
     // the slot of a key with this hash, or null. The caller compares the text: fingerprints can collide
     inline const HtSlot* probe(u64 h) const {
         const u64 fp = fingerprint(h), ns = header->nslots;
         for (u64 x = slot_of(h);; x = x + 1 == ns ? 0 : x + 1) {
+            also_read(slots + x);
             if (!slots[x].a)
                 return nullptr;
             if (slots[x].a >> 34 == fp)
@@ -114,7 +116,14 @@ struct HeavyTree {
     // The slot of the node that string q belongs to, its number of rows and a place of q; eq(place): q is there. Null:
     // q is not in the tree (or a hash collision): nothing known
     template <class Eq> const HtSlot* find(const u8* q, size_t m, u64& cnt, u64& pos, Eq eq) const {
-        if (!header || m < 1 || m > header->maxd)
+        if (!header || m > header->maxd)
+            return nullptr;
+        // the table leaves out the strings that are listed.bin's: those of so many bytes without a separator of events
+        uint32_t least = (uint32_t)std::min<u64>(header->above, m);
+        for (const u8 end : {0xFF, 0xFA})
+            if (const void* const x = memchr(q, end, least))
+                least = (uint32_t)((const u8*)x - q);
+        if (m <= least)
             return nullptr;
         u64 st[HT_MAXD / 8 + 1];  // hash states after every 8 bytes, extended as longer prefixes are asked for
         st[0] = 0x243F6A8885A308D3ULL;
@@ -141,11 +150,12 @@ struct HeavyTree {
         };
         // on a disk: all keys that a short string may need in one round; of a longer one those that are tried first
         if (g_on_disk)
-            for (uint32_t f = 1; f <= m; f++)
-                if (m <= 16 || f % 8 == 0)
+            for (uint32_t f = least + 1; f <= m; f++)
+                if (m <= 16 || f % 8 == 0 || f == least + 1)
                     ask(H(f));
-        uint32_t a = 0, b = (uint32_t)
-                            m;  // q[0, a) is a node's string (or empty); no key found for the fattest lengths above b
+        // q[0, a) is a node's string, or as long as those that the table leaves out; no key found for the fattest
+        // lengths above b
+        uint32_t a = least, b = (uint32_t)m;
         while (a < b) {
             const uint32_t f = fattest(a, b);
             const HtSlot* z = probe(H(f));
@@ -168,13 +178,26 @@ struct HeavyTree {
     // on a disk: the slot of a key, ahead of probe()
     void ask(u64 h) const { hint(slots + slot_of(h)); }
     const EvRec* at(uint32_t number) const {
-        return number & FULL ? (const EvRec*)(full + ((u64)(number & ~FULL) << shift)) : records + number;
+        const EvRec* const r =
+            number & FULL ? (const EvRec*)(full + ((u64)(number & ~FULL) << shift)) : records + number;
+        hint(r);  // (many callers ask for more before they read it)
+        hint((const u8*)(r + 1) - 1);
+        return r;
     }
     // the events of the node of a slot, or null (no slot, or the index has no ev.bin)
-    const EvRec* record(const HtSlot* z) const { return z && record_of ? at(record_of[z - slots]) : nullptr; }
+    const EvRec* record(const HtSlot* z) const {
+        if (!z || !record_of)
+            return nullptr;
+        also_read(record_of + (z - slots));
+        return at(record_of[z - slots]);
+    }
     // what follows a record of counts.bin, else null
     const u8* rest(const EvRec* r) const {
-        return full && (const u8*)r >= full && (const u8*)r < full_file.p + full_file.n ? (const u8*)(r + 1) : nullptr;
+        if (!full || (const u8*)r < full || (const u8*)r >= full_file.p + full_file.n)
+            return nullptr;
+        hint(r + 1);
+        hint((const u8*)(r + 1) + 1);
+        return (const u8*)(r + 1);
     }
 };
 
@@ -189,7 +212,7 @@ struct BlockNewest {
         file.open_file(dir + "/mx.bin", ram);
         const MxHeader* m = (const MxHeader*)file.p;
         if (m->magic != MX_MAGIC || m->n != rows)
-            throw std::runtime_error("bad mx.bin " + dir);
+            throw std::runtime_error(Region::unfit(dir + "/mx.bin"));
         of64 = (const uint32_t*)(file.p + sizeof(MxHeader));
         of4096 = (const uint32_t*)file.held(sizeof(MxHeader) + m->n1 * 4, m->n2 * 4);
     }

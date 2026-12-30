@@ -9,7 +9,7 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../ilogs_search")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../ilogs_search/builders")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/../ilogs_search/builders")  # up to v14
 from add import build
 from search import Search

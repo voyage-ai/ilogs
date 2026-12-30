@@ -1,5 +1,6 @@
 """Files of named arrays (LAYOUT.md): write(path, arrays, ndocs, stamp) and read(path)"""
 
+import concurrent.futures
 import os
 
 import numpy as np
@@ -7,6 +8,38 @@ import numpy as np
 MAGIC = 0x3259415252414C49  # "ILARRAY2"
 ENTRY = np.dtype([("name", "S24"), ("width", "<u8"), ("offset", "<u8"), ("n", "<u8")])
 HEADER = 64
+
+
+def by_parts(f, n, step=1 << 22):
+    """[f(a, b) for the stretches of up to `step` of n events], by several threads: numpy lets others run meanwhile"""
+    with concurrent.futures.ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:
+        return list(pool.map(lambda a: f(a, min(n, a + step)), range(0, n, step)))
+
+
+def counted(codes, size, weights=None):
+    """np.bincount(codes, weights, minlength=size) for whole numbers"""
+    out = np.zeros(size, np.int64 if weights is None else np.float64)
+    for x in by_parts(
+        lambda a, b: np.bincount(codes[a:b], None if weights is None else weights[a:b], minlength=size), len(codes)
+    ):
+        out += x
+    return out
+
+
+def starts(codes):
+    """where a stretch of equal numbers starts"""
+    n = len(codes)
+    found = by_parts(lambda a, b: a + 1 + np.flatnonzero(codes[a + 1 : b + 1] != codes[a : min(b, n - 1)]), n)
+    return np.concatenate([np.zeros(min(1, n), np.int64), *found])
+
+
+def spans(codes, size):
+    """per number below `size` the first place that has it and the last one + 1; (0, 0) where none has"""
+    first, end, at = np.zeros(size, np.int64), np.zeros(size, np.int64), starts(codes)
+    of = codes[at]
+    first[of[::-1]] = at[::-1]  # the last one that is written stays
+    end[of] = np.append(at[1:], len(codes))[: len(at)]
+    return first, end
 
 
 def stamp_of(session):
@@ -32,8 +65,6 @@ def write(path, arrays, ndocs, stamp):
         for t, a in zip(table, arrays.values()):
             f.write(b"\0" * (int(t["offset"]) - f.tell()))
             f.write(a.data if len(a) else b"")
-        f.flush()
-        os.fsync(f.fileno())
     os.replace(path + ".tmp", path)
     return at
 

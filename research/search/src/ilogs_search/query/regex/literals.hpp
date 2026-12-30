@@ -158,8 +158,8 @@ struct RxLit {
 // that a piece is not on the wrong side. Which one reads the fewest depends on where the pieces are: all are tried on
 // some events
 struct RxWalk {
-    struct Tally {
-        std::atomic<u64> bytes[4] = {}, n[4] = {};
+    struct Tally {  // per way, then forward and backward of the rounds (texts.hpp), which count bytes asked for
+        std::atomic<u64> bytes[6] = {}, n[6] = {};
     };  // of all threads
     typedef RxGate::Spans Spans;
     struct Piece {
@@ -253,7 +253,39 @@ struct RxWalk {
         }
     }
     bool back() const { return way >= 2; }
-    u64 end(Piece& x, const u8* p, u64 a, u64 e, u64 len) {
+    // Texts on a disk are looked at in rounds (texts.hpp). For long ones the bytes that are asked for decide between
+    // the two directions; both are tried on some events, but not on those longer than `most`, where a wrong guess is
+    // dear
+    bool from_end(u64 len, u64 most) {
+        if (switches().rx_way)
+            return turn && switches().rx_way > 2;
+        if (!turn || v.size() < 2)
+            return false;
+        const u64 a = tally->n[4].load(std::memory_order_relaxed), b = tally->n[5].load(std::memory_order_relaxed);
+        if (a < 256 || b < 256)
+            return len <= most && ++tried & 1;
+        return tally->bytes[5].load(std::memory_order_relaxed) / b <
+               tally->bytes[4].load(std::memory_order_relaxed) / a;
+    }
+    u32 tried = 0;
+    void took(bool back, u64 bytes) {
+        tally->bytes[4 + back].fetch_add(bytes, std::memory_order_relaxed);
+        tally->n[4 + back].fetch_add(1, std::memory_order_relaxed);
+    }
+    // an event of one part, which is there
+    bool short_text(u64 d, const u8* p, u64 len) {
+        const int was = way;
+        way = 0;
+        const bool yes = pair() ? one(p, len) : forward(d, p, len, [&](u32 y) -> const Spans& {
+            at[y].assign(1, {0, len});
+            return at[y];
+        });
+        way = was;
+        return yes;
+    }
+    // of event d
+    u64 end(Piece& x, u64 d, const u8* p, u64 a, u64 e, u64 len) {
+        x.seen.of(d);
         if (!x.lit)
             return x.scan ? x.scan->find(*x.dfa, p, a, e, len, x.seen) : x.dfa->find(p, a, e, len);
         const u64 r = x.lit->first(p, a, e, len);
@@ -312,7 +344,7 @@ struct RxWalk {
         return z != ~0ULL;
     }
     // where(i): the spans of piece i
-    template <class W> bool forward(const u8* p, u64 len, W where) {
+    template <class W> bool forward(u64 d, const u8* p, u64 len, W where) {
         u64 q = 0;
         read.clear();
         const u32 K = (u32)v.size();
@@ -332,7 +364,7 @@ struct RxWalk {
                     c += u;
                     bool seen = false;
                     for (auto& s : S)
-                        if (s.first < z && end(x, p, s.first, std::min(s.second, z), len) != ~0ULL) {
+                        if (s.first < z && end(x, d, p, s.first, std::min(s.second, z), len) != ~0ULL) {
                             seen = true;
                             break;
                         }
@@ -345,7 +377,7 @@ struct RxWalk {
                 if (s.second <= q)
                     continue;
                 const u64 a = std::max(s.first, q);
-                r = end(x, p, a, s.second, len);
+                r = end(x, d, p, a, s.second, len);
                 const u64 z = r == ~0ULL ? s.second : r;
                 c += z - a;
                 read.push_back({a, z});

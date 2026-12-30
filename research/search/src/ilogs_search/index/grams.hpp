@@ -3,17 +3,21 @@
 // OVER bytes, so a string of at most OVER bytes lies in one part, and only that part has to be read to check it. Bytes
 // are mapped to 64 classes (case is ignored, rare bytes share one), so there are 2^18 keys. Per key and zone of 4096
 // parts (all parts of an event are in one zone; unused parts at the end of a zone):
-//   up to 16 parts: 12 bits each, the last one again when the size has room for more | 16 counts (parts per 256) and
-//   one byte per part | the bitmap without its empty bytes: 512 bits, which bytes there are, then those bytes | 512
-//   bytes: the bitmap. The size tells which: <= 24; a multiple of 4; not a multiple of 4; 512 (all are even)
-// A key's zones: dense: u32 offsets[nz + 1]; else u32 offsets[zones + 1], u16 zone numbers (padded to 4 bytes; u32 if
-// the segment has more than 2^16 zones). Offsets count 2 bytes from the end of this directory.
+//   FEW, up to 16 parts: 12 bits each, the last one again when the size has room for more | WORDS: 64 bits, which
+//   words of the bitmap there are, then 7 bits per part as in WordPlaces | BYTES: the bitmap without its empty bytes:
+//   512 bits, which bytes there are, but those too without their empty bytes, after 64 bits, which of them there are;
+//   then the bytes of the bitmap | PLACES: 64 and 512 bits as before, then 4 bits per part as in BytePlaces | ALL: the
+//   bitmap, 512 bytes. All sizes are even
+// A key's zones: dense: all nz; else those with a list, whose numbers follow the places (u16, padded to 4 bytes; u32 if
+// the segment has more than 2^16 zones). The places of the lists: 64 bytes for PER zones (GrPlaces). They count 2 bytes
+// from the end of this directory.
 #pragma once
+#include "index/places.hpp"
 #include "index/shard.hpp"
 namespace ilogs_search {
 typedef uint32_t u32;
 typedef uint16_t u16;
-constexpr u64 GR_MAGIC = 0x336d617267736c69ULL;  // "ilsgram3"
+constexpr u64 GR_MAGIC = 0x346d617267736c69ULL;  // "ilsgram4"
 constexpr u32 GKEYS = 1u << 18, GZ = 4096, GW = GZ / 64;
 struct GrHeader {
     u64 magic, ndocs, nz, bytes, part, first, start, x;
@@ -25,6 +29,15 @@ struct GrKey {
     u32 zones;
 };  // at: byte in the file; zones: listed ones, DENSE: all; df 0: no event has it
 constexpr u32 DENSE = 0xFFFFFFFF;
+// where the lists of PER zones that follow each other are: 13 bits: from `base` on, 3 bits: the form. The last one is
+// the end of the others
+struct GrPlaces {
+    static constexpr u32 PER = 29, FORM = 13, AT = (1u << FORM) - 1;
+    u32 base;
+    u16 at[PER + 1];
+    static u64 lines(u64 zones) { return (zones + PER - 1) / PER; }
+};
+static_assert(sizeof(GrPlaces) == 64 && GrPlaces::PER * 256 <= GrPlaces::AT);
 #ifndef ILOGS_FEW_ZONES  // tests compile with 0, so that small segments have the wide numbers too
 #define ILOGS_FEW_ZONES 65536
 #endif
@@ -73,7 +86,7 @@ struct Grams {
         r.open_file(dir + name, ram);
         h = (const GrHeader*)r.held(0, sizeof(GrHeader));
         if (h->magic != GR_MAGIC || h->ndocs != ndocs)
-            throw std::runtime_error("bad " + dir + name);
+            throw std::runtime_error(Region::unfit(dir + name));
         k = (const GrKey*)r.held(sizeof(GrHeader), GKEYS * sizeof(GrKey));
         first = (const u32*)r.held(h->first, (h->nz + 1) * 4);
         starts = (const u64*)r.held(h->start, h->nz * GW * 8);
@@ -94,7 +107,7 @@ struct Grams {
     };
     static bool wide(u64 nz) { return nz > ILOGS_FEW_ZONES; }
     struct Cur {
-        const u32* o;
+        const GrPlaces* o;
         Numbers z;
         const u8* d;
         u32 n, i, df;
@@ -102,20 +115,24 @@ struct Grams {
     Cur cur(u32 key) const {
         const GrKey& x = k[key];
         Cur c;
-        c.o = (const u32*)(r.p + x.at);
+        c.o = (const GrPlaces*)(r.p + x.at);
         c.df = x.df;
         if (x.zones == DENSE) {
             c.z = {nullptr, false};
             c.n = c.i = 0;
-            c.d = (const u8*)(c.o + h->nz + 1);
+            c.d = (const u8*)(c.o + GrPlaces::lines(h->nz));
         } else {
             c.n = c.i = x.zones;
-            c.z = {(const u8*)(c.o + c.n + 1), wide(h->nz)};
+            c.z = {(const u8*)(c.o + GrPlaces::lines(c.n)), wide(h->nz)};
             c.d = c.z.p + Numbers::bytes(c.n, c.z.wide);
         }
         return c;
     }
-    // the container of zone z, or 0 bytes. Sparse keys: any order works, descending is fast
+    enum Form { FEW, WORDS, BYTES, PLACES, ALL };
+    static Form form(u32 b) { return (Form)(b >> 16); }
+    static u32 size(u32 b) { return b & 0xFFFF; }
+    // the container of zone z; bytes: its size and, from bit 16 on, its form; 0: there is none. Sparse keys: any order
+    // works, descending is fast
     static const u8* at(Cur& c, u64 z, u32& bytes) {
         u32 i;
         if (!c.z)
@@ -124,6 +141,8 @@ struct Grams {
             if (c.i < c.n && c.z[c.i] <= z)
                 c.i = c.n;
             u32 t = 0;
+            if (c.i)
+                also_read(c.z.at(c.i - 1));
             while (c.i && c.z[c.i - 1] > z) {
                 if (++t > 8) {
                     c.i = c.z.after(c.i, z);
@@ -137,13 +156,24 @@ struct Grams {
             }
             i = c.i - 1;
         }
-        bytes = (c.o[i + 1] - c.o[i]) * 2;
-        return c.d + 2 * (u64)c.o[i];
+        const GrPlaces& l = c.o[i / GrPlaces::PER];
+        const u16* const a = &l.at[i % GrPlaces::PER];
+        const u32 at = a[0] & GrPlaces::AT, n = (a[1] & GrPlaces::AT) - at;
+        bytes = n ? n * 2 | (u32)(a[0] >> GrPlaces::FORM) << 16 : 0;
+        const u8* const p = c.d + 2 * ((u64)l.base + at);
+        if (__builtin_expect(g_on_disk, 0)) {
+            also_read(&l);
+            if (c.z)
+                also_read(c.z.at(i));
+            hint(p);  // (the caller asks for more before it reads them)
+            hint(p + 2 * n - (n > 0));
+        }
+        return p;
     }
     // on a disk: where the directory of a key has zone z, or about there
     void ask(const Cur& c, u64 z) const {
         const u64 i = c.z ? z * c.n / h->nz : z;
-        hint(c.o + i);
+        hint(c.o + i / GrPlaces::PER);
         if (c.z)
             hint(c.z.at(i));
     }
@@ -151,21 +181,32 @@ struct Grams {
     static void ask_data(Cur c, u64 z) {
         u32 b;
         const u8* const p = at(c, z, b);
-        hint_pages(p, b);
+        hint_pages(p, size(b));
+    }
+    // the same, in a round
+    void ask(const Cur& c, u64 z, Round& r) const {
+        const u64 i = c.z ? z * c.n / h->nz : z;
+        r.add(c.o + i / GrPlaces::PER, sizeof *c.o);
+        if (c.z)
+            r.add(c.z.at(i), 1);
+    }
+    static void ask_data(Cur c, u64 z, Round& r) {
+        u32 b;
+        const u8* const p = at(c, z, b);
+        r.add(p, size(b));
     }
     static void ahead(const Cur& c, u64 z) {
         if (!c.z) {
-            const u8* p = c.d + 2 * (u64)c.o[z];
+            const GrPlaces& l = c.o[z / GrPlaces::PER];
+            const u8* p = c.d + 2 * ((u64)l.base + (l.at[z % GrPlaces::PER] & GrPlaces::AT));
             hint(p);
             hint(p + 64);
             hint(p + 128);
         }
     }  // of a dense key
-    enum Form { FEW, COUNTS, BYTES, ALL };
-    static constexpr u32 FEW_BYTES = 24;  // 16 parts of 12 bits
-    static Form form(u32 b) { return b <= FEW_BYTES ? FEW : b == 512 ? ALL : b & 3 ? BYTES : COUNTS; }
     // the parts of a container of the form FEW as 16-bit numbers; returns how many
     static u32 few(const u8* p, u32 b, __m256i& v) {
+        b = size(b);
         alignas(32) static const auto X = [] {
             std::array<u8, 32> a;
             for (int i = 0; i < 16; i++) {
@@ -179,46 +220,54 @@ struct Grams {
         v = _mm256_and_si256(_mm256_mask_srli_epi16(v, 0xAAAA, v, 4), _mm256_set1_epi16(4095));
         return b * 2 / 3;
     }
-    // f(i, x): words 8i .. 8i + 7 of the bitmap of a container of the form BYTES. The file has 64 bytes after the last
-    // container, which may be read
-    template <class F> static void spread(const u8* p, F f) {
-        const u8* q = p + 64;
+    // BYTES, PLACES: which bytes of the bitmap there are to k, 8 words; returns where the rest starts. The file has 64
+    // bytes after the last container, which may be read
+    static const u8* which(const u8* p, u64* k) {
+        u64 top;
+        memcpy(&top, p, 8);
+        _mm512_storeu_si512(k, _mm512_maskz_expand_epi8(top, _mm512_loadu_si512(p + 8)));
+        return p + 8 + __builtin_popcountll(top);
+    }
+    // f(i, x): words 8i .. 8i + 7 of the bitmap of a container of these forms
+    template <class F> static void spread(const u8* p, u32 b, F f) {
+        alignas(64) u64 k[8];
+        if (form(b) == WORDS) {  // there may be a part too many at the end: it is 0, so not the last of a word
+            memcpy(k, p, 8);
+            WordPlaces::read(k[0], p + 8, (size(b) - 8) * 8 / 7, f);
+            return;
+        }
+        const u8* q = which(p, k);
+        if (form(b) == PLACES) {
+            BytePlaces::read(k, q, (u32)(p + size(b) - q) & ~3u, f);
+            return;
+        }
         for (u32 i = 0; i < 8; i++) {
-            u64 k;
-            memcpy(&k, p + 8 * i, 8);
-            f(i, _mm512_maskz_expand_epi8(k, _mm512_loadu_si512(q)));
-            q += __builtin_popcountll(k);
+            f(i, _mm512_maskz_expand_epi8(k[i], _mm512_loadu_si512(q)));
+            q += __builtin_popcountll(k[i]);
         }
     }
     static void set(const u8* p, u32 b, u64* m) {  // adds the parts in a container to the bitmap m
-        if (b <= FEW_BYTES) {
+        if (form(b) == FEW) {
             alignas(32) u16 v[16];
             __m256i x;
             const u32 n = few(p, b, x);
             _mm256_store_si256((__m256i*)v, x);
             for (u32 i = 0; i < n; i++)
                 m[v[i] >> 6] |= 1ULL << (v[i] & 63);
-        } else if (form(b) == BYTES) {
-            spread(p, [&](u32 i, __m512i x) {
-                _mm512_storeu_si512(m + 8 * i, _mm512_or_si512(x, _mm512_loadu_si512(m + 8 * i)));
-            });
-        } else if (b == 512) {
+        } else if (form(b) == ALL) {
             const u64* v = (const u64*)p;
             for (u32 i = 0; i < GW; i++)
                 m[i] |= v[i];
         } else {
-            const u8* q = p + 16;
-            for (int g = 0; g < 16; g++) {
-                u64* w = m + 4 * g;
-                for (u32 n = p[g]; n; n--, q++)
-                    w[*q >> 6] |= 1ULL << (*q & 63);
-            }
+            spread(p, b, [&](u32 i, __m512i x) {
+                _mm512_storeu_si512(m + 8 * i, _mm512_or_si512(x, _mm512_loadu_si512(m + 8 * i)));
+            });
         }
     }
     // which of the parts u .. u + n - 1 (at most 64) are in a container
     static u64 some(const u8* p, u32 b, u32 u, u32 n) {
         const u64 all = n >= 64 ? ~0ULL : (1ULL << n) - 1;
-        if (b == 512) {
+        if (form(b) == ALL) {
             const u64* v = (const u64*)p;
             const u32 k = u & 63;
             u64 x = v[u >> 6] >> k;
@@ -227,7 +276,7 @@ struct Grams {
             return x & all;
         }
         u64 r = 0;
-        if (b <= FEW_BYTES) {
+        if (form(b) == FEW) {
             alignas(32) u16 v[16];
             __m256i y;
             const u32 k = few(p, b, y);
@@ -239,51 +288,38 @@ struct Grams {
             }
             return r;
         }
-        if (form(b) == BYTES) {
-            for (u32 i = u >> 3; i <= (u + n - 1) >> 3; i++) {  // up to 9 bytes of the bitmap
-                u64 k[8];
-                memcpy(k, p, 64);
-                if (!(k[i >> 6] >> (i & 63) & 1))
-                    continue;
-                u32 at = 64 + __builtin_popcountll(k[i >> 6] & ((1ULL << (i & 63)) - 1));
-                for (u32 j = 0; j < i >> 6; j++)
-                    at += __builtin_popcountll(k[j]);
-                const int d = (int)(8 * i) - (int)u;
-                r |= d >= 0 ? (u64)p[at] << d : (u64)p[at] >> -d;
-            }
-            return r & all;
+        if (form(b) != BYTES) {
+            alignas(64) u64 m[GW];
+            spread(p, b, [&](u32 i, __m512i x) { _mm512_store_si512(m + 8 * i, x); });
+            return some((const u8*)m, (u32)ALL << 16, u, n);
         }
-        u32 at = 16, g = 0;
-        for (; g < u >> 8; g++)
-            at += p[g];
-        for (const u32 e = (u + n - 1) >> 8; g <= e; at += p[g++]) {
-            const int d = (int)(g << 8) - (int)u;
-            const u32 lo = d < 0 ? -d : 0, hi = std::min<u32>(255, u + n - 1 - (g << 8));
-            const __m512i L = _mm512_set1_epi8((char)lo), H = _mm512_set1_epi8((char)hi);
-            for (u32 j = 0; j < p[g]; j += 64) {
-                const u32 left = p[g] - j;
-                const __mmask64 k = left >= 64 ? ~0ULL : (1ULL << left) - 1;
-                const __m512i V = _mm512_maskz_loadu_epi8(k, p + at + j);
-                for (u64 q = _mm512_mask_cmpge_epu8_mask(_mm512_mask_cmple_epu8_mask(k, V, H), V, L); q; q &= q - 1)
-                    r |= 1ULL << (p[at + j + __builtin_ctzll(q)] + d);
-            }
+        u64 k[8];
+        const u8* const q = which(p, k);
+        for (u32 i = u >> 3; i <= (u + n - 1) >> 3; i++) {  // up to 9 bytes of the bitmap
+            if (!(k[i >> 6] >> (i & 63) & 1))
+                continue;
+            u32 at = __builtin_popcountll(k[i >> 6] & ((1ULL << (i & 63)) - 1));
+            for (u32 j = 0; j < i >> 6; j++)
+                at += __builtin_popcountll(k[j]);
+            const int d = (int)(8 * i) - (int)u;
+            r |= d >= 0 ? (u64)q[at] << d : (u64)q[at] >> -d;
         }
-        return r;
+        return r & all;
     }
     static bool cut(const u8* p, u32 b, u64* m) {  // keeps in m only the parts in a container; false: none left
-        if (b == 512) {
+        if (form(b) == ALL) {
             u64 any = 0;
             const u64* v = (const u64*)p;
             for (u32 i = 0; i < GW; i++)
                 any |= m[i] &= v[i];
             return any;
         }
-        u32 n = 0;
-        for (u32 i = 0; i < GW; i++)
-            n += __builtin_popcountll(m[i]);
-        if ((n <= 16 || n * 4 <= b) && form(b) != BYTES) {  // few parts: each is looked up
-            u64 any = 0;
-            if (b <= FEW_BYTES) {
+        if (form(b) == FEW) {  // each part of m is looked up, if they are not many
+            u32 n = 0;
+            for (u32 i = 0; i < GW; i++)
+                n += __builtin_popcountll(m[i]);
+            if (n <= 16) {
+                u64 any = 0;
                 __m256i v;
                 const __mmask16 in = (__mmask16)((1u << few(p, b, v)) - 1);
                 for (u32 i = 0; i < GW; i++)
@@ -295,25 +331,6 @@ struct Grams {
                             m[i] &= ~(x & -x);
                 return any;
             }
-            u32 at = 16, g = 0;
-            for (u32 i = 0; i < GW; i++)
-                for (u64 x = m[i]; x; x &= x - 1) {
-                    const u32 v = 64 * i + __builtin_ctzll(x);
-                    while (g < v >> 8)
-                        at += p[g++];
-                    const __m512i V = _mm512_set1_epi8((char)v);
-                    bool in = false;
-                    for (u32 j = 0; j < p[g] && !in; j += 64) {
-                        const u32 left = p[g] - j;
-                        const __mmask64 k = left >= 64 ? ~0ULL : (1ULL << left) - 1;
-                        in = _mm512_mask_cmpeq_epi8_mask(k, _mm512_maskz_loadu_epi8(k, p + at + j), V);
-                    }
-                    if (in)
-                        any = 1;
-                    else
-                        m[i] &= ~(x & -x);
-                }
-            return any;
         }
         u64 t[GW] = {};
         set(p, b, t);
@@ -364,7 +381,7 @@ struct Grams {
         u32 b[5];
         for (u32 i = 0; i < k; i++) {
             c[i] = G.cur(v[i].second);
-            hint(c[i].z ? c[i].z.at(c[i].n / 2) : (const void*)(c[i].o + zone));
+            hint(c[i].z ? c[i].z.at(c[i].n / 2) : (const void*)(c[i].o + zone / GrPlaces::PER));
         }
         for (u32 i = 0; i < k; i++) {
             p[i] = at(c[i], zone, b[i]);

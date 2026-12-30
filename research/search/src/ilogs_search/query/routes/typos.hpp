@@ -23,8 +23,8 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
         hits.push_back({x, lo, hi});
         total += hi - lo;
     };
-    // Many strings, as for a run of spaces, take long to list, and new events are likely to hold one of them: the newest
-    // events first, for a tenth of that time, if it is enough for q.k matches (an event takes 50 ns or more)
+    // Many strings, as for a run of spaces, take long to list, and new events are likely to hold one of them: the
+    // newest events first, for a tenth of that time, if it is enough for q.k matches (an event takes 50 ns or more)
     u64 from = q.f.d1;
     bool found = false;
     const auto first_newest = [&](double seconds, u64 rows) {
@@ -255,12 +255,19 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
         // the newest 10 events are stored with every common string; those of the others are all found
         u64 hor = 0, rare = 0;
         std::vector<u64> d;
-        std::vector<const EvRec*> rec;
+        std::vector<const EvRec*> rec(c.size(), nullptr);
+        s.records_of(
+            c.size(), [&](size_t i) { return std::make_pair(&c[i], R[i].second - R[i].first); },
+            [&](size_t i, u32 number) {
+                rec[i] = s.tree.at(number);
+                hint(rec[i]);
+            });
         for (size_t i = 0; i < c.size(); i++) {
-            u64 n;
-            const EvRec* r = s.ht_events((const u8*)c[i].data(), c[i].size(), n);
-            rec.push_back(r);
-            if (!r) {
+            if (rec[i]) {
+                also_read(rec[i]);
+                also_read((const u8*)(rec[i] + 1) - 1);
+            }
+            if (!rec[i]) {
                 R2.push_back(R[i]);
                 rare += R[i].second - R[i].first;
             }

@@ -41,11 +41,17 @@ inline bool Runner::rx_plan(u64 steps, u64 follow, double limit) const {
     };
     for (auto& a : P.A.v) {
         RxPlan::Need m;
+        // A[^x]*x as A and a later x: when most events hold both, to look at all of them takes longer than to follow
+        // the expression in the index. So that comes first, and the pieces are taken if it leaves more to read
+        decltype(a.segs) pieces;
+        const double look = counts && a.loop ? rx_common(a) * cost::ORDER_EVENT_S * q.f.est / rx_threads() : 0;
+        if (look >= cost::RX_LARGEST_LEAST_S || (look > 0 && switches().small))
+            pieces.swap(a.segs);
         if (a.fine || (counts && rx_many(a))) {
             m.whole = rx_whole(a, steps, limit, end, m);
             if (RxCover* c = P.cov[m.whole].get()) {
                 if (c->nr && c->nr <= follow)
-                    c->follow(s, wanted, q.T);
+                    c->follow(s, wanted, q.T, now() + cost::RX_FOLLOW_MOST_S);
                 P.yes.insert(P.yes.end(), c->yes.begin(), c->yes.end());
                 if (c->rest.empty())
                     continue;
@@ -55,13 +61,25 @@ inline bool Runner::rx_plan(u64 steps, u64 follow, double limit) const {
                     m.c.push_back({c->cost(*E, rt), m.whole});
             }
         }
+        if (!pieces.empty()) {
+            const RxCover* c = m.whole >= 0 ? P.cov[m.whole].get() : nullptr;
+            const double left = c ? (double)std::min(c->nr, m.may ? size(*m.may) : n) : (double)n;
+            if (left * cost::EVENT_LEFT_S * q.f.est / rx_threads() > look)
+                pieces.swap(a.segs);
+        }
+        u64 few = n;
         for (int x : a.atoms) {
             const int i = rx_cover(x, counts ? 800 : steps / 4 + 50, std::min(limit, end - now()));
             if (counts)
                 rx_grow(i, 800, ~0ULL);
             if (P.cov[i] && i != m.whole)
                 m.c.push_back({P.cov[i]->cost(*E, rt), i});
+            if (P.cov[i])
+                few = std::min(few, P.cov[i]->ny + P.cov[i]->nr);
         }
+        // the newest: pieces that most events hold leave out nothing, and one automaton is faster than one for each
+        if (!counts && !force && a.loop && few > n / 2)
+            a.segs.clear();
         if (own)
             m.c.push_back({total * (rt ? 5e-9 : 8e-7) + D().size() * 1e-7, -1});
         if (m.c.empty())
@@ -139,15 +157,19 @@ inline int Runner::rx_whole(const RxAlts::Alt& a, u64 steps, double limit, doubl
 // Counts of an alternative whose cover seldom pays (wide loops): are there so many rows of each of its strings that
 // its own ones with the most rows can?
 inline bool Runner::rx_many(const RxAlts::Alt& a) const {
-    if (!a.segs.empty())
-        return false;
+    return a.segs.empty() &&
+           (switches().small || rx_common(a) * cost::EVENT_LEFT_S * q.f.est / rx_threads() >= cost::RX_LARGEST_LEAST_S);
+}
+
+// events that hold all strings of an alternative, at most
+inline u64 Runner::rx_common(const RxAlts::Alt& a) const {
     u64 few = drv >= 0 ? std::min(total, n) : n;
     for (int x : a.atoms) {
         const int i = rx_cover(x, 800, 1e9);
         if (P.cov[i])
             few = std::min(few, P.cov[i]->ny + P.cov[i]->nr);
     }
-    return switches().small || few * cost::EVENT_LEFT_S * q.f.est / rx_threads() >= cost::RX_LARGEST_LEAST_S;
+    return few;
 }
 
 // how many times as fast this many threads are
@@ -234,7 +256,7 @@ inline bool Runner::rx_largest(int i, u64 few, const RxAlts::Alt& a, RxPlan::Nee
         const double t0 = now(), open = after();
         if (!small && open < cost::RX_LARGEST_LEAST_S / (rows == n / 8 ? 1 : 10))
             break;
-        const u64 before = c.steps, were = c.nr;
+        const u64 before = c.steps;
         c.more(s, poor ? poor : 2000000, rows, q.T, small ? 1 : .3 * open);
         if (!c.yes.empty()) {
             E->events(s, c.yes, *P.got, q.T, may);
@@ -252,7 +274,7 @@ inline bool Runner::rx_largest(int i, u64 few, const RxAlts::Alt& a, RxPlan::Nee
         if (TRACE())
             fprintf(stderr, "[from %lu rows: %lu steps, %lu left, %.0f ns each, %lu rows open, %.1f ms] ", rows,
                     c.steps, left, each * 1e9, c.nr, spent * 1e3);
-        if (c.rest.empty() || (small ? c.steps % 4 == 0 : !pays && (poor || t > .1 * open || c.nr > .9 * were)))
+        if (c.rest.empty() || (small ? c.steps % 4 == 0 : !pays && (poor || t > .1 * open)))
             break;
         poor = pays ? 0 : std::max<u64>(1000, c.steps - before);
     }
@@ -476,7 +498,7 @@ inline bool Runner::shape_first() const {
     return shape_off() == 2 || (to_read((double)n) > 50000 && (q.own < 0 || (drv == q.own && total > 20000000)));
 }
 
-inline bool Runner::rx_shapes(EvSet::P& Y, EvSet::P& M, double left, double most, double secs) const {
+inline bool Runner::rx_words(EvSet::P& Y, EvSet::P& M, double left, double most, double secs) const {
     // this; most, secs: false when more may match, or it takes longer to know
     if (!s.shapes || !s.shapes->h || shape_off() == 1 ||
         q.rx->far /* the automaton over shapes does not know these lookarounds */ || q.rx->fw->behind || !G || !G->h)
@@ -517,6 +539,31 @@ inline bool Runner::rx_shapes(EvSet::P& Y, EvSet::P& M, double left, double most
     return true;
 }
 
+inline bool Runner::rx_shapes(EvSet::P& Y, EvSet::P& M, double left, double most, double secs) const {
+    EvSet::P y, m;
+    const bool runs = shape_off() != 1 && rx_runs(y, m);
+    if (runs && !m) {
+        Y = std::move(y);
+        M = nullptr;
+        return true;
+    }
+    if (!rx_words(Y, M, left, most, secs)) {
+        if (runs) {
+            Y = std::move(y);
+            M = std::move(m);
+        }
+        return runs;
+    }
+    if (runs) {  // what matches is in both
+        join(*Y, *y);
+        if (M) {
+            both(*M, *m);
+            less(*M, *Y);
+        }
+    }
+    return true;
+}
+
 // of what the rows of the pieces leave (pieces in order take a twentieth of the time of reading)
 inline void Runner::shape_sets(EvSet& Y, EvSet* M) const {
     join(*P.Y, Y);
@@ -536,21 +583,41 @@ inline void Runner::shape_sets(EvSet& Y, EvSet* M) const {
     }
 }
 
+// seconds to read the events of a, which may be much longer than the others
+inline double Runner::read_s(EvSet& a) const {
+    std::atomic<u64> events{0}, bytes{0};
+    zones(&a, false, q.T, [&](u64 z, const u64* w, int) {
+        u64 c = 0, b = 0;
+        for (int j = 0; j < 64; j++)
+            for (u64 x = w[j]; x; x &= x - 1, c++) {
+                const u64 d = z * EvSet::Z + 64 * j + __builtin_ctzll(x);
+                b += length(d);
+            }
+        events.fetch_add(c, std::memory_order_relaxed);
+        bytes.fetch_add(b, std::memory_order_relaxed);
+    });
+    return events * cost::RX_READ_EVENT_S + bytes * cost::RX_READ_BYTE_S;
+}
+
 inline bool Runner::shape_plan() const {
     static constexpr double CHEAP = .1;
     const bool line = q.own < 0 && q.rx->without_line_start(s.h.C);
+    const auto rows = [&] {  // that the plan leaves open, about
+        u64 sum = 0;
+        for (auto& m : P.need) {
+            u64 few = ~0ULL >> 8;
+            for (auto& [t, i] : m.c)
+                if (i >= 0 && P.cov[i])
+                    few = std::min(few, P.cov[i]->ny + P.cov[i]->nr);
+            sum += few;
+        }
+        return sum;
+    };
     if ((q.own >= 0 || line) && shape_off() != 2) {
         quick = line;
         P.ok = rx_plan(3000 * (u64)std::min(q.T, 16), 1500 * (u64)q.T);
         quick = false;
-        u64 left = 0;  // for a line start: the events that the plan leaves to read, at most
-        for (size_t k = 0; line && k < P.need.size(); k++) {
-            u64 few = n;
-            for (auto& [t, i] : P.need[k].c)
-                if (i >= 0 && P.cov[i])
-                    few = std::min(few, P.cov[i]->ny + P.cov[i]->nr);
-            left += few;
-        }
+        const u64 left = line ? std::min<u64>(rows(), P.need.size() * n) : 0;  // to read for a line start, at most
         if (P.ok && P.cost < CHEAP && to_read(left) * cost::EVENT_LEFT_S < CHEAP)
             return false;
         if (line)
@@ -564,7 +631,7 @@ inline bool Runner::shape_plan() const {
         shaped = M.get();
         if (!P.tried)
             P.ok = rx_plan(3000 * (u64)std::min(q.T, 16), 1500 * (u64)q.T);
-        if (P.ok && P.cost < left * 2e-7) {
+        if (P.ok && (P.cost < left * 2e-7 || (rows() < 40 * left && P.cost < .3 * read_s(*M)))) {
             rx_sets();
             shape_sets(*Y, M.get());
             shaped = nullptr;
@@ -572,6 +639,23 @@ inline bool Runner::shape_plan() const {
         }
         shaped = nullptr;
     }
+    P = RxPlan();
+    P.tried = P.ok = true;
+    P.Y = std::move(Y);
+    P.M = std::move(M);
+    return true;
+}
+
+// The same where few events are left to read, by a filter or in a small segment. Few can be long, or the rows of the
+// expression many, and the longest runs of the events (rx_runs) cost a byte per event to look at, whatever the
+// expression. They have to leave next to nothing to read; else nothing is lost
+inline bool Runner::runs_decide() const {
+    const bool any = shape_off() == 3;
+    if (shape_off() == 1 || !q.rx || !q.rx->fw || (q.own >= 0 && !any))
+        return false;  // an expression with strings is found by these
+    EvSet::P Y, M;
+    if (!rx_runs(Y, M) || (M && !any && read_s(*M) > cost::RX_TRY_SHARE * rx_reading(passing())))
+        return false;
     P = RxPlan();
     P.tried = P.ok = true;
     P.Y = std::move(Y);
@@ -652,16 +736,44 @@ inline void Runner::rx_read_or_follow(EvSet& a, EvSet& out) const {
         }
     const auto size_of = [&](const EvSet& x) {
         u64 b = 0;
-        for (u32 d : list(x)) {
-            b += (d + 1 < n ? s.doc_start[d + 1] : s.h.n) - s.doc_start[d];
-            events++;
-        }
+        const std::vector<u32> v = list(x);
+        ask_starts(v);
+        for (u32 d : v)
+            b += length(d);
+        events += v.size();
         return b;
     };
-    if (can)
+    RxKnown& K = rx_known();
+    if (K.read) {
+        for (u64 z = 0; z < a.zones(); z++)
+            for (u64 i = 64 * z; a.z[z] && i < 64 * z + 64; i++) {
+                if (const u64 x = a.w[i] & K.good->w[i]) {
+                    out.w[i] |= x;
+                    out.z[z] = 1;
+                }
+                a.w[i] &= ~K.read->w[i];
+            }
+    }
+    if (s.row_events)
         bytes = size_of(a);
-    // to look at all rows for those of these events takes a part of the time of reading at least
     const bool test = rx_few() > 0;  // always the rows
+    // far fewer rows than text: they are followed at once, as any sample would take longer
+    const bool sample = rows * cost::ROW_FOLLOW_S > .5 * (events * cost::EVENT_READ_S + bytes * 5e-11);
+    if (K.done || ((!can || sample || switches().small) && K.may() &&
+                   (bytes * cost::RX_DEEP_READ_S >= cost::RX_DEEP_LEAST_S * q.T || switches().small))) {
+        std::vector<u32> read, good;
+        const double t = K.done ? 0 : rx_try(list(a), bytes, read, good);
+        for (u32 x : read)
+            a.w[x >> 6] &= ~(1ULL << (x & 63));
+        for (u32 x : good)
+            out.add(x);
+        if ((t || K.done || switches().small) && rx_deep(K.due += cost::RX_TRY_SHARE * t)) {
+            both(a, *K.all);
+            join(out, a);
+            return;
+        }
+    }
+    // to look at all rows for those of these events takes a part of the time of reading at least
     if (!can || (!test && (events < 2000 || rows * cost::ROW_LOOK_S > .6 * (events * 2e-7 + bytes * 4e-10)))) {
         holds(a, work(-1), out);
         return;
@@ -674,10 +786,8 @@ inline void Runner::rx_read_or_follow(EvSet& a, EvSet& out) const {
     double read =
         1e9;  // seconds per byte; the first texts also pay for the states of the automaton, so the better half
     u64 left = bytes;
-    // far fewer rows than text: they are followed at once, as the sample alone would take longer
-    const bool sample = rows * cost::ROW_FOLLOW_S > .5 * (events * cost::EVENT_READ_S + bytes * 5e-11);
     if (!sample)
-        read = 4e-10;
+        read = 4e-10 / std::clamp<double>(events, 1, q.T);
     for (size_t half = 0; half < 2 && sample; half++) {
         EvSet::P some = EvSet::get(n);
         for (size_t i = half * step; i < v.size(); i += 2 * step) {
@@ -702,10 +812,12 @@ inline void Runner::rx_read_or_follow(EvSet& a, EvSet& out) const {
     for (auto& m : P.need)
         if (m.seg < 0 && enough) {
             const u64 nr = P.cov[m.whole]->nr;
-            P.cov[m.whole]->among(s, a, out, q.T, [&](double share) {
-                const double done = (before + share * nr) / rows, t = now() - t0;
-                return enough = test || t < .05 * read || t * (1 - done) < 1.3 * read * done || done >= 1;
-            });
+            const bool all =
+                P.cov[m.whole]->among(s, a, out, q.T, test ? 1 : cost::RX_TRY_SHARE * read, [&](double share) {
+                    const double done = (before + share * nr) / rows, t = now() - t0;
+                    return enough = test || t < .05 * read || t * (1 - done) < 1.3 * read * done || done >= 1;
+                });
+            enough = enough && all;
             before += nr;
         }
     if (switches().trace)
@@ -735,7 +847,7 @@ inline void Runner::rx_check(EvSet& a) const {
     if (trace && P.M) {
         u64 b = 0, c = 0;
         for (u32 d : list(*part(*P.M))) {
-            b += (d + 1 < n ? s.doc_start[d + 1] : s.h.n) - s.doc_start[d];
+            b += length(d);
             c++;
         }
         fprintf(stderr, "to read %lu with %.2f GB, ", c, b / 1e9);
@@ -747,6 +859,15 @@ inline void Runner::rx_check(EvSet& a) const {
     for (auto& x : P.chains) {
         const double t0 = now();
         const EvSet::P y = part(*x.m), yes = repeats(P.segs[x.seg], *y);
+        // once more when many events are gone: other strings may stand out among the rest
+        for (u64 left = size(*y), was = 0; !was || left < .75 * was;) {
+            const EvSet::P known = by_strings(P.segs[x.seg], *y, x.sure);
+            if (!known)
+                break;
+            join(*o, *known);
+            was = left;
+            left = size(*y);
+        }
         in_order(P.segs[x.seg], *y, work(x.seg), x.sure, *o);
         if (trace)
             fprintf(stderr, "chain %.1f ms (%lu of %zu pieces), ", (now() - t0) * 1e3, size(*y), P.segs[x.seg].size());
@@ -782,8 +903,9 @@ inline double Runner::rx_reading(double events) const {
     const Filt& f = q.f;
     if (f.d1 <= f.d0)
         return 0;
-    return 2e-5 +
-           events * (2.5e-7 + 4.5e-10 * ((f.d1 < n ? s.doc_start[f.d1] : s.h.n) - s.doc_start[f.d0]) / (f.d1 - f.d0));
+    return 2e-5 + events * (cost::RX_READ_EVENT_S + cost::RX_READ_BYTE_S *
+                                                        ((f.d1 < n ? s.doc_start[f.d1] : s.h.n) - s.doc_start[f.d0]) /
+                                                        (f.d1 - f.d0));
 }
 
 // events that pass the filter, at most, about
@@ -867,7 +989,7 @@ inline bool Runner::rx_few_with_pieces(Out& o, const Col* gc) const {
     P.Y = EvSet::get(n);
     P.M = std::move(a);
     o.plan += "|pieces+atoms";
-    by_sets(o, gc, 0, rx_all(), [&](EvSet& x, std::string&) { rx_check(x); });
+    by_sets(o, gc, 0, rx_all(), [&](EvSet& x, std::string&) { rx_check_best(x); });
     if (!q.count && !gc)
         o.docs = -1;
     return true;
@@ -943,7 +1065,7 @@ inline bool Runner::by_rx(Out& o, const Col* gc, int force) const {
         return true;
     }
     o.plan += "+atoms";
-    by_sets(o, gc, 0, rx_all(), [&](EvSet& a, std::string&) { rx_check(a); });
+    by_sets(o, gc, 0, rx_all(), [&](EvSet& a, std::string&) { rx_check_best(a); });
     return true;
 }
 
@@ -964,7 +1086,19 @@ inline Runner::Candidates Runner::rx_candidates(size_t most, double each) const 
     Candidates o;
     const auto docs = [&](const Rs& v) {
         std::vector<u32> d;
-        s.docs_of(v.data(), v.size(), d);
+        u64 rows = 0;
+        for (auto& x : v)
+            rows += x.second - x.first;
+        // of many rows most are of the same few events
+        if (rows > 16 * cost::TURNS_ROWS_RX && E->h) {
+            const EvSet::P a = EvSet::get(n);
+            E->events(s, v, *a, q.T);
+            d = list(*a);
+        } else
+            s.docs_of(v.data(), v.size(), d);
+        if (g_on_disk && q.f.k != Filt::ALL)
+            for (u32 x : d)
+                q.f.ask(x);
         d.erase(std::remove_if(d.begin(), d.end(), [&](u32 x) { return x >= q.f.d1 || x < q.f.d0 || !q.f.test(x); }),
                 d.end());
         return d;
@@ -1023,7 +1157,7 @@ inline void Runner::rx_keep(std::vector<u32>& d, const Rs& rows) const {
         for (u32 x : d)
             in[x / EvSet::Z] = 1;
         for (auto& y : stored)
-            y.v.ask_counts(0, E->nz);
+            y.v.ask_counts();
         for (auto& y : stored)
             y.v.ask(0, E->nz, [&](u64 z) { return in[z]; });
     }
@@ -1059,12 +1193,198 @@ template <class F> inline std::vector<u32> Runner::judge(const Candidates& by, F
     return o;
 }
 
-inline std::vector<u32> Runner::rx_read(int id, const std::vector<u32>& d) const {
-    return id >= 0 ? in_order(P.segs[id], d, work(id), P.held[id]) : holds(d, work(-1));
+// Reads a few of the events d, whose texts have so many bytes: read are those, good the ones of them that match.
+// Returns what the rest takes, about; 0: not long
+inline double Runner::rx_try(const std::vector<u32>& d, u64 bytes, std::vector<u32>& read,
+                             std::vector<u32>& good) const {
+    const double T = std::clamp<double>(d.size(), 1, q.T);  // so many read at a time, but one the sample
+    RxKnown& K = rx_known();
+    if (bytes * K.rate < cost::RX_DEEP_LEAST_S * T)
+        return 0;
+    u64 longest = 0;
+    for (u32 x : d)
+        longest = std::max(longest, length(x));
+    Work& W = work(-1);
+    make(W);
+    if (d.size() < 16) {  // the shortest one: if it matches, others will, and reading ends at the first match
+        const u32 y = *std::min_element(d.begin(), d.end(), [&](u32 a, u32 b) { return length(a) < length(b); });
+        if (d.size() > 1) {
+            read.push_back(y);
+            if (!holds({y}, W).empty()) {
+                good.push_back(y);
+                return 0;
+            }
+        }
+        const double t = std::min(bytes * cost::RX_DEEP_READ_S, rx_read_seconds(d)) / T;  // the lists may leave little
+        return t >= cost::RX_DEEP_LEAST_S ? t : 0;
+    }
+    // the other threads would wait long for one of them, or a disk for each
+    if (g_on_disk || (T > 1 && longest * 16 * T > bytes))
+        return bytes * cost::RX_DEEP_READ_S / T;
+    // at 8 places of the text as a whole, so that long events are among them as often as their bytes are; three are
+    // enough when they agree
+    u64 before = 0, rest = bytes;
+    std::vector<double> rate;  // seconds per byte
+    std::vector<u32> x;
+    size_t j = 0;
+    const auto agree = [&] {
+        const auto r = std::minmax_element(rate.begin(), rate.end());
+        return rate.size() > 1 && *r.second < 2 * *r.first;
+    };
+    for (int i = 0; i < 8 && !agree(); i++) {
+        x.clear();
+        u64 b = 0;
+        for (; j < d.size() && b < bytes / 128 / T; j++) {
+            const u64 len = length(d[j]);
+            before += len;
+            if (before > bytes / 8 * i) {
+                x.push_back(d[j]);
+                b += len;
+            }
+        }
+        if (x.empty())
+            break;
+        const double t0 = now();
+        const std::vector<u32> y = holds(x, W);
+        rate.push_back((now() - t0) / b);
+        rest -= b;
+        if (i == 1 && rate[0] > rate[1])
+            rate.erase(rate.begin());  // the first texts also paid for the states of the automaton
+        read.insert(read.end(), x.begin(), x.end());
+        good.insert(good.end(), y.begin(), y.end());
+    }
+    if (rate.empty() || 2 * good.size() > read.size())  // most match: they have to be read
+        return 0;
+    double t = std::accumulate(rate.begin(), rate.end(), 0.) / rate.size() * rest / T;
+    if (t >= cost::RX_DEEP_LEAST_S && !agree())  // then the lists tell how much of the texts is left to read
+        t = std::min(t, rx_read_seconds(d, t) / T);
+    if (agree())  // so later ones need no sample, where the lists leave out most of the texts
+        K.rate = std::min(K.rate, t * T / std::max<u64>(1, rest));
+    if (TRACE())
+        fprintf(stderr, "[tried %zu events, %zu match, reading all: %.1f ms] ", read.size(), good.size(), t * 1e3);
+    return t >= cost::RX_DEEP_LEAST_S ? t : 0;
 }
 
-// seconds for reading the events d as a whole, about: only the parts where the lists allow a match
-inline double Runner::rx_read_seconds(const std::vector<u32>& d) const {
+// In long texts the pieces of an expression can be everywhere, but seldom near each other. As such texts repeat, few
+// steps of the automaton over the rows can tell that of millions of places at once, where reading takes a second. So
+// they come first, for at most `most` seconds in all. true: RxKnown::all are the events that match
+inline bool Runner::rx_deep(double most) const {
+    RxKnown& D = rx_known();
+    const bool small = switches().small;
+    if (!D.tried) {
+        D.tried = true;
+        D.can = s.row_events && !P.open.empty() && scan().limited;
+        for (int x : P.open)
+            D.can = D.can && !P.A.T.holds(x, RxTree::BEHIND) && !P.A.T.holds(x, RxTree::AHEAD);
+    }
+    if (!D.can || D.done)
+        return D.done;
+    const double t0 = now(), before = D.spent, row = g_on_disk ? cost::RX_DEEP_ROW_DISK_S : cost::RX_DEEP_ROW_S;
+    u64 rows = 0;
+    const auto left = [&] {
+        return (small ? 1 : most) - before - (now() - t0);
+    };
+    const auto end = [&](bool done) {
+        D.spent = before + now() - t0;
+        if (TRACE())
+            fprintf(stderr, "[deep%s: %lu rows, %zu events, %.1f of %.1f ms] ", done ? "" : ", no end", rows,
+                    done ? size(*D.all) : 0, D.spent * 1e3, most * 1e3);
+        return D.done = done;
+    };
+    try {
+        for (size_t i = 0; i < P.open.size(); i++) {
+            if (D.cov.size() == i) {
+                D.cov.emplace_back(new RxCover());
+                D.cov[i]->steady = true;
+                D.cov[i]->run(s, P.A.T, P.open[i], 500, 1, q.T, std::max(5e-5, left()));
+            }
+            RxCover& c = *D.cov[i];
+            while (!c.rest.empty() && c.nr * row > std::max(1e-4, D.spent + now() - t0)) {
+                const u64 steps = c.steps;
+                if (left() > 0)
+                    c.more(s, steps, 1, q.T, left());
+                rows = c.nr;
+                if (c.steps == steps)
+                    return end(false);
+            }
+            if (c.ends_left(s))
+                D.can = false;
+        }
+    } catch (const std::length_error&) {
+        D.can = false;
+    }
+    rows = 0;
+    for (auto& c : D.cov)
+        rows += c->nr;
+    if (!D.can || (!small && rows * row > most))
+        return end(false);
+    const auto wanted = [&](u32 d) {
+        return d >= q.f.d0 && d < q.f.d1 && q.f.test(d);
+    };
+    EvSet::P found = EvSet::get(n);
+    for (auto& c : D.cov) {
+        // a loop can take each row through all of a long text
+        const RxCover::Followed f = c->decide(s, wanted, q.T, now() + left());
+        if (std::find(f.match.begin(), f.match.end(), RxCover::LATE) != f.match.end())
+            return end(false);
+        for (size_t i = 0; i < f.row.size(); i++)
+            if (f.match[i])
+                found->add(f.event[i]);
+        Sets::Reading r = E->open(s, c->yes);  // millions of events can match
+        if (!E->read(s, r, *found, q.T, now() + left()))
+            return end(false);
+    }
+    D.all = std::move(found);
+    return end(true);
+}
+
+inline std::vector<u32> Runner::rx_read(int id, const std::vector<u32>& d) const {
+    if (id >= 0)
+        return in_order(P.segs[id], d, work(id), P.held[id]);
+    RxKnown& K = rx_known();
+    std::vector<u32> left, good, o;
+    for (u32 x : d)
+        if (!K.read || !K.read->has(x))
+            left.push_back(x);
+        else if (K.good->has(x))
+            good.push_back(x);
+    u64 bytes = 0;
+    ask_starts(left);
+    for (u32 x : left)
+        bytes += length(x);
+    if (K.may()) {
+        std::vector<u32> read, rest;
+        const double t = rx_try(left, bytes, read, good);
+        std::set_difference(left.begin(), left.end(), read.begin(), read.end(), std::back_inserter(rest));
+        if (t || switches().small)
+            rx_deep(K.due += cost::RX_TRY_SHARE * t);
+        if (K.done)
+            std::copy_if(rest.begin(), rest.end(), std::back_inserter(o), [&](u32 d) { return K.all->has(d); });
+        else
+            o = holds(rest, work(-1));
+    } else if (K.done)
+        std::copy_if(left.begin(), left.end(), std::back_inserter(o), [&](u32 d) { return K.all->has(d); });
+    else
+        o = holds(left, work(-1));
+    o.insert(o.end(), good.begin(), good.end());
+    // (to note the others takes about as long as to read them)
+    if (K.shared && !K.done && (switches().small || bytes > 1 << 20)) {
+        if (!K.read) {
+            K.read = EvSet::get(n);
+            K.good = EvSet::get(n);
+        }
+        for (u32 x : left)
+            K.read->add(x);
+        for (u32 x : o)
+            K.good->add(x);
+    }
+    std::sort(o.begin(), o.end());
+    return o;
+}
+
+// seconds for reading the events d as a whole, about: only the parts where the lists allow a match. than: is it less
+// than that? Then some zones from everywhere are enough, for a part of that time, or until it is clearly more
+inline double Runner::rx_read_seconds(const std::vector<u32>& d, double than) const {
     Work& W = work(-1);
     make(W);
     if (!W.gate.on)
@@ -1075,19 +1395,32 @@ inline double Runner::rx_read_seconds(const std::vector<u32>& d) const {
         set->add(x);
     std::vector<Cand> v;
     RxGate::Spans at;
-    u64 bytes = 0, events = 0;
-    for (auto& [z, first] : zones_of(d)) {
-        if (!W.R->cands(g, z, 0, n, v, set->w.data()))
-            continue;
-        for (auto& x : v) {
-            const u64 len = (x.d + 1 < n ? s.doc_start[x.d + 1] : s.h.n) - s.doc_start[x.d];
-            g.rx.spans(x.d, x.u, g.end(x.u), len, G->h->part, at);
-            for (auto& y : at)
-                bytes += y.second - y.first;
-            events++;
+    Th t;
+    u64 bytes = 0, events = 0, seen = 0;
+    const double t0 = now();
+    const auto zs = zones_of(d);
+    // each step-th zone, then those after them, .. until the time is over
+    const size_t N = zs.size(), step = than < 1e9 ? std::max<size_t>(1, N / 16) : 1;
+    if (step == 1)
+        ask_starts(d);
+    const auto all = [&] {
+        return d.size() * 1e-7 + (events * 5e-7 + bytes * 1e-9) * d.size() / std::max<u64>(1, seen);
+    };
+    for (size_t first = 0; first < step && now() - t0 < cost::RX_TRY_SHARE * than && all() < 2 * than; first++)
+        for (size_t i = first; i < N; i += step) {
+            seen += (i + 1 < N ? zs[i + 1].second : d.size()) - zs[i].second;
+            if (!W.R->cands(g, zs[i].first, 0, n, v, set->w.data()))
+                continue;
+            for (auto& x : v) {
+                const u64 len = length(x.d);
+                u64 y;
+                g.rx.spans(x.d, x.u, g.end(x.u), len, G->h->part, s.text.z ? nullptr : text(x.d, y, t), at);
+                for (auto& y : at)
+                    bytes += y.second - y.first;
+                events++;
+            }
         }
-    }
-    return d.size() * 1e-7 + events * 5e-7 + bytes * 1e-9;
+    return all();
 }
 
 // an exact count from few candidates
@@ -1102,8 +1435,10 @@ inline bool Runner::rx_count(Out& o, const Col* gc) const {
         rows += m.c[0].first * (s.row_events ? 2e8 : 1.2e6);
     if (rows > 5e4)
         return false;
-    const std::vector<u32> v =
-        judge(rx_candidates(), [&](int id, const std::vector<u32>& d) { return rx_read(id, d); });
+    const auto read = [&](int id, const std::vector<u32>& d) {
+        return rx_read(id, d);
+    };
+    const std::vector<u32> v = best ? rx_judge_best(rx_candidates(), read) : judge(rx_candidates(), read);
     o.docs = v.size();
     o.top.assign(v.rbegin(), v.rbegin() + std::min(v.size(), q.k));
     if (gc)
@@ -1122,6 +1457,18 @@ inline u64 Runner::groups_of(const Col& c) const {
         for (auto& z : C.zone.at(q.group))
             m = std::max(m, z.second / q.per + 1);
     return m;
+}
+
+// adds the newest events of a before `from`; a may have all events of the index, so without a list of them
+inline void Runner::newest_of(const EvSet& a, u64 from, std::vector<u64>& out) const {
+    for (u64 z = a.zones(); out.size() < q.k && (z = a.before(z)) != ~0ULL;)
+        for (u64 i = z * 64 + 64; i-- > z * 64 && out.size() < q.k;)
+            for (u64 w = a.w[i]; w && out.size() < q.k;) {
+                const u64 b = 63 - __builtin_clzll(w), d = i * 64 + b;
+                w ^= 1ULL << b;
+                if (d < from && q.f.test(d))
+                    out.push_back(d);
+            }
 }
 
 // The newest events of a regular expression: in turns, with growing budgets, first on one thread: the lists (or
@@ -1157,7 +1504,13 @@ inline void Runner::newest(Out& o, Gate& gate, u64& from, bool all, bool force) 
         if (trace)
             fprintf(stderr, "(%s %.1f: %zu) ", x, (now() - t0) * 1e3, o.top.size());
     };
-    bool shaped = false;
+    // Millions of rows can be of a few long events: the events of all rows from their sets, once the turns took as long
+    // as that should. As it can take longer, too, then both by turns for the same time, twice as long each time
+    const bool sets = P.ok && drv == ROWS && alone_rx() && E->h && !force;
+    std::optional<Sets::Reading> reading;
+    EvSet::P all_rows;
+    double read_s = 0;   // the time of the sets
+    bool shaped = sets;  // the shapes would only find events to read
     EvSet::P SY, SM;
     static std::atomic<u32> nth{0};  // tests: other budgets every time
     for (double b = force      ? 1e9
@@ -1197,6 +1550,25 @@ inline void Runner::newest(Out& o, Gate& gate, u64& from, bool all, bool force) 
         if (SY && shape_newest(*SY, SM.get(), from, o.top, q.T, shape_off() == 2 ? 1e9 : std::max(3 * b, now() - t0))) {
             w = "+shapes";
             break;
+        }
+        if (sets) {
+            const double t1 = now(), others = t1 - t0 - read_s, left = P.cost / q.T - others;
+            if (rx_few() ? nth++ % 2 : left <= 0) {
+                if (!reading) {
+                    reading.emplace(E->open(s, found));
+                    all_rows = EvSet::get(n);
+                }
+                const bool done = E->read(s, *reading, *all_rows, q.T, t1 + (rx_few() ? b : others - read_s));
+                read_s += now() - t1;
+                say("sets");
+                if (done) {
+                    newest_of(*all_rows, from, o.top);
+                    w = "+all sets";
+                    break;
+                }
+            }
+            if (!rx_few())  // the next turn: two ways with four times this
+                b = left > 0 ? std::min(b, std::max(b / 4, left / 8)) : others / 8;
         }
         T = q.T;
     }

@@ -53,6 +53,7 @@ struct RowTab {
             return;
         const u64 p = first_piece[a / PER] * pw >> 3, z = first_piece[(e - 1) / PER + 1] * pw >> 3;
         hint_pages(P + p, z - p + 8);
+        all_asked();
     }
     static u32 bits(u64 n) { return n < 2 ? 1 : 64 - __builtin_clzll(n - 1); }  // of a number below n
     static u64 get5(const u8* p) {
@@ -81,7 +82,7 @@ struct RowTab {
         r.open_file(f, ram);
         const RtHeader* x = (const RtHeader*)r.p;
         if (r.n < sizeof(RtHeader) || x->magic != RT_MAGIC || x->n != n || x->ndocs != ndocs || r.n < bytes(*x))
-            throw std::runtime_error("bad " + f);
+            throw std::runtime_error(Region::unfit(f));
         set(r.p);
         h = (const RtHeader*)r.held(0, sizeof(RtHeader));
     }
@@ -226,10 +227,12 @@ struct RowTab {
                 size_t j = i;
                 for (u32 g = 0; g < G && j < n; g++) {
                     const RtLine& x = L[y / LR];
+                    also_read(&x);
                     if (x.k == 255) {
                         const RtBits* o = O + get5(x.at);
                         hint(o);
                         hint((const u8*)o + 64);
+                        hint((const u8*)(o + 1) - 1);
                     }
                     y = (y / LR + 1) * LR;
                     if (y >= v[j].second && ++j < n)
@@ -239,6 +242,11 @@ struct RowTab {
             for (u32 g = 0; g < G && i < n; g++) {
                 const u64 l = a / LR, z = std::min(v[i].second, (l + 1) * LR);
                 if (a < z) {
+                    if (const RtLine& x = L[l]; G > 16 && x.k == 255) {
+                        const RtBits* o = O + get5(x.at);
+                        also_read(o);
+                        also_read((const u8*)(o + 1) - 1);
+                    }
                     const size_t k0 = k;
                     k += segs(L[l], (u32)(a - l * LR), (u32)(z - l * LR), s + k);
                     for (size_t y = k0; y < k; y++)
@@ -253,12 +261,20 @@ struct RowTab {
                         a = v[i].first;
                 }
             }
+            all_asked();
             for (size_t y = 0; y < k; y++)
                 if (!s[y].own) {
+                    also_read(P + ((s[y].at & M40) * pw >> 3));
+                    also_read(P + ((s[y].at & M40) * pw >> 3) + 7);
                     s[y].at = piece(s[y].at & M40) + (s[y].at >> 40);
                     pf(s[y].at, s[y].n);
                 }
+            all_asked();
             for (size_t y = 0; y < k; y++) {
+                if (G > 16 && s[y].n) {  // the numbers of events that are not there would be used as places
+                    also_read(E + (s[y].at * w >> 3));
+                    also_read(E + ((s[y].at + s[y].n) * w >> 3));
+                }
                 copy(s[y].at, s[y].n, out);
                 out += s[y].n;
             }

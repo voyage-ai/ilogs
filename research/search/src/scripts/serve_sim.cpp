@@ -131,7 +131,8 @@ int main(int argc, char **argv) {
       CPU_SET(cpus[spare + m % (cpus.size() - spare)], &one);
       sched_setaffinity(0, sizeof one, &one);
       const Plan plan(owners, M);
-      Workers workers(M, 1);
+      Board board(1);
+      Workers workers(M, 1, board);
       workers.all_ready();
       std::vector<Server *> threads;
       Sim s(m, where, plan, token, workers, threads, listening[m], -1);
