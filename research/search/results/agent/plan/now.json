@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:28",
+ "as_of": "2026-12-30 13:32",
  "running": [
   {
    "id": "v15",
@@ -42,13 +42,6 @@
    "about": "5 or 6 expressions of a log answer yes/no slower than the count",
    "files": "query/regex, query/routes",
    "state": "started 12:50 ET. Closed before: checking the order of two strings for many events at once. The code fetches ahead already, batches are 5 to 6% slower"
-  },
-  {
-   "id": "values",
-   "work": "Choices made by a clock or a sample",
-   "about": "which of them leave cases out of their trial, never end it, or rule a way out for good after a few draws, as the choice that slowed five counts of v15",
-   "files": "a review of query/, core/, python/, search.py; changes nothing yet",
-   "state": "read: 62 such places, 10 of them suspicious; made-up logs now show which of them really cost time"
   }
  ],
  "waiting": [
@@ -95,6 +88,10 @@
  ],
  "free": [
   {
+   "work": "Four choices between ways that go wrong",
+   "start": "rows.hpp rx_read_or_follow(): assumes 0.4 ns per byte read (about 0.05 measured) and 70 ns per row (about 3,000 measured), and samples nothing when the rows look cheap. rows.hpp rx_reading(), rx_by_cost(): use the mean event length although a filter picks the long ones. run.hpp rare(): counts matches, not their bytes, and uses one thread. A plan for rows can take 10 ms however little there is to read. All places, logs and searches stand in exp/keep_notes/r8/lost/decisions/TABLE.md"
+  },
+  {
    "work": "storms() and outline() over thousands of segments",
    "start": "At 5,000 segments storms() takes 5 s at every question. Most of outline() is the section on values, which reads all statements again and searches all segments for up to 40 values. What to keep per segment, the first step and the files stand in exp/keep_notes/r8/rev5/PLAN_sessions.md"
   },
@@ -124,6 +121,21 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 13:36",
+   "finding": "<b>Three places where a wrong choice costs 3 to 17 times or more.</b> Counts on made-up logs, one thread unless noted, default against the best forced way. A.*B in 60,000 texts of 8 KB: 180 to 190 against 17 ms. A.{1,20}B in texts of 40 KB: 55 against 18. An expression with bytes &gt; 1,000,000: 17 against 1.1. Two strings, the rarer one in 60 events of 4 MB: 33 against 0.014 ms, on one thread whatever number is asked for. v14 and v15 have all of them too.",
+   "then": "Free, see Table 24. 3 of the 10 suspicious places were not reached by the made-up logs, and 4 showed nothing."
+  },
+  {
+   "when": "Dec 30, 13:36",
+   "finding": "<b>The guard for counted gaps slows one count.</b> 78 to 92 ms in the version after v15, 43 with ILOGS_GAPS=0, 42 in v15. The cause is not known.",
+   "then": "Open. To be settled before that version is published."
+  },
+  {
+   "when": "Dec 30, 13:33",
+   "finding": "<b>The survey can still name a first statement that was not the first,</b> in the version after v15, for logs without times in several segments. 38 answers in 8 of 120 made-up team logs differ from the second program. One was looked at: it takes the statement with the most followers.",
+   "then": "Open: _repeated_row in audit.py. Not run again since the rules for events without a time were joined."
+  },
   {
    "when": "Dec 30, 13:32",
    "finding": "<b>50 GB, v15 before the repair against v14.</b> All answers of 8,000 searches and 950 expression counts are the same. Searches of the report: mean 4.7 to 4.1 &micro;s in memory, 686 to 452 &micro;s with nothing in memory. Expressions of agents: mean 490 to 20.5 ms, median 0.92 to 0.84. Nearly all of that comes from the 10 slowest, without them 13.1 to 11.7 ms. The index is 230.7 instead of 253.6 GB. Ranking by 3 words does not gain (173.5 to 175.6 &micro;s).",
