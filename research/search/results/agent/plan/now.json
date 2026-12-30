@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:35",
+ "as_of": "2026-12-30 13:39",
  "running": [
   {
    "id": "v15",
@@ -118,6 +118,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 13:42",
+   "finding": "<b>Hard cases, made up: 56 counts on 8 MB, 1 and 8 threads.</b> Taking turns is too slow (over twice the best forced way and 20 ms) in 2, 1 and 0 cases in three runs, the smaller repair in 16, v15 before the repair in 16. The worst one, \\w[^x]{0,300}x(?!7), takes 0.39 s, 2.1 s with the smaller repair and 6.7 s before. The best way takes 0.27 s. No count differs.",
+   "then": "This confirms the choice. One near miss is real: [a-z]+.{0,200}x7 on 8 threads takes up to 49 ms, 10 with the best way."
+  },
   {
    "when": "Dec 30, 13:40",
    "finding": "<b>The repair for v15 is chosen.</b> In the first 2 ms a search chooses as v15 does, but every text of the trial is timed. After that both ways take turns, and the losing one gets at most 1/16 of the time. Three slow counts take 123, 165 and 138 ms (v14 128, 139 and 207, v15 before the repair 386, 316 and 251). The smaller repair takes 213, 158 and 133 ms. On 2,029 expressions the means are within 3% of v15, about the noise of that run.",

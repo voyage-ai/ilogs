@@ -1924,5 +1924,14 @@
   "status": "dropped",
   "why": "No gain beyond the noise on a fast local disk and one segment. A slow disk was not tested.",
   "source": "exp/STATE3.md"
+ },
+ {
+  "area": "regular expressions",
+  "idea": "A longer trial that times every text",
+  "how": "Time 32 texts before one of two ways is chosen, and try the other one again on every 512th text.",
+  "result": "As fast as the best forced way on 10 slow searches of agent logs, but too slow in 16 of 56 made-up cases, and 213 against 123 ms on one count.",
+  "status": "dropped",
+  "why": "A few very slow texts among many are mostly not seen, and a long walk is not ended. Taking turns holds in these cases.",
+  "source": "exp/r8/main/v15c.patch"
  }
 ]
