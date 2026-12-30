@@ -423,6 +423,9 @@ struct RxShapes {
         Set open{state({}, D.ctx(RxNfa::EDGE)), state({}, D.ctx(RxNfa::NL)), state({}, D.ctx(RxNfa::WORD)),
                  state({}, D.ctx(RxNfa::OTHER))};
         const u32 edge = open[0], mid = open[3];
+        for (u32 s : open)  // at the end, right behind a word or in an event without a byte: \b$, ^\w*$
+            if (byte(s, N.W, true) == YES)
+                return false;
         std::fill(first, first + 256, ~0u);
         u32 a = id(open);
         while (true) {

@@ -185,7 +185,7 @@ def _lits(p, dotall, icase=False):
             clauses.append(frozenset(run))
         run = {""}
 
-    exact = {""}
+    exact, only = {""}, True
     for op, av in p:
         sub, again = None, None
         if op is C.LITERAL:
@@ -222,6 +222,8 @@ def _lits(p, dotall, icase=False):
             elif hi == 1 and e is not None:
                 sub = e | {""}
         elif op is C.AT:
+            # (\A and \Z hold at fewer places than ^ and $, for which B and Z stand: the strings are only necessary)
+            only = only and av not in (C.AT_BEGINNING_STRING, C.AT_END_STRING)
             if av in (C.AT_BEGINNING, C.AT_BEGINNING_STRING):
                 sub = {B}
             elif av in (C.AT_END, C.AT_END_STRING):
@@ -242,7 +244,7 @@ def _lits(p, dotall, icase=False):
             exact = None
             run = set(again)
     flush()
-    return clauses, exact
+    return clauses, exact if only else None
 
 
 _plain = lambda x: len(re.sub("[\ue000-\uf8ff]", "", x))  # characters that are not classes or anchors
