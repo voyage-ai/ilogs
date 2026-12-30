@@ -1,19 +1,19 @@
 {
- "as_of": "2026-12-30 13:10",
+ "as_of": "2026-12-30 13:12",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "query/regex/automata.hpp and scan.hpp (the repair). The builders have not changed since 11:18 ET, so builds can be compared with v15 as it is",
-   "state": "held: logs that nobody has used showed five counts 3 to 5 times slower than in v14. Cause found (a search whose texts nearly all match never tries the faster way), the repair is being measured. No wrong answer in 953 compared with Python"
+   "state": "held: on logs that nobody has used, 5 of 5,400 searches per mix or fewer are 3 to 5 times slower than in v14. The trial that chooses between two ways to run an expression leaves out texts that match and texts over 16 KB. Counting the matches too made two searches faster and five slower, so it is dropped. Now: both ways take turns after the first milliseconds. If that is not through by about 15:30 ET, v15 goes out as it is with this limit written down"
   },
   {
    "id": "rx_limit",
    "work": "Slow expressions",
    "about": "a joint time limit for the ways of reading, and the right choice between them: \\w[^x]{0,300}x(?!7) takes 62.5 instead of 4.7 CPU seconds in the v15 candidate on made-up logs",
    "files": "query/regex/, query/runner.hpp",
-   "state": "the time limit is in v15. The new choice was slower on real logs (slowest 1% of searches 5 to 11% slower), so it waits for the version after v15"
+   "state": "the choice by turns becomes the repair of v15: on three slow counts 139, 192 and 146 ms instead of 386, 316 and 251"
   },
   {
    "id": "opening",
@@ -59,7 +59,7 @@
   },
   {
    "work": "Expressions with counted gaps",
-   "why": "done, waits for the release of v15: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain",
+   "why": "done, waits for the release of v15: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain. Showing where such a match lies takes 13 ms instead of 31 s",
    "files": "query/regex/gaps.hpp"
   },
   {
@@ -96,8 +96,7 @@
  "free": [
   {
    "work": "A time for events that have none",
-   "start": "",
-   "why": "in the test logs 3.9 of 35.5 million events have no time although others of their session have one, among them nearly all tool results of one large source. order=\"time\" leaves them out. Nearly all of them lie between two events with times, for the tool results 1 s apart in the median"
+   "start": "In the test logs 3.9 of 35.5 million events have no time although others of their session have one, among them nearly all tool results of one large source. order=\"time\" leaves them out. Nearly all of them lie between two events with times, for the tool results 1 s apart in the median"
   },
   {
    "work": "Segments on object storage",
