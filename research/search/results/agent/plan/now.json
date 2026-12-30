@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 09:53",
+ "as_of": "2026-12-30 09:56",
  "running": [
   {
    "id": "v14_7",
@@ -38,10 +38,10 @@
   },
   {
    "id": "near",
-   "work": "near() when sessions take turns in a log",
-   "about": "a pair is missed when an event of another session stands between its two events",
-   "files": "audit/near.hpp",
-   "state": "being repaired for v15"
+   "work": "Sessions that take turns in a log",
+   "about": "near(), events before and after a hit, calls without ids and copied events treated an event of another session as the end of a session",
+   "files": "audit/near.hpp, audit/show.hpp, audit/python.hpp, sessions.py, audit.py",
+   "state": "repaired in the v15 candidate: 13,464 questions without a difference. The time with thousands of sessions at once is being measured"
   },
   {
    "id": "referee",
@@ -55,7 +55,7 @@
    "work": "Review of the code for expressions",
    "about": "made-up logs against PCRE2, with several segments and deleted events",
    "files": "none (tests only)",
-   "state": "0 different in 1.4 million searches on the v15 candidate; goes on"
+   "state": "0 different in 2.3 million searches on the v15 candidate, also with the same event numbers in neighbouring segments; goes on"
   },
   {
    "id": "maps",
