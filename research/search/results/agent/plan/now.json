@@ -1,12 +1,12 @@
 {
- "as_of": "2026-12-30 10:05",
+ "as_of": "2026-12-30 10:09",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "nearly every file of src/ilogs_search, and a new index format",
-   "state": "511 of 511 tests passed for the state of 9:15 ET; later changes are being tested. Then the 50 GB measurement and one check on logs that nobody has used"
+   "state": "518 of 518 tests passed for the state of 9:40 ET; the repairs taken in since then are being tested. Then the 50 GB measurement and one check on logs that nobody has used"
   },
   {
    "id": "rx_limit",
