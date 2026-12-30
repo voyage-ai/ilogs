@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 14:15",
+ "as_of": "2026-12-30 14:17",
  "running": [
   {
    "id": "v15",
@@ -124,8 +124,8 @@
  "findings": [
   {
    "when": "Dec 30, 14:16",
-   "finding": "<b>The jumps on 50 GB do not belong to single searches.</b> Seven counts that had jumped, repeated 640 times each by 16 processes: v15 takes as long as v14 on all (51 against 56 ms on the one that had taken 197), and 3 of 640 calls take about twice as long. They only jump when 950 different expressions run at the same time. A variant without the 5 ms limit is not different, so that suspicion was wrong.",
-   "then": "Cause open. Over the medians of three rounds 1 of 41,651 times is over 3 times and 50 ms slower than v14. v15 is published with this limit written down."
+   "finding": "<b>The jumps on 50 GB do not belong to single searches.</b> Seven counts that had jumped, repeated 640 times each by 16 processes: no slow value in 4,480 calls, for v14 or any state of v15 (51 against 56 ms on the one that had taken 197). None of six ways that can be forced is as slow either. They only jump when 950 different expressions run at the same time, 1 to 4 of them per round, none with v14.",
+   "then": "Cause open: something kept from earlier searches, or neighbors on the machine. A limit of 5 ms by the clock would fit the second. The whole list is being run 8 times per version, with and without that limit."
   },
   {
    "when": "Dec 30, 14:12",
