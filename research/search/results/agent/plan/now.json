@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:57",
+ "as_of": "2026-12-30 14:07",
  "running": [
   {
    "id": "v15",
@@ -81,6 +81,10 @@
  ],
  "free": [
   {
+   "work": "Builds of logs with many overlapping passages",
+   "start": "First find the step: run exp/keep_notes/r8/rxjoin/tools/build_hits.py with 8 and 12 MB and look at the times that the build prints per step. Then see how close real logs come, for example sessions that read one file hundreds of times"
+  },
+  {
    "work": "Yes/no and the newest ten never slower than the count",
    "start": "Likely cause, from traces of two logs: the plan of the count is priced at a fixed 30 to 100 ms although it takes a few, so its turn comes late or never. First step: price it by the size of the segment. Changing the choice alone made one search faster and another slower. Numbers in exp/keep_notes/r8/rev4/EXPRESSIONS_AT_1PB.md, Sec. 7"
   },
@@ -118,6 +122,21 @@
   }
  ],
  "findings": [
+  {
+   "when": "Dec 30, 14:07",
+   "finding": "<b>The build is far too slow when many events are pieces of the same text, cut at different places.</b> Made-up events of 1 to 5 KB cut from the same 10 KB of text: 2, 4, 8 and 12 MB take 0.6, 0.9, 6.0 and 109 s with 8 threads, in v14 0.4, 1.0, 5.9 and 109 s. 51 MB were not done after 24 minutes. The same with 5 MB of text to cut from: 32 MB in 1.7 s.",
+   "then": "Not new in v15. No log that we built did this, but agents do read parts of one file many times. Cause not known. Free, see Table 24."
+  },
+  {
+   "when": "Dec 30, 14:06",
+   "finding": "<b>v15 with the repair: no wrong answer.</b> 1,973,721 answers compared with other programs, 33,842 on files that we had not used before (927 of them also with Python over all bytes), 532 of 532 tests, 164 of 164 runs made for the repair.",
+   "then": "Only the times of a few searches are still open."
+  },
+  {
+   "when": "Dec 30, 14:06",
+   "finding": "<b>Newly drawn searches, v15 with the repair against v15 without it.</b> 52 searches are over 1.5 times and 5 ms faster (2,895 to 1,397 ms the largest), 6 slower (16.8 to 74.5 ms and 283 to 504 the largest). Means over the four mixes, one thread: 9.98 to 9.81, 9.20 to 8.38, 6.67 to 6.62 and 12.43 to 12.25 ms. Builds are the same.",
+   "then": "The 6 are being timed again, 32 times each, as they may be the jumps seen on 50 GB."
+  },
   {
    "when": "Dec 30, 13:52",
    "finding": "<b>50 GB: a few counts of v15 still jump between rounds, also with the repair.</b> All 950 counts are right. Over 3 times and 50 ms slower than v14 are 1, 3 and 2 expressions in the rounds before the repair, 4 and 1 in the two rounds after it, not always the same ones: 56 and 225 ms, 560 and 149, 156 and 45, where v14 takes 52 to 73, 152 to 163 and 32 to 39. Medians of three rounds hide most of them.",
