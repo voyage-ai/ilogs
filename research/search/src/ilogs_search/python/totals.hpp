@@ -7,6 +7,7 @@
 // segments without a table take the way of query().
 #pragma once
 #include "python/index.hpp"
+#include <numeric>
 #include <unordered_set>
 
 namespace ilogs_search {
@@ -412,31 +413,42 @@ inline void Index::find_gone(Covered& c) {
     }
 }
 
-// finds the segments of every table in this index
+// Gives every table its segments. A Search makes its table of the first segments and drops it when one of them goes, so
+// the tables stand for the segments from the first on, one after the other. They are not looked for elsewhere: a log that
+// is added once more, or the same of another host, makes a segment with the same mark (it has only the lengths of the
+// names). Marks and names are a check, for an index that was built again in the same folder
 inline void Index::arrange() {
     covered.clear();
     rest = nullptr;
-    std::vector<size_t> left;
-    for (size_t i = 0; i < shards.size();) {
-        const std::shared_ptr<Totals>* best = nullptr;
-        for (auto& t : tables)
-            if (t->h->nseg <= shards.size() - i && std::equal(t->seg, t->seg + t->h->nseg, marks.begin() + i) &&
-                (!best || t->h->nseg > (*best)->h->nseg))
-                best = &t;
-        if (!best) {
-            left.push_back(i++);
-            continue;
+    const auto fits = [&](const Totals& t, size_t from) {
+        if (t.h->nseg > shards.size() - from || !std::equal(t.seg, t.seg + t.h->nseg, marks.begin() + from))
+            return false;
+        for (int f = 0; f < 5; f++) {
+            const std::unordered_set<std::string_view> known(t.names[f].begin(), t.names[f].end());
+            for (size_t i = from; i < from + t.h->nseg; i++)
+                if (const auto x = cols[i]->c.find(Counts::FIELDS[f]); x != cols[i]->c.end())
+                    for (const std::string_view name : x->second.values)
+                        if (!known.count(name))
+                            return false;
         }
+        return true;
+    };
+    size_t i = 0;
+    for (auto& t : tables) {
+        if (!fits(*t, i))
+            break;
         Covered c;
-        c.table = *best;
+        c.table = t;
         c.from = i;
         std::vector<size_t> v;
-        for (u64 j = 0; j < c.table->h->nseg; j++)
+        for (u64 j = 0; j < t->h->nseg; j++)
             v.push_back(i++);
         c.part = pick(v);
         find_gone(c);
         covered.push_back(std::move(c));
     }
+    std::vector<size_t> left(shards.size() - i);
+    std::iota(left.begin(), left.end(), i);
     if (!covered.empty() && !left.empty())
         rest = pick(left);
 }
@@ -449,24 +461,6 @@ inline std::shared_ptr<Index> Index::with_tables(const std::vector<std::string>&
         o->tables.back()->open(f, ram);
     }
     o->arrange();
-    // segment_mark has only the lengths of the names: others, as of a log that was added again with another name after
-    // a merge, can have the same. Such a table is not used, as one that has no segment here
-    const auto fits = [](const Covered& c) {
-        for (int f = 0; f < 5; f++) {
-            const auto& all = c.table->names[f];
-            const std::unordered_set<std::string_view> known(all.begin(), all.end());
-            for (auto& C : c.part->cols)
-                if (const auto x = C->c.find(Counts::FIELDS[f]); x != C->c.end())
-                    for (const std::string_view name : x->second.values)
-                        if (!known.count(name))
-                            return false;
-        }
-        return true;
-    };
-    if (!std::all_of(o->covered.begin(), o->covered.end(), fits)) {
-        o->tables.clear();
-        o->arrange();
-    }
     return o;
 }
 

@@ -191,6 +191,7 @@ struct RxShapes {
     struct Walk {
         std::vector<Way> w;
         std::vector<u32> at;
+        u32 beyond = ~0u;  // after LONG bytes or more, once known
         bool still = false;
         size_t work = 0;
     };
@@ -348,10 +349,19 @@ struct RxShapes {
         while (W.at.size() <= most && !W.still)
             one();
         if (!W.still) {
+            if (W.beyond != ~0u)
+                return W.beyond;
             Set y;
             for (u32 i = Shape::LONG; i < W.at.size(); i++)
                 y.insert(y.end(), sets[W.at[i]].begin(), sets[W.at[i]].end());
-            return more(id(y), 'W', begin);
+            // W.at has only those that have seen all kinds of bytes that must be there (need). The others go on, too:
+            // 300 digits and then the first letter
+            Set all;
+            for (const Way& w : W.w)
+                all.push_back(w.s);
+            const Set& z = sets[more(id(all), 'W', begin)];
+            y.insert(y.end(), z.begin(), z.end());
+            return W.beyond = id(y);
         }
         Set y;
         for (u32 i = std::min<u32>(n, W.at.size() - 1); i < W.at.size(); i++)

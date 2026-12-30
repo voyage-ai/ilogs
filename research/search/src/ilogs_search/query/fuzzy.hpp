@@ -14,8 +14,12 @@ struct Fuzzy {
     Fuzzy(const std::string& p, int k) : p(p), k(k) {
         if (k < 1 || p.size() > 64 || p.size() < 3 * (size_t)(k + 1))
             throw std::runtime_error("strings with typos: 3 bytes per piece (typos + 1 pieces) to 64 bytes");
+        // the marks between events are in no event: another byte that no text has takes their place in the string
+        for (char& c : this->p)
+            if ((u8)c >= 0xFA)
+                c = (char)0xF9;
         for (size_t i = 0; i < p.size(); i++)
-            eq[(u8)p[i]] |= 1ULL << i;
+            eq[(u8)this->p[i]] |= 1ULL << i;
     }
     bool in(const u8* t, u64 n) const {
         if (pc.empty())
@@ -916,7 +920,10 @@ struct Variants {
         for (u64 x : y) {
             const u64 a = std::min(s.h.n - 1, x + left);
             t.emplace_back();
-            s.text.copy(a, std::min<u64>(m - left + k, s.h.n - 1 - a), t.back().first);
+            const u64 z = m - left + k;
+            s.text.copy(a, std::min(z, s.h.n - 1 - a), t.back().first);
+            if (t.back().first.size() < z)  // the mark after the last event, which counts for the order
+                t.back().first += (char)0xFF;
         }
         std::sort(t.begin(), t.end());
         for (size_t v = 0; v < t.size(); v++)

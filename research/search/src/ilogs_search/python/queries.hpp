@@ -72,11 +72,11 @@ template <class F> inline void Index::add_ranked(u64 score, u32 d, size_t k, Out
     }
 }
 
-// Events of segment i have no value of the field that the query ranks or groups by, and another segment has the
-// field: they are left out.
+// Events of segment i have no value of the number field that the query ranks or groups by, and another segment has the
+// field: they are left out. Of a field of names they have the name "" (unnamed).
 inline bool Index::lacks_field(size_t i, const Ask& a) const {
     return (!a.rank.empty() && !cols[i]->c.count(a.rank) && elsewhere(a.rank)) ||
-           (!a.group.empty() && !cols[i]->c.count(a.group) && elsewhere(a.group));
+           (!a.group.empty() && !cols[i]->c.count(a.group) && elsewhere(a.group) && !unnamed(i, a.group));
 }
 
 // The expression of the query for segment i: its automaton (q.rx), or nothing when every event matches, or one
@@ -259,7 +259,8 @@ inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, si
     const Shard& s = *shards[i];
     if (!a.rank.empty() && (!cols[i]->c.count(a.rank) || !cols[i]->c.at(a.rank).values.empty()))
         throw std::runtime_error("no number field " + a.rank);
-    if (!a.group.empty() && !cols[i]->c.count(a.group))
+    const bool one_group = unnamed(i, a.group);  // all its events are in the group ""
+    if (!a.group.empty() && !one_group && !cols[i]->c.count(a.group))
         throw std::runtime_error("no field " + a.group);
     // nothing of the segment can match: no event passes the filter, or a string is not in its text
     const bool none = a.filt && (*a.filt)[i].d1 <= (*a.filt)[i].d0;
@@ -281,9 +282,11 @@ inline void Index::search_segment(size_t i, Ask& a, const Compiled& c, int T, si
     q.f.dead = dead[i].get();
     q.k = k;
     q.least = least;
-    q.count = a.count;
-    q.group = a.group;
-    q.per = a.per;
+    q.count = a.count || one_group;
+    if (!one_group)
+        q.group = a.group;
+    // a step is for numbers: names are codes here, and a step of codes would give their events to other names
+    q.per = q.group.empty() || cols[i]->c.at(q.group).values.empty() ? a.per : 1;
     q.rank = a.rank;
     q.every = a.every;
     q.probe = shards.size() > 1;
@@ -531,6 +534,16 @@ inline void Index::search_ranked(Ask& a, const Compiled& c, Answer& ans) const {
 // may share; an index with one segment hands over its codes as they are (ans.one), the names are looked up later.
 inline void Index::merge_groups(size_t i, const Ask& a, Out& o, Answer& ans,
                                 std::unordered_map<std::string_view, size_t>& place) const {
+    if (unnamed(i, a.group)) {
+        const auto [x, fresh] = place.emplace("", ans.gv.size());
+        if (!fresh)
+            ans.gv[x->second].second += o.docs;
+        else if (o.docs > 0)
+            ans.gv.push_back({"", o.docs});
+        else
+            place.erase(x);
+        return;
+    }
     const Col& c = cols[i]->c.at(a.group);
     if (shards.size() == 1 && c.values.size() < 1000000) {
         ans.col = &c;

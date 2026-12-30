@@ -48,7 +48,7 @@ inline const Col* column(const Cols& cols, const char* name) {
     return it == cols.c.end() ? nullptr : &it->second;
 }
 
-inline u32 code_of(const Col* col, const char* value) {
+inline u32 code_of(const Col* col, std::string_view value) {  // a name may have a byte 0
     return col ? col->values.find(value) : Names::NONE;
 }
 

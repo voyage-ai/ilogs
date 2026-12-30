@@ -544,7 +544,9 @@ private:
                 a = v[a].next;
             while (v[b].op == CLOSE)
                 b = v[b].next;
-            slides = a == lead && v[b].op == RUN && v[b].hi == INF && !v[b].whole && (v[lead].s & ~v[b].s).none();
+            // (in a group that is still open there the byte before would make its text longer)
+            slides = a == lead && v[b].op == RUN && v[b].hi == INF && !v[b].whole && !v[b].opened &&
+                     (v[lead].s & ~v[b].s).none();
         }
         best = far || (lead != INF && group.size() < 2 && !v[v[lead].next].free);
     }

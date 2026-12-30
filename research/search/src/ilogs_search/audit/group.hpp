@@ -147,13 +147,15 @@ private:
     }
 };
 
-// The key column of one segment. Throws when the logs of the segment do not have the field.
+// The key column of one segment. Without it all its events have the name "", as events without the field have in other
+// segments. A number they do not have: they are in no group. Throws when no segment has the field.
 struct KeyReader {
     const Segment& segment;
     const GroupKey& key;
     const Col* col = nullptr;
 
-    KeyReader(const Segment& s, const GroupKey& k) : segment(s), key(k) {
+    // any: the field in some segment
+    KeyReader(const Segment& s, const GroupKey& k, const Col* any) : segment(s), key(k) {
         if (key.kind == GroupKey::CALL) {
             if (!segment.calls)
                 throw std::runtime_error(
@@ -161,16 +163,20 @@ struct KeyReader {
             return;
         }
         col = column(*segment.cols, key.field.c_str());
-        if (!col)
+        if (!any)
             throw std::runtime_error("no field " + key.field);
-        if ((key.kind == GroupKey::NAMED) != !col->values.empty())
-            throw std::runtime_error("field " + key.field + (col->values.empty() ? " holds numbers" : " holds names"));
+        if ((key.kind == GroupKey::NAMED) != !any->values.empty())
+            throw std::runtime_error("field " + key.field + (any->values.empty() ? " holds numbers" : " holds names"));
     }
-    // false: the event belongs to no group (it calls no tool)
+    // false: the event belongs to no group (it calls no tool, or has no such number)
     bool read(u64 d, u64& code) const {
         if (key.kind == GroupKey::CALL) {
             code = segment.call_of(d);
             return code != 0;
+        }
+        if (!col) {
+            code = 0;
+            return key.kind == GroupKey::NAMED;
         }
         code = key.kind == GroupKey::NUMBER ? col->at(d) / key.step : col->at(d);
         return true;
@@ -194,9 +200,10 @@ inline void tally_stretch(const Segment& s, const KeyReader& reader, const u64* 
     }
 }
 
-inline GroupTable tally_segment(const Segment& s, const GroupKey& key, const u64* ids, size_t n, int threads) {
-    const KeyReader reader(s, key);
-    const u64 codes = key.kind == GroupKey::NAMED ? reader.col->values.size() : 0;
+inline GroupTable tally_segment(const Segment& s, const GroupKey& key, const Col* any, const u64* ids, size_t n,
+                                int threads) {
+    const KeyReader reader(s, key, any);
+    const u64 codes = key.kind != GroupKey::NAMED ? 0 : reader.col ? reader.col->values.size() : 1;
     constexpr size_t STEP = 1 << 15;
     GroupTable all(codes, n);
     if (n <= 2 * STEP || threads <= 1) {
@@ -237,8 +244,11 @@ inline GroupResult group(const Segments& segments, const EventSet& set, const Gr
     std::unordered_map<std::string_view, size_t> by_name;  // a value can occur in several segments
     std::unordered_map<u64, size_t> by_number;
     const bool one_segment = segments.list.size() == 1;  // then a code is a group: no need to compare names
+    const Col* any = nullptr;  // the field in the first segment that has it
+    for (size_t i = 0; !any && key.kind != GroupKey::CALL && i < segments.list.size(); i++)
+        any = column(*segments.list[i].cols, key.field.c_str());
     for_each_segment(segments, set.ids, [&](const Segment& s, size_t a, size_t e) {
-        detail::GroupTable part = detail::tally_segment(s, key, set.ids.data() + a, e - a, threads);
+        detail::GroupTable part = detail::tally_segment(s, key, any, set.ids.data() + a, e - a, threads);
         const Col* col = result.named ? column(*s.cols, key.field.c_str()) : nullptr;
         for (size_t i = 0; i < part.codes.size(); i++) {
             const u64 code = part.codes[i];
@@ -246,12 +256,13 @@ inline GroupResult group(const Segments& segments, const EventSet& set, const Gr
             result.events += stats.events;
             size_t at = rows.size();
             if (result.named) {
+                const std::string_view name = col ? col->values[code] : std::string_view();
                 if (!one_segment) {
-                    const auto [it, fresh] = by_name.emplace(col->values[code], at);
+                    const auto [it, fresh] = by_name.emplace(name, at);
                     at = it->second;
                 }
                 if (at == rows.size())
-                    names.push_back(col->values[code]);
+                    names.push_back(name);
             } else {
                 const u64 value = key.kind == GroupKey::NUMBER ? code * key.step : code;
                 const auto [it, fresh] = by_number.emplace(value, at);

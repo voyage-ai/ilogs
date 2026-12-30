@@ -351,12 +351,12 @@ inline void bind(py::module_& m) {
                 const Col* col = column(*s.cols, field.c_str());
                 std::unordered_map<u32, size_t> place;  // code of a value in this segment -> its place in the list
                 for (size_t v = 0; v < values.size(); v++) {
-                    const u32 code = code_of(col, values[v].c_str());
+                    const u32 code = col ? code_of(col, values[v]) : values[v].empty() ? 0 : Names::NONE;
                     if (code != Names::NONE && found[v].size() < most)
                         place[code] = v;
                 }
                 for (size_t i = from; i < to && open && !place.empty(); i++) {
-                    const auto at = place.find(col->at(set.ids[i] - s.base));
+                    const auto at = place.find(col ? col->at(set.ids[i] - s.base) : 0);
                     if (at == place.end())
                         continue;
                     found[at->second].push_back(set.ids[i]);
@@ -540,7 +540,7 @@ inline void bind(py::module_& m) {
     a.def("session_ranges", [](const Index& ix, const std::string& name) {
         py::list out;  // (first event, last + 1) in every segment that has events of the session
         for (const Segment& s : segments_of(ix).list) {
-            const u32 code = code_of(s.session, name.c_str());
+            const u32 code = code_of(s.session, name);
             if (code == ~0u || code == 0)
                 continue;
             out.append(py::make_tuple(s.base + s.cols->ses[code].first, s.base + s.cols->ses[code].second));

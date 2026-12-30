@@ -38,7 +38,9 @@ inline Filt Index::filter(size_t i, const py::handle& h) const {
     }
     const std::string op = py::cast<std::string>(q[1]);
     const py::object v = q[2];
-    if (op == "NotEq" || op == "NotIn") {
+    // added events without scores: none passes, whatever the comparison
+    const bool no_number = a != "bytes" && !C.c.count(a) && elsewhere(a) && !unnamed(i, a);
+    if (!no_number && (op == "NotEq" || op == "NotIn")) {
         f.k = Filt::NOT;
         f.sub.push_back(filter(i, py::make_tuple(a, op == "NotEq" ? "Eq" : "In", v)));
         return f;
@@ -46,7 +48,15 @@ inline Filt Index::filter(size_t i, const py::handle& h) const {
     const Col* c = nullptr;
     if (a != "bytes") {
         auto it = C.c.find(a);
-        if (it == C.c.end() && elsewhere(a)) {
+        if (unnamed(i, a)) {
+            if (op != "Eq" && op != "In")
+                throw std::runtime_error(op + " needs a number, " + a + " is a name");
+            const Strs names = op == "Eq" ? Strs{py::cast<std::string>(v)} : py::cast<Strs>(v);
+            f.k = std::count(names.begin(), names.end(), "") ? Filt::AND : Filt::OR;  // of nothing: all, or none
+            f.est = f.k == Filt::AND;
+            return f;
+        }
+        if (no_number) {
             f.k = Filt::RANGE;
             f.len = true;
             f.D = s.doc_start;
@@ -56,7 +66,7 @@ inline Filt Index::filter(size_t i, const py::handle& h) const {
             f.hi = 0;
             f.est = 0;
             return f;
-        } /* added events without scores: none passes */
+        }
         if (it == C.c.end())
             throw std::runtime_error("no field " + a + (C.n ? "" : " (index without fields: run fields.py)"));
         c = &it->second;
@@ -207,12 +217,19 @@ template <class F> static Where where_of(const py::handle& h, F kind) {
     const std::string op = py::cast<std::string>(q[1]);
     const py::object v = q[2];
     w.field = a;
+    // The bits of a segment without the field do not say that its events have the name "": no segment is refused then
     if (op == "Eq" && py::isinstance<py::str>(v)) {
+        const std::string x = py::cast<std::string>(v);
+        if (x.empty())
+            return w;
         w.k = Where::VALUE;
-        w.values = {Key::value(a, py::cast<std::string>(v))};
+        w.values = {Key::value(a, x)};
     } else if (op == "In") {
+        const Strs names = py::cast<Strs>(v);
+        if (std::count(names.begin(), names.end(), ""))
+            return w;
         w.k = Where::VALUE;
-        for (auto& x : py::cast<Strs>(v))
+        for (auto& x : names)
             w.values.push_back(Key::value(a, x));
     } else if (py::isinstance<py::int_>(v)) {
         const long long x = py::cast<long long>(v);

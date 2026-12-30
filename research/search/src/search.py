@@ -174,7 +174,9 @@ class Search:
 
     def _unchanged(self):
         """An error if another Search, here or in another process, has changed the index since this one opened it"""
-        if self._on_disk() != self.known:
+        with self.writing:  # another thread of this Search may be writing it
+            changed = self._on_disk() != self.known
+        if changed:
             raise Changed(
                 f"another Search has changed this index ({self.new_dir}/state.json) since this one opened it, so nothing "
                 "was changed now: open it again and repeat the call"
@@ -320,9 +322,11 @@ class Search:
             # running searches keep their open files; every segment holds its own text (text.bin). What state.json names
             # stays: on a file system without locks another Search may have written it at the same moment
             named = (self._on_disk() or b"").decode()
+            ix = None  # closes the files that no search uses any more
             for d, _ in old:
                 if f'{os.path.basename(d)}"' not in named:
-                    shutil.rmtree(d)
+                    # (the merge is done: on NFS a folder with a file that a search has open cannot be deleted yet)
+                    shutil.rmtree(d, ignore_errors=True)
             for f in useless:
                 os.remove(f)
             for p in set(before) - set(parts):  # written again without the deleted events

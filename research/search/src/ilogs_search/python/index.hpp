@@ -308,6 +308,11 @@ struct Index {
     std::shared_ptr<Index> rest;  // the segments without a table; null: none, or no table at all
     std::vector<Part> parts;      // the bits that say which segments a query has to ask, in the order of the segments
     std::vector<RankPart> ranks;  // what a ranking by words knows of the segments before it opens them, likewise
+    struct Owner {
+        size_t segment;
+        std::shared_ptr<Cols> cols;
+    };
+    std::unordered_map<std::string, Owner> owners;  // of every field: the first segment that has it
     Kept<Filts> filters;          // compiled, by what search.py passed
     Kept<RankOrder> orders;       // of rankings, by the field and the filter
     Index(const std::string& path, bool ram) {
@@ -397,6 +402,7 @@ struct Index {
         own.push_back(s);
         dead.push_back(nullptr);
         cols.push_back(c);
+        own_fields(cols.size() - 1);
         lists.push_back(w);
         grams.push_back(gr);
         sets.push_back(se);
@@ -506,6 +512,8 @@ struct Index {
             add(o->shapes, x.shapes);
             add(o->dead, x.dead);
             add(o->cols, x.cols);
+            for (auto& [name, f] : x.owners)
+                o->owners.emplace(name, Owner{first + f.segment, f.cols});
             add(o->lists, x.lists);
             add(o->grams, x.grams);
             add(o->sets, x.sets);
@@ -534,6 +542,8 @@ struct Index {
         o->dead.resize(n);
         o->doc_base.resize(n);
         o->cols.resize(n);
+        for (auto f = o->owners.begin(); f != o->owners.end();)
+            f = f->second.segment < n ? std::next(f) : o->owners.erase(f);
         o->lists.resize(n);
         o->grams.resize(n);
         o->sets.resize(n);
@@ -583,12 +593,23 @@ struct Index {
     std::pair<std::vector<std::pair<u64, long long>>, std::vector<u64>> events_any(const std::vector<std::string>& qs,
                                                                                    u64 most, size_t k) const;
     // ---- queries (query.hpp). Filter from Python: ["And", [f, ...]], ["Or", [f, ...]], ["Not", f], [field, op, value]
-    bool elsewhere(const std::string& a) const {
-        for (auto& c : cols)
-            if (c->c.count(a))
-                return true;
-        return false;
-    }  // another segment has the field
+    // the field in the first segment that has it, or null
+    const Col* elsewhere(const std::string& a) const {
+        const auto x = owners.find(a);
+        return x == owners.end() ? nullptr : &x->second.cols->c.at(a);
+    }
+    void own_fields(size_t i) {
+        for (auto& f : cols[i]->c)
+            owners.emplace(f.first, Owner{i, cols[i]});
+    }
+    // Segment i has no such field and another has it, with names: then its events have the name "", as events without
+    // the field have in a segment with some that name it
+    bool unnamed(size_t i, const std::string& a) const {
+        if (a.empty() || a == "bytes" || cols[i]->c.count(a))
+            return false;
+        const Col* const c = elsewhere(a);
+        return c && !c->values.empty();
+    }
     double mean() const {
         const Words& w = *lists[0];
         return w.h && w.h->mean > 0 ? w.h->mean : (double)shards[0]->h.n / std::max<u64>(1, shards[0]->h.ndocs);

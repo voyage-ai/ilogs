@@ -1,13 +1,6 @@
 {
- "as_of": "2026-12-30 09:58",
+ "as_of": "2026-12-30 10:05",
  "running": [
-  {
-   "id": "v14_7",
-   "work": "Seventh correction of v14",
-   "about": "filters by a field that some added logs lack, searches with two typos at the end of a segment, back references, two logs that look the same, builds on a full disk, a merge on a network drive",
-   "files": "search.py, query/fuzzy.hpp, query/regex/exact.hpp and shapes.hpp, python/, audit/, tests/",
-   "state": "full tests running, then a comparison with brute force, then published"
-  },
   {
    "id": "v15",
    "work": "Version v15",
@@ -41,12 +34,12 @@
    "work": "Sessions that take turns in a log",
    "about": "near(), events before and after a hit, calls without ids and copied events treated an event of another session as the end of a session",
    "files": "audit/near.hpp, audit/show.hpp, audit/python.hpp, sessions.py, audit.py",
-   "state": "repaired in the v15 candidate: 13,464 questions without a difference. The time with thousands of sessions at once is being measured"
+   "state": "repaired in the v15 candidate, also for many sessions at once: an overview of 1 million events in 10,000 mixed sessions takes 0.5 s"
   },
   {
    "id": "referee",
    "work": "Comparison of all answers with other programs",
-   "about": "every kind of search, with every way of searching forced, damaged files, and time limits that end at random",
+   "about": "every kind of search, with every way of searching forced, damaged files, and time limits that end at random. Also on the seventh correction of v14, which is published",
    "files": "none (tests only)",
    "state": "on the v15 candidate: two of four parts done, 0 different"
   },
