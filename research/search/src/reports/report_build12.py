@@ -55,7 +55,7 @@ def measured(jobs,table):
         ratio=win['size']/ref['size']
         query=win['query']['alternatives_newest'][1]/ref['query']['alternatives_newest'][1]
         msg=f"""<p><b>Two backward steps save {(ref['size']-win['size'])/1e9:.1f} GB on a full segment.</b> In job 2726745 the index shrank by {1-ratio:.1%} and the build took {1-time_ratio:.1%} less time. The two controls took 335 and 309 seconds, the candidates 307 and 298 seconds. CPU work fell by {1-win['cpu']/ref['cpu']:.1%}. All {win['checks']:,} checks across the two candidate runs agreed with the first control, as did decoded text and segment identity.</p>
-<p><b>Search latency remains the obstacle.</b> RAM searches took about 6% longer across classes. Finding the newest matches for alternatives took {query:.2f}× as long on average. The separate disk probes used warm files. Recheck latency with queries interleaved on one CPU before adopting this layout (<a href="#tab-89">Table 89</a>).</p>
+<p><b>Search latency remains the obstacle.</b> RAM searches took about 6% longer across classes. Finding the newest matches for alternatives took {query:.2f}× as long on average. The separate disk probes used warm files. The alternating measurements above revisit this layout (<a href="#tab-89">Table 89</a>).</p>
 <p>The biggest saving came from storing fewer event IDs in suffix order. The row file fell from {ref['files']['rows.bin']/1e9:.1f} to {win['files']['rows.bin']/1e9:.1f} GB and packed character counts from {ref['files']['wt.bin']/1e9:.1f} to {win['files']['wt.bin']/1e9:.1f} GB. The earlier large sorting buffer raised peak memory to 400 GB with little change in build time, so subsequent trials use the original budget.</p>"""
     return msg+a+f"""<details><summary>Routing and space for temporary files (<a href="#tab-90">Table 90</a>)</summary>
     <p>The routing table lets a search skip segments. It needs scores and text. Normally the builder waits until the row tables are ready to avoid competing for memory. Starting after the text index is ready gives routing more time to overlap with other work. The smaller sort buffer should make room for it. Each candidate keeps full score coverage. A learned cut uses the frequencies of adjacent bytes in the segment to choose which rows to reconstruct. For two steps, assign each byte one of three ordered groups. A block may omit its IDs only if every suffix goes from a higher group to a lower one in its first two bytes. Moving one byte back through omitted blocks strictly increases the first group, so two steps suffice. The groups come from the input alone. These variants also pack the line headers and check the stored IDs while building the frequency tables.</p>
@@ -128,7 +128,9 @@ def section(jl,table):
 </details>"""
     timings=measured(jobs,table)
     return f"""
-<h3 id=sec-1-3>1.3 Which parts of a full index can shrink?</h3>
+<h3 id=sec-1-3>1.3 How much can a full index shrink without slowing search?</h3>
+{latest(jl("plan/build12_next.json"),table)}
+<details><summary>Earlier trials with row recovery, routing, archived text and score lists</summary>
 {timings}
 {findings}
 <p><b>How much does the directory save?</b> Most three-byte strings never occur. A bitmap tells us which strings have an interval in the suffix array. Counting the set bits before a string locates its interval. This took {y:.1f} MB instead of {x:.0f} MB on 1.09 GB of text. All 16,777,216 lookups matched, including empty intervals (job 2726596, {jobs['2726596']['seconds']/3600:.2f} node-hours). The saving is almost fixed per segment, so it matters less at 50 GB.</p>
@@ -138,4 +140,71 @@ def section(jl,table):
 {result('2726601',84)}
 <p>Each limit is per classifier in multiples of 1,024 events. These builds also start routing earlier with half the threads. The sparse-only row leaves routing unchanged. All variants retain exact fallback. These timings cannot separate routing from truncation.</p></details>
 <details><summary>Checks and next test</summary><p>Both samples draw contiguous JSONL slices across 17 sources. All {n:,} candidate checks matched their first control, covering counts, newest events and classifier rankings. This is a development screen. It does not measure cold disk performance or prove equivalence. A separate run (2726577) saw one difference between two unchanged builds. Five further controls agreed (2726588, {jobs['2726588']['seconds']/3600:.2f} node-hours). Check requested IDs separately from optional counts before attributing a difference to a change.</p>
-<p>A result on small logs can exaggerate the savings from any table that has a fixed size.</p></details>"""
+<p>A result on small logs can exaggerate the savings from any table that has a fixed size.</p></details></details>"""
+
+
+def latest(d, table):
+    from statistics import median
+    def pct(x):
+        return f'{x-1:+.1%}' if abs(x-1) >= .0005 else '≈'
+    def pair(x,y):
+        return f'{x:.1f} → {y:.1f}'
+    comparisons = []
+    for j,name,label in [
+        ('2726797','chain15a','Two steps'),
+        ('2726797','tails15a','+ overlap checksums'),
+        ('2726905','tiles03a','One step + postings'),
+        ('2726909','fused03a','+ shared prefixes'),
+        ('2726910','fused15a','Shared prefixes, two steps'),
+        ('2727047','emitStk','Reuse merges + stack'),
+        ('2727048','emitReuse','Reuse merges')]:
+        if j not in d['full']:continue
+        x=d['full'][j]
+        a,b=[[r for r in x['runs'] if r[0]==n] for n in ['base',name]]
+        assert len(a)==len(b)==2 and all(not r[-1] for r in a+b)
+        pairs=[(median(r[k] for r in a),median(r[k] for r in b)) for k in (1,2,3)]
+        (ta,tb),(ca,cb),(sa,sb)=pairs
+        comparisons.append([j,label,pair(ta,tb),pct(tb/ta),pct(cb/ca),f'{sb/1e9:.1f}',pct(sb/sa),f'{max(r[4] for r in b)/1e9:.0f}'])
+    btab=table('tab-91','<b>Table 91.</b> Same-node builds on 49.74 GB of event text, from input through checksums. Each job starts and ends with the frozen merge44 control. Medians of two runs per configuration at 112 CPU threads. Every control index was 230.75 GB. Peak is sampled working memory for the candidate.',['Job','Change','Build (s)','Time','CPU work','Index GB','Size','Peak GB'],comparisons)
+    lines=[]
+    for j,name in [('2726813','Two steps'),('2726909','One step + shared prefixes'),('2726910','Two steps + shared prefixes')]:
+        t=next(iter(d['queries'][j].values()))
+        lines.append([j,name]+[pct(t[mode]['all']['sum_ratio']) for mode in ('ram','disk')]+[pct(t[mode]['new']['sum_ratio']) for mode in ('ram','disk')]+[pct(t[mode]['all']['geomean_ratio']) for mode in ('ram','disk')])
+    qtab=table('tab-92','<b>Table 92.</b> Search time relative to the control. Each pair of columns shows RAM and warm disk files. The middle pair isolates requests for the newest matches of several alternative strings. The last pair weights each request equally.',['Job','Layout','Total RAM','Disk','Newest RAM','Disk','Geo. RAM','Disk'],lines)
+    lines=[]
+    for j,name in [('2727080','Limit the tree'),('2727098','Limit event lists')]:
+        t=d['overlap'][j]
+        a,b=t['runs'][::3],t['runs'][1:3]
+        m=lambda x,k:median(r[k] for r in x)
+        lines.append([j,name,pair(m(a,1),m(b,1)),f'{m(a,1)/m(b,1):.1f}×',f'{m(b,3)/1e6:.1f}',f'{m(b,6)/1e6:.1f}']+
+                     [pct(median(q[k]['total'] for q in t['paired'][:2])) for k in ['ram','disk']])
+    otab=table('tab-93','<b>Table 93.</b> A stress test with 12 MB of events drawn at different offsets from 10 KB of generated prose. Each job has two builds of released v15 around two candidate builds on eight threads. Control index 571.7 MB, including 242.8 MB of membership lists. Search times sum the per-request medians of four alternating rounds.',['Job','Change','Build (s)','Speedup','Index MB','Lists MB','RAM','Warm disk'],lines)
+    lines=[]
+    for tag,t in d['counts'].items():
+        title={'designed':'Designed, v15h','random':'Random, v15h','release':'Random, v15'}[tag]
+        x=t['ram']
+        lines.append([title,x['total'],x['hit']]+[f'{t[k]["base_us"]/t[k]["new_us"]:.1f}×' for k in ['ram','disk']]+[f'{t[k]["worst_hit"]:.2f}×' for k in ['ram','disk']])
+    ctab=table('tab-94','<b>Table 94.</b> Synthetic counts of repeated character classes. Speedups use the total time over all patterns. The last two columns show the largest candidate/control time ratio among patterns that used the scan. Lower is better there.',['Sample','Patterns','Scanned','RAM','Warm disk','Worst RAM','Worst disk'],lines)
+    hours=sum(v[1] for v in d['cost'].values())/3600
+    return f"""
+<p><b>Keep one backward step for now.</b> On 39 million events, the index with shared prefixes used 215 GB, down from 231 GB. Building it took 317 s instead of 339 s. The second backward step saved another 8 GB but made some searches substantially slower. These full builds use the same frozen engine as the earlier experiments. Tests against released v15 are labeled separately.</p>
+{btab}
+<p>Most event IDs repeat in suffix order. When a whole block can recover the same IDs by looking one byte back, we omit its copy. We also cache fewer copies of the lengths attached to each prefix, pack postings in batches and start computing checksums while the builder releases memory. The index stays unpublished until every writer succeeds. The last two experiments reuse the order of repeated groups of suffixes and speed up several smaller tables.</p>
+{qtab}
+<p>Each search comparison pins both programs to the same CPU. We alternate batches of 1,680 requests for four rounds after warm-up, then sum the median times. All requested answers agreed. With one step, total search time held within 2% of the control, but the typical request lost 4–6% and the newest matches for alternatives still took longer. With two steps, the latter cost about 46% more. We need to improve this path before adopting either layout.</p>
+<details><summary>When overlapping passages make a small index expensive to build</summary>
+<p>Overlapping excerpts generate long chains of prefixes. Each prefix may have almost the same events as the next. In one 12 MB build, choosing which event sets to store as differences took 70 of 87 seconds. There were 2.8 million candidate strings. Storing the full membership of every long prefix accounts for much of the time and space.</p>
+{otab}
+<p><b>Keep counts and newest events even for long strings.</b> The safer experiment limits full membership lists when there is more than one candidate per 256 text bytes, with a minimum budget of 4,096 candidates. It keeps nodes whose parent prefix is shorter than 64 bytes and bounds the search for a reference to 96 visits. Counts and newest events stay cached at every depth. A query that needs the complete set can still read the rows.</p>
+<p>Limiting the entire tree saves much more space, but counts of 2,000-byte strings became about 15× slower in RAM. Both experiments matched direct scans for 210 queries per build and agreed with v15 on 420 requests in each paired search round. The checks cover present and absent strings, alternatives and lengths either side of the cutoff. Filters and concurrent service still need separate tests.</p>
+<p><b>How often does this occur?</b> We sampled 96-byte strings by content in 4,076 full development windows of about 12 MB. In only 17 windows did more than half the sampled occurrences belong to strings present in at least 1,024 events. We rebuilt the text of the top 20 windows on the v15h candidate. The depth limit changed the index size in only one. Repeated identical text rarely creates a large tree. The difficult case has many different endpoints inside a shared passage. The synthetic speedup cannot be projected onto ordinary logs.</p>
+</details>
+<details><summary>Faster counts for broad character classes</summary>
+<p>A count such as <code>[A-Za-z_]{{4,}}</code> needs one run of four matching bytes in an event. The new path classifies 64 bytes at once and intersects shifted masks to find runs. It stops at the first match per event. It leaves filters, ranked queries, non-ASCII classes and more complex expressions to the existing engine.</p>
+<p><b>Test the existing shortcuts first.</b> Scanning immediately made one long hexadecimal count almost 400× slower. The word-shape index already knew the answer. We now try the indexed shortcuts and require a large, frequent class with at least ten effective characters, measured by inverse concentration. Both the guarded scan and fallback agreed with Python on 285 patterns across 7,900 synthetic events in both storage modes.</p>
+{ctab}
+<p>The first sample varies 12 sets and nine lengths. We fixed the rule before generating another 120 expressions with different sets, lengths and case options. The random sample favors wide classes. The last two rows repeat those patterns on different development slices. They measure the benefit on that query family alone. A single expensive count can dominate a mixed benchmark.</p>
+</details>
+<details><summary>Measurements and reproduction</summary>
+<p>These additional trials used {hours:.2f} shared CPU node-hours including verification and the timed-out overlap control. No GPUs. Job numbers identify the controls. Rebuild with <code>bench/pack.sbatch</code>, <code>fusion.sbatch</code> and <code>fullbundle.sbatch</code> in the private build12 worktree. For the stress test use <code>release.sbatch</code> and <code>membership.sbatch relmem release15 12 10000</code> on v15 at <code>3f5ffa97</code>. Character classes use <code>gated.sbatch</code>, <code>novel.sbatch</code>, <code>relay.sbatch</code> and <code>again.sbatch</code>. The raw inputs and queries stay on the cluster. <code>agg_next.py</code> collects aggregate results.</p>
+</details>"""

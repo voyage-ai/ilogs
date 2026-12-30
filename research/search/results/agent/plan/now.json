@@ -1,19 +1,19 @@
 {
- "as_of": "2026-12-30 15:01",
+ "as_of": "2026-12-30 15:05",
  "running": [
   {
    "id": "build12",
    "work": "Build time and size of full segments (Codex)",
    "about": "Full builds against merge44. Suffix order, row recovery, postings, text storage and frequent-string sets. Check search by length and frequency. Separately test a vector scan for counts of repeated byte classes on generated inputs and development logs.",
    "files": "Isolated build12 worktree only. No edits to the active v15 branch or small-segment or memory work.",
-   "state": "Through 22:25 ET. Two backward steps saved 9.6% of the index on 49.74 GB, but the alternating check took 8% longer in RAM and 16% longer on warm disk. Testing one step, tighter prefix storage and faster posting construction together. No changes to the release."
+   "state": "Through 22:25 ET. 49.74 GB, one backward step and shared prefix lengths. Build 339 → 317 s, index 230.7 → 215.0 GB, total query time +0.1% in RAM and +1.2% on warm files. Newest matches for alternatives still cost more. Porting the combined changes to private copies of released v15."
   },
   {
    "id": "overlap12",
    "work": "Builds of logs with many overlapping passages (Codex)",
    "about": "Time each stage on 8 and 12 MB of windows from one text, isolate the expensive operation and check how much overlap occurs in development logs.",
    "files": "Private build12 worktree, synthetic inputs and development logs only",
-   "state": "Starting from the build_hits.py generator in rxjoin. Compare with a plain search and vary window size and repetition independently."
+   "state": "On 12 MB generated from 10 KB, keeping cached counts while limiting membership lists reduced the v15 build from 80 to 12 s and the index from 572 to 340 MB. Total query time within 1%. Repetition alone did not predict the slowdown in 20 development windows. Testing mixed logs and filters."
   }
  ],
  "waiting": [
