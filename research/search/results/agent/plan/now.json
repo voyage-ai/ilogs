@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 13:02",
+ "as_of": "2026-12-30 13:09",
  "running": [
   {
    "id": "v15",
@@ -41,14 +41,14 @@
    "work": "Logs that grow all the time, thousands of segments",
    "about": "link calls and results over segments for the new events alone; find the audit tools that slow down with the number of segments",
    "files": "audit.py, audit/",
-   "state": "links of new events alone, one source for failed calls, many segments: in tests. sessions() after an add with 5,000 segments takes 0.11 instead of 7.8 s, find 41 instead of 278 ms. Next: the first question on a freshly opened index"
+   "state": "each segment now keeps its calls and results without a partner (0.11% of the index): with 5,000 segments the first sessions() takes 0.4 instead of 7.7 s, storms() 5 instead of 85 s. Being joined and tested. Next: storms() after an add, single events without a time"
   },
   {
    "id": "values",
    "work": "Choices made by a clock or a sample",
    "about": "which of them leave cases out of their trial, never end it, or rule a way out for good after a few draws, as the choice that slowed five counts of v15",
    "files": "a review of query/, core/, python/, search.py; changes nothing yet",
-   "state": "started 13:08 ET; a table of all such places first"
+   "state": "read: 62 such places, 10 of them suspicious; made-up logs now show which of them really cost time"
   }
  ],
  "waiting": [
