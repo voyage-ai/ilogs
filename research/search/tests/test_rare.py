@@ -1,6 +1,6 @@
 """Rare cases that went wrong once, each on a small index: python tests/test_rare.py FOLDER"""
 
-import contextlib, glob, json, os, pickle, re, resource, shutil, signal, socket, struct, subprocess, sys, time
+import contextlib, glob, json, os, pickle, random, re, resource, shutil, signal, socket, struct, subprocess, sys, time
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [H, H + "/ilogs_search"]
@@ -65,9 +65,7 @@ texts = [
     for x in ["x" * 21 if i % 97 == 5 else f"{i % 9},"]
 ]
 segment("zones", texts)
-tests = [
-    (x, w, k) for x in ('"x{21}"', '"[0-4],"}$') for w in (None, ["role", "Eq", "tool"]) for k in (10, 300, 10**6)
-]
+tests = [(x, w, k) for x in ('"x{21}"', '"[0-4],"}$') for w in (None, ["role", "Eq", "tool"]) for k in (10, 300, 10**6)]
 code = """import json, sys; from search import Search; S = Search(sys.argv[1])
 for x, w, k in json.loads(sys.argv[2]):
     print(*S.raw(regex=x, where=w, rank="time", limit=k)["top"])"""
@@ -182,5 +180,45 @@ strangers = [socket.create_connection(plan["machines"][0]) for _ in range(300)]
 a = ask(plan)
 os.kill(pid, signal.SIGKILL)
 assert a and a["events"] == 500
+
+# Long events with long runs of the bytes that an expression looks for: at most of their places a match can begin, and the
+# automaton went on to the end of the event from every one of them, so that a search took minutes or hours. ILOGS_SCAN:
+# always this way, which else depends on measured times; it ends with an error when the bytes are read again and again.
+# What begins inside a stretch that was read from an earlier place has to be found as well
+ask = """import json, re, sys; sys.path[:0] = sys.argv[1:3]
+from search import Search
+S = Search(sys.argv[3]); T = [json.loads(x)["text"] for x in open(sys.argv[3] + ".jsonl")]
+for x in (r"^[a-c]{20}\\b", r"[ab]{30,34}?$", r"\\b[ab]{55}(?![a-z0-9])", r"^[a-z]{30,}\\d[a-z0-9]{2,5}\\w$", r"[a-c]+7[0-9]{4}\\b",
+          r"(?<=ab)[a-c][a-z]{55,}a+ ", r"^[a-z0-9_]{40}$", r"(?<![a-z])7{3}[a-c]{9}7$"):
+    want = [i for i, t in enumerate(T) if re.search(x, t, re.M)]
+    for threads in (1, 4, 8, 16):
+        a = S.raw(regex=x, count=True, limit=len(T), threads=threads)
+        assert (a["events"], sorted(a["top"])) == (len(want), want), (x, threads, a["events"], len(want))"""
+rnd = random.Random(1)
+
+
+def runs(n, letters, longest, ends):
+    o = []
+    while n > 0:
+        o.append("".join(rnd.choices(letters, k=rnd.randrange(1, longest))) + rnd.choice(ends))
+        n -= len(o[-1])
+    return "".join(o)
+
+
+T = [
+    runs(10 ** rnd.uniform(4, 5), *rnd.choice([("ab", 90, "\n"), ("abc", 64, "\n "), ("abc7", 90, "\n .")]))
+    for _ in range(40)
+]
+T += [runs(1e6, "abc", 90, "\n "), runs(1e6, "ab", 900, "\n"), runs(1e6, "ab7", 64, "\n")] + [
+    runs(rnd.randrange(70, 600), "abc7", 70, "\n .") for _ in range(1500)
+]
+segment("runs", T)
+subprocess.run(
+    [sys.executable, "-c", ask, H, H + "/ilogs_search", W + "/runs"],
+    check=True,
+    timeout=300,
+    env=dict(os.environ, ILOGS_SCAN="1"),
+)
+
 shutil.rmtree(W)
 print("ok")

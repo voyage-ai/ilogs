@@ -179,7 +179,7 @@ struct RxScan {
         u32 calls = 0;
         bool warm = false, never = false;
         bool more() const {
-            return warm && b[0] > 262144;
+            return (warm && b[0] > 262144) || switches().scan;
         }  // the automaton's first 256 KB do not count: it makes its states then
         void add(int w, u64 x, u64 n) {
             t[w] += (double)x;
@@ -201,6 +201,8 @@ struct RxScan {
             return r;
         }
         int pick(u64 n) {
+            if (switches().scan)
+                return 1;
             if (calls < 8) {
                 if (n >= 16384)
                     return 0;
@@ -241,8 +243,9 @@ struct RxScan {
         const u64 t = __rdtsc();
 #ifdef __AVX512VBMI__
         if (w)
-            around(p, a, e, n, e, [&](u64 b, u64 f) {
+            around(p, a, e, n, e, [&, read = (u64)0](u64 b, u64 f, u64& next) mutable {
                 r = D.find(p, b > a + behind ? b - behind : a, f, n, e);
+                next = read_to(D, b, f, e - a, read);
                 if (r != ~0ULL && f < r)
                     r = std::min(r, D.find(p, f, r, n));  // one that begins later can end earlier
                 return r != ~0ULL;
@@ -256,9 +259,30 @@ struct RxScan {
 #ifdef __AVX512VBMI__
     bool scan(RxDfa& D, const u8* p, u64 a, u64 e, u64 n, u64 z) const {
         z = std::max(z, e);
-        return around(p, a, e, n, z, [&](u64 b, u64 f) { return D.run(p, b > behind ? b - behind : 0, f, n, z); });
+        u64 read = 0;
+        return around(p, a, e, n, z, [&](u64 b, u64 f, u64& next) {
+            D.far = f;
+            if (D.run(p, b > behind ? b - behind : 0, f, n, z))
+                return true;
+            next = read_to(D, b, f, z - a, read);
+            return false;
+        });
     }
-    // at(b, f): the stretches of [a, e) where a match can begin that ends before z >= e, until one returns true
+    // Where the next run of the automaton begins after one over [b, f) without a match. The run goes on behind f while
+    // a match can still be open, and in a run of the bytes that the expression looks for one always is: if the next one
+    // began at f, a long event would take the square of its length. Nothing is lost, as the automaton is not tied to
+    // where it began: it adds a new start before every byte (RxDfa::step), so it has also followed all matches that
+    // begin in what it read. It stopped at D.far either because none of them was open there, or because no match may
+    // end behind that place. One that reads backwards adds no starts: there f counts
+    static u64 read_to(const RxDfa& D, u64 b, u64 f, u64 len, u64& read) {
+        const u64 next = D.N.back ? f : std::max(f, D.far);
+        read += std::max(f, D.far) - b;
+        if (switches().scan && read > 2 * len + 4096)
+            throw std::runtime_error("regular expression: the scan reads bytes again and again");  // tests
+        return next;
+    }
+    // at(b, f, next): the stretches of [a, e) where a match can begin that ends before z >= e, until one returns true.
+    // next: no match begins before it
     template <class F> bool around(const u8* p, u64 a, u64 e, u64 n, u64 z, F at) const {
         const u64 last = before >= RXINF ? z : std::min(n, e + before);
         u64 from = a;  // from: no match begins before it
@@ -288,9 +312,10 @@ struct RxScan {
                 const u64 f = std::min(e, h + 1);
                 if (b >= f)
                     continue;
-                if (at(b, f))
+                u64 next = f;
+                if (at(b, f, next))
                     return true;
-                from = f;
+                from = next;
             }
         }
         return false;

@@ -1485,6 +1485,7 @@ struct RxDfa {
         return held;
     }
     void next_event() { told = false; }
+    u64 far = 0;  // after find() without a match: none that ends before z begins before this byte
     // where the first match to end does, or ~0
     u64 find(const u8* p, u64 a, u64 e, u64 n, u64 z = 0) {
         if (st.size() > 20000) {
@@ -1504,8 +1505,10 @@ struct RxDfa {
         const u8* cls = N.cls;
         bool past = false;
         for (;;) {
-            if (past && !co[st[(s & ~FAST) / S].core].n)
+            if (past && !co[st[(s & ~FAST) / S].core].n) {
+                far = i;
                 return ~0ULL;  // behind the last place where a match may begin, and none has
+            }
             if (s & FAST) {
                 s &= ~FAST;
                 const u32 c = st[s / S].core;
@@ -1546,6 +1549,7 @@ struct RxDfa {
                     s |= FAST;
             }
         }
+        far = i;
         return e == n && to(s & ~FAST, N.W) == MATCH ? n : ~0ULL;
     }
 };

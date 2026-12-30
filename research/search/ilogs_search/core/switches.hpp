@@ -39,6 +39,7 @@ struct Switches {
     int shapes = (int)number("ILOGS_SHAPES", 0);
     // ILOGS_NOSCAN: no table of the places where a match of an expression can start
     bool no_scan = is_set("ILOGS_NOSCAN");
+    bool scan = is_set("ILOGS_SCAN");  // tests: always, not only where it is measured to be faster
     // ILOGS_REGEX_STEPS, ILOGS_REGEX_MOST: the steps that one event, and that all events of a search, may take for what
     // the automata cannot decide (pcre.hpp; 0: the default)
     u64 regex_steps = number("ILOGS_REGEX_STEPS", 0);
