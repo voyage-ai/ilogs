@@ -20,6 +20,11 @@ def trials16(d, table):
         ("2727637", "Copy packed IDs"),
         ("2727638", "+ balance set writes"),
         ("2727641", "+ share prefix entries"),
+        ("2727683", "Adaptive run lengths"),
+        ("2727684", "Byte run lengths"),
+        ("2727725", "Pack three work arrays"),
+        ("2727727", "Pack word postings"),
+        ("2727738", "Release inputs sooner"),
     ]:
         x = d["builds"][job]
         r = x["runs"]
@@ -65,15 +70,18 @@ def trials16(d, table):
     )
     cost = sum(j[1] for j in d["jobs"].values()) / 3600
     return f"""
-<p><b>Which changes work together?</b> In the first full comparison against the released v15, reusing suffix order, copying fewer event IDs and starting independent builders earlier saved 16 seconds and 18 GB. We paid for some of the overlap with memory. Peak use rose from 311 to 348 GB, and on one mix of short events it rose by 31%. The next test is to shorten the lifetime of the temporary arrays.</p>
+<p><b>Which changes work together?</b> In the first full comparison against the released v15, reusing suffix order, copying fewer event IDs and starting independent builders earlier saved 16 seconds and 18 GB. We paid for some of the overlap with memory. Peak use rose from 311 to 348 GB, and on one mix of short events it rose by 31%. Releasing inputs sooner brought peak memory back down on a smaller development sample.</p>
 {builds}
+<p><b>Spend two extra GB on faster lookups.</b> With the same prefix and zone changes, adaptive coding of run lengths gave the smallest full index, 211 GB. Reading one byte per run took 213 GB. On separate hosts, the byte layout did better against its own v15 control on typical searches in both modes. The warm disk total still rose 5.9%, so this choice needs a cold test.</p>
+<p><b>Use the text file as soon as it exists.</b> After writing each part we can read whole pages from the file and release the original copy. The shape builder can also wait for the file. We free both prefix lists as soon as the tree owns its copies and start the suffix sort with a smaller range. On 9.6 GB these changes saved 5.6 GB of peak memory over v15 and cut build time by 9%. Packing more temporary records added complexity without matching that reduction. All three smaller trials used byte run lengths.</p>
+<p>The last candidate matched v15 on 23,015 searches across ordinary, short, long and incrementally added logs. Python checked 952 answers independently. The short-event build peaked at 22 GB against two controls at 21 and 22 GB. Some individual expressions on long events took over twice as long and at least a millisecond more. We are keeping the unseen sessions separate from these development runs.</p>
 <p>One backward step recovers a run of event IDs from a neighboring range of rows. To check the result we compare a checksum for each block as we build the event lists. A denser layout saves more bytes but frequently slows the newest ten results for alternatives. Keeping the one-step rule lets us copy runs of packed IDs a word at a time. On the smaller inputs, balancing the writes by size did not beat the simpler writer consistently.</p>
 <details><summary>Why overlapping windows are different from repeated events</summary>
 <p>A window that slides by one character creates thousands of distinct prefixes. Two successive prefixes may differ by a single matching event. For a large tree we now keep fewer full lists and store a chain of matching lengths under one 65-byte prefix. Storing relative lengths lets neighboring chains reuse the same page. We check the query bytes against the source text and use ordinary suffix search if it leaves the chain.</p>
 {overlap}
 <p>The largest gain comes from excerpts of a single 10 KB text. Repeating eight fixed passages did not trigger the same pathology. We have no evidence that ordinary logs will see the stress-test speedup.</p></details>
 <details><summary>Controls, correctness and cost of these trials</summary>
-<p>Each build row averages two runs per version, v15 first and last. The jobs in order were 2727609, 2727604, 2727603, 2727637, 2727638 and 2727641. They used 128, 72, 72, 88, 88 and 88 CPU threads. Peak memory samples count anonymous process memory and shared temporary files, excluding the disk cache. Fingerprints cover decoded text, event identity, requested counts, rankings and IDs. Every requested answer agreed.</p>
+<p>Each build row averages two runs per version, v15 first and last. The jobs in order were 2727609, 2727604, 2727603, 2727637, 2727638, 2727641, 2727683, 2727684, 2727725, 2727727 and 2727738. They used 128, 72, 72, 88, 88, 88, 128, 128, 72, 72 and 72 CPU threads. The four development mixes ran in job 2727739. Peak memory samples count anonymous process memory and shared temporary files, excluding the disk cache. Fingerprints cover decoded text, event identity, requested counts, rankings and IDs. Every requested answer agreed.</p>
 <p>For each mode the first candidate and control alternate the same 1,680 requests, with one warm-up and four timed rounds pinned to the same CPU. Total time gives long searches more weight. The geometric mean gives each search the same weight. The windows use 600 requests per mode including filters, exclusions and intersections, plus 300 count checks per build against the text. These are development measurements. Cold reads and fresh sessions are separate tests.</p>
 <p>The initial combined engine passed 549 tests. Across four development mixes, 23,015 searches agreed with v15. Python independently checked 950 answers. One group of 13 filtered expressions took 0.53 instead of 0.43 ms on average for the newest results with 16 threads. The listed comparisons and their selected verification jobs used {cost:.1f} shared CPU node-hours. No GPUs.</p>
 </details>"""
