@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 14:17",
+ "as_of": "2026-12-30 14:19",
  "running": [
   {
    "id": "v15",
@@ -32,9 +32,16 @@
   {
    "id": "build12",
    "work": "Build time and size of full segments (Codex)",
-   "about": "Full builds against merge44. Adaptive suffix order, sparse lengths in starts.bin and packing pages of listed.bin without changing thresholds, row recovery, metadata and postings, routing and text storage. Check query tails by length and frequency.",
+   "about": "Full builds against merge44. Suffix order, row recovery, postings, text storage and frequent-string sets. Check search by length and frequency. Separately test a vector scan for counts of repeated byte classes on generated inputs and development logs.",
    "files": "Isolated build12 worktree only. No edits to the active v15 branch or small-segment or memory work.",
-   "state": "Through 22:25 ET. 49.74 GB, two backward steps. Index 230.7 to 208.6 GB, build 322 to 302 s. All 6,720 candidate checks agreed. RAM search +6% overall and +50% for newest results with alternatives. Working on query costs and overlapping checksums."
+   "state": "Through 22:25 ET. Two backward steps saved 9.6% of the index on 49.74 GB, but the alternating check took 8% longer in RAM and 16% longer on warm disk. Testing one step, tighter prefix storage and faster posting construction together. No changes to the release."
+  },
+  {
+   "id": "overlap12",
+   "work": "Builds of logs with many overlapping passages (Codex)",
+   "about": "Time each stage on 8 and 12 MB of windows from one text, isolate the expensive operation and check how much overlap occurs in development logs.",
+   "files": "Private build12 worktree, synthetic inputs and development logs only",
+   "state": "Starting from the build_hits.py generator in rxjoin. Compare with a plain search and vary window size and repetition independently."
   }
  ],
  "waiting": [
@@ -80,10 +87,6 @@
   }
  ],
  "free": [
-  {
-   "work": "Builds of logs with many overlapping passages",
-   "start": "First find the step: run exp/keep_notes/r8/rxjoin/tools/build_hits.py with 8 and 12 MB and look at the times that the build prints per step. Then see how close real logs come, for example sessions that read one file hundreds of times"
-  },
   {
    "work": "Yes/no and the newest ten never slower than the count",
    "start": "Likely cause, from traces of two logs: the plan of the count is priced at a fixed 30 to 100 ms although it takes a few, so its turn comes late or never. First step: price it by the size of the segment. Changing the choice alone made one search faster and another slower. Numbers in exp/keep_notes/r8/rev4/EXPRESSIONS_AT_1PB.md, Sec. 7"
