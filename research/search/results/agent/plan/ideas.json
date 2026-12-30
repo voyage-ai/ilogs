@@ -1861,5 +1861,32 @@
   "status": "open",
   "why": "One run per way, so the order may be chance; no gain is shown.",
   "source": "exp/keep_notes/r8/crossover"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Read the compressed frames of candidate events together",
+  "how": "Translate candidate byte ranges through the frame offsets.",
+  "result": "Mean cold time on 268 MB fell from 17.3 to 12.3 ms with 16 KiB frames, same answers.",
+  "status": "open",
+  "why": "Raw text still averaged 10.8 ms. Try this for cold archives. See <a href=\"#sec-1-2\">Sec. 1.2</a>.",
+  "source": "results/agent/object_rx/searchlarge16.json"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Keep compressed text and the BWT local",
+  "how": "Store them beside offsets and selected blocks.",
+  "result": "On 408 expression traces, 985 to 452 GETs per count and 77% less modeled network time.",
+  "status": "open",
+  "why": "Check end-to-end time on an actual store. See <a href=\"#sec-1-2\">Sec. 1.2</a>.",
+  "source": "results/agent/object_rx/eval.json"
+ },
+ {
+  "area": "disk and network",
+  "idea": "Join ranges across one missing block",
+  "how": "Join reads in the same file and step across a 64 KiB gap.",
+  "result": "7% fewer GETs, 6% more bytes and the same waits on development expressions.",
+  "status": "dropped",
+  "why": "Does not shorten the chain of reads. See <a href=\"#sec-1-2\">Sec. 1.2</a>.",
+  "source": "results/agent/object_rx/pilot.json"
  }
 ]

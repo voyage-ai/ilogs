@@ -7,6 +7,8 @@ import html, json, os, re, subprocess, sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from object_rx import section as object_rx_section
+
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
 from query_types import Q as QUERIES, times  # noqa: E402
 
@@ -462,7 +464,7 @@ def render():
     summary = (
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength, up to 1 PB of logs. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now. '
         f'Of {len(tested)} ideas that we tested, {n_kept} are in use (<a href="#sec-2">Sec. 2</a>) and {n_drop} were dropped (<a href="#sec-3">Sec. 3</a>). '
-        f'{len(plan["running"])} steps are running, {len(plan["waiting"])} wait for the version after v15 and {len(plan["free"])} are free (<a href="#sec-1">Sec. 1</a>). Most numbers for 1 PB are calculated or simulated. Three trials after v13 are done (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
+        f'{len(plan["running"])} steps are running, {len(plan["waiting"])} wait for the version after v15 and {len(plan["free"])} are free (<a href="#sec-1">Sec. 1</a>). Most numbers for 1 PB are calculated or simulated. On 268 MB, reading compressed text ahead cut mean cold expression time by 29% (<a href="#sec-1-2">Sec. 1.2</a>). Three trials after v13 are done (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
     )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
@@ -487,6 +489,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 {table("tab-24", "<b>Table 24.</b> Free: nobody works on these.", ["step", "where it stands"], [(x["work"], x["start"]) for x in plan["free"]])}
 {table("tab-22", "<b>Table 22.</b> Finished for v15, compared with v14. Not published yet. The first three rows are of v15 as a whole, the others of single changes.", ["change", "gain", "how sure"], READY)}
 {handoff_v13()}
+{object_rx_section(jl, table)}
 {table("tab-5", "<b>Table 5.</b> Other ideas for later, also free.", ["step", "expected gain", "how sure", "first step"], NEXT)}
 <details><summary>Smaller ideas ({len(jl("plan/smaller.json"))})</summary>{table("tab-21", "<b>Table 21.</b> Smaller ideas, in no order.", ["idea", "expected gain", "first step"], [(x["idea"], x["why"], x["first"]) for x in jl("plan/smaller.json")])}</details>
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
@@ -555,12 +558,15 @@ We expect the index to pay off for single questions, which take microseconds to 
 <li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. Storing repeated blocks once would save 8 to 18 GB, but looking up where each block is made plain searches 7 to 9% slower. Both are options for old segments.</li>
 </ul>
 
-<details id=sec-cost><summary>Computational cost</summary><p>The v13 plan review rereads saved results on one CPU process and checks synthetic traces. It launched no Slurm jobs and used no GPU time. Earlier index benchmarks ran on one node with 128 threads; their jobs are listed with report 01.</p></details>
+<details id=sec-cost><summary>Computational cost</summary><p>Compressed text and remote reads (<a href="#sec-1-2">Sec. 1.2</a>) used {sum(x["seconds"] for x in jl("object_rx/jobs.json")) / 3600:.2f} node-hours across 11 P4 jobs including two failed attempts. All ran on voyage-gpu-23, Xeon Platinum 8468V, 4 CPU cores per job or 8 for compiling. No GPU hours. Job 2726527 failed saving a Python object and 2726536 expected a sentinel that appears only during indexing. Both checks were fixed and repeated.</p><p>The v13 plan review rereads saved results on one CPU process and checks synthetic traces. It launched no Slurm jobs and used no GPU time. Earlier index benchmarks ran on one node with 128 threads; their jobs are listed with report 01.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary><pre>{E(REPRO)}</pre></details>
 </body></html>"""
 
 
-REPRO = """In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (ilogs_search/, search.py), CPU only.
+REPRO = """For the compressed text and object storage experiments, use the codex/object-rx worktree at /data20/chandan.singh/worktrees/object-rx/ilogs/research/search on voyage-gpu-1, based on e34bb50a. Compare cold counts and model remote waits with the same local disk budget. Use src/data_root = /data20/chandan.singh/fast-search and src/.venv = data_root/.venv. Inputs are index/fsx_alog_f3/index_v10/text.bin, exp/r8/remote/traces/{dev_new,dev_old,b_new}.jsonl.xz, weights_dev.json there, exp/r8/rxcold/lab/osim_A65536.json and exp/r8/manifest/out/dev.json under that data root. Leave confirm.json untouched.
+From that worktree, create .object_rx and results/agent/object_rx if needed. Use /opt/slurm/bin/sbatch --wait src/scripts/object_rx.sbatch with these arguments in order, waiting for success each time: prepare, replay, fit, fit validate, disk, patch (add -c 8 --mem=32G before the script), search 16,64,4, then search 16 with --export=ALL,OBJECT_RX_SCALE=4 before the script. The last test uses new slices and query families. Run src/.venv/bin/python src/scripts/object_rx_check.py and src/.venv/bin/python src/scripts/object_rx_stats.py. Review results/agent/object_rx and update jobs.json from sacct. The report uses aggregate JSON only. Rebuild from the main research/search directory with src/.venv/bin/python src/reports/report_00.py.
+
+In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (ilogs_search/, search.py), CPU only.
 1. make -C ilogs_search -j 32; ilogs_search/builders/fields.py (columns), ilogs_search/builders/words.cpp (word lists), ilogs_search/builders/scores.py (classifier scores), ilogs_search/builders/evunique.cpp (each record of newest events once) on the index of report 01.
 2. ilogs_search/query.hpp plans and runs queries, search.py is the Python side (its docstring shows every query type), ilogs_search/builders/add.py adds and merges new logs.
 3. scripts/old/dev_types.sbatch: bench_types.py (times per query type), eval_concept.py (examples against classifier labels), rx_check.py and rx_referee.py (regular expressions against ripgrep and grep).

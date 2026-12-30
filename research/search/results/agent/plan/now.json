@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-30 10:18",
+ "as_of": "2026-12-30 10:19",
  "running": [
   {
    "id": "v15",
@@ -25,9 +25,9 @@
   {
    "id": "referee",
    "work": "Comparison of all answers with other programs",
-   "about": "every kind of search, with every way of searching forced, damaged files, and time limits that end at random. Also on the seventh correction of v14, which is published",
+   "about": "the state of 9:15 ET of v15: 2.4 million searches, 0 different, with 66 ways of searching forced. Next: the tools for audits on logs whose sessions take turns, against a program that shares no code with ours",
    "files": "none (tests only)",
-   "state": "the state of 9:15 ET of v15 is through: 0 different in all four parts, with 66 ways of searching forced. It runs again on the final code"
+   "state": "started; all comparisons run again on the final code of v15"
   },
   {
    "id": "rev3",
@@ -56,13 +56,6 @@
    "about": "one file takes 4.2 MB even for 3 events, 21 GB for 5,000 segments",
    "files": "builders/grams.cpp, index/grams.hpp",
    "state": "being measured; for the version after v15"
-  },
-  {
-   "id": "object_rx",
-   "work": "Fewer reads for expressions on object storage (Codex)",
-   "about": "compare exact range grouping and local placement on real query traces, counting requests and bytes",
-   "files": "separate worktree, src/scripts/object_rx*, results/agent/object_rx/",
-   "state": "claimed, CPU prototype only. No changes to v15 or the live store"
   }
  ],
  "waiting": [
@@ -80,7 +73,7 @@
  "free": [
   {
    "work": "Segments on object storage",
-   "start": "Real store validation is open. Codex is testing fewer requests for expressions separately."
+   "start": "Test the local BWT and compressed text against a real store (<a href=\"#sec-1-2\">Sec. 1.2</a>). At the same 38 GB cap, simulated network waits took 683 instead of 3,016 ms per expression count. Earlier HTTP tests projected 171 million requests per PB on a different workload."
   },
   {
    "work": "Test over several machines with segments of 50 GB",
