@@ -1,12 +1,12 @@
 {
- "as_of": "2026-12-30 12:44",
+ "as_of": "2026-12-30 12:57",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "nearly every file of src/ilogs_search, and a new index format",
-   "state": "tests passed; 2,394,993 searches compared, 0 different; on logs that nobody has used 2 of 4 parts are done without a wrong answer. The 50 GB measurement runs until about 13:45 ET"
+   "state": "held: logs that nobody has used showed five counts 3 to 5 times slower than in v14. Cause found (a search whose texts nearly all match never tries the faster way), the repair is being measured. No wrong answer in 953 compared with Python"
   },
   {
    "id": "rx_limit",
@@ -31,10 +31,10 @@
   },
   {
    "id": "rx_cost",
-   "work": "Expressions: check the order of two strings for many events at once",
-   "about": "half of the time of an expression count goes into checking that A comes before B in an event, 330 to 460 ns each, probably waiting for memory. The waits of many events could overlap",
+   "work": "Expressions: yes/no and newest ten never slower than the count",
+   "about": "5 or 6 expressions of a log answer yes/no slower than the count",
    "files": "query/regex, query/routes",
-   "state": "cost measured on 2,029 expressions and two logs: 5% of them take 76 to 79% of the time; about 360 CPU seconds per count at 1 PB (calculated). Next: how much of it is waiting"
+   "state": "started 12:50 ET. Closed before: checking the order of two strings for many events at once. The code fetches ahead already, batches are 5 to 6% slower"
   },
   {
    "id": "many",
