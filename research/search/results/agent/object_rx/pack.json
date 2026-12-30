@@ -1,0 +1,41 @@
+[
+  {
+    "kib": 16,
+    "n": 47616,
+    "raw": 780140544,
+    "encoded": 244466234,
+    "offsets": 380936,
+    "zip_s": 2.938997209072113,
+    "unzip_s": 1.1489080898463726,
+    "wall": 9.118678804952651,
+    "checked": 47616,
+    "host": "voyage-gpu-23.eu-iceland1-a.compute.internal",
+    "job": "2726526"
+  },
+  {
+    "kib": 256,
+    "n": 2976,
+    "raw": 780140544,
+    "encoded": 177946498,
+    "offsets": 23816,
+    "zip_s": 1.589494832092896,
+    "unzip_s": 0.6063781150151044,
+    "wall": 2.4846730059944093,
+    "checked": 2976,
+    "host": "voyage-gpu-23.eu-iceland1-a.compute.internal",
+    "job": "2726526"
+  },
+  {
+    "kib": 64,
+    "n": 758984,
+    "raw": 49740741245,
+    "encoded": 12985420997,
+    "offsets": 6071880,
+    "zip_s": 106.49102782015689,
+    "unzip_s": 43.840228252112865,
+    "wall": 376.4343728371896,
+    "checked": 758984,
+    "host": "voyage-gpu-23.eu-iceland1-a.compute.internal",
+    "job": "2726526"
+  }
+]

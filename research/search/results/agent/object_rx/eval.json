@@ -1,0 +1,632 @@
+{
+ "base": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 985.17,
+   "mb": 79.04,
+   "waits": 96.75,
+   "ms": 3016.47,
+   "p95": 8112.31,
+   "local": 340.25,
+   "frames": 0.0,
+   "zero": 0.0619
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 712.47,
+   "mb": 53.073,
+   "waits": 44.13,
+   "ms": 1383.72,
+   "p95": 3582.89,
+   "local": 163.48,
+   "frames": 0.0,
+   "zero": 0.2128
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 443.83,
+   "mb": 32.215,
+   "waits": 60.07,
+   "ms": 1869.55,
+   "p95": 6014.94,
+   "local": 200.42,
+   "frames": 0.0,
+   "zero": 0.0044
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 199.98,
+   "mb": 14.389,
+   "waits": 27.15,
+   "ms": 843.72,
+   "p95": 2915.16,
+   "local": 109.29,
+   "frames": 0.0,
+   "zero": 0.0036
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 37.49,
+   "mb": 2.618,
+   "waits": 5.98,
+   "ms": 184.44,
+   "p95": 494.42,
+   "local": 9.84,
+   "frames": 0.0,
+   "zero": 0.007
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 79.44,
+   "mb": 5.507,
+   "waits": 4.52,
+   "ms": 141.44,
+   "p95": 522.45,
+   "local": 10.56,
+   "frames": 0.0,
+   "zero": 0.6611
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 66.72,
+   "mb": 4.559,
+   "waits": 8.53,
+   "ms": 263.05,
+   "p95": 828.35,
+   "local": 91.5,
+   "frames": 0.0,
+   "zero": 0.0
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 950.39,
+   "mb": 65.215,
+   "waits": 21.79,
+   "ms": 701.32,
+   "p95": 2240.46,
+   "local": 104.84,
+   "frames": 0.0,
+   "zero": 0.0
+  }
+ },
+ "cache": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 496.83,
+   "mb": 41.648,
+   "waits": 80.3,
+   "ms": 2491.27,
+   "p95": 6641.22,
+   "local": 910.8,
+   "frames": 194.66,
+   "zero": 0.038
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 239.47,
+   "mb": 19.311,
+   "waits": 38.23,
+   "ms": 1184.54,
+   "p95": 3784.52,
+   "local": 678.64,
+   "frames": 72.29,
+   "zero": 0.0637
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 199.83,
+   "mb": 15.024,
+   "waits": 48.43,
+   "ms": 1497.13,
+   "p95": 4484.2,
+   "local": 462.75,
+   "frames": 35.82,
+   "zero": 0.0306
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 92.33,
+   "mb": 6.861,
+   "waits": 23.06,
+   "ms": 712.07,
+   "p95": 2732.26,
+   "local": 224.16,
+   "frames": 14.42,
+   "zero": 0.0457
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 16.58,
+   "mb": 1.179,
+   "waits": 5.99,
+   "ms": 184.16,
+   "p95": 523.11,
+   "local": 31.8,
+   "frames": 0.92,
+   "zero": 0.0975
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 22.9,
+   "mb": 1.624,
+   "waits": 5.1,
+   "ms": 157.1,
+   "p95": 602.11,
+   "local": 69.81,
+   "frames": 0.79,
+   "zero": 0.1657
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 37.0,
+   "mb": 2.602,
+   "waits": 9.33,
+   "ms": 287.02,
+   "p95": 956.21,
+   "local": 121.36,
+   "frames": 2.09,
+   "zero": 0.0195
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 149.08,
+   "mb": 10.548,
+   "waits": 21.57,
+   "ms": 665.87,
+   "p95": 2033.08,
+   "local": 939.0,
+   "frames": 3.28,
+   "zero": 0.0063
+  }
+ },
+ "waitCache": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 496.83,
+   "mb": 41.648,
+   "waits": 80.3,
+   "ms": 2491.27,
+   "p95": 6641.22,
+   "local": 910.8,
+   "frames": 194.66,
+   "zero": 0.038
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 239.47,
+   "mb": 19.311,
+   "waits": 38.23,
+   "ms": 1184.54,
+   "p95": 3784.52,
+   "local": 678.64,
+   "frames": 72.29,
+   "zero": 0.0637
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 199.83,
+   "mb": 15.024,
+   "waits": 48.43,
+   "ms": 1497.13,
+   "p95": 4484.2,
+   "local": 462.75,
+   "frames": 35.82,
+   "zero": 0.0306
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 92.33,
+   "mb": 6.861,
+   "waits": 23.06,
+   "ms": 712.07,
+   "p95": 2732.26,
+   "local": 224.16,
+   "frames": 14.42,
+   "zero": 0.0457
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 16.58,
+   "mb": 1.179,
+   "waits": 5.99,
+   "ms": 184.16,
+   "p95": 523.11,
+   "local": 31.8,
+   "frames": 0.92,
+   "zero": 0.0975
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 22.9,
+   "mb": 1.624,
+   "waits": 5.1,
+   "ms": 157.1,
+   "p95": 602.11,
+   "local": 69.81,
+   "frames": 0.79,
+   "zero": 0.1657
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 37.0,
+   "mb": 2.602,
+   "waits": 9.33,
+   "ms": 287.02,
+   "p95": 956.21,
+   "local": 121.36,
+   "frames": 2.09,
+   "zero": 0.0195
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 149.08,
+   "mb": 10.548,
+   "waits": 21.57,
+   "ms": 665.87,
+   "p95": 2033.08,
+   "local": 939.0,
+   "frames": 3.28,
+   "zero": 0.0063
+  }
+ },
+ "static": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 591.7,
+   "mb": 41.162,
+   "waits": 23.68,
+   "ms": 745.19,
+   "p95": 1977.02,
+   "local": 918.22,
+   "frames": 583.72,
+   "zero": 0.0017
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 568.4,
+   "mb": 39.19,
+   "waits": 17.15,
+   "ms": 544.9,
+   "p95": 1843.25,
+   "local": 375.31,
+   "frames": 217.19,
+   "zero": 0.0006
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 395.4,
+   "mb": 27.201,
+   "waits": 34.09,
+   "ms": 1060.39,
+   "p95": 4080.59,
+   "local": 276.94,
+   "frames": 82.32,
+   "zero": 0.0016
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 182.02,
+   "mb": 12.486,
+   "waits": 17.56,
+   "ms": 544.71,
+   "p95": 2088.5,
+   "local": 138.32,
+   "frames": 34.4,
+   "zero": 0.0006
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 34.79,
+   "mb": 2.359,
+   "waits": 5.54,
+   "ms": 170.3,
+   "p95": 522.45,
+   "local": 13.8,
+   "frames": 5.79,
+   "zero": 0.0
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 77.12,
+   "mb": 5.285,
+   "waits": 4.16,
+   "ms": 129.97,
+   "p95": 498.35,
+   "local": 13.96,
+   "frames": 5.26,
+   "zero": 0.0
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 69.58,
+   "mb": 4.712,
+   "waits": 9.36,
+   "ms": 288.34,
+   "p95": 769.01,
+   "local": 89.17,
+   "frames": 5.48,
+   "zero": 0.0
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 950.24,
+   "mb": 65.163,
+   "waits": 21.05,
+   "ms": 678.27,
+   "p95": 2015.03,
+   "local": 105.64,
+   "frames": 8.65,
+   "zero": 0.0
+  }
+ },
+ "sparse": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 265.19,
+   "mb": 19.052,
+   "waits": 32.31,
+   "ms": 998.14,
+   "p95": 2520.95,
+   "local": 1255.6,
+   "frames": 583.72,
+   "zero": 0.0902
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 168.09,
+   "mb": 11.959,
+   "waits": 19.45,
+   "ms": 600.95,
+   "p95": 2094.39,
+   "local": 790.83,
+   "frames": 217.19,
+   "zero": 0.2271
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 194.64,
+   "mb": 13.642,
+   "waits": 32.88,
+   "ms": 1013.38,
+   "p95": 3602.41,
+   "local": 483.84,
+   "frames": 82.32,
+   "zero": 0.0425
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 88.47,
+   "mb": 6.192,
+   "waits": 16.15,
+   "ms": 497.37,
+   "p95": 1975.05,
+   "local": 234.36,
+   "frames": 34.4,
+   "zero": 0.0463
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 13.73,
+   "mb": 0.935,
+   "waits": 3.8,
+   "ms": 116.61,
+   "p95": 490.49,
+   "local": 35.52,
+   "frames": 5.79,
+   "zero": 0.0977
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 22.44,
+   "mb": 1.569,
+   "waits": 2.87,
+   "ms": 88.54,
+   "p95": 460.49,
+   "local": 70.65,
+   "frames": 5.26,
+   "zero": 0.6676
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 33.76,
+   "mb": 2.364,
+   "waits": 7.99,
+   "ms": 245.9,
+   "p95": 952.94,
+   "local": 124.99,
+   "frames": 5.48,
+   "zero": 0.0079
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 186.86,
+   "mb": 13.124,
+   "waits": 19.7,
+   "ms": 608.75,
+   "p95": 1947.67,
+   "local": 899.69,
+   "frames": 8.65,
+   "zero": 0.0063
+  }
+ },
+ "wait": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 273.54,
+   "mb": 19.551,
+   "waits": 31.54,
+   "ms": 974.43,
+   "p95": 2504.06,
+   "local": 1247.98,
+   "frames": 583.72,
+   "zero": 0.0919
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 176.61,
+   "mb": 12.471,
+   "waits": 18.95,
+   "ms": 585.53,
+   "p95": 2070.29,
+   "local": 783.02,
+   "frames": 217.19,
+   "zero": 0.2283
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 199.44,
+   "mb": 13.933,
+   "waits": 31.91,
+   "ms": 983.35,
+   "p95": 3536.51,
+   "local": 479.4,
+   "frames": 82.32,
+   "zero": 0.0485
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 90.13,
+   "mb": 6.288,
+   "waits": 15.67,
+   "ms": 482.63,
+   "p95": 1912.43,
+   "local": 232.9,
+   "frames": 34.4,
+   "zero": 0.0742
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 13.93,
+   "mb": 0.949,
+   "waits": 3.63,
+   "ms": 111.47,
+   "p95": 461.8,
+   "local": 35.32,
+   "frames": 5.79,
+   "zero": 0.1667
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 23.48,
+   "mb": 1.634,
+   "waits": 2.76,
+   "ms": 85.12,
+   "p95": 460.49,
+   "local": 69.67,
+   "frames": 5.26,
+   "zero": 0.6696
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 33.16,
+   "mb": 2.314,
+   "waits": 7.8,
+   "ms": 240.01,
+   "p95": 892.28,
+   "local": 125.75,
+   "frames": 5.48,
+   "zero": 0.0258
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 201.73,
+   "mb": 14.019,
+   "waits": 19.16,
+   "ms": 592.11,
+   "p95": 1799.64,
+   "local": 886.03,
+   "frames": 8.65,
+   "zero": 0.0063
+  }
+ },
+ "wtSparse": {
+  "dev count, expression": {
+   "n": 408,
+   "gets": 451.78,
+   "mb": 31.358,
+   "waits": 21.96,
+   "ms": 682.84,
+   "p95": 1909.15,
+   "local": 1067.82,
+   "frames": 583.72,
+   "zero": 0.0428
+  },
+  "dev count": {
+   "n": 1227,
+   "gets": 415.27,
+   "mb": 28.596,
+   "waits": 15.45,
+   "ms": 482.19,
+   "p95": 1709.13,
+   "local": 536.96,
+   "frames": 217.19,
+   "zero": 0.0578
+  },
+  "dev newest, expression": {
+   "n": 431,
+   "gets": 308.49,
+   "mb": 21.175,
+   "waits": 29.04,
+   "ms": 900.18,
+   "p95": 3360.44,
+   "local": 368.89,
+   "frames": 82.32,
+   "zero": 0.0436
+  },
+  "dev newest": {
+   "n": 1250,
+   "gets": 139.98,
+   "mb": 9.581,
+   "waits": 14.85,
+   "ms": 459.4,
+   "p95": 1784.56,
+   "local": 182.66,
+   "frames": 34.4,
+   "zero": 0.0382
+  },
+  "dev newest, literal": {
+   "n": 387,
+   "gets": 27.05,
+   "mb": 1.822,
+   "waits": 4.66,
+   "ms": 143.27,
+   "p95": 459.83,
+   "local": 21.98,
+   "frames": 5.79,
+   "zero": 0.0696
+  },
+  "dev count, literal": {
+   "n": 387,
+   "gets": 57.59,
+   "mb": 3.917,
+   "waits": 3.53,
+   "ms": 109.15,
+   "p95": 399.83,
+   "local": 34.82,
+   "frames": 5.26,
+   "zero": 0.1467
+  },
+  "dev newest, alternatives": {
+   "n": 432,
+   "gets": 48.44,
+   "mb": 3.272,
+   "waits": 7.71,
+   "ms": 237.07,
+   "p95": 645.07,
+   "local": 111.14,
+   "frames": 5.48,
+   "zero": 0.0063
+  },
+  "dev count, alternatives": {
+   "n": 432,
+   "gets": 672.8,
+   "mb": 46.112,
+   "waits": 18.49,
+   "ms": 580.55,
+   "p95": 1840.93,
+   "local": 396.33,
+   "frames": 8.65,
+   "zero": 0.0
+  }
+ }
+}

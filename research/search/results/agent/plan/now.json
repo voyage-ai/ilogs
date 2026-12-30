@@ -30,6 +30,13 @@
    "state": "finished for v15; now the version after it"
   },
   {
+   "id": "build12",
+   "work": "Build time and size of full segments (Codex)",
+   "about": "Full builds against merge44. Adaptive suffix order, sparse lengths in starts.bin and packing pages of listed.bin without changing thresholds, row recovery, metadata and postings, routing and text storage. Check query tails by length and frequency.",
+   "files": "Isolated build12 worktree only. No edits to the active v15 branch or small-segment or memory work.",
+   "state": "Through 22:25 ET. 49.74 GB, two backward steps. Index 230.7 to 208.6 GB, build 322 to 302 s. All 6,720 candidate checks agreed. RAM search +6% overall and +50% for newest results with alternatives. Working on query costs and overlapping checksums."
+  },
+  {
    "id": "rx_cost",
    "work": "Expressions: yes/no and newest ten never slower than the count",
    "about": "5 or 6 expressions of a log answer yes/no slower than the count",

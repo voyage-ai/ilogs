@@ -8,6 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from object_rx import section as object_rx_section
+from report_build12 import section as build12_section
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
 from query_types import Q as QUERIES, times  # noqa: E402
@@ -464,7 +465,7 @@ def render():
     summary = (
         f'The goal is one index for agent logs that answers what turbopuffer answers, with exact search as its strength, up to 1 PB of logs. {n_yes} of the {len(QUERIES)} query types in <a href="#tab-1">Table 1</a> work now. '
         f'Of {len(tested)} ideas that we tested, {n_kept} are in use (<a href="#sec-2">Sec. 2</a>) and {n_drop} were dropped (<a href="#sec-3">Sec. 3</a>). '
-        f'{len(plan["running"])} steps are running, {len(plan["waiting"])} wait for the version after v15 and {len(plan["free"])} are free (<a href="#sec-1">Sec. 1</a>). Most numbers for 1 PB are calculated or simulated. On 268 MB, reading compressed text ahead cut mean cold expression time by 29% (<a href="#sec-1-2">Sec. 1.2</a>). Three trials after v13 are done (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
+        f'{len(plan["running"])} steps are running, {len(plan["waiting"])} wait for the version after v15 and {len(plan["free"])} are free (<a href="#sec-1">Sec. 1</a>). Most numbers for 1 PB are calculated or simulated. On 268 MB, reading compressed text ahead cut mean cold expression time by 29% (<a href="#sec-1-2">Sec. 1.2</a>). On 49.7 GB, storing fewer event IDs saved 22 GB and the build ran 6% faster, but RAM searches slowed by 6% (<a href="#sec-1-3">Sec. 1.3</a>). Three trials after v13 are done (<a href="#sec-1-1">Sec. 1.1</a>). Generated {now} ET.'
     )
     return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Plan: search for agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
@@ -491,6 +492,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 {table("tab-26", "<b>Table 26.</b> Findings, newest first. Entered as they are measured, before the results of a version are published.", ["when (ET)", "finding", "what follows"], [(x["when"], x["finding"], x["then"]) for x in plan.get("findings", [])])}
 {handoff_v13()}
 {object_rx_section(jl, table)}
+{build12_section(jl,table)}
 {table("tab-5", "<b>Table 5.</b> Other ideas for later, also free.", ["step", "expected gain", "how sure", "first step"], NEXT)}
 <details><summary>Smaller ideas ({len(jl("plan/smaller.json"))})</summary>{table("tab-21", "<b>Table 21.</b> Smaller ideas, in no order.", ["idea", "expected gain", "first step"], [(x["idea"], x["why"], x["first"]) for x in jl("plan/smaller.json")])}</details>
 {table("tab-6", "<b>Table 6.</b> Not planned.", ["idea", "why not"], NOT)}
@@ -559,12 +561,14 @@ We expect the index to pay off for single questions, which take microseconds to 
 <li><b>Text.</b> Coded text would be 3 times smaller, but searches took 37% longer, so it stays as it is in memory. Storing repeated blocks once would save 8 to 18 GB, but looking up where each block is made plain searches 7 to 9% slower. Both are options for old segments.</li>
 </ul>
 
-<details id=sec-cost><summary>Computational cost</summary><p>Compressed text and remote reads (<a href="#sec-1-2">Sec. 1.2</a>) used {sum(x["seconds"] for x in jl("object_rx/jobs.json")) / 3600:.2f} node-hours across 11 P4 jobs including two failed attempts. All ran on voyage-gpu-23, Xeon Platinum 8468V, 4 CPU cores per job or 8 for compiling. No GPU hours. Job 2726527 failed saving a Python object and 2726536 expected a sentinel that appears only during indexing. Both checks were fixed and repeated.</p><p>The v13 plan review rereads saved results on one CPU process and checks synthetic traces. It launched no Slurm jobs and used no GPU time. Earlier index benchmarks ran on one node with 128 threads; their jobs are listed with report 01.</p></details>
+<details id=sec-cost><summary>Computational cost</summary><p>The build comparisons in <a href="#sec-1-3">Sec. 1.3</a> used {sum(x["seconds"] for x in jl("plan/build12.json").values()) / 3600:.2f} node-hours of shared P4 allocations, including compilation and verification. CPU only, zero GPU hours. Costs of separate exploratory runs are tracked in the worktree.</p><p>Compressed text and remote reads (<a href="#sec-1-2">Sec. 1.2</a>) used {sum(x["seconds"] for x in jl("object_rx/jobs.json")) / 3600:.2f} node-hours across 11 P4 jobs including two failed attempts. All ran on voyage-gpu-23, Xeon Platinum 8468V, 4 CPU cores per job or 8 for compiling. No GPU hours. Job 2726527 failed saving a Python object and 2726536 expected a sentinel that appears only during indexing. Both checks were fixed and repeated.</p><p>The v13 plan review rereads saved results on one CPU process and checks synthetic traces. It launched no Slurm jobs and used no GPU time. Earlier index benchmarks ran on one node with 128 threads; their jobs are listed with report 01.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary><pre>{E(REPRO)}</pre></details>
 </body></html>"""
 
 
-REPRO = """For the compressed text and object storage experiments, use the codex/object-rx worktree at /data20/chandan.singh/worktrees/object-rx/ilogs/research/search on voyage-gpu-1, based on e34bb50a. Compare cold counts and model remote waits with the same local disk budget. Use src/data_root = /data20/chandan.singh/fast-search and src/.venv = data_root/.venv. Inputs are index/fsx_alog_f3/index_v10/text.bin, exp/r8/remote/traces/{dev_new,dev_old,b_new}.jsonl.xz, weights_dev.json there, exp/r8/rxcold/lab/osim_A65536.json and exp/r8/manifest/out/dev.json under that data root. Leave confirm.json untouched.
+REPRO = """For build size and time, use /data20/chandan.singh/worktrees/build12/ilogs/research/search on voyage-gpu-1, codex/build12 at a98cb891 with merge44 frozen in .build12/base. Use src/scripts/build12/bench, P4 CPU only and the 17 development sources in src/data_root/data/alog/chunks with scores.txt. Repeat q3.sbatch first. In combine.sbatch use 48 threads and arguments 1750 983 base q3s q3k32768 q3k16384 q3k8192 q3k4096 q3k4096 q3k8192 q3k16384 q3k32768 q3s base. Run run.sbatch with BUILD12_RANK=1 BUILD12_DIAG=1 at 64 threads and arguments 7500 401 base q3k32768 q3k16384 q3k16384 q3k32768 base. Check seeds and job IDs in results/agent/plan/build12.json. Then from the same worktree run mix2.sbatch (48 threads, 1740 171 base mix2 arch1 archfast arch64 arch4 mix2 base), large.sbatch (80 threads, 14600 439 base mix2 mix2 base), direct.sbatch (48 threads, 2250 204 mix2 direct staged arch1 arch1 staged direct mix2), and lz.sbatch (48 threads, 1740 171 base mix2 lz512 lz1024 lz2048 lz4096 lz8192 lz16384 mix2 base). For the full segment use scale.sbatch (112 threads, 454 GB allocation, 0 0 base mix2 mix2 base). Use mix3.sbatch and scale3.py with 6250 931 base mix3 paced graph14 graphpaced earlyall earlyall graphpaced graph14 paced mix3 base on 64 threads. Use mix4.sbatch with 7010 617 base mix3 chain03 chain15 chain15p chain15a chain15a chain15p chain15 chain03 mix3 base at 64 threads. For disk search run fx.sbatch on 48 threads with 1740 171 base mix2 lz1024 fx1024 fx4096 fx4096 fx1024 lz1024 mix2 base. Use mix3.sbatch 0 0 base earlyall earlyall base and mix4.sbatch 0 0 base chain15a chain15a base for jobs 2726730 and 2726745 at 112 threads with 454 GB each. Only compare within jobs. Aggregate with screen.py 2726596 2726601 2726588 2726617 2726669 2726655 2726689 2726712 2726707 2726695 2726730 2726722 2726745 and other completed runs. Copy screen.json to results/agent/plan/build12.json in the shared search directory and rerun src/reports/report_00.py.
+
+For the compressed text and object storage experiments, use the codex/object-rx worktree at /data20/chandan.singh/worktrees/object-rx/ilogs/research/search on voyage-gpu-1, based on e34bb50a. Compare cold counts and model remote waits with the same local disk budget. Use src/data_root = /data20/chandan.singh/fast-search and src/.venv = data_root/.venv. Inputs are index/fsx_alog_f3/index_v10/text.bin, exp/r8/remote/traces/{dev_new,dev_old,b_new}.jsonl.xz, weights_dev.json there, exp/r8/rxcold/lab/osim_A65536.json and exp/r8/manifest/out/dev.json under that data root. Leave confirm.json untouched.
 From that worktree, create .object_rx and results/agent/object_rx if needed. Use /opt/slurm/bin/sbatch --wait src/scripts/object_rx.sbatch with these arguments in order, waiting for success each time: prepare, replay, fit, fit validate, disk, patch (add -c 8 --mem=32G before the script), search 16,64,4, then search 16 with --export=ALL,OBJECT_RX_SCALE=4 before the script. The last test uses new slices and query families. Run src/.venv/bin/python src/scripts/object_rx_check.py and src/.venv/bin/python src/scripts/object_rx_stats.py. Review results/agent/object_rx and update jobs.json from sacct. The report uses aggregate JSON only. Rebuild from the main research/search directory with src/.venv/bin/python src/reports/report_00.py.
 
 In ~/misc/ilogs/research/search: add the query types of turbopuffer to the exact index of agent logs (ilogs_search/, search.py), CPU only.
@@ -580,6 +584,8 @@ def main():
     page = render()
     from report_01 import green, number_links, renumber
 
+    # Keep wide tables scrollable on phones, without changing table layout or link targets.
+    page = re.sub(r'(<table id=tab-\d+[^>]*>.*?</table>)', r'<div style="overflow-x:auto">\1</div>', page, flags=re.S)
     page = green(number_links(renumber(page)))  # before the file is opened: an error must not leave an empty page
     open(OUT, "w").write(page)
     print("wrote", OUT)

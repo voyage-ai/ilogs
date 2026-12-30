@@ -1,0 +1,248 @@
+{
+ "base": {
+  "newest, days": {
+   "n": 200,
+   "gets": 14.22,
+   "mb": 0.952,
+   "waits": 4.17,
+   "ms": 127.98,
+   "p95": 275.9,
+   "local": 13.81,
+   "frames": 0.0,
+   "zero": 0.07
+  },
+  "newest, session": {
+   "n": 200,
+   "gets": 8.75,
+   "mb": 0.587,
+   "waits": 4.13,
+   "ms": 126.72,
+   "p95": 367.86,
+   "local": 7.36,
+   "frames": 0.0,
+   "zero": 0.09
+  },
+  "newest, tool": {
+   "n": 200,
+   "gets": 15.98,
+   "mb": 1.084,
+   "waits": 4.12,
+   "ms": 126.74,
+   "p95": 246.55,
+   "local": 6.49,
+   "frames": 0.0,
+   "zero": 0.07
+  },
+  "count, frequent": {
+   "n": 199,
+   "gets": 0.1,
+   "mb": 0.006,
+   "waits": 0.04,
+   "ms": 1.23,
+   "p95": 0.0,
+   "local": 1.06,
+   "frames": 0.0,
+   "zero": 0.995
+  },
+  "regex count": {
+   "n": 198,
+   "gets": 487.5,
+   "mb": 55.576,
+   "waits": 57.87,
+   "ms": 1813.38,
+   "p95": 5247.46,
+   "local": 157.54,
+   "frames": 0.0,
+   "zero": 0.0808
+  },
+  "count, span frequent": {
+   "n": 96,
+   "gets": 28.06,
+   "mb": 1.844,
+   "waits": 6.8,
+   "ms": 208.57,
+   "p95": 367.86,
+   "local": 7.24,
+   "frames": 0.0,
+   "zero": 0.1042
+  },
+  "count, span rare": {
+   "n": 192,
+   "gets": 19.57,
+   "mb": 1.368,
+   "waits": 5.01,
+   "ms": 153.91,
+   "p95": 398.52,
+   "local": 13.74,
+   "frames": 0.0,
+   "zero": 0.0104
+  },
+  "two, rare together": {
+   "n": 200,
+   "gets": 62.49,
+   "mb": 4.253,
+   "waits": 7.35,
+   "ms": 226.05,
+   "p95": 430.49,
+   "local": 21.57,
+   "frames": 0.0,
+   "zero": 0.0
+  },
+  "count, absent": {
+   "n": 200,
+   "gets": 8.62,
+   "mb": 0.578,
+   "waits": 2.55,
+   "ms": 78.27,
+   "p95": 183.93,
+   "local": 6.81,
+   "frames": 0.0,
+   "zero": 0.325
+  },
+  "newest, error": {
+   "n": 200,
+   "gets": 41.79,
+   "mb": 2.828,
+   "waits": 5.98,
+   "ms": 183.79,
+   "p95": 401.8,
+   "local": 8.06,
+   "frames": 0.0,
+   "zero": 0.095
+  },
+  "count, rare": {
+   "n": 90,
+   "gets": 12.64,
+   "mb": 0.856,
+   "waits": 3.8,
+   "ms": 116.67,
+   "p95": 275.9,
+   "local": 14.48,
+   "frames": 0.0,
+   "zero": 0.2667
+  }
+ },
+ "static": {
+  "newest, days": {
+   "n": 200,
+   "gets": 15.52,
+   "mb": 1.029,
+   "waits": 5.32,
+   "ms": 163.32,
+   "p95": 306.55,
+   "local": 12.64,
+   "frames": 1.04,
+   "zero": 0.0
+  },
+  "newest, session": {
+   "n": 200,
+   "gets": 10.22,
+   "mb": 0.672,
+   "waits": 5.26,
+   "ms": 161.42,
+   "p95": 367.86,
+   "local": 6.06,
+   "frames": 1.02,
+   "zero": 0.0
+  },
+  "newest, tool": {
+   "n": 200,
+   "gets": 17.3,
+   "mb": 1.162,
+   "waits": 5.28,
+   "ms": 161.94,
+   "p95": 275.9,
+   "local": 5.3,
+   "frames": 1.02,
+   "zero": 0.0
+  },
+  "count, frequent": {
+   "n": 199,
+   "gets": 1.11,
+   "mb": 0.072,
+   "waits": 1.04,
+   "ms": 31.89,
+   "p95": 30.66,
+   "local": 0.05,
+   "frames": 0.01,
+   "zero": 0.0
+  },
+  "regex count": {
+   "n": 198,
+   "gets": 240.39,
+   "mb": 16.541,
+   "waits": 16.37,
+   "ms": 506.67,
+   "p95": 1712.26,
+   "local": 753.16,
+   "frames": 600.27,
+   "zero": 0.0404
+  },
+  "count, span frequent": {
+   "n": 96,
+   "gets": 19.41,
+   "mb": 1.275,
+   "waits": 6.54,
+   "ms": 200.57,
+   "p95": 337.86,
+   "local": 15.92,
+   "frames": 8.78,
+   "zero": 0.0
+  },
+  "count, span rare": {
+   "n": 192,
+   "gets": 10.77,
+   "mb": 0.707,
+   "waits": 3.87,
+   "ms": 118.64,
+   "p95": 337.21,
+   "local": 23.83,
+   "frames": 10.14,
+   "zero": 0.0
+  },
+  "two, rare together": {
+   "n": 200,
+   "gets": 56.0,
+   "mb": 3.747,
+   "waits": 7.92,
+   "ms": 243.14,
+   "p95": 460.49,
+   "local": 29.28,
+   "frames": 11.26,
+   "zero": 0.0
+  },
+  "count, absent": {
+   "n": 200,
+   "gets": 10.69,
+   "mb": 0.702,
+   "waits": 3.9,
+   "ms": 119.42,
+   "p95": 214.59,
+   "local": 4.92,
+   "frames": 0.88,
+   "zero": 0.0
+  },
+  "newest, error": {
+   "n": 200,
+   "gets": 43.02,
+   "mb": 2.9,
+   "waits": 7.07,
+   "ms": 217.3,
+   "p95": 432.45,
+   "local": 6.96,
+   "frames": 0.98,
+   "zero": 0.0
+  },
+  "count, rare": {
+   "n": 90,
+   "gets": 12.83,
+   "mb": 0.841,
+   "waits": 4.71,
+   "ms": 144.42,
+   "p95": 306.55,
+   "local": 14.71,
+   "frames": 3.29,
+   "zero": 0.0
+  }
+ }
+}

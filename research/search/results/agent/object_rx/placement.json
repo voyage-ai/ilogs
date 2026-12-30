@@ -1,0 +1,165 @@
+{
+ "base": {
+  "fixed": [
+   "calls",
+   "cols",
+   "cols.vals",
+   "doff",
+   "listed",
+   "longest",
+   "meta.zix",
+   "meta.zst",
+   "moff",
+   "open",
+   "peaks",
+   "q3",
+   "q8",
+   "ranks",
+   "route",
+   "samp",
+   "scores",
+   "sess",
+   "shapes",
+   "swarm.vals",
+   "wt"
+  ],
+  "blocks": {},
+  "bytes": 37896491579
+ },
+ "cache": {
+  "fixed": [],
+  "blocks": {
+   "an": 102,
+   "cols": 1153,
+   "counts": 807,
+   "doff": 4399,
+   "ev": 1837,
+   "grams": 19475,
+   "ht": 2893,
+   "listed": 3238,
+   "mx": 2605,
+   "near": 169,
+   "open": 82,
+   "q3": 147,
+   "rows": 189481,
+   "samp": 1,
+   "sets": 10765,
+   "starts": 2240,
+   "text": 201241,
+   "wt": 33528
+  },
+  "bytes": 31078826392
+ },
+ "waitCache": {
+  "fixed": [],
+  "blocks": {
+   "an": 102,
+   "cols": 1153,
+   "counts": 807,
+   "doff": 4399,
+   "ev": 1837,
+   "grams": 19475,
+   "ht": 2893,
+   "listed": 3238,
+   "mx": 2605,
+   "near": 169,
+   "open": 82,
+   "q3": 147,
+   "rows": 189481,
+   "samp": 1,
+   "sets": 10765,
+   "starts": 2240,
+   "text": 201241,
+   "wt": 33528
+  },
+  "bytes": 31078826392
+ },
+ "static": {
+  "fixed": [
+   "cols",
+   "doff",
+   "open",
+   "text",
+   "wt"
+  ],
+  "blocks": {},
+  "bytes": 34566327693
+ },
+ "sparse": {
+  "fixed": [
+   "cols",
+   "doff",
+   "listed",
+   "open",
+   "q3",
+   "q8",
+   "samp",
+   "text"
+  ],
+  "blocks": {
+   "an": 102,
+   "counts": 313,
+   "ev": 718,
+   "grams": 14070,
+   "ht": 1932,
+   "mx": 1322,
+   "near": 44,
+   "rows": 150736,
+   "sets": 5758,
+   "starts": 1712,
+   "wt": 28851
+  },
+  "bytes": 37896482335
+ },
+ "wait": {
+  "fixed": [
+   "cols",
+   "doff",
+   "listed",
+   "open",
+   "q3",
+   "q8",
+   "samp",
+   "text"
+  ],
+  "blocks": {
+   "an": 102,
+   "counts": 807,
+   "ev": 1837,
+   "grams": 17085,
+   "ht": 2893,
+   "mx": 1424,
+   "near": 169,
+   "rows": 140804,
+   "sets": 8431,
+   "starts": 2240,
+   "wt": 29766
+  },
+  "bytes": 37896482335
+ },
+ "wtSparse": {
+  "fixed": [
+   "cols",
+   "doff",
+   "open",
+   "text",
+   "wt"
+  ],
+  "blocks": {
+   "an": 102,
+   "counts": 807,
+   "ev": 1516,
+   "grams": 8651,
+   "ht": 1811,
+   "listed": 2937,
+   "mx": 520,
+   "near": 145,
+   "q3": 147,
+   "rows": 30394,
+   "samp": 1,
+   "sets": 1866,
+   "starts": 1906
+  },
+  "bytes": 37896446245
+ }
+}

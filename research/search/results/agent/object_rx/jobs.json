@@ -1,0 +1,79 @@
+[
+ {
+  "job": "2726526",
+  "seconds": 388,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726527",
+  "seconds": 3,
+  "state": "FAILED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726529",
+  "seconds": 2,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726530",
+  "seconds": 9,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726531",
+  "seconds": 13,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726532",
+  "seconds": 15,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726535",
+  "seconds": 117,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 8
+ },
+ {
+  "job": "2726536",
+  "seconds": 8,
+  "state": "FAILED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726537",
+  "seconds": 36,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726539",
+  "seconds": 105,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ },
+ {
+  "job": "2726540",
+  "seconds": 127,
+  "state": "COMPLETED",
+  "node": "voyage-gpu-23",
+  "cpus": 4
+ }
+]
