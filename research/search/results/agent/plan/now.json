@@ -1,12 +1,12 @@
 {
- "as_of": "2026-12-30 13:15",
+ "as_of": "2026-12-30 13:17",
  "running": [
   {
    "id": "v15",
    "work": "Version v15",
    "about": "joins the changes of <a href=\"#tab-22\">Table 22</a>",
    "files": "query/regex/automata.hpp and scan.hpp (the repair). The builders have not changed since 11:18 ET, so builds can be compared with v15 as it is",
-   "state": "held: on logs that nobody has used, 5 of 5,400 searches per mix or fewer are 3 to 5 times slower than in v14. The trial that chooses between two ways to run an expression leaves out texts that match and texts over 16 KB. Counting the matches too made two searches faster and five slower, so it is dropped. Now: both ways take turns after the first milliseconds. If that is not through by about 15:30 ET, v15 goes out as it is with this limit written down"
+   "state": "held: on logs that nobody had used, five counts were 3 to 5 times slower than in v14, and three on known long logs up to 3 times. Cause found: the faster of two ways is ruled out after one timed text. Two repairs are being compared. If none is through by about 15:30 ET, v15 goes out as it is with this limit written down"
   },
   {
    "id": "rx_limit",
@@ -128,14 +128,19 @@
  ],
  "findings": [
   {
+   "when": "Dec 30, 13:21",
+   "finding": "<b>Why v15 is slow on some counts.</b> Of the 8 texts on which the faster way is tried only one is timed. It is the first one, which finds nothing in the caches: 10,400 cycles for 170 bytes. After that the way is ruled out for the whole search. In 7 searches this way, when forced, was the fastest or equal: 172 instead of 798 ms, 50 instead of 240, 63 instead of 274. A search in which nearly all texts match does not even reach the trial. Texts over 16 KB, which we took for the cause at first, are not it.",
+   "then": "Two repairs are compared on 12 such searches: a small one that times all 32 texts of a longer trial and never rules a way out, and one where both ways take turns. Made-up logs with one text of many MB decide too."
+  },
+  {
    "when": "Dec 30, 13:14",
-   "finding": "<b>v15 lost speed on some counts of expressions in long logs.</b> Three counts take 386, 316 and 251 ms, in v14 128, 139 and 207 ms. The faster of two ways is never tried on texts over 16 KB.",
+   "finding": "<b>v15 lost speed on some counts of expressions in long logs.</b> Three counts take 386, 316 and 251 ms, in v14 128, 139 and 207 ms. A trial chooses between two ways, and it goes wrong as described above.",
    "then": "Both ways take turns after the first milliseconds: 139, 192 and 146 ms on the version after v15. The same is being built for v15."
   },
   {
    "when": "Dec 30, 13:11",
    "finding": "<b>The first repair of that choice failed.</b> Counting the texts that match in the trial made 2 of 5,453 timed searches faster (57 to 18 ms) and 5 slower (206 to 1,041 ms).",
-   "then": "Dropped. Single limits only move the fault."
+   "then": "Corrected at 13:21: the repair did not choose the wrong way, it lost the right one after a single timed call (see above)."
   },
   {
    "when": "Dec 30, 13:11",
