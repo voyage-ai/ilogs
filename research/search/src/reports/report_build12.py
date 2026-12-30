@@ -1,4 +1,5 @@
 """Present only same-job timing ratios. Full-corpus controls are deliberately repeated."""
+from report_trials16 import trials16
 from math import exp,log
 def measured(jobs,table):
     labels={'mix2':'Larger sort buffer','mix3':'Bounded sort','earlyall':'Earlier routing','paced':'Half the route workers',
@@ -129,7 +130,10 @@ def section(jl,table):
     timings=measured(jobs,table)
     return f"""
 <h3 id=sec-1-3>1.3 How much can a full index shrink without slowing search?</h3>
+{trials16(jl("plan/v16_trials.json"),table)}
+<details><summary>Earlier experiments against the pre-release builder</summary>
 {latest(jl("plan/build12_next.json"),table)}
+</details>
 <details><summary>Earlier trials with row recovery, routing, archived text and score lists</summary>
 {timings}
 {findings}
