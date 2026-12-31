@@ -329,3 +329,74 @@ except that trigrams fall back to a scan for strings shorter than three bytes.
 DuckDB ran two statements for the count and the newest events. The suffix array timed occurrence
 counts after event lookup. We timed ilogs in the opposite order and averaged its two passes per request.
 The second lookup can benefit from a warm cache. Hosts and build thread counts varied between engines.</p></details>"""
+
+
+def archive_trial(data):
+    rows = data["builds"]
+    assert len(rows) == 8
+
+    def total(key):
+        return [sum(row[arm][key] for row in rows) for arm in ("baseline", "candidate")]
+
+    def change(v):
+        return v[1] / v[0] - 1
+
+    def latency(key, label):
+        row = data[key]
+        values = [change(row[k]) for k in ("p50_us", "p99_us", "total_s")]
+        cells = "".join(f"<td>{x:+.0%}</td>" for x in values)
+        return f'<tr><td class=l>{label}</td><td>{row["n"]:,}</td>{cells}</tr>'
+
+    n = sum(x["text"] for x in rows)
+    events = sum(x["events"] for x in rows)
+    index = total("index")
+    wall = total("wall_s")
+    text = sum(x[1] for x in (total("payload"), total("directory")))
+    cold = data["cold"]
+    warmed = ""
+    extra = ""
+    if "resident" in data:
+        held = data["resident"]
+        assert held["n"] == cold["n"]
+        extra = latency("resident", "Cold disk, directory in RAM")
+        warmed = f"""<p>A second run kept the directory in RAM, used a smaller lookup interval and
+compared template fragments directly. At eight bytes per event for the directory, the median changed
+by {change(held["p50_us"]):+.0%} and total time by {change(held["total_s"]):+.0%} against its own
+v16 control on the same queries. We changed all three together.</p>"""
+    return f"""<h3 id=archive-trial>How much can the live index share?</h3>
+<p>A prototype cut the live index by <b>{-change(index):.1%}</b>, from {index[0]/1e9:.1f} to
+{index[1]/1e9:.1f} GB on {n/1e9:.1f} GB of text. Build time barely moved.
+Identical events point to one copy. A changed event can borrow up to eight spans from
+earlier uncompressed events, so reading a span takes one hop. Including the directory,
+the text itself fell to {text/1e9:.1f} GB. More compact row, set and score indexes account
+for the rest of the savings.</p>
+<p>The extra reads matter. On cold local disk, the median search took {change(cold["p50_us"]):.0%}
+longer and the total rose {change(cold["total_s"]):.0%}. In RAM, long literals took
+{change(data["long_ram"]["total_s"]):.0%} longer in total. We kept v16 as the reference.</p>
+<details><summary>Builds, search latency and exactness on eight development samples</summary>
+<p>Each sample takes roughly the first twelfth of every input file in one segment.
+We built both versions on the same host with 32 threads, alternating which went first.
+Summed build time went from {wall[0]:.0f} to {wall[1]:.0f} seconds and CPU time changed by
+{change(total("cpu_s")):+.1%}. One pair per sample cannot establish a build speedup.
+All {events:,} events reconstructed byte for byte. Both versions agreed on occurrences,
+event counts and the newest ten IDs for {len(rows)*2000:,} sample–query pairs.</p>
+<div style="overflow-x:auto"><table id=archive-latency style="width:100%">
+<caption style="caption-side:top"><b>Search time relative to v16.</b> Negative values are faster.
+Long literals are the 47 to 1,000 byte subset of the mixed requests.</caption>
+<tr><th class=l>Requests and storage</th><th>Requests</th><th>Median</th><th>p99</th><th>Total</th></tr>
+{latency("paired_ram", "Near thresholds, RAM")}
+{latency("paired_disk", "Near thresholds, warm disk")}
+{latency("mix_ram", "Mixed, RAM")}
+{latency("mix_disk", "Mixed, warm disk")}
+{latency("long_ram", "Long literals, RAM")}
+{latency("long_disk", "Long literals, warm disk")}
+{latency("cold", "Mixed, cold disk")}
+{extra}</table></div>
+<p>We pooled per-request medians from four alternating rounds on four samples.
+The mix includes literal, regular expression and ranked queries. The other four samples
+used a smaller mix with two rounds. Before each cold request we asked Linux to evict
+the local index pages and cleared the engine’s page state. The process read
+{cold["bytes_read"][0]/1e9:.1f} GB on v16 and {cold["bytes_read"][1]/1e9:.1f} GB on the prototype.
+The cold and warm workloads differ. Each row compares matching requests on the two versions.
+All requested answers matched. These measurements are local to a single segment and do
+not establish the cost of searching 100 TB.</p>{warmed}</details>"""
