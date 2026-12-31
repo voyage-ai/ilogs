@@ -1,12 +1,12 @@
 {
- "as_of": "2026-12-30 17:29",
+ "as_of": "2026-12-30 18:58",
  "running": [
   {
    "id": "v16",
    "work": "Integrate and verify v16 (Codex)",
    "about": "Combine the pending work with the released expression scheduler. Verify the cases that forced the last v15 repair. Test lower peak memory, faster builds, compact rows and overlap handling together.",
    "files": "Main search code and tests. Separate CPU jobs for candidate builds, validation and fresh log samples.",
-   "state": "In progress through 22:25 ET. Compare with released v15 on the same node, check answers independently and reserve new data for the final comparison."
+   "state": "In progress through December 31, 2026 at 22:35 ET. Compare with released v15 on the same node, check answers independently and reserve new data for the final comparison."
   },
   {
    "id": "build12",

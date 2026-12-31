@@ -370,7 +370,7 @@ to measure a quality gain. Promote on the workload where an advantage repeats.</
 
 def render():
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M")
-    c, ty, g = jl("corpus.json"), jl("v15/types.json"), jl("greps.json")
+    c, ty, g = jl("corpus.json"), jl("v16/types.json"), jl("greps.json")
     gb = c["bytes"]
     p = lambda name, key, q=0.5: (lambda v: v[min(len(v) - 1, int(q * len(v)))])(
         sorted(x[key] for x in ty[name] if key in x)
@@ -401,11 +401,11 @@ def render():
     n_kept, n_drop, n_open, n_old = (
         sum(bool(re.match(k, x["status"])) for x in tested) for k in ("in use(?!.*until)", "dropped", "open", ".*until")
     )
-    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v15", "files.txt")))}
+    fs = {k: int(v) for k, v in (x.split() for x in open(os.path.join(AG, "v16", "files.txt")))}
     parts = [
         (
             "Event of every row",
-            "for each place in the sorted text, the event it is in",
+            "event IDs stored directly or recovered with one backward step",
             fs["rows.bin"],
             "every query with a string: no search for places",
         ),

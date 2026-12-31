@@ -5,6 +5,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 
 import html, json, os, re, subprocess, sys
 from datetime import datetime
+from release_summary import comparison
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
@@ -115,12 +116,13 @@ VERSIONS = [
     ("v12/report", "../v12/agents", "f3_1", "v12: faster build, many segments", "servers, rankings"),
     ("v13/report", "../v13/agents", "f3_1", "v13: fewer reads from a disk", "strings in order"),
     ("v14/report", "../v14/agents", "f3_1", "v14: two strings, typos, filters", "reads asked for together"),
-    ("v15/report", "../v15/agents", "f3_1", "v15: faster build, smaller index", "newest version; Table 2"),
+    ("v15/report", "../v15/agents", "f3_1", "v15: faster build, smaller index", "checked files"),
+    ("v16/report", "../v16/agents", "f3_1", "v16 candidate: compact rows and smaller tables", "development build, Table 2"),
     ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads"),
 ]
 
 
-NEW = "v15/report"
+NEW = "v16/report"
 
 
 def q(v, p):
@@ -200,7 +202,7 @@ def load():
     added = jl(f"{AG}/v7/fit_added.json")
     fits["v7/report"] = seg("f3_1") + sum(added.values())
     fits["v8/report"] = jl(f"{AG}/v8/fit.json")["all"]
-    for v in ("v9", "v10", "v11", "v12", "v13", "v14", "v15"):
+    for v in ("v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"):
         fits[v + "/report"] = jl(f"{AG}/{v}/fit.json")["all"]
     for c, e, f, name, note in VERSIONS:
         d, b = jl(f"{AG}/{c}.json"), jl(f"{B}/{e}.json") if e else None
@@ -213,7 +215,7 @@ def load():
             name=name,
             note=note,
         )
-    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15"):
+    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"):
         rows[v + "/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/{v}/files.txt")) / tb
     return rows
 
@@ -461,7 +463,8 @@ def render():
 <title>Fast exact search in agent logs</title><link rel=stylesheet href="../../compress/reports/theme.css">
 <style>.dd{{font-size:.68rem;color:var(--text-2);font-weight:400}} .dd.pos{{color:var(--accent)}} .dd.neg{{color:var(--bad)}} .op{{font-size:.7rem;color:var(--text-2);font-weight:400}}
 #tab-1{{font-size:.755rem;width:100%}} #tab-1 td, #tab-1 th{{padding-left:5px;padding-right:5px}} #tab-1 .dd{{font-size:.63rem}} #tab-1 .op{{font-size:.63rem}} table td, table th{{white-space:nowrap}} td.l, th.l{{text-align:left}} th.c{{text-align:center;border-bottom:1px solid var(--border)}} tr.sec td{{font-weight:600;padding-top:12px;border-bottom:2px solid var(--border);background:none}}
-tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.q{{font-size:.755rem}} table.q td{{white-space:normal;vertical-align:top;padding:3px 7px}} table.q td:nth-child(3), table.q td:nth-child(4){{white-space:nowrap}} #tab-3 td:nth-child(3){{white-space:normal}} #tab-3 td:nth-child(2){{white-space:nowrap}} pre{{white-space:pre-wrap}}</style>
+tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.q{{font-size:.755rem}} table.q td{{white-space:normal;vertical-align:top;padding:3px 7px}} table.q td:nth-child(3), table.q td:nth-child(4){{white-space:nowrap}} #tab-3 td:nth-child(3){{white-space:normal}} #tab-3 td:nth-child(2){{white-space:nowrap}} pre{{white-space:pre-wrap;overflow-wrap:anywhere}}
+@media(max-width:1100px){{body{{overflow-wrap:anywhere}} #tab-1, #tab-2, #tab-3{{display:block;max-width:100%;overflow-x:auto}} table caption{{white-space:normal;text-align:left}}}}</style>
 <script>function openTo(h){{const el=h&&document.getElementById(h.slice(1));if(!el)return;for(let d=el.closest("details");d;d=d.parentElement.closest("details"))d.open=true;el.scrollIntoView();}}
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
@@ -541,6 +544,8 @@ Opening an index costs more: it is now checked for damage, which takes {o15("cac
 All are fixed and have tests. On the final version, {s15["checks"]["referee"]["compared"]:,} answers of searches were compared with PCRE2 and plain programs, {s15["checks"]["referee"]["different"]} different, and {s15["checks"]["audit"]["compared"]:,} values of the audit tools on {s15["checks"]["audit"]["logs"]} invented logs, {s15["checks"]["audit"]["different"]} different: some files that two sessions overwrote are left out in logs without times, with a note that the order is unknown, and some events are marked as in the same second because only 512 texts are read for finer times. On files that we had not used before, from {s15["checks"]["heldout"]["sources"]} of our sources, {s15["checks"]["heldout"]["python"]} searches were compared with Python over all bytes, {s15["checks"]["heldout"]["wrong"]} wrong, and {s15["checks"]["heldout"]["searches"]:,} answers were the same as before the repair.</li>
 <li><b>A fault found just before publishing.</b> The files that we had not used before showed that some counts of expressions took up to 5 times longer than with v14. A search chose its way after timing one text. It now times every text of its first 2 ms and then lets both ways take turns. The last check used newly drawn searches, but the same logs, so they are no longer unseen.</li>
 <li><b>Limits of v15.</b> Expressions with long counted gaps are still slow on events of many MB: <code>a[^x]{{900}}bq1</code> takes 0.2 to 5 s per MB, depending on the text. Two ways to run an expression take turns after 2 ms, and the losing one gets at most 1/16 of the time. For made-up texts the largest loss is 49 ms on 8 threads against 10 ms for the better way alone, and one of six real searches timed again now takes 16 ms instead of 6. Opening the 50 GB index in 16 processes at once takes 19 s each (v14: 5.7), and 6 to 8 s with <code>ram=False</code> (v14: 0.6 to 0.8). Most of that is CPU time of the operating system, and searches of other processes wait meanwhile: 51 of 5,700 calls of expressions took over 3 times and 50 ms longer than the median of v14, and 8 of 1,900 with v14 itself. None did when all processes first waited until every index was open. So open the index once and share it, or use a server. Building is far too slow when many events are pieces of the same short text, cut at different places: 12 MB took 109 s, also with v14. A session that goes on in an added log is two parts for <code>near</code>, <code>read</code> and <code>sessions</code> until the logs are merged.</li>
+<li><b>The v16 candidate stores fewer event IDs.</b> When one backward step in the text index recovers an event ID, the row can point to that answer. The builder checks all row blocks as it builds the prefix tree. Packing the lookup counters and sharing common prefixes also save space. The builder sorts bounded ranges and releases temporary copies earlier. This development build uses format 5. Its index includes the text, compact startup tables and cached word scores.
+{comparison(lambda key: jl(f"{AG}/v16/{key}.json"))}</li>
 <li><b>Six segments</b> (measured with v6) are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
@@ -614,6 +619,7 @@ v10: scripts/old/run_v10.sbatch, the same with v9. The build (KEEP=.., TIMES=0) 
 v11: scripts/old/run_v11.sbatch with OLD_CODE= a checkout of v10 (commit 222a6157) for the times. pair.json and fit.json: ilogs_search/builders/add.py of both versions in turns on 128 threads, after a fault was removed that made builds slow (the builders asked for pages that were in memory). round7.json: several segments on one node (ilogs_search/builders/segments.py), servers (serve.py) and regular expressions.
 v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old/run_v12.sbatch: builds and all searches of both versions in turns (first round in the tables). round8.json: tests of single changes. short_events.json: a second segment of other logs.
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
+v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.

@@ -1,0 +1,22 @@
+{
+ "prepare": 4.74,
+ "metadata": 4.57,
+ "anchors": 38.625,
+ "words": 42.845,
+ "fields": 66.41999999999999,
+ "patterns": 30.08,
+ "scores": 35.185,
+ "best": 39.665,
+ "peaks": 2.96,
+ "shapes": 77.03999999999999,
+ "tables": 3.94,
+ "pieces": 39.875,
+ "route": 33.295,
+ "typos": 8.82,
+ "open": 2.88,
+ "index": 256.625,
+ "sums": 6.33,
+ "all": 264.94,
+ "cpu_seconds": 22451.0,
+ "peak_gb": 277.9
+}

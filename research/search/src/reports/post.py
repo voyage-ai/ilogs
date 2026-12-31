@@ -1,7 +1,7 @@
 """Render research/search/index.html, the (draft) blog post on search, from post.md and results/agent/ (numbers through report_01.load). Layout, scripts and
 colors are those of the other posts: CSS, citation and hover cards from research/compress/index.html, markdown from research/classify/post_md.py, Fig. 1's
 scroll animation from compress/ilogs_research/fig1_anim.py, palette.py last. Not listed in research/index.html while it is a draft.
-  .venv/bin/python post.py
+  src/.venv/bin/python src/reports/post.py
 """
 
 import datetime, html, importlib.util, json, math, re
@@ -24,7 +24,7 @@ def mod(name, path):
 
 # id in report_01 -> name here, note in the table, key, link, hover text; label place in Fig. 1 (dx, dy, anchor)
 M = {
-    "v15/report": (
+    r01.NEW: (
         "ilogs-search",
         "1 thread",
         "ilogs",
@@ -100,7 +100,7 @@ M = {
         (0, 22, "middle"),
     ),
 }
-ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", "v15/report"]
+ORDER = ["grep", "rg", "duckdb", "igm", "infinigram", "trigram", "sa", "tantivy", r01.NEW]
 DARK = ("infini-gram mini", "ripgrep", "grep", "tantivy")
 
 
@@ -155,7 +155,7 @@ def fig(P, R, small=False):
         f'<text transform="translate({10 if small else 14} {(Tp + H - B) / 2:.0f}) rotate(-90)" text-anchor="middle" font-size="{afs}" fill="var(--text-2)">Size relative to the logs</text>'
     )
     for n, y, t, k in P:
-        mine, cx, cy, r = k == "v15/report", X(t), Y(y), 5 if small else 6
+        mine, cx, cy, r = k == r01.NEW, X(t), Y(y), 5 if small else 6
         num = f"{n} \u00b7 {T(R[k]['events'][0])} per search \u00b7 {y:.2f}x the size of the logs"
         c = "#495057" if n in DARK else "#b4b9be"
         mk = (
@@ -215,11 +215,11 @@ def table(R):
 
     rows = []
     for k in ORDER:
-        r, mine = R[k], k == "v15/report"
+        r, mine = R[k], k == r01.NEW
         lim = lambda c, i: (
             ("over 20 s" if k in ("igm", "infinigram") else "not finished") if r[c][i] == math.inf else r01.t(r[c][i])
         )
-        fit = "none" if not r["fit"] else f"{r['fit'] / 60:.0f} min"
+        fit = "none" if not r["fit"] else f"{r['fit'] / 60:.1f} min"
         rows.append(
             f"<tr{' class=ref' if k == 'grep' else ''}><td>{'<strong>ilogs</strong>' if mine else E(M[k][0])}<span class=pick>{M[k][1]}</span></td><td class=num>{size(R, k):.2f}x</td><td class=num>{fit}</td>"
             f"<td class=num>{lim('events', 0)}{sp(k, 'events', 0)}</td><td class=num>{lim('events', 1)}{sp(k, 'events', 1)}</td><td class=num>{lim('count', 0)}{sp(k, 'count', 0)}</td></tr>"
@@ -237,7 +237,7 @@ def cards(tmpl):  # compress's hover cards with this post's text
     return (
         m[:i]
         + json.dumps(
-            {v[2]: [v[0] + (" (ours)" if k == "v15/report" else ""), v[3], v[4]] for k, v in M.items()},
+            {v[2]: [v[0] + (" (ours)" if k == r01.NEW else ""), v[3], v[4]] for k, v in M.items()},
             ensure_ascii=False,
         )
         + m[i + end :]
@@ -247,8 +247,43 @@ def cards(tmpl):  # compress's hover cards with this post's text
 def main():
     R, jl, AG = r01.load(), r01.jl, r01.AG
     c, g, w = jl(f"{AG}/corpus.json"), jl(f"{AG}/greps.json"), jl(f"{AG}/words.json")
-    me, P = R["v15/report"], points(R)
-    fr = jl(f"{AG}/v15/agents.json")["rows"]
+    me, P = R[r01.NEW], points(R)
+    version = r01.NEW.split("/")[0]
+    data = Path(AG) / version
+    fr = jl(data / "agents.json")["rows"]
+    pair, singles = jl(data / "pair.json"), jl(data / "singles.json")
+    previous = next(v for v in pair if v.startswith("v") and v != version)
+    avg = lambda v, key: sum(b[key] for b in pair[v]) / len(pair[v])
+
+    def measure(v, key):
+        if key == "index":
+            return singles["size"][v] / 1e9
+        if key == "peak":
+            return max(b["peak_gb"] for b in pair[v])
+        if key == "cold":
+            prefix = "" if v == version else previous + "_again_"
+            return r01.q([x["s"] for x in jl(data / (prefix + "report_cold.json"))["rows"]], 0.99) * 1000
+        return avg(v, key)
+
+    def comparison(cap):
+        rows = []
+        for name, key, unit, digits in (
+            ("Build time", "all", "s", 0),
+            ("Index including text", "index", "GB", 1),
+            ("Peak build memory", "peak", "GB", 0),
+            ("Literal count from disk, p99", "cold", "ms", 1),
+        ):
+            a, b = (measure(v, key) for v in (previous, version))
+            rows.append(
+                f"<tr><td>{name}</td><td class=num>{a:.{digits}f} {unit}</td><td class=num>{b:.{digits}f} {unit}</td><td class=num>{(b / a - 1):+.1%}</td></tr>"
+            )
+        return (
+            f'<div class=wide><table id=tab-2 class="abl paired"><caption>{cap}</caption>'
+            f"<tr><th>Measurement</th><th class=num>{previous}</th><th class=num>{version} candidate</th><th class=num>Change</th></tr>"
+            + "".join(rows)
+            + "</table></div>"
+        )
+
     IG2 = [
         (a, b)
         for a, b, s in zip(
@@ -264,6 +299,19 @@ def main():
         gb=c["bytes"] / 1e9,
         size=me["size"],
         fit_min=me["fit"] / 60,
+        old=previous,
+        version=version,
+        fit_s=me["fit"],
+        total_gb=measure(version, "index"),
+        faster=100 * (1 - me["fit"] / avg(previous, "all")),
+        smaller=100 * (1 - measure(version, "index") / measure(previous, "index")),
+        saved_gb=measure(previous, "index") - measure(version, "index"),
+        peak=measure(version, "peak"),
+        projected_size=100 * me["size"],
+        projected_hours=100000 / (c["bytes"] / 1e9) * me["fit"] / 3600,
+        projected_old_size=100 * singles["size"][previous] / c["bytes"],
+        projected_old_hours=100000 / (c["bytes"] / 1e9) * avg(previous, "all") / 3600,
+        n_cold=len(jl(data / "report_cold.json")["rows"]),
         ev=T(me["events"][0]),
         ev99=T(me["events"][1]),
         cnt=T(me["count"][0]),
@@ -276,14 +324,14 @@ def main():
         med_len=g["median_length"],
         alt_pct=100 * g["share"]["alternation"],
         word_pct=100 * w["pieces"]["one whole word"],
-        n_test=1000,
+        n_test=jl(f"{AG}/base/sets.json").count("agent searches"),
         p100=T(r01.q([x["k100_t1"] for x in jl(f"{AG}/pages3/pages.json")], 0.5)),
         nodes_m=jl(f"{AG}/htree_256.json")["ht_nodes"] / 1e6,
         ig2=100 * sum(a["occ"] == b["occ"] for a, b in IG2) / len(IG2),
         igd0=sum(a["events"] != b["events"] for a, b in ig),
         igd1=len(ig),
     )
-    ty = jl(f"{AG}/v15/types.json")
+    ty = jl(data / "types.json")
     m1 = lambda k, x="new1", p=0.5: T(r01.q([y[x] for y in ty[k] if x in y], p))
     rg = jl(f"{AG}/v8/regex_rg.json")
     con = jl(f"{AG}/types/concept.json")
@@ -317,7 +365,7 @@ def main():
         {
             "speed": f"<div class=chart-desktop>{fig(P, R)}</div><div class=chart-mobile>{fig(P, R, True)}</div>{anim(P)}"
         },
-        {"main": table(R)},
+        {"main": table(R), "paired": comparison},
         {"cite": re.search(r'<h2 id="cite">.*?</pre>', tmpl, re.S).group(0)},
     )
     m = re.search(r'<div class="subtitle">.*?</div>\s*', abstract, re.S)  # goes right under the title, above the byline
@@ -344,7 +392,7 @@ def main():
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400&amp;display=swap">
 <style>{css}
 .wide{{overflow-x:auto}} table.abl{{font-size:.82rem}} table.abl caption{{white-space:normal}} table.abl .pick{{display:block;font-size:.72em;color:var(--text-3);white-space:nowrap;font-weight:400;font-style:normal}}
-table.main td:first-child{{white-space:normal}} table.main tr:last-child td{{background:rgba(28,126,214,.07);font-weight:700}} table.main tr:last-child .dd{{font-weight:400}} td.num,th.num{{text-align:right}} figure.speed svg{{display:block;margin:0 auto}} article code{{overflow-wrap:anywhere}} details.more ul{{padding-left:1.3rem}} .subtitle{{color:#c2410c;font-weight:700;font-size:1rem;margin:.1rem 0 .7rem}}
+table.paired td:first-child, table.main td:first-child{{white-space:normal}} table.paired caption,table.main caption{{caption-side:top}} table.main tr:last-child td{{background:rgba(28,126,214,.07);font-weight:700}} table.main tr:last-child .dd{{font-weight:400}} td.num,th.num{{text-align:right}} figure.speed svg{{display:block;margin:0 auto}} article code{{overflow-wrap:anywhere}} details.more ul{{padding-left:1.3rem}} .subtitle{{color:#c2410c;font-weight:700;font-size:1rem;margin:.1rem 0 .7rem}}
 </style></head><body>
 {mod("site_nav", COMPRESS / "ilogs_research" / "nav.py").bar("search", "../..")}
 <div class="layout">
