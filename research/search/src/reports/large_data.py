@@ -63,3 +63,66 @@ At 128 CPUs per worker the builds would take about {new["build_s"] * scale / 360
 {old["build_s"] * scale / 3600:,.0f} worker-hours, respectively.
 This linear estimate excludes replicas, network transfer, staging and scheduling delays. It does not predict distributed search latency.</p>
 </details>"""
+
+
+def pilots(d):
+    """Development trials on subsets of the same corpus, outside the v16 comparison."""
+    dual, shared = d["dual"], d["shared"]
+    serial, parallel = [sum(p["wall_s"][key] for p in dual) for key in ("serial", "parallel")]
+    n = sum(p["text"] for p in dual)
+    blocks = sum(p["blocks"] for p in shared)
+    hits = sum(p["shared"] for p in shared)
+    saved = sum(p["saved"] for p in shared)
+    index = sum(p["index"][0] for p in shared)
+
+    def build(p):
+        x, y = (p["wall_s"][k] for k in ("serial", "parallel"))
+        return (f'<tr><td class=l>{p["text"] / 1e9:.1f} GB</td><td>{x:.0f} s</td>'
+                f'<td>{y:.0f} s</td><td>{y / x - 1:+.1%}</td></tr>')
+
+    def delta(pair):
+        return f"{pair[1] / pair[0] - 1:+.1%}"
+
+    def storage(p):
+        cells = [delta(p["sets"]), delta(p["index"])]
+        for mode in ("ram", "disk"):
+            cells.extend(delta(p["targeted"][mode][key]) for key in ("p50", "p99"))
+        return f'<tr><td class=l>{p["text"] / 1e9:.1f} GB</td>' + "".join(f"<td>{x}</td>" for x in cells) + "</tr>"
+
+    return f"""<h3 id=tb-pilots>Can we build more per machine and store less?</h3>
+<p>Running two v16 builds at once, one per CPU socket, cut elapsed time by <b>{1 - parallel / serial:.1%}</b>
+across {n / 1e9:.0f} GB. Each segment took longer to finish, but the pair finished sooner.
+Both schedules produced the same index sizes and agreed with the original v16 run on all 8,000
+searches across four segments, including the order of the newest ten events.</p>
+<details><summary>Two build schedules on the same server</summary>
+<div style="overflow-x:auto"><table id=tb16-sockets style="width:100%">
+<caption style="caption-side:top"><b>Elapsed time to finish both segments.</b>
+The parallel build went first on the first pair and second on the next pair.</caption>
+<tr><th class=l>Text</th><th>One at a time</th><th>Both at once</th><th>Change</th></tr>
+{"".join(map(build, dual))}</table></div>
+<p>Each run reserved the same 176 CPUs. The serial driver used 128 threads per build.
+The parallel driver used all 176 CPUs across two workers and overlapped final writes.
+This measures the two schedules as deployed. It cannot isolate the effect of socket placement.
+We timed local JSONL input through completed files, including cleanup of temporary input parts.
+The comparison covers segments 1–2 and 3–4, with one run per schedule on each pair.</p></details>
+<p>We also tried sharing repeated blocks of the event index. Even after storing only the differences between
+related sets of events, many of those differences were identical. Replacing each duplicate with a four-byte
+pointer saved <b>{saved / 1e6:.0f} MB</b>, or <b>{saved / index:.1%} of the full index</b>, in two development samples.
+The main cost was a longer tail for some searches on a warm disk cache.</p>
+<details><summary>Block sharing, exactness and search latency</summary>
+<div style="overflow-x:auto"><table id=tb16-blocks style="width:100%">
+<caption style="caption-side:top"><b>Change from v16 with shared event blocks.</b>
+Negative values mean smaller files or faster searches. Disk measurements use a warm filesystem cache.</caption>
+<tr><th class=l>Text</th><th>Event sets</th><th>Full index</th><th>RAM median</th><th>RAM p99</th>
+<th>Disk median</th><th>Disk p99</th></tr>
+{"".join(map(storage, shared))}</table></div>
+<p>For each group of 64 sets, the writer compares encoded blocks of at least 12 bytes.
+It verifies every candidate byte for byte before writing a pointer directly to the original block.
+An independent reader checked all {blocks:,} nonempty blocks against v16, including {hits:,} references.</p>
+<p>We built each version once on 40 CPUs using the first sixth of each source file in segments 2 and 3,
+rounded to whole records. Build times differed by less than two seconds on each sample.
+For each sample we ran 3,840 paired requests in each mode, including counts and newest results for
+intersections, alternatives, exclusions and filtered searches near the frequency thresholds.
+All requested answers agreed. We took each request’s median over four timed rounds after a warm-up,
+then calculated the percentiles across requests. These samples are part of the development corpus.
+The 1 TB v16 numbers above exclude this prototype.</p></details>"""

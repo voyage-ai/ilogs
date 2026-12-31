@@ -6,7 +6,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 import html, json, os, re, subprocess, sys
 from datetime import datetime
 from release_summary import comparison, heldout
-from large_data import terabyte
+from large_data import pilots, terabyte
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
@@ -560,6 +560,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 
 <h2 id=sec-4>4. Larger data</h2>
 {terabyte(jl(f"{AG}/v16/tb.json"))}
+{pilots(jl(f"{AG}/v16/pilots.json"))}
 <h3>Earlier distributed tests with v9</h3>
 <p>Two tests of v9 at about 1 TB: more agent logs ({al["events"] / 1e9:.2f} billion events) and web pages from FineWeb ({fw["events"] / 1e6:.0f} million). Every node holds two or three segments of about 50 GB and searches them on one thread; a client asks all nodes at once and merges the answers. The last rows of <a href="#tab-1">Table 1</a> give the time that the client waits, in the third pass over the same 2,000 searches; the first pass, before the parts they need were in memory, took about 1 ms (median).</p>
 <ul>
