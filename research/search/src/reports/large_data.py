@@ -179,3 +179,53 @@ posting lists, both directions of the ID mapping, text offsets and the in-memory
 We charged all other files at their v16 sizes. Events with identical text can have different metadata.
 The prototype handles literal searches only. It lacks a way to combine the two indexes for filters
 and ranking, so full build time and any additional space for those operations remain unknown.</p></details>"""
+
+
+def snapshot(data):
+    """A packed copy needs to be restored before serving."""
+    assert sorted(map(int, data)) == [0, 2, 3, 5]
+    rows = list(data.values())
+    assert all(x["control"] == x["raw"] for x in rows)
+
+    def total(key):
+        return sum(x[key] for x in rows)
+
+    def times(key):
+        return list(map(sum, zip(*(x[key] for x in rows))))
+
+    def row(k, x):
+        plain, packed = x["build_s"]
+        return (f'<tr><td class=l>{k}</td><td>{x["text"]/1e9:.1f}</td><td>{x["raw"]/1e9:.1f}</td>'
+                f'<td>{x["stored"]/1e9:.1f}</td><td>{1-x["stored"]/x["raw"]:.1%}</td>'
+                f'<td>{plain:.1f}</td><td>{packed:.1f}</td><td>{x["restore_s"]:.1f}</td></tr>')
+
+    raw, stored = total("raw"), total("stored")
+    before, after = times("build_s")
+    cpu, cpu_pack = times("cpu_s")
+    return f"""<h3 id=stored-index>Smaller indexes between serving runs</h3>
+<p>For logs we rarely search, we can trade startup time for storage. Packing ten files as the builder
+finished them cut the stored index from {raw/1e9:.1f} to {stored/1e9:.1f} GB
+(<b>{1-stored/raw:.0%} smaller</b>). The four builds took {before:.0f} seconds in total without packing
+and {after:.0f} with it. Restoring the files took another {total("restore_s"):.0f} seconds.
+Once restored, the index takes its full size in service.</p>
+<details><summary>Storage, build cost and recovery by sample</summary>
+<div style="overflow-x:auto"><table id=tb16-snapshot style="width:100%">
+<caption style="caption-side:top"><b>Paired builds of a development index.</b>
+Sizes in GB include the source text in both index columns. Times are in seconds.</caption>
+<tr><th class=l>Segment</th><th>Text</th><th>Index</th><th>Packed</th><th>Saved</th>
+<th>Build</th><th>Build + pack</th><th>Restore</th></tr>
+{"".join(row(k, x) for k, x in sorted(data.items()))}</table></div>
+<p>Text accounts for {(total("text")-total("text_stored"))/(raw-stored):.0%} of the saving.
+We compressed the text, two offset arrays, columns, scores and five lookup tables in independent
+1 MiB blocks with Zstandard level 1. The offset arrays store successive differences within each block.
+An eight-byte entry per block gives its location and length. We kept blocks raw if compression
+made them larger and hard-linked the remaining files, charging their full size once.</p>
+<p>Each pair used 32 CPUs on the same host and the first tenth of each file rounded to whole events.
+We reversed build order for two samples. Total CPU time rose {cpu_pack/cpu-1:.1%}.
+One pair per sample cannot resolve small timing differences. Both builds used the same experimental
+search engine. These figures are separate from the 1 TB comparison.</p>
+<p>Restore time covers local reconstruction with 24 threads, with recently written files in the
+filesystem cache. It excludes loading from remote storage, flushing restored files to disk, opening
+the index and checking it. We verified checksums, compared every restored file byte for byte and
+matched occurrence counts, event counts and the newest ten IDs for 2,000 queries per sample
+across the control build, the original index and its restored copy.</p></details>"""
