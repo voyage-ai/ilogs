@@ -5,7 +5,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 
 import html, json, os, re, subprocess, sys
 from datetime import datetime
-from release_summary import comparison
+from release_summary import comparison, heldout
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
@@ -117,7 +117,7 @@ VERSIONS = [
     ("v13/report", "../v13/agents", "f3_1", "v13: fewer reads from a disk", "strings in order"),
     ("v14/report", "../v14/agents", "f3_1", "v14: two strings, typos, filters", "reads asked for together"),
     ("v15/report", "../v15/agents", "f3_1", "v15: faster build, smaller index", "checked files"),
-    ("v16/report", "../v16/agents", "f3_1", "v16 candidate: compact rows and smaller tables", "development build, Table 2"),
+    ("v16/report", "../v16/agents", "f3_1", "v16: compact rows and smaller tables", "format 5"),
     ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads"),
 ]
 
@@ -544,8 +544,9 @@ Opening an index costs more: it is now checked for damage, which takes {o15("cac
 All are fixed and have tests. On the final version, {s15["checks"]["referee"]["compared"]:,} answers of searches were compared with PCRE2 and plain programs, {s15["checks"]["referee"]["different"]} different, and {s15["checks"]["audit"]["compared"]:,} values of the audit tools on {s15["checks"]["audit"]["logs"]} invented logs, {s15["checks"]["audit"]["different"]} different: some files that two sessions overwrote are left out in logs without times, with a note that the order is unknown, and some events are marked as in the same second because only 512 texts are read for finer times. On files that we had not used before, from {s15["checks"]["heldout"]["sources"]} of our sources, {s15["checks"]["heldout"]["python"]} searches were compared with Python over all bytes, {s15["checks"]["heldout"]["wrong"]} wrong, and {s15["checks"]["heldout"]["searches"]:,} answers were the same as before the repair.</li>
 <li><b>A fault found just before publishing.</b> The files that we had not used before showed that some counts of expressions took up to 5 times longer than with v14. A search chose its way after timing one text. It now times every text of its first 2 ms and then lets both ways take turns. The last check used newly drawn searches, but the same logs, so they are no longer unseen.</li>
 <li><b>Limits of v15.</b> Expressions with long counted gaps are still slow on events of many MB: <code>a[^x]{{900}}bq1</code> takes 0.2 to 5 s per MB, depending on the text. Two ways to run an expression take turns after 2 ms, and the losing one gets at most 1/16 of the time. For made-up texts the largest loss is 49 ms on 8 threads against 10 ms for the better way alone, and one of six real searches timed again now takes 16 ms instead of 6. Opening the 50 GB index in 16 processes at once takes 19 s each (v14: 5.7), and 6 to 8 s with <code>ram=False</code> (v14: 0.6 to 0.8). Most of that is CPU time of the operating system, and searches of other processes wait meanwhile: 51 of 5,700 calls of expressions took over 3 times and 50 ms longer than the median of v14, and 8 of 1,900 with v14 itself. None did when all processes first waited until every index was open. So open the index once and share it, or use a server. Building is far too slow when many events are pieces of the same short text, cut at different places: 12 MB took 109 s, also with v14. A session that goes on in an added log is two parts for <code>near</code>, <code>read</code> and <code>sessions</code> until the logs are merged.</li>
-<li><b>The v16 candidate stores fewer event IDs.</b> When one backward step in the text index recovers an event ID, the row can point to that answer. The builder checks all row blocks as it builds the prefix tree. Packing the lookup counters and sharing common prefixes also save space. The builder sorts bounded ranges and releases temporary copies earlier. This development build uses format 5. Its index includes the text, compact startup tables and cached word scores.
-{comparison(lambda key: jl(f"{AG}/v16/{key}.json"))}</li>
+<li><b>v16 stores fewer event IDs.</b> When one backward step in the text index recovers an event ID, the row can point to that answer. The builder checks all row blocks as it builds the prefix tree. Packing the lookup counters and sharing common prefixes also save space. The builder sorts bounded ranges and releases temporary copies earlier. Format 5 requires rebuilding older indexes. Its index includes the text, compact startup tables and cached word scores.
+{comparison(lambda key: jl(f"{AG}/v16/{key}.json"))}
+{heldout(jl(f"{AG}/v16/heldout.json"))}</li>
 <li><b>Six segments</b> (measured with v6) are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
@@ -619,7 +620,7 @@ v10: scripts/old/run_v10.sbatch, the same with v9. The build (KEEP=.., TIMES=0) 
 v11: scripts/old/run_v11.sbatch with OLD_CODE= a checkout of v10 (commit 222a6157) for the times. pair.json and fit.json: ilogs_search/builders/add.py of both versions in turns on 128 threads, after a fault was removed that made builds slow (the builders asked for pages that were in memory). round7.json: several segments on one node (ilogs_search/builders/segments.py), servers (serve.py) and regular expressions.
 v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old/run_v12.sbatch: builds and all searches of both versions in turns (first round in the tables). round8.json: tests of single changes. short_events.json: a second segment of other logs.
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
-v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls.
+v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.

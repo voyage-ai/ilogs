@@ -46,3 +46,46 @@ Peak memory excludes the filesystem cache. With two runs, small differences and 
 <p>Both rounds agreed on {counts["report count"] + counts["report_cold count"]:,} literal counts, {counts["agents top"]:,} ordered result lists,
 {counts["regex events"]:,} regex counts and {counts["cold identifier hashes"]:,} hashes of cold result lists. These totals include repeats.
 For requests that only ask for the newest matches, the engine can skip the count.</p>"""
+
+
+def heldout(data):
+    def delta(a, b):
+        return f"{100 * (b / a - 1):+.1f}%"
+
+    rows = []
+    for name, label in (("usual", "Mixed"), ("short", "Short events"), ("long", "Long events")):
+        item = data[name]
+        old, new = item["v15"], item["v16"]
+        a, b = item["controls_s"]
+        rows.append(
+            f'<tr><td class=l>{label}</td><td>{item["text"] / 1e9:.2f}</td>'
+            f'<td>{a:.1f}, {b:.1f}</td><td>{new["wall"]:.1f}</td><td>{delta(old["cpu"], new["cpu"])}</td>'
+            f'<td>{delta(old["size"], new["size"])}</td><td>{delta(old["mean_ms"], new["mean_ms"])}</td></tr>'
+        )
+    stream = data["stream"]
+    tail = stream["text_count_16"]
+    t1, t2, t3 = tail["p99_ms"]
+
+    def total(k):
+        return sum(m[k] for m in data.values())
+
+    return f"""<details id=heldout-v16><summary>Did the gains hold on new logs?</summary>
+<p>We froze v16 before opening this test set. The files come from the same sources as the development data.
+We held out whole source files and sampled complete sessions. This tests new sessions from familiar sources.</p>
+<div style="overflow-x:auto"><table style="width:100%">
+<caption style="caption-side:top"><b>Held-out logs.</b> Build times in seconds on 112 CPUs. Changes compare one v16 run with the mean of two v15 controls. Negative values are better.</caption>
+<tr><th class=l>Sample</th><th>GB</th><th>v15 builds</th><th>v16 build</th><th>CPU time</th><th>Index size</th><th>Mean search time</th></tr>
+{"".join(rows)}</table></div>
+<p>The index shrank on all three samples and used less CPU time to build. Wall times fell within the spread of the two v15 builds.
+These smaller samples give little evidence of a wall-time improvement. The search mix includes literals, regular expressions, filters and ranking.
+We varied the order of the three engines for each search.</p>
+<p>On a fourth sample, building the first file and appending the rest of the {stream["files"]} files took
+{stream["v16"]["wall"]:.1f} s with v16 and {stream["v15"]["wall"]:.1f} s with v15. The resulting index used
+{stream["v16"]["size"] / 1e9:.2f} GB and {stream["v15"]["size"] / 1e9:.2f} GB, respectively.
+Mean search time changed by {delta(stream["v15"]["mean_ms"], stream["v16"]["mean_ms"])}.
+The largest tail regression was in 16-thread text counts after incremental builds.
+On {tail["n"]} searches, p99 rose from {t1:.2f} and {t2:.2f} ms to {t3:.2f} ms.
+That estimate is sensitive to the slowest few searches.</p>
+<p>Across all four samples, {total("comparisons"):,} comparisons agreed across versions.
+A separate Python scan provided answers for {total("python_queries"):,} queries, covering {total("python_checks"):,} checks of counts and newest results per engine.
+The remaining comparisons can detect a regression, but both versions could share a mistake.</p></details>"""
