@@ -25,8 +25,10 @@ public:
         count = head[2];
         for (u64 i = 0; i < count; i++) {
             const Entry& e = entries[i];
-            if (e.width > 8 || e.offset > file.n || e.n * e.width > file.n - e.offset)
-                return count = 0;
+            if (e.width > 8 || e.offset > file.n || (e.width && e.n > (file.n - e.offset) / e.width)) {
+                count = 0;
+                return false;
+            }
         }
         return true;
     }
@@ -75,6 +77,18 @@ public:
         u64 hash = 0;           // 0: the event makes no call
         u32 result = NO_EVENT;  // NO_EVENT: not in the log
         bool failed = false;
+        u32 mark = 0;  // 31 bits of its id, 0: none (and in files of older versions)
+    };
+    // The open ends of the sessions that have a name, by session: calls without a result here, and results without a
+    // call before them (sessions.py, _ends). A segment of an older version does not have them
+    struct Ends {
+        const u32 *open_event = nullptr, *open_wait = nullptr, *late_event = nullptr;
+        const u64 *open_id = nullptr, *late_id = nullptr;
+        const u8* late_failed = nullptr;
+        u64 open = 0, late = 0;
+        explicit operator bool() const {
+            return open_event && open_wait && open_id && late_event && late_id && late_failed;
+        }
     };
     void open(const std::string& dir, bool ram, u64 ndocs, u64 stamp) {
         if (!file.open(dir + "/calls.bin", ram, ndocs, stamp))
@@ -85,9 +99,18 @@ public:
         has = file.get<u64>("has", ndocs / 64 + 1);
         rank = file.get<u32>("rank", ndocs / 512 + 1);
         first = {file.get<u32>("event", n), file.get<u64>("hash", n), file.get<u32>("result", n),
-                 file.get<u8>("failed", n)};
+                 file.get<u8>("failed", n), file.get<u32>("mark", n)};
         more = {file.get<u32>("more_event", nmore), file.get<u64>("more_hash", nmore),
-                file.get<u32>("more_result", nmore), file.get<u8>("more_failed", nmore)};
+                file.get<u32>("more_result", nmore), file.get<u8>("more_failed", nmore),
+                file.get<u32>("more_mark", nmore)};
+        ends.open = file.size("open_event");
+        ends.late = file.size("late_event");
+        ends.open_event = file.get<u32>("open_event", ends.open);
+        ends.open_wait = file.get<u32>("open_wait", ends.open);
+        ends.open_id = file.get<u64>("open_id", ends.open);
+        ends.late_event = file.get<u32>("late_event", ends.late);
+        ends.late_id = file.get<u64>("late_id", ends.late);
+        ends.late_failed = file.get<u8>("late_failed", ends.late);
         child = file.get<u32>("child", nlinks);
         parent = file.get<u32>("parent", nlinks);
         follows = file.get<u64>("follows", ndocs / 64 + 1);
@@ -153,6 +176,7 @@ public:
             f((u32)(d - 1));
     }
     u64 size() const { return n + nmore; }
+    Ends ends;
 
 private:
     struct Columns {
@@ -160,8 +184,9 @@ private:
         const u64* hash = nullptr;
         const u32* result = nullptr;
         const u8* failed = nullptr;
+        const u32* mark = nullptr;
         bool whole() const { return event && hash && result && failed; }
-        Call at(u64 i) const { return {event[i], hash[i], result[i], failed[i] != 0}; }
+        Call at(u64 i) const { return {event[i], hash[i], result[i], failed[i] != 0, mark ? mark[i] : 0}; }
     };
     bool names_previous(u64 d) const { return follows[d >> 6] >> (d & 63) & 1; }
     // events with calls before event d

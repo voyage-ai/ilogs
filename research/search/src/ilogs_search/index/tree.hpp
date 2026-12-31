@@ -61,7 +61,125 @@ static inline uint32_t fattest(uint32_t a, uint32_t b) {
     return b & (~0u << (31 - __builtin_clz(a ^ b)));
 }
 
+// A second directory for unusually deep trees. A slot names a path using the text
+// at pos. Check all query bytes against that text before using its record. Depths
+// are relative to the last depth on a page, so shifted paths can share pages.
+struct PathIndex {
+    static constexpr u32 PREFIX = 65;
+    static constexpr u64 MAGIC = 0x3273687461706c69ULL;
+    struct Header {
+        u64 id, cap, nsteps, bytes, npages;
+    };
+    struct Slot {
+        u64 pos;
+        u32 first, last;
+    };
+    struct Page {
+        u32 offset;
+        uint16_t size, end;
+    };
+    const Page* pages = nullptr;
+    u64 npages = 0;
+    struct Step {
+        uint16_t depth, count;
+        u32 record;
+    };
+    static_assert(sizeof(Slot) == 16 && sizeof(Step) == 8 && sizeof(Page) == 8);
+    Region data;
+    const Slot* table = nullptr;
+    const Step* steps = nullptr;
+    u64 cap = 0, n = 0, bytes = 0;
+    void open(const std::string& dir, bool ram, const EvHeader& events) {
+        const auto file = dir + "/paths.bin";
+        if (access(file.c_str(), F_OK)) {
+            if (errno == ENOENT)
+                return;  // an optional accelerator
+            throw std::runtime_error("cannot open " + file);
+        }
+        data.open_whole(file, ram);
+        if (data.n < sizeof(Header))
+            throw std::runtime_error("short path directory");
+        const auto& h = *(const Header*)data.p;
+        if (h.id != MAGIC || h.cap > 8000001 || !h.cap || h.nsteps > UINT32_MAX || h.npages > UINT32_MAX ||
+            data.n != sizeof(Header) + 16 * h.cap + 8 * h.nsteps + 8 * h.npages)
+            throw std::runtime_error("invalid path directory");
+        cap = h.cap;
+        n = h.nsteps;
+        bytes = h.bytes;
+        table = (const Slot*)(&h + 1);
+        npages = h.npages;
+        pages = (const Page*)(table + cap);
+        steps = (const Step*)(pages + npages);
+        // The extra directory is optional but must never point beyond the event files.
+        const auto invalid = [&]() {
+            throw std::runtime_error("invalid prefix directory: " + file);
+        };
+        if (!n || !npages || events.full_shift >= 32 || events.full_at > events.full_bytes)
+            invalid();
+        for (u64 i = 0; i < cap; ++i) {
+            const auto& x = table[i];
+            if (!x.last)
+                continue;
+            if (x.last > npages || x.first >= x.last || x.pos >= bytes)
+                invalid();
+            u32 depth = PREFIX - 1;
+            for (u32 j = x.first; j < x.last; ++j) {
+                const auto& page = pages[j];
+                if (!page.size || page.size > 64 || (u64)page.offset + page.size > n || page.end > HT_MAXD ||
+                    page.end > bytes - x.pos)
+                    invalid();
+                for (u32 k = 0; k < page.size; ++k) {
+                    const auto& step = steps[page.offset + k];
+                    if (depth + step.depth >= page.end)
+                        invalid();
+                    depth = page.end - step.depth;
+                }
+                if (depth != page.end)
+                    invalid();
+            }
+        }
+        for (u64 i = 0; i < n; ++i) {
+            const u32 r = steps[i].record;
+            constexpr u32 FULL = 1u << 31;
+            if (r & FULL) {
+                const u64 offset = (u64)(r & ~FULL) << events.full_shift;
+                if (offset + sizeof(EvRec) > events.full_bytes - events.full_at)
+                    invalid();
+            } else if (r >= events.records)
+                invalid();
+        }
+    }
+    template <class Eq> bool find(const u8* q, u64 len, u64& count, u32& record, Eq equal) const {
+        if (!cap || len < PREFIX || len > HT_MAXD)
+            return false;
+        u64 slot = reduce(ht_hash(q, PREFIX), cap);
+        for (u64 j = 0; j < cap; j++, slot = slot + 1 == cap ? 0 : slot + 1) {
+            const Slot x = table[slot];
+            if (!x.last)
+                break;
+            if (x.last > npages || x.first >= x.last)
+                throw std::runtime_error("invalid path range");
+            if (len > pages[x.last - 1].end || x.pos > bytes || len > bytes - x.pos || !equal(x.pos))
+                continue;
+            const auto* p =
+                std::lower_bound(pages + x.first, pages + x.last, len, [](const Page& a, u64 v) { return a.end < v; });
+            if (p == pages + x.last || (u64)p->offset + p->size > n)
+                throw std::runtime_error("bad prefix page");
+            const auto* start = steps + p->offset;
+            const auto it = std::lower_bound(start, start + p->size, p->end - len,
+                                             [](const Step& a, u64 v) { return a.depth > v; });
+            if (it == start + p->size || !it->count)
+                return false;
+            count = it->count;
+            record = it->record;
+            return true;
+        }
+        return false;
+    }
+};
+
 struct HeavyTree {
+    PathIndex deep;
     static constexpr uint32_t FULL = 1u << 31;  // of a record's number: it is in counts.bin
     Region file, events_file, full_file;
     const HtHeader* header = nullptr;
@@ -88,6 +206,7 @@ struct HeavyTree {
                                      ": an index of another version of ilogs is to be built again (add.py)");
         record_of = (const uint32_t*)(events_file.p + sizeof(EvHeader));
         records = (const EvRec*)(record_of + (eh->nslots + 1) / 2 * 2);
+        deep.open(dir, ram, *eh);
         if (!eh->full_bytes)
             return;
         if (access((dir + "/counts.bin").c_str(), F_OK) != 0)

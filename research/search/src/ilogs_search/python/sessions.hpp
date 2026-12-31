@@ -11,18 +11,17 @@ template <class T> static py::array_t<T> array_of(const std::vector<T>& v) {
 
 // the segment of an event, and the event's number in it
 static std::pair<size_t, u64> segment_of(const Index& x, u64 event) {
-    size_t i = x.shards.size();
-    while (i && x.doc_base[i - 1] > event)
-        i--;
-    if (!i || event - x.doc_base[i - 1] >= x.shards[i - 1]->h.ndocs)
+    const size_t i = x.segment_at(event);
+    if (event - x.doc_base[i] >= x.shards[i]->h.ndocs)
         throw std::out_of_range("no such event");
-    return {i - 1, event - x.doc_base[i - 1]};
+    return {i, event - x.doc_base[i]};
 }
 
 static const CallTable& calls_of(const Index& x, size_t segment) {
     const SessionFiles* t = x.cols[segment]->session_files.get();
     if (!t || !t->calls)
-        throw std::runtime_error("a segment has no calls.bin: python ilogs_search/builders/sessions.py SEGMENT makes it");
+        throw std::runtime_error(
+            "a segment has no calls.bin: python ilogs_search/builders/sessions.py SEGMENT makes it");
     return t->calls;
 }
 

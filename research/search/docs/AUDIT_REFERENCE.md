@@ -71,17 +71,26 @@ Notes on the rules:
 - A tool works on files if four in five of its newest calls show a path as their gist. Whether it writes is read
   from its name (write, edit, save, update and the like). A file with more than 3 writers or more than 3
   overwrites is routine and gets one line.
-- The two sections on values and ids read the first 400 bytes of what an agent says and the first 12 values of an
-  event. An id that a second session names only behind that is listed as if one session stated it: `find()` with the id
-  shows all events that hold it. "Others said" shows a value only if at most 3 values of its kind are said by several
-  sessions, and needs a log with times.
 - A write over a newer change is judged by the times of the log. In a log without times its order counts, but only
   between sessions with calls on files that overlap in it, one with the next, within one part of the index. Sessions one after the other
   (a file each) say nothing of who wrote last: the note of the answer then gives the number of such files.
 - "then" in the failed-call section is what the agent said next. Rows whose words sound like success come first;
   that order is the only place where wording counts.
 - `no_source` on a value: no tool result, file or message showed it before the first statement. `shown_before=`
-  names the event that did.
+  names the event that did. Neither of them: it was shown, and the log does not tell whether before or after.
+- "Others said" goes by the times of the log. In a log without times its order counts, but only between sessions that
+  overlap in it, one with the next, within one part of the index.
+- Inside one session the order of the log always counts, with or without times. In a log with times an event without one
+  lies between the times of its neighbours in the same session (the last known time before it, the first known one after
+  it); against other sessions that decides if the two spans do not overlap.
+- If that does not decide, the value gets no row and is counted in the note of the answer.
+- A row never names a first statement that the log does not prove to be the first.
+- What the two sections on values and ids read: of each event of an agent its command, or else its words, the first
+  4,000 bytes and the first 100 values. Before an id is shown as stated by one session only, the index is asked for it
+  in all words and calls of the other agents of the run, and it is left out if one has it, also as a part of a path. It
+  is left out, too, if more than 500 events of others hold it, which are not read. `others_taken_up=` is counted from
+  what was read. "Others said" shows a value only if at most 3 values of its kind are said by several sessions: more is
+  routine. Of each section up to 40 values are looked up in the index; with more than that the answer has no `total`.
 - A value is a word with three or more digits in a row; a bare number needs four digits and must not read as a
   year. Parts of paths are left out. An id starts with a letter.
 - The last two sections need roles in the index (which events an agent wrote). Without them the answer says so.
@@ -110,9 +119,8 @@ with `sessions()` and `rule`.
   (`cd x &&`) before the command are dropped, every number is `#`.
 - A `Linker` per session ties a result to its call by id. If the format has no ids, the results after an event with
   calls belong to the calls of that event, the first to the first, as in `calls.bin`. A deleted event keeps its
-  place in this count, but its calls and results are in no answer. `each()` and `storms()` also tie a result to a
-  call in an earlier segment; `calls.bin` and `read(links=True)` tie calls and results of one segment. A
-  call's `failed` is `None` until its result is read: read `failed` of the result, or collect the events first.
+  place in this count, but its calls and results are in no answer. Results in a later segment: see "Calls over
+  several segments". A call's `failed` is `None` until its result is read: read `failed` of the result, or collect the events first.
 - `again=True`: the same call id or result id a second time (a message in pieces, a hook, Codex's two records of
   one output). A call with a known id is a new call only if its arguments are new and a result came in between.
 - `where=` parses only some lines. A result then knows its call only if the call is among them.
@@ -123,9 +131,28 @@ with `sessions()` and `rule`.
   an event that is a record of its own ends the search. `unit.text(e)` and the other tools still show single lines.
 
 `storms(events, least)` and `a.storms()`: rows of failed calls with the same `key`, one after another among the
-calls of a session. `a.storms()` reads, per session with `least` failed calls, only the stretch from the first failed
-event to the last. If the session goes on in a later segment, the stretch begins at the first call whose result is not
-in its own segment, if that is earlier.
+calls of a session. `a.storms()` reads only sessions with `least` failed calls in a row, of the same command or not, and
+there only the stretch from the first failed event to the last.
+
+### Calls over several segments
+
+A session can go on in a segment that is added later, and a call can have its result there. Every segment links its own
+calls (`calls.bin`) and keeps the open ends: calls without a result, and results without a call before them. The tools
+join these ends, the oldest segment first (`audit/across.hpp`). `sessions()`, `read(links=True)`, `rule()`,
+`group(by="pattern", failed=True)`, `unit.failed`, `storms()` and the survey all use this one answer:
+
+- A result without a call in its segment belongs to the last call of its session with this id that had no result in
+  its own segment. Without ids, it belongs to the next call that waits in the last event with calls.
+- A call without a result that is said again in a later segment (same id, tool and arguments) counts once.
+- Nothing else goes over a border. A call that has its result in its own segment stays as it is, also if a later
+  segment holds its id again. So where ids come twice, the numbers can differ from those of one merged segment.
+- Segments of versions without the open ends are not joined, and the answers say so in a note (`each_parallel()`: a
+  warning). `merge()` writes them for the added segments, but does not touch the first one:
+  `python ilogs_search/builders/ends.py SEGMENT` adds them there, from the texts of the segment.
+
+`calls.bin` holds for this: `open_event` (u32), `open_id` (u64, 0: none), `open_wait` (u32, how many results without an
+id come before its own, 0xFFFFFFFF: it waits for none), `late_event` (u32), `late_id` (u64), `late_failed` (u8), all by
+session and event, and `mark`, `more_mark` (u32 per call, 31 bits of its id with the lowest bit set, 0: no id).
 
 ## Copied history (forks)
 

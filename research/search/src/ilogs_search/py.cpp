@@ -357,7 +357,8 @@ static void bind_strings(IndexClass& cls) {
             "count_batch",
             [](const Index& x, std::vector<std::string> qs, int threads, int G, int B) {
                 py::gil_scoped_release g;
-                return x.count_batch(qs, std::clamp(threads, 1, 4 * omp_get_num_procs()), std::max(1, G), std::max(1, B));
+                return x.count_batch(qs, std::clamp(threads, 1, 4 * omp_get_num_procs()), std::max(1, G),
+                                     std::max(1, B));
             },
             "qs"_a, "threads"_a, "G"_a = 16, "B"_a = 256)
         .def("count_many",
@@ -426,9 +427,7 @@ static void bind_queries(IndexClass& cls) {
 
 // the segment of event d
 static size_t segment_with(const Index& x, u64 d) {
-    size_t i = x.shards.size() - 1;
-    while (x.doc_base[i] > d)
-        i--;
+    const size_t i = x.segment_at(d);
     if (d - x.doc_base[i] >= x.shards[i]->h.ndocs)
         throw std::out_of_range("there is no event " + std::to_string(d));
     return i;
@@ -447,8 +446,7 @@ static void bind_text(IndexClass& cls) {
                  hint_pages(p, n);  // so that they are compared: text() leaves that to its callers
                  return py::bytes((const char*)p, n);
              })
-        .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true,
-             py::call_guard<SettledAlone>())
+        .def("with_segments", &Index::with, "keep"_a, "dirs"_a, "ram"_a = true, py::call_guard<SettledAlone>())
         .def("with_ranks", &Index::with_ranks, "files"_a, "ram"_a = true, py::call_guard<SettledAlone>())
         .def("with_routes", &Index::with_routes, "files"_a, "ram"_a = true, py::call_guard<SettledAlone>())
         .def("expand",

@@ -3,6 +3,7 @@
 #pragma once
 #include "builders.hpp"
 #include "index/sets.hpp"
+#include "gram_pack.hpp"
 
 namespace ilogs_search {
 
@@ -15,8 +16,8 @@ struct Raw {
 };
 typedef std::shared_ptr<const Raw> RawSet;  // strings may share it
 
-// Sets by their hash, for all threads: a string and its ends often have the same events, but lie far apart in the index.
-// With a copy for each, a build with 235 M events of 12 bytes took 308 GB at its peak, with one for all 172 GB
+// Sets by their hash, for all threads: a string and its ends often have the same events, but lie far apart in the
+// index. With a copy for each, a build with 235 M events of 12 bytes took 308 GB at its peak, with one for all 172 GB
 class KnownSets {
     struct Part {
         std::mutex mu;
@@ -78,11 +79,11 @@ static u8* put_short(const u64* m, u32 places, u64 flip, u32 all, u8* o) {
     if (places <= Sets::WORDS) {
         const u64 w = WordPlaces::which(m);
         memcpy(o, &w, 8);
-        return WordPlaces::put(m, w, o + 8);
+        return fast_word_places(m, w, o + 8);
     }
     BytePlaces::which(m, which);
     memcpy(o, which, 64);
-    return BytePlaces::put(m, places, o + 64);
+    return fast_byte_places(m, places, o + 64);
 }
 // a zone on its own: 512 bytes, or the places of the few events in it or missing from it (Sets::raw_bytes)
 static u8* put_raw(const u64* m, u32 c, u32 all, u8* o) {

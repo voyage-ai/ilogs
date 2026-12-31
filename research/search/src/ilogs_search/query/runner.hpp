@@ -17,6 +17,7 @@
 #include "query/ask.hpp"
 #include "query/regex/shapes.hpp"
 #include "query/regex/scan.hpp"
+#include "query/regex/gaps.hpp"
 #include "query/regex/literals.hpp"
 #include "query/routes/gate.hpp"
 #include "query/routes/newest.hpp"
@@ -67,6 +68,12 @@ struct Runner {
         RxScan x;
     };
     const std::shared_ptr<MatchStarts> scans = std::make_shared<MatchStarts>();
+    struct Counted {
+        std::once_flag once;
+        RxGaps x;
+    };
+    const std::shared_ptr<Counted> counted = std::make_shared<Counted>();
+    void give_gaps(RxDfa& D) const;
     RxScan::Rate rate() const;
     const RxScan& scan() const;
     mutable std::atomic<u64> rx_since{0};  // cycles: when it looked at a text for the first time (RxScan::Seen)
@@ -631,11 +638,25 @@ inline const RxScan& Runner::scan() const {
     return scans->x;
 }
 
+// for a repeat with a count of LONG or more (RxDfa::run: only when it makes many states)
+__attribute__((noinline)) inline void Runner::give_gaps(RxDfa& D) const {
+    D.asked = true;
+    if (&D.N != &*q.rx->fw)
+        return;
+    std::call_once(counted->once, [&] { counted->x.prepare(q.rx->T); });
+    if (counted->x.on) {
+        D.gaps = &counted->x;
+        D.many = switches().gaps == 2;
+    }
+}
+
 // the first texts without the scan: it is made only when there is much to read
 // d: the event of the text p
 inline bool Runner::rx_run(RxDfa& D, u64 d, const u8* p, u64 a, u64 e, u64 n, u64 z, RxScan::Seen& t) const {
     if (t.of(d))
         D.next_event();
+    if (!D.asked)
+        give_gaps(D);
     const bool tiny = e - a <= 64;
     if (tiny && z <= e + RxScan::PIECE)  // else it can read far behind e
         return D.run(p, a, e, n, z);

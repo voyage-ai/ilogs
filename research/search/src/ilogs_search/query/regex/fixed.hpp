@@ -68,7 +68,7 @@ static inline void rows_per_event(const Shard& s, const std::vector<std::pair<u6
         x.clear();
     par(T, job.size() - 1, [&](size_t i, int t) {
         static thread_local std::vector<u32> d;
-        s.docs_of(&v[job[i]], job[i + 1] - job[i], d);
+        s.docs_bag(&v[job[i]], job[i + 1] - job[i], d);
         auto* b = &own[t * P];
         for (const u32 x : d)
             if (a.has(x))

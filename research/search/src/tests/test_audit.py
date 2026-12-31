@@ -1250,6 +1250,8 @@ def check_order_without_times(work):
 
     def event(session, tool, path, stamp):
         call = {"type": "tool_use", "id": f"c{stamp}", "name": tool, "input": {"path": path}}
+        if tool == "says":
+            call = {"type": "text", "text": path}
         d = {"run": "r", "agent": session, "message": {"role": "assistant", "content": [call]}}
         return {"text": json.dumps(d), "session": session, "source": "x", "line": stamp}
 
@@ -1258,6 +1260,8 @@ def check_order_without_times(work):
     logs = {
         "mixed": ([a[0], b[0], a[1], b[1], a[2]], None),
         "files": ([*b, *a], None),
+        # a and b do not overlap, but c, which has no calls on files, overlaps both
+        "joined": ([a[2], ("c", "says", "go"), a[1], b[0], ("c", "says", "done")], None),
         "parts": ([a[0], a[1], b[0], b[1]], [a[2]]),
     }
     for name, (first, second) in logs.items():
@@ -1274,6 +1278,9 @@ def check_order_without_times(work):
         rows = [row for x in answer["sections"] if x["title"].startswith("wrote a file over") for row in x["rows"]]
         if name == "mixed":
             assert [(x["ref"], x["over"], x["last_look"]) for x in rows] == [("e4", "e1", "e0")], (name, rows)
+            assert "order between" not in answer["scope"].get("note", ""), answer["scope"]
+        elif name == "joined":
+            assert [(x["ref"], x["over"], x["last_look"]) for x in rows] == [("e3", "e0", "never")], (name, rows)
             assert "order between" not in answer["scope"].get("note", ""), answer["scope"]
         else:
             assert not rows and "(1 files)" in answer["scope"]["note"], (name, answer["scope"], rows)

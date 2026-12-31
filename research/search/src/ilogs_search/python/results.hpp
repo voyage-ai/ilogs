@@ -36,11 +36,9 @@ template <class To> struct Checked {
 static bool shown(const Index& ix, const std::vector<u64>& top, std::vector<Shown>& v) {
     v.resize(top.size());
     for (size_t j = 0; j < top.size(); j++) {
-        size_t i = ix.shards.size() - 1;
+        const size_t i = ix.segment_at(top[j]);
         if (top[j] >= ix.doc_base[i] + ix.shards[i]->h.ndocs)
             return false;
-        while (ix.doc_base[i] > top[j])
-            i--;
         Shown& x = v[j];
         x.id = top[j];
         x.d = top[j] - ix.doc_base[i];

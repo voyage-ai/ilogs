@@ -88,10 +88,10 @@ static inline void big_free(void* p, u64 n) {
 struct Region {
     u8* p = nullptr;
     u64 n = 0;
-    // Addresses behind the end of a mapped file that no other file gets. Hints and also_read() may name a place there; if
-    // it were the first page of a file of another segment, its damage would be an error of searches in this one
+    // Addresses behind the end of a mapped file that no other file gets. Hints and also_read() may name a place there;
+    // if it were the first page of a file of another segment, its damage would be an error of searches in this one
     static constexpr u64 BEHIND = 1 << 20;
-    bool mapped = false, on_disk = false;
+    bool mapped = false, on_disk = false, small = false;
     std::vector<std::vector<u8>> copies;
     std::shared_ptr<Sums> sums;  // null: there are none
     std::string name;            // of a file on a disk that is not read as a whole when it is opened
@@ -159,6 +159,21 @@ struct Region {
         n = file_size(path);
         sums = Sums::for_file(path);
         const u32* const sum = sums ? sums->sum + sums->must_have(path, n).first : nullptr;
+        // A small file is read into the heap, also from a disk: a segment has about 30 files, and a process may have
+        // 65,530 maps (vm.max_map_count), which 2,200 segments would use up
+        constexpr u64 SMALL = 64 << 10;
+        if (n && n <= SMALL) {
+            const u64 room = (n + 127) / 64 * 64;  // a whole vector can be read at the end
+            p = (u8*)aligned_alloc(64, room);
+            if (!p)
+                throw std::bad_alloc();
+            small = true;
+            memset(p + n / 64 * 64, 0, room - n / 64 * 64);
+            pread_all(path, p, n, 1);
+            if (sum)
+                check(path, sum, 0, Sums::pages(n), 1);
+            return;
+        }
         static const bool copy = switches().copy || huge();
         if (n && (!ram || !copy)) {
             int fd = ::open(path.c_str(), O_RDONLY);
@@ -193,8 +208,9 @@ struct Region {
         if (sum)
             check(path, sum, 0, later ? std::min<u64>(n, 1) : Sums::pages(n), threads);
     }
-    // The same for a file whose readers do not say what they read next (hint): all of it now, and from a disk into memory
-    // of this process. As a map of the file the system could drop pages, and read them again when nobody compares them
+    // The same for a file whose readers do not say what they read next (hint): all of it now, and from a disk into
+    // memory of this process. As a map of the file the system could drop pages, and read them again when nobody
+    // compares them
     void open_whole(const std::string& path, bool ram) {
         open_empty(path, ram);
         load(0, n);
@@ -297,7 +313,9 @@ struct Region {
     ~Region() {
         if (on_disk)
             g_disk.remove(p);
-        if (mapped)
+        if (small)
+            free(p);
+        else if (mapped)
             munmap(p, n + BEHIND);
         else
             big_free(p, n);

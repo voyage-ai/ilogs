@@ -245,7 +245,8 @@ static inline int on_own_cores(int threads) {
 }
 
 template <class Nodes> struct RowPass {
-    static constexpr u64 AT_ONCE = 1 << 14, FAR = 32, GROUP = Near::BL * Near::L2;
+    std::function<void(u64, u32*, u64)> inspect;
+    static constexpr u64 AT_ONCE = 1 << 16, FAR = 32, GROUP = Near::BL * Near::L2;
     static_assert(AT_ONCE % Near::BL == 0 && GROUP % AT_ONCE == 0);
 
     const Shard& s;
@@ -312,8 +313,8 @@ private:
     // stretch. A copy of them next to the rows (step 2) saves a look into memory, a tenth of the time; with many short
     // events all stretches read one table of them, so that there is room for twice as many stretches
 
-    // of a stretch: the last row per group too; and the first rows of the events, and of the groups, as far as the nodes
-    // go that begin before the stretch
+    // of a stretch: the last row per group too; and the first rows of the events, and of the groups, as far as the
+    // nodes go that begin before the stretch
     struct Seen {
         static constexpr int NEAR = 18;  // events that lie near each other in the table: in the same list
         std::vector<u32> group;
@@ -577,6 +578,8 @@ private:
         for (u64 a = A; a < B; a += AT_ONCE) {
             const u64 end = std::min(B, a + AT_ONCE);
             s.row_events.docs(a, end, buf.data());
+            if (inspect)
+                inspect(a, buf.data(), end - a);
             for (u64 i = end - a; i < end - a + FAR; i++)
                 buf[i] = buf[end - a - 1];
             const auto fetch = [&](u32 d) {

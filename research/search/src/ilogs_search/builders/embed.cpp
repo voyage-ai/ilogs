@@ -119,7 +119,7 @@ static u8* blocks_with_marks(const Shard& s, const std::vector<Sample>& v, u64& 
     auto olen = [&](u64 b) -> u64 {
         const u8* p = old(b);
         const uint32_t nr = ((const uint16_t*)p)[0], ns = ((const uint16_t*)p)[1];
-        return 4 + 2 * ns + (nr == 0xFFFF ? std::min(R, n - b * R) : 2 * nr);
+        return 4 + 2 * ns + RunLengthBwt::run_bytes(nr, std::min(R, n - b * R), p + 4 + 2 * ns);
     };
     auto mlen = [&](u64 b) -> u64 {
         return 12 + ((f[b + 1] - f[b] + 1) & ~1ULL);

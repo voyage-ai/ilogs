@@ -55,7 +55,8 @@ next to it. Commands are run in `src/`.
       for them), `zones.hpp` and `turns.hpp` (candidates zone by zone, the ways in turns), `looks.hpp`
       (lookarounds), `reach.hpp` (how far a match can go from one of its pieces), `known.hpp` (pieces in order, without the text),
       `longest.hpp` (long runs of one kind of byte), `best.hpp` (the matches with the highest scores), `texts.hpp` (candidates
-      whose texts are on a disk), `shapes.hpp` and `scan.hpp` (shapes of words, where a match can start), `literals.hpp`,
+      whose texts are on a disk), `shapes.hpp` and `scan.hpp` (shapes of words, where a match can start),
+      `gaps.hpp` (repeats with a large count, 64 bytes at a time), `literals.hpp`,
       `fixed.hpp`, `exact.hpp` (back references and atomic groups), `local.hpp` (which of the two decides an event).
   - `audit/`: the module `ilogs_search.audit`, the audit tools in C++ (sets of events, groups, outlines, links between
     agents); see `docs/AUDIT_REFERENCE.md`.
@@ -130,8 +131,24 @@ next to it. Commands are run in `src/`.
     make -C ilogs_search -j 20                      # ilogs_search/build: the module and the builders
     ILOGS_BUILD=build ILOGS_BIN=build python tests/test_query.py INDEX 150
 
-An index is opened by the version that built it: after an update that changes the files (v15 does), build the index again from
-the logs with `builders/add.py`; a wrong version is refused with a message.
+v16 uses index format 5. Formats 3 and 4 were reserved for incompatible development builds. Rebuild older indexes from their logs with
+`python ilogs_search/builders/add.py NEW_INDEX FILE...` in `src/`. Keep the old index until you have checked the new one.
+The reader, append and merge paths reject an incompatible format.
+
+From `src/`, check suffix order, event IDs, postings and anchor selection against independent implementations.
+Then run the generated tests for overlapping passages, interrupted builds, checksums and expression counts.
+
+    make -C ilogs_search -f Makefile -f ../tests/test_compact.mk test-builders
+    python tests/test_build16.py
+    python tests/test_counted.py 30
+
+For many read-only Linux workers on one immutable index, a dedicated launcher can verify it once
+and then fork workers. For example, run this from `src/` on a machine where every loaded library supports fork.
+
+    PYTHONPATH=. OMP_WAIT_POLICY=passive python scripts/preopen.py INDEX 'error.*test' failed --workers 16 --ram
+
+The example prints the newest event IDs for each expression. Start it before creating other application threads.
+Each worker sees the same snapshot. To pick up changes, open the new index in a new launcher and replace the pool.
 
 Segments that are built apart need the same mean of
 bytes per event (`--mean` of `segments.py`), as rankings only compare segments with the same value. Servers and their clients

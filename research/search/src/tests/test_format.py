@@ -13,7 +13,7 @@ CHECK = os.path.join(CODE, os.environ.get("ILOGS_BIN", "build"), "ilogs_check")
 HDR = 31824 - 16  # where hdr.bin has the number (index/header.hpp)
 # All magic numbers of files, as a checksum, and the format they belong to. If this fails, a file has changed: raise
 # FORMAT in core/format.hpp and write both numbers here
-KNOWN = {1: 1565627235, 2: 1536437269}
+KNOWN = {1: 1565627235, 2: 1536437269, 5: 1639775543}
 
 
 def magic_numbers():
@@ -66,6 +66,9 @@ def main():
     this = f"reads format {now}"
     for old in (index, added[1]):
         for number, words in (
+            (2, "format 2,"),
+            (3, "format 3,"),
+            (4, "format 4,"),
             (now + 1, f"format {now + 1},"),
             (now + 700, f"format {now + 700},"),
             (0, "older format"),

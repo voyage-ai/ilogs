@@ -514,7 +514,8 @@ class Search:
         """Writes a table with the numbers of events of all frequent strings over all segments, per class of events and
         per day. Exact counts then take one look at it instead of work in every segment (python/totals.hpp says for which
         queries). Segments that are added later are counted on their own until the next call, which reads only them;
-        the strings stay those of the first call, or are chosen again with new=True"""
+        the strings stay those of the first segment, or are chosen again with new=True. The segments are read one by
+        one, so the memory it takes is that of the largest of them"""
         from add import BIN, H, finish, run
 
         with self.merging, self._or_changed():
@@ -528,7 +529,18 @@ class Search:
             return
         out = os.path.join(self.new_dir, f"totals_{time.time_ns()}.bin")
         old = self.table
-        run(program, out, threads, *(["--add", old] if done else []), *dirs[done:])
+        from_, k = old if done else None, done
+        try:  # one segment after the other: the program holds the lists of all that it is given in memory
+            for k in range(done, len(dirs)):
+                to = out if k + 1 == len(dirs) else f"{out}.{k}"
+                run(program, to, threads, *(["--add", from_] if from_ else []), dirs[k])
+                if from_ not in (old, None):
+                    _remove(from_)
+                from_ = to
+        except BaseException:
+            for x in {from_, f"{out}.{k}"} - {old, None}:
+                _remove(x)
+            raise
         finish([out], threads)
         with self._change():
             self.table = out

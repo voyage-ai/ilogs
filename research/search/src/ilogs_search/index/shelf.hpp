@@ -1,12 +1,12 @@
-// open.bin (optional, ilogs_open): what an index makes of its files when it is opened (the events of every value of a
-// field, the fields in the order of their values, stretches of equal values, ..), as arrays that are only mapped.
-// Without it every process that opens the segment makes them: 1 GB of memory and seconds of work for 50 GB of text.
-// With it they are pages of a file, which the system reads when they are used, shares and takes back. File: two
-// shelves, one for the text index (ROWS) and one for the fields (FIELDS): Head | its parts | the arrays, each at 64
-// bytes, in the order in which put() and take() name them. A shelf has the mark of the files it was made from and is
-// not used with others.
+// open.bin (optional, ilogs_open) caches arrays derived from the index at open time.
+// A shelf has the mark of the files used to build it. Ignore it when that mark differs.
+// There are two shelves, for text (ROWS) and fields (FIELDS), in one logical address space.
+// Old format: Head | Parts | arrays in the order of take(). New format: Head | Parts |
+// compressed frame offsets | frames. Both decode to the same 64-byte aligned arrays.
+// Keep the decoded values in private memory so searches never reread unverified blocks.
 #pragma once
 #include <deque>
+#include <zstd.h>
 #include <limits>
 #include "core/array.hpp"
 #include "core/files.hpp"
@@ -24,6 +24,64 @@ struct Shelf {
     };
     Region r;
     const Part *next = nullptr, *end = nullptr;
+
+    // Each 64 KiB of the original shelf is an independent compressed frame.
+    // Empty spans decode to the anonymous zero page. Preserve every logical
+    // offset, including padding and arrays straddling two frames.
+    static constexpr u64 PACKED = 0x346E65706F6C6969ULL, BLOCK = 65536;
+    Region expanded;
+    void expand(const std::string& path, const Part* p, u64 parts) {
+        if (!parts || next >= end)
+            return;
+        const u64 dir = sizeof(Head) + parts * sizeof(Part);
+        u64 logical = dir;
+        for (u64 i = 0; i < parts; i++) {
+            if (p[i].at < logical || p[i].bytes > ~0ULL - p[i].at)
+                throw std::runtime_error(Region::unfit(path));
+            logical = p[i].at + p[i].bytes;
+        }
+        if (logical > ~0ULL - BLOCK - 64)
+            throw std::runtime_error(Region::unfit(path));
+        const u64 count = (logical + 64 + BLOCK - 1) / BLOCK;
+        if (count + 1 > (r.n - dir) / 8)
+            throw std::runtime_error(Region::unfit(path));
+        r.load(dir, (count + 1) * 8);
+        const u64* at = (const u64*)(p + parts);
+        if (at[0] != dir + (count + 1) * 8 || at[count] != r.n || !std::is_sorted(at, at + count + 1))
+            throw std::runtime_error(Region::unfit(path));
+        const u64 first = next->at / BLOCK, last = (end[-1].at + end[-1].bytes + 64 + BLOCK - 1) / BLOCK;
+        r.load(at[first], at[last] - at[first]);
+        expanded.n = count * BLOCK;
+        expanded.p = big_alloc(expanded.n);
+        std::atomic<bool> bad{false};
+#pragma omp parallel num_threads(std::min<u64>(8, (last - first + 7) / 8))
+        {
+            auto* z = ZSTD_createDCtx();
+            std::vector<u8> plain(BLOCK);
+#pragma omp for schedule(dynamic, 2)
+            for (u64 i = first; i < last; i++) {
+                const u64 len = at[i + 1] - at[i];
+                if (!len)
+                    continue;
+                if (!z || ZSTD_decompressDCtx(z, plain.data(), BLOCK, r.p + at[i], len) != BLOCK) {
+                    bad = true;
+                    continue;
+                }
+                auto* out = expanded.p + i * BLOCK;
+                for (u32 j = 0; j < BLOCK / 4; j++)
+                    for (u32 k = 0; k < 4; k++)
+                        out[4 * j + k] = plain[k * (BLOCK / 4) + j];
+            }
+            ZSTD_freeDCtx(z);
+        }
+        if (bad)
+            throw std::runtime_error(Region::unfit(path));
+        if (!r.name.empty()) {
+            const u64 page = (at[first] + 4095) / 4096 * 4096;
+            if (page < at[last])
+                madvise(r.p + page, at[last] - page, MADV_DONTNEED);
+        }
+    }
 
     static const char* name() { return "/open.bin"; }
     // sizes and samples of files; those that are not there count too
@@ -65,17 +123,20 @@ struct Shelf {
         r.load(0, sizeof(Head));
         const Head* h = (const Head*)r.p;
         const u64 parts = h->first[KINDS];
-        if (h->magic != MAGIC || h->mark[k] != mark(dir, files) || r.n < sizeof(Head) + parts * sizeof(Part)) {
+        if ((h->magic != MAGIC && h->magic != PACKED) || h->mark[k] != mark(dir, files) ||
+            parts > (r.n - sizeof(Head)) / sizeof(Part) || h->first[0] != 0 || h->first[1] > parts) {
             Region::left_aside(f);
             return false;
         }
         r.load(sizeof(Head), parts * sizeof(Part));
         const Part* p = (const Part*)(h + 1);
-        if (parts && r.n < p[parts - 1].at + p[parts - 1].bytes)
+        if (h->magic == MAGIC && parts && r.n < p[parts - 1].at + p[parts - 1].bytes)
             return false;
         next = p + h->first[k];
         end = p + h->first[k + 1];
-        if (next < end)
+        if (h->magic == PACKED)
+            expand(f, p, parts);
+        else if (next < end)
             r.load(next->at, end[-1].at + end[-1].bytes - next->at);
         if (!ram) {
             for (auto* x : files)  // and for what the arrays are used with
@@ -103,7 +164,7 @@ struct Shelf {
     template <class T> void take(Array<T>& a) {
         if (next == end)
             throw std::runtime_error("open.bin is cut off");
-        a = Array<T>((const T*)(r.p + next->at), next->bytes / sizeof(T));
+        a = Array<T>((const T*)((expanded.p ? expanded.p : r.p) + next->at), next->bytes / sizeof(T));
         next++;
     }
     template <class T> void take(Nested<T>& a) {
@@ -113,7 +174,8 @@ struct Shelf {
     // the same for one that every search reads: it stays in memory
     template <class T> void take_held(Array<T>& a) {
         take(a);
-        a.p = (const T*)r.held((const u8*)a.p - r.p, a.n * sizeof(T));
+        if (!expanded.p)
+            a.p = (const T*)r.held((const u8*)a.p - r.p, a.n * sizeof(T));
     }
 };
 
@@ -145,9 +207,58 @@ struct ShelfWriter {
             v.push_back({at, x.bytes});
             at += x.bytes;
         }
+        // Leave 64 logical bytes for vector reads past the last element.
+        head.magic = Shelf::PACKED;
+        constexpr u64 block = Shelf::BLOCK;
+        const u64 count = (at + 64 + block - 1) / block;
+        std::vector<std::vector<u8>> frames(count);
+        std::atomic<bool> bad{false};
+#pragma omp parallel num_threads(std::min<u64>(16, (count + 7) / 8))
+        {
+            auto* z = ZSTD_createCCtx();
+            std::vector<u8> raw(block), plain(block);
+            static constexpr u8 blank[block] = {};
+            std::vector<u8> compressed(ZSTD_compressBound(block));
+#pragma omp for schedule(dynamic, 2)
+            for (u64 j = 0; j < count; j++) {
+                const u64 a = j * block, e = a + block;
+                memset(raw.data(), 0, block);
+                auto p = std::upper_bound(v.begin(), v.end(), a,
+                                          [](u64 a, const Shelf::Part& x) { return a < x.at + x.bytes; });
+                for (; p != v.end() && p->at < e; ++p) {
+                    const u64 l = std::max(p->at, a), r = std::min(p->at + p->bytes, e);
+                    if (l < r)
+                        memcpy(raw.data() + (l - a), (const u8*)parts[p - v.begin()].p + (l - p->at), r - l);
+                }
+                if (!memcmp(raw.data(), blank, block))
+                    continue;
+                for (u32 k = 0; k < 4; k++)
+                    for (u32 i = 0; i < block / 4; i++)
+                        plain[k * (block / 4) + i] = raw[4 * i + k];
+                if (!z) {
+                    bad = true;
+                    continue;
+                }
+                const auto n = ZSTD_compressCCtx(z, compressed.data(), compressed.size(), plain.data(), block, -2);
+                if (ZSTD_isError(n)) {
+                    bad = true;
+                    continue;
+                }
+                frames[j].assign(compressed.begin(), compressed.begin() + n);
+            }
+            ZSTD_freeCCtx(z);
+        }
+        if (bad)
+            throw std::runtime_error("could not compress open.bin");
+        std::vector<u64> offsets(count + 1);
+        const u64 dir_index = sizeof head + v.size() * sizeof(Shelf::Part);
+        offsets[0] = dir_index + 8 * (count + 1);
+        for (u64 j = 0; j < count; j++)
+            offsets[j + 1] = offsets[j] + frames[j].size();
+
         const std::string f = dir + Shelf::name();
         const int fd = ::open((f + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        bool ok = fd >= 0 && !ftruncate(fd, at + 64);  // a vector may be read past the end of the last array
+        bool ok = fd >= 0 && !ftruncate(fd, offsets.back());
         const auto put = [&](const void* p, u64 n, u64 to) {
             static const std::vector<u8> none(1 << 16);
             for (u64 a = 0; a < n && ok;) {  // stretches of zeros (events without values) stay holes
@@ -159,8 +270,9 @@ struct ShelfWriter {
         };
         put(&head, sizeof head, 0);
         put(v.data(), v.size() * sizeof v[0], sizeof head);
-        for (size_t i = 0; i < parts.size(); i++)
-            put(parts[i].p, parts[i].bytes, v[i].at);
+        put(offsets.data(), offsets.size() * 8, dir_index);
+        for (size_t i = 0; i < count; i++)
+            put(frames[i].data(), frames[i].size(), offsets[i]);
         if (fd >= 0)
             ok = !::close(fd) && ok;
         if (!ok || rename((f + ".tmp").c_str(), f.c_str()))

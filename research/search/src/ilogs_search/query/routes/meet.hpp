@@ -84,7 +84,7 @@ struct Meeting {
         const int T = c.rows * cost::ROW_READ_S < cost::MEET_THREADS_S ? 1 : R.q.T;
         par(T, piece.size(), [&](size_t i, int) {
             static thread_local std::vector<u32> d;
-            R.s.docs_of(&piece[i], 1, d);
+            R.s.docs_bag(&piece[i], 1, d);
             for (u32 x : d)
                 if (want->z[x >> 12] && want->has(x))
                     c.m->add_shared(x);
@@ -286,7 +286,8 @@ struct Meeting {
     static u64 bytes(const Runner& R, u64 d) {
         return (d + 1 < R.n ? R.s.doc_start[d + 1] : R.s.h.n) - R.s.doc_start[d];
     }
-    // The strings that the choices of a query have beyond one each: an event without a match is searched for all of them
+    // The strings that the choices of a query have beyond one each: an event without a match is searched for all of
+    // them
     static double further_strings(const Runner& R) {
         size_t n = 0;
         for (size_t i = 0; i < R.q.all.size(); i++)
@@ -553,7 +554,7 @@ inline void Runner::meet_newest(Out& o, u64 from) const {
             M.check(events, 48.0 * A.D->opened + A.D->few.size(), cut, from, q.k, o.top, t);
             if (o.top.size() >= q.k)
                 return;
-            if (stop != ~0ULL) {  // all threads from here
+            if (stop != ~0ULL) {                                       // all threads from here
                 exact(o, std::min(from, std::max(stop * 4096, cut)));  // the last zone was read down to cut only
                 return;
             }

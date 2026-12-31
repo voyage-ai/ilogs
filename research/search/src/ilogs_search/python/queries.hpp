@@ -383,7 +383,9 @@ inline void Index::search_small_segments(Ask& a, const Compiled& c, std::vector<
     n = 0;
     for (size_t i : v)
         n += shards[i]->h.n;
-    const auto each = [&](size_t i) { return std::max(1, (int)((double)a.T * shards[i]->h.n / std::max<u64>(n, 1))); };
+    const auto each = [&](size_t i) {
+        return std::max(1, (int)((double)a.T * shards[i]->h.n / std::max<u64>(n, 1)));
+    };
     int most = a.T;  // segments at a time, so that all together have a.T threads
     for (size_t i : v)
         most -= each(i) - 1;
@@ -907,9 +909,7 @@ inline std::vector<std::tuple<py::bytes, bool, double>> Index::terms(const std::
         for (u64 d : ev) {
             if (d >= N)
                 throw std::runtime_error("no such event");
-            size_t i = shards.size() - 1;
-            while (doc_base[i] > d)
-                i--;
+            const size_t i = segment_at(d);
             Query q;
             Runner r(*shards[i], *cols[i], q);
             Runner::Th th;

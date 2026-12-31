@@ -46,6 +46,56 @@ struct BitWriter {
         for (; k >= 8; k -= 8, have >>= 8)
             *p++ = (u8)have;
     }
+
+    // Copy a bit slice of a KeptEvents block. The input has at least eight padding bytes.
+    // Consume all whole destination words with memcpy, never touching the neighboring writer.
+    void copy_bits(const u8* src, u64 first, u64 len) {
+        if (!len)
+            return;
+        const auto take = [&](u64 n) {
+            // n <= 56, so the input bits fit in one unaligned load.
+            u64 x;
+            memcpy(&x, src + (first >> 3), 8);
+            have |= ((x >> (first & 7)) & ((1ULL << n) - 1)) << k;
+            k += n;
+            first += n;
+            len -= n;
+        };
+        if (k) {
+            // A preceding put() can have 1 to 24 bits waiting.
+            take(std::min<u64>(len, 8 - (k & 7)));
+            flush();
+        }
+        if (len >= 64) {
+            const u8* from = src + (first >> 3);
+            const u32 shift = first & 7;
+            const u64 bytes = len / 64 * 8;
+            if (!shift)
+                memcpy(p, from, bytes);
+            else {
+                u64 prev;
+                memcpy(&prev, from, 8);
+                for (u64 j = 0; j < bytes; j += 8) {
+                    u64 next;
+                    memcpy(&next, from + j + 8, 8);
+                    const u64 x = (prev >> shift) | (next << (64 - shift));
+                    memcpy(p + j, &x, 8);
+                    prev = next;
+                }
+            }
+            p += bytes;
+            first += 8 * bytes;
+            len -= 8 * bytes;
+        }
+        if (len > 32) {
+            take(32);
+            flush();
+        }
+        if (len)
+            take(len);
+        flush();
+    }
+
     void end() {
         flush();
         if (k)
@@ -105,11 +155,42 @@ struct KeptEvents {
             newest[b * (BLOCK / 64) + i] = _mm512_reduce_max_epu32(x);
         }
         u8* const e = mem.get(((u64)k * w + 7) / 8 / 8 * 8 + 16);
-        BitWriter to(e, 0);
-        for (u64 i = 0; i < words; i++)
-            for (u64 x = o[i]; x; x &= x - 1)
-                to.put(d[i * 64 + __builtin_ctzll(x)], w);
-        to.end();
+
+        // The input mask can be sparse. First compact 64 rows to the stack with four SIMD instructions.
+        // Then write two IDs per step. Only this block owns e, including its eight spare bytes.
+        const u64 mask = ((1ULL << w) - 1) * 0x100000001ULL;
+        u64 cursor = 0;
+        u32 carry = 0;
+        alignas(64) u32 ids[64];
+        for (u64 i = 0; i < words; i++) {
+            if (!o[i])
+                continue;
+            u32 nids = 0;
+            for (u32 j = 0; j < 64; j += 16) {
+                const __mmask16 sel = (__mmask16)(o[i] >> j);
+                if (sel) {
+                    const __m512i x = _mm512_maskz_loadu_epi32(sel, d + i * 64 + j);
+                    _mm512_mask_compressstoreu_epi32(ids + nids, sel, x);
+                    nids += __builtin_popcount(sel);
+                }
+            }
+            for (u32 j = 0; j < nids; j += 2) {
+                u64 x;
+                if (j + 1 < nids)
+                    memcpy(&x, ids + j, 8);
+                else
+                    x = ids[j];
+                const u64 bits = _pext_u64(x, mask);
+                const u32 len = (j + 1 < nids ? 2 : 1) * w;
+                const u32 shift = cursor & 7;
+                const u64 lo = (bits << shift) | carry;
+                memcpy(e + (cursor >> 3), &lo, 8);
+                cursor += len;
+                carry = shift + len < 8 ? (u32)lo : (cursor & 7) ? (u32)(bits >> (len - (cursor & 7))) : 0;
+            }
+        }
+        if (cursor & 7)
+            e[cursor >> 3] = (u8)carry;
         blocks[b] = {o, c, e};
     }
     bool has(u64 row) const { return blocks[row / BLOCK].on[row % BLOCK >> 6] >> (row & 63) & 1; }
@@ -144,9 +225,10 @@ struct Bwt {
         };
         for (u64 B = lo / Z * Z; B < n; B += Z) {  // lo is the first row of a block
             const u8* b = s.bwt.block_runs(B);
-            const u32 nr = ((const uint16_t*)b)[0], m = (u32)std::min(Z, n - B);
+            const u32 nr = RunLengthBwt::runs_of(b), m = (u32)std::min(Z, n - B);
             const u8* H = b + 4 + 2 * ((const uint16_t*)b)[1];
-            const u8* L = H + nr;
+            RunLengthBwt::Lengths tmp;
+            const u8* L = tmp.get(b, H, nr);
             u32 at = 0;
             for (u32 k = 0; at < m; k++) {
                 const u8 x = H[nr == 0xFFFF ? at : k];
@@ -270,7 +352,7 @@ struct RowsBuilder {
     struct Led {
         u64 row, n, at;
     };
-    std::vector<Fixed<Led>> led;          // per chunk, in order: rows with own entries that lead to rows [at, at + n)
+    std::vector<Fixed<Led>> led;  // per chunk, in order: rows with own entries that lead to rows [at, at + n)
     Memory of_chunks;
     std::vector<u64> pb;                  // pieces before every chunk
     Zeros<RtLine> Z;                      // the lines as stored
@@ -286,9 +368,57 @@ struct RowsBuilder {
         X.make(n / 64 + 5);
     }
 
+    std::vector<u8> skipped;
+    Zeros<u64> target;
+    void choose_lines() {
+        constexpr u64 LR = RowTab::LR;
+        skipped.assign((n + LR - 1) / LR, 0);
+        // A row beginning with a lower-case ASCII letter and followed by anything else cannot
+        // meet this condition after a backward step. Its new second byte is a lower-case letter.
+        const auto lower = [](u32 c) {
+            return c >= 'a' && c <= 'z';
+        };
+        for (u32 a = 'a'; a <= 'z'; a++)
+            for (u32 b = 0; b < 0xFA; b++)
+                if (!lower(b) && s.h.C[b + 1] > s.h.C[b]) {
+                    u64 lo = s.h.C[b], hi = s.h.C[b + 1];
+                    s.bstep((u8)a, lo, hi);
+                    const u64 start = (lo + LR - 1) / LR, end = hi / LR;
+                    if (end > start)
+                        std::fill(skipped.begin() + start, skipped.begin() + end, 1);
+                }
+    }
+    // Kept pieces may point into omitted lines. Those targets must still occupy consecutive entries
+    // in the event list, even though they have no visible line header.
+    void save_targets() {
+        target.make(n / 64 + 5);
+        constexpr u64 LR = RowTab::LR;
+#pragma omp parallel for schedule(dynamic, 1)
+        for (u64 j = 0; j < found.size(); j++)
+            for (const Pieces& xs : found[j])
+                for (u64 i = 0; i < xs.n; i++) {
+                    const Piece y = xs.p[i];
+                    if (y.k > opt.far || y.n < opt.least)
+                        continue;
+                    // A retained piece may still point into an omitted line. Its events must survive.
+                    for (u64 row = y.row, at = y.at, e = row + y.n; row < e;) {
+                        const u64 end = std::min(e, (row / LR + 1) * LR);
+                        if (!skipped[row / LR] && end - row >= opt.least)
+                            for (u64 pos = at, last = at + end - row; pos < last;) {
+                                const u64 z = std::min(last, (pos / LR + 1) * LR);
+                                if (skipped[pos / LR])
+                                    fill(target, pos, z);
+                                pos = z;
+                            }
+                        at += end - row;
+                        row = end;
+                    }
+                }
+    }
     // Own entries for short runs of the BWT, as a step back would scatter their rows, and for the first two bytes of
     // the events, where it leads to the event before; then the stretches of all other rows. After mark_chosen_strings
     void find_stretches() {
+        choose_lines();
         fill(X, s.h.C[0xFA], n);
         struct Found {
             Off x;
@@ -306,13 +436,16 @@ struct RowsBuilder {
                 const u64 a = b * ROWS;
                 u64 to[256], own = a, own_end = a;  // to: where the next row with byte c leads
                 for (int c = 0; c < 256; c++)
-                    to[c] = s.h.C[c] + (s.bwt.supers[a / RSB * 256 + c] >> 8);
+                    to[c] = s.h.C[c] + (s.bwt.supers[a / RSB * 256 + c] >> 24);
                 at[b].fill(0);
                 W.runs(
                     a, std::min(n, a + ROWS), [&](u8 c, u64 k) { to[c] += k; },
                     [&](u8 c, u64 x, u64 e) {
                         const u64 t = to[c];
                         to[c] += e - x;
+                        if (c >= 0xFA)
+                            for (u64 l = x / RowTab::LR; l <= (e - 1) / RowTab::LR; l++)
+                                __atomic_store_n(&skipped[l], 0, __ATOMIC_RELAXED);
                         if (e - x < opt.short_run || c >= 0xFA) {
                             if (x != own_end) {
                                 fill(X, own, own_end);
@@ -383,16 +516,37 @@ struct RowsBuilder {
             for (auto& x : one)
                 down(x, top);
         }
+
+        constexpr u64 multiplier = 0x9E3779B97F4A7C15ULL;
+        const bool table = opt.every && !(opt.every & (opt.every - 1)) && opt.every <= 4096;
+        const u32 mask = (u32)opt.every - 1;
+        std::vector<std::vector<u8>> candidates(table ? opt.every : 0);
+        if (table)
+            for (u32 c = 0; c < 0xFA; ++c)
+                candidates[c * multiplier >> 32 & mask].push_back((u8)c);
 #pragma omp parallel for schedule(dynamic, 1)
         for (size_t i = 0; i < top.size(); i++) {
-            std::vector<St> a, b;
+            std::vector<St> a;
             down(top[i], a);
-            for (auto& x : a) {
-                b.clear();
-                down(x, b);
-                for (auto& y : b)
-                    if (y.hi - y.lo <= n / 4096 && opt.chosen(y.g))
-                        fill(X, y.lo, y.hi);
+            for (const auto& x : a) {
+                const auto visit = [&](u8 c) {
+                    u64 lo = x.lo, hi = x.hi;
+                    s.bstep(c, lo, hi);
+                    if (hi - lo >= opt.short_run && hi - lo <= n / 4096)
+                        fill(X, lo, hi);
+                };
+                const u32 k = x.g << 8;
+                if (!table) {
+                    for (u32 c = 0; c < 0xFA; ++c)
+                        if (opt.chosen(k | c))
+                            visit((u8)c);
+                    continue;
+                }
+                const u64 h = k * multiplier;
+                for (u32 carry = 0; carry < 2; ++carry)
+                    for (u8 c : candidates[(-(u32)(h >> 32) - carry) & mask])
+                        if (((u32)(c * multiplier) > ~(u32)h) == carry)
+                            visit(c);
             }
         }
     }
@@ -416,6 +570,9 @@ struct RowsBuilder {
                 st++;
                 for (u64 a = 0; a < n; a += 1 << 27)  // as many as the number of rows in a Piece can say
                     todo.push_back({row + a, std::min<u64>(n - a, 1 << 27), at + a, k});
+                // Hidden lines still extend the backward walk, but never consume a piece.
+                if (row / RowTab::LR == (row + n - 1) / RowTab::LR && skipped[row / RowTab::LR])
+                    return;
                 while (n) {  // one per chunk that it has rows in
                     const u64 c = row / ROWS, m = std::min(n, (c + 1) * ROWS - row);
                     auto& o = out[c / per];
@@ -488,6 +645,11 @@ struct RowsBuilder {
         const u64 LR = RowTab::LR;
         for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++) {
             RowLine& x = L[l] = RowLine();
+            if (skipped[l]) {
+                for (u32 k = 0; k < RT_LW; k++)
+                    x.own[k] = target[l * RT_LW + k];
+                continue;
+            }
             for (u64 r = 0, k = std::min(n - l * LR, LR); r < k; r += 64)
                 x.own[r / 64] = k - r >= 64 ? ~0ULL : (1ULL << (k - r)) - 1;
         }
@@ -495,6 +657,11 @@ struct RowsBuilder {
         for (size_t i = 0; i < m; i++)
             for (u64 row = v[i].row, at = v[i].at, e = row + v[i].n; row < e;) {
                 const u64 l = row / LR, z = std::min(e, (l + 1) * LR), k = z - row;
+                if (skipped[l]) {
+                    row = z;
+                    at += k;
+                    continue;
+                }
                 if (k < opt.least || v[i].k > opt.far)
                     leads.push_back({row, k, at});
                 else {
@@ -518,6 +685,7 @@ struct RowsBuilder {
     }
 
     void cut_lines() {
+        save_targets();
         h.n = n;
         h.ndocs = s.h.ndocs;
         h.lines = (n + RowTab::LR - 1) / RowTab::LR;
@@ -551,8 +719,9 @@ struct RowsBuilder {
                         in[of[x.p[i].row / ROWS - g * per]++] = x.p[i];
                 for (u64 c = g * per; c < std::min(chunks, (g + 1) * per); c++) {
                     // in order of their first rows, which are all different (`of` is now where they end)
-                    const Piece *const u = in.data() + (c > g * per ? of[c - g * per - 1] : 0),
-                                *const u1 = in.data() + of[c - g * per];
+                    const Piece *const u = in.data() + (c > g * per ? of[c - g * per - 1] : 0), *const u1 =
+                                                                                                    in.data() +
+                                                                                                    of[c - g * per];
                     std::fill(bit.begin(), bit.end(), 0);
                     for (const Piece* p = u; p < u1; p++)
                         bit[p->row % ROWS >> 6] |= 1ULL << (p->row & 63);
@@ -573,6 +742,7 @@ struct RowsBuilder {
                 }
             }
         }
+        target.drop();
         of_found.clear();
     }
 
@@ -672,7 +842,12 @@ struct RowsBuilder {
 #pragma omp parallel for schedule(dynamic, 1)
         for (size_t c = 0; c < pc.size(); c++)
             for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++)
-                pack_line(L[l], Z[l], ov[c]);
+                if (skipped[l]) {
+                    memset(&Z[l], 0, sizeof Z[l]);
+                    memcpy(Z[l].p, &L[l].p, 5);
+                    memcpy(Z[l].e, &L[l].e, 5);
+                } else
+                    pack_line(L[l], Z[l], ov[c]);
         ob.assign(pc.size() + 1, 0);
         for (size_t c = 0; c < pc.size(); c++)
             ob[c + 1] = ob[c] + ov[c].size();
@@ -691,6 +866,19 @@ struct RowsBuilder {
 
     // rows.bin in memory: header, lines, bitmaps, per piece the entry it points at, the events of the own rows
     void lay_out() {
+        std::vector<u64> lengths(pc.size() + 1);
+#pragma omp parallel for schedule(static)
+        for (size_t c = 0; c < pc.size(); c++) {
+            u64 z = 0;
+            for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++)
+                z += RowTab::line_size(Z[l]);
+            lengths[c + 1] = z;
+        }
+        for (size_t c = 0; c < pc.size(); c++)
+            lengths[c + 1] += lengths[c];
+        h.packed_size = lengths.back();
+        if ((h.packed_size >> 3) > UINT32_MAX)
+            throw std::runtime_error("row directory too large");
         const u32 pw = RowTab::bits(h.ne);
         file = (u8*)all_pages(big_alloc(RowTab::bytes(h)), RowTab::bytes(h));
         memcpy(file, &h, sizeof h);
@@ -703,10 +891,30 @@ struct RowsBuilder {
                     const u64 y = RowTab::get5(Z[l].at) + ob[c];
                     memcpy(Z[l].at, &y, 5);
                 }
-            memcpy(file + sizeof h + a * sizeof(RtLine), &Z[a], (e - a) * sizeof(RtLine));
+            static_assert(CH % 8 == 0);
+            u64* pos = (u64*)(file + sizeof h);
+            u8* headers = file + RowTab::at_lines(h);
+            u64 byte = lengths[c];
+            for (u64 l = a; l < e; l++) {
+                const RtLine& z = Z[l];
+                if (!(l & 7))
+                    pos[l >> 3] = byte >> 3;
+                pos[l >> 3] |= (u64)(RowTab::line_size(z) >> 3) << (32 + 4 * (l & 7));
+                if (!z.k)
+                    continue;
+                u8* dst = headers + byte;
+                if (z.k == 255)
+                    memcpy(dst, &z, 17);
+                else {
+                    memcpy(dst, &z, 11 + z.k);
+                    memcpy(dst + 11 + z.k, z.own, (z.k + 7) >> 3);
+                }
+                byte += RowTab::line_size(z);
+            }
+            if (c + 1 == pc.size() && !(e & 7))
+                pos[e >> 3] = byte >> 3;
             if (!ov[c].empty())
-                memcpy(file + sizeof h + h.lines * sizeof(RtLine) + ob[c] * sizeof(RtBits), ov[c].data(),
-                       ov[c].size() * sizeof(RtBits));
+                memcpy(file + RowTab::at_maps(h) + ob[c] * sizeof(RtBits), ov[c].data(), ov[c].size() * sizeof(RtBits));
             BitWriter pieces(P, pb[c] * pw);
             for (size_t i = 0; i < pc[c].size(); i++) {
                 if (i + 16 < pc[c].size()) {
@@ -750,23 +958,48 @@ struct RowsBuilder {
             other[i].second = kept.at(to[i]);
         }
         BitWriter out(file + RowTab::at_e(h), entry(a) * h.w);
+
         k = 0;
-        for (u64 row = a; row < e; row += 64) {
-            u64 x = L[row / RowTab::LR].own[row % RowTab::LR >> 6];
-            const u64 on = kept.blocks[row / KeptEvents::BLOCK].on[row % KeptEvents::BLOCK >> 6];
-            // the kept ones follow each other
-            u64 at = kept.blocks[row / KeptEvents::BLOCK].before[row % KeptEvents::BLOCK >> 6];
-            for (u64 y = x | on; y; y &= y - 1) {
-                const u32 b = __builtin_ctzll(y);
-                const bool have = on >> b & 1;
-                if (x >> b & 1) {
-                    if (!have && (k == other.size() || other[k].first != row + b))
-                        throw std::runtime_error("rows: a row that leads nowhere");
-                    out.put(have ? kept.entry(row / KeptEvents::BLOCK, at) : other[k++].second, (u32)h.w);
+        // A chunk starts at a kept-events block boundary. Copy spans of the original packed list
+        // between edits. A removed run of whole words only advances the source cursor.
+        static_assert(ROWS % KeptEvents::BLOCK == 0);
+        for (u64 base = a; base < e; base += KeptEvents::BLOCK) {
+            const KeptEvents::Block& block = kept.blocks[base / KeptEvents::BLOCK];
+            u64 next = 0;
+            const u64 end = std::min(e, base + KeptEvents::BLOCK);
+            for (u64 row = base; row < end; row += 64) {
+                const u64 i = (row - base) >> 6;
+                const u64 x = L[row / RowTab::LR].own[row % RowTab::LR >> 6];
+                const u64 on = block.on[i];
+                if (x == on)
+                    continue;
+                if (!x) {
+                    const u64 at = block.before[i];
+                    if (at > next)
+                        out.copy_bits(block.e, next * h.w, (at - next) * h.w);
+                    next = at + __builtin_popcountll(on);
+                    continue;
                 }
-                at += have;
+                // Only the changed bits interrupt a continuous copy from this block.
+                for (u64 m = x ^ on; m; m &= m - 1) {
+                    const u32 bit = __builtin_ctzll(m);
+                    const u64 at = block.before[i] + __builtin_popcountll(on & ((1ULL << bit) - 1));
+                    out.copy_bits(block.e, next * h.w, (at - next) * h.w);
+                    if ((x >> bit) & 1) {
+                        if (k == other.size() || other[k].first != row + bit)
+                            throw std::runtime_error("rows: missing inserted event");
+                        out.put(other[k++].second, (u32)h.w);
+                        next = at;
+                    } else
+                        next = at + 1;
+                }
             }
+            const u64 last = (end - base - 1) >> 6;
+            const u64 all = block.before[last] + __builtin_popcountll(block.on[last]);
+            out.copy_bits(block.e, next * h.w, (all - next) * h.w);
         }
+        if (k != other.size())
+            throw std::runtime_error("rows: unused inserted event");
         out.end();
     }
 
@@ -784,6 +1017,7 @@ struct RowsBuilder {
     u64 wrong_blocks() const {
         RowTab R;
         R.set(file);
+        R.bind(s.bwt, s.h.C);
         u64 bad = 0;
 #pragma omp parallel reduction(+ : bad)
         {
@@ -820,22 +1054,20 @@ struct RowsBuilder {
     }
 
     // rows.bin and mx.bin of the index in dir, once make() is done
-    void write(const std::string& dir) {
+    void write(const std::string& dir, bool checked_in_tree = false) {
         const u64 B = RowTab::bytes(h);
         const FilePieces f(dir + "/rows.bin", B);
-        // the system takes one write to a file at a time, so more threads are no faster; the others check meanwhile
-        // What is written gives back its memory at once, as others may need more meanwhile (the sets of events)
+        // The tree pass reads this buffer while the file is written. Keep its mapping stable
+        // until the last reader finishes and drop the buffer in one operation.
         std::thread out([&] {
             constexpr u64 C = 1 << 26;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(4)
             for (u64 a = 0; a < B; a += C) {
                 f.put(file + a, std::min(C, B - a), a);
-                if (a + C <= B)
-                    as_file(f.fd, file + a, a, C);
             }
         });
         std::thread newest([&] { write_newest(dir); });
-        const u64 bad = wrong_blocks();
+        const u64 bad = checked_in_tree ? 0 : wrong_blocks();
         out.join();
         newest.join();
         if (bad)
@@ -844,7 +1076,7 @@ struct RowsBuilder {
         printf(
             "rows.bin %.2f GB (lines %.2f, bitmaps %.2f, pieces %.2f, entries %.2f): %.4f of the rows with own entries "
             "(%llu bits), %.2f pieces per 64 rows, %.1f found per 64 rows\n",
-            B / 1e9, h.lines * 64 / 1e9, h.over * sizeof(RtBits) / 1e9, h.np * RowTab::bits(h.ne) / 8e9,
+            B / 1e9, RowTab::at_maps(h) / 1e9, h.over * sizeof(RtBits) / 1e9, h.np * RowTab::bits(h.ne) / 8e9,
             h.ne * h.w / 8e9, (double)h.ne / n, (long long unsigned)h.w, h.np * 64.0 / n, (double)steps * 64 / n);
     }
 };

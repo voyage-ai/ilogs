@@ -2,6 +2,7 @@
 // Also the neighbors of an event in its session.
 #pragma once
 #include "audit/events.hpp"
+#include "audit/places.hpp"
 #include "audit/render.hpp"
 #include "core/crew.hpp"
 #include <unordered_map>
@@ -159,13 +160,15 @@ inline std::vector<Shown> show_events(const Segments& segments, const std::vecto
 inline std::vector<u64> pick(const Segments& segments, const std::vector<u64>& ids, bool oldest, u64 per_session,
                              size_t offset, size_t limit) {
     std::vector<u64> out;
-    std::unordered_map<u64, u64> taken;  // (segment, session) -> events taken
+    std::unordered_map<std::string_view, u64> taken;  // by name, as a session can be in several segments
+    const Segment* s = nullptr;                       // of the last event
     for (size_t i = 0; i < ids.size() && out.size() < limit; i++) {
         const u64 event = ids[oldest ? i : ids.size() - 1 - i];
         if (per_session) {
-            const size_t segment = segments.index_of(event);
-            const u32 session = segments.list[segment].session_of(event - segments.list[segment].base);
-            if (session && ++taken[(u64)segment << 32 | session] > per_session)
+            if (!s || event < s->base || event >= s->base + s->size)
+                s = &segments.of(event);
+            const u32 session = s->session_of(event - s->base);
+            if (session && ++taken[s->session->values[session]] > per_session)
                 continue;
         }
         if (offset)
@@ -176,40 +179,51 @@ inline std::vector<u64> pick(const Segments& segments, const std::vector<u64>& i
     return out;
 }
 
-// The event with up to `before` events before it and `after` behind it in its session, ascending. Deleted events are
-// left out and do not count.
-inline std::vector<u64> neighbors(const Segments& segments, u64 event, u64 before, u64 after) {
-    const Segment& s = segments.of(event);
-    const u64 d = event - s.base;
-    if (s.deleted(d))
+// The event with up to `before` events before it and `after` behind it in its session, ascending, also of other
+// segments. Deleted events are left out and do not count.
+inline std::vector<u64> neighbors(const Segments& segments, const SessionPlaces& places, u64 event, u64 before,
+                                  u64 after) {
+    const size_t at = segments.index_of(event);
+    const Segment& own = segments.list[at];
+    const u64 d = event - own.base;
+    if (own.deleted(d))
         throw std::runtime_error("no such event: e" + std::to_string(event) + " (deleted)");
     std::vector<u64> out;
-    const u32 session = s.session_of(d);
     // Events of other sessions can be between those of this one: a few are passed, for more there is a list
+    constexpr u64 FEW = 256;
     const auto walk = [&](int direction, u64 left) {
-        if (!session)
-            return;
-        constexpr u64 FEW = 256;
-        const auto [from, to] = s.cols->ses[session];
+        size_t i = at;
+        u32 session = own.session_of(d);
         u64 c = d + direction;
-        for (u64 n = 0; left && (direction > 0 ? c < to : c + 1 > from) && (n < FEW || !s.cols->sessions_mixed());
-             c += direction, n++)
-            if (s.session_of(c) == session && !s.deleted(c)) {
-                out.push_back(s.base + c);
-                left--;
+        while (session && left) {
+            const Segment& s = segments.list[i];
+            const auto [from, to] = s.cols->ses[session];
+            for (u64 n = 0; left && (direction > 0 ? c < to : c + 1 > from) && (n < FEW || !s.cols->sessions_mixed());
+                 c += direction, n++)
+                if (s.session_of(c) == session && !s.deleted(c)) {
+                    out.push_back(s.base + c);
+                    left--;
+                }
+            if (left && (direction > 0 ? c < to : c + 1 > from)) {
+                const SessionEvents& all = s.cols->session_events();
+                const u32* const a = all.events.data() + all.start[session];
+                const u32* const e = all.events.data() + all.start[session + 1];
+                const u32* x = direction > 0 ? std::lower_bound(a, e, (u32)c) : std::upper_bound(a, e, (u32)c);
+                while (left && (direction > 0 ? x < e : x > a)) {
+                    const u32 other = direction > 0 ? *x++ : *--x;
+                    if (!s.deleted(other)) {
+                        out.push_back(s.base + other);
+                        left--;
+                    }
+                }
             }
-        if (!left || (direction > 0 ? c >= to : c + 1 <= from))
-            return;
-        const SessionEvents& all = s.cols->session_events();
-        const u32* const a = &all.events[all.start[session]];
-        const u32* const e = all.events.data() + all.start[session + 1];
-        const u32* x = direction > 0 ? std::lower_bound(a, e, (u32)c) : std::upper_bound(a, e, (u32)c);
-        while (left && (direction > 0 ? x < e : x > a)) {
-            const u32 event = direction > 0 ? *x++ : *--x;
-            if (!s.deleted(event)) {
-                out.push_back(s.base + event);
-                left--;
-            }
+            const SessionPlaces::At* const next = left ? places.next(segments, i, session, direction) : nullptr;
+            if (!next)
+                return;
+            i = next->segment;
+            session = next->code;
+            c = direction > 0 ? segments.list[i].cols->ses[session].first
+                              : segments.list[i].cols->ses[session].second - 1;
         }
     };
     walk(-1, before);

@@ -33,15 +33,16 @@ template <class F> static inline void bytes_before(const Shard& s, u64 lo, u64 h
     const RunLengthBwt& R = s.bwt;
     const u64 m = R.block_rows - 1;
     static thread_local u32 A[256], B[256];  // all 0 between calls
-    const auto runs = [](const u8* b, const u8*& h, const u8*& l) {
-        const u32 nr = ((const u16*)b)[0];
+    RunLengthBwt::Lengths tmp0, tmp1;
+    const auto runs = [](const u8* b, const u8*& h, const u8*& l, RunLengthBwt::Lengths& tmp) {
+        const u32 nr = RunLengthBwt::runs_of(b);
         h = b + 4 + 2 * ((const u16*)b)[1];
-        l = h + nr;
+        l = tmp.get(b, h, nr);
         return nr;
     };
     const u8 *h, *l;
     const u8* b = R.block_runs(lo);
-    const u32 nr = runs(b, h, l), o = (u32)(lo & m);
+    const u32 nr = runs(b, h, l, tmp0), o = (u32)(lo & m);
     const u64* S = R.supers + (lo / RSB) * 256;
     if (lo >> R.block_shift == (hi - 1) >> R.block_shift) {  // in one block: only the bytes that are there
         const u32 e = o + (u32)(hi - lo);
@@ -80,7 +81,7 @@ template <class F> static inline void bytes_before(const Shard& s, u64 lo, u64 h
                 B[c] = A[c] = 0;
                 if (!want.has(c))
                     continue;
-                const u64 y = S[c], p = C[c] + (y >> 8) + ((const u16*)b)[2 + (y & 255)] + a;
+                const u64 y = S[c], p = C[c] + (y >> 24) + RunLengthBwt::local(b, y) + a;
                 f(c, p, p + n);
             }
         if (nr == 0xFFFF || seen.count() > 12)
@@ -102,7 +103,7 @@ template <class F> static inline void bytes_before(const Shard& s, u64 lo, u64 h
     };
     const u8* b2 = R.block_runs(hi);
     const u8 *h2, *l2;
-    const u32 nr2 = runs(b2, h2, l2);
+    const u32 nr2 = runs(b2, h2, l2, tmp1);
     const u64* S2 = R.supers + (hi / RSB) * 256;
     count(h, l, nr, o, A);
     count(h2, l2, nr2, (u32)(hi & m), B);
@@ -112,8 +113,8 @@ template <class F> static inline void bytes_before(const Shard& s, u64 lo, u64 h
             const u64 y = S[c], y2 = S2[c];
             if ((y & 255) == 255 && S == S2)
                 continue;
-            const u64 p = (y >> 8) + ((y & 255) == 255 ? 0 : ((const u16*)b)[2 + (y & 255)] + A[c]),
-                      q = (y2 >> 8) + ((y2 & 255) == 255 ? 0 : ((const u16*)b2)[2 + (y2 & 255)] + B[c]);
+            const u64 p = (y >> 24) + ((y & 255) == 255 ? 0 : RunLengthBwt::local(b, y) + A[c]),
+                      q = (y2 >> 24) + ((y2 & 255) == 255 ? 0 : RunLengthBwt::local(b2, y2) + B[c]);
             if (q > p)
                 f(c, C[c] + p, C[c] + q);
         }
@@ -428,8 +429,10 @@ struct RxCover {
                 if (!g.mask)
                     continue;
                 const u8* b = R.block_runs(g.row);
-                const u32 nr = ((const u16*)b)[0], bo = (u32)(g.row & (R.block_rows - 1));
-                const u8 *H = b + 4 + 2 * ((const u16*)b)[1], *L = H + nr;
+                const u32 nr = RunLengthBwt::runs_of(b), bo = (u32)(g.row & (R.block_rows - 1));
+                const u8* H = b + 4 + 2 * ((const u16*)b)[1];
+                RunLengthBwt::Lengths tmp;
+                const u8* L = tmp.get(b, H, nr);
                 const auto put = [&](u32 f, u64 part, u8 c, auto rank) {
                     u32 x = D.to(g.x, c == 0xFF ? D.N.W : D.N.cls[c]);
                     if (x == RxDfa::MATCH) {

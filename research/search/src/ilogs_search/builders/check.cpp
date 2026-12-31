@@ -109,7 +109,7 @@ struct Files {
     }
 };
 
-static void write_sums(const std::string& path, int threads) {
+static void write_sums(const std::string& path, int threads, bool stage) {
     const bool folder = is_folder(path);
     const std::string to = folder ? path + "/sums.bin" : path + ".sums";
     if (const std::string f = path + "/hdr.bin"; folder && !access(f.c_str(), F_OK)) {
@@ -117,7 +117,11 @@ static void write_sums(const std::string& path, int threads) {
         pread_all(f, (u8*)&h, std::min<u64>(sizeof h, file_size(f)), 1);
         same_format(path, h.format);
     }
-    unlink(to.c_str());
+    if (stage &&
+        (!folder || access((path + "/unfinished").c_str(), F_OK) || !access(to.c_str(), F_OK) || errno != ENOENT))
+        throw std::runtime_error("checksums can only be staged for a new unfinished segment");
+    if (!stage)
+        unlink(to.c_str());
     Files in;
     std::string names;
     std::vector<SumsFile> f;
@@ -167,6 +171,9 @@ static void write_sums(const std::string& path, int threads) {
     o.insert(o.end(), (const u8*)sum.data(), (const u8*)(sum.data() + sum.size()));
     pwrite_all(to + ".tmp", o.data(), o.size(), 1);
     sync_path(to + ".tmp");
+    // The parent publishes staged checksums only after every builder has exited.
+    if (stage)
+        return;
     if (rename((to + ".tmp").c_str(), to.c_str()))
         throw std::runtime_error("cannot write " + to);
     const std::string parent = folder ? path : Sums::folder(path);
@@ -279,7 +286,8 @@ static void find(const std::string& path, std::vector<std::string>& to, bool top
 
 int main(int argc, char** argv) {
     std::vector<std::string> v(argv + 1, argv + argc);
-    const bool write = !v.empty() && v[0] == "write", used = !v.empty() && v[0] == "used";
+    const bool stage = !v.empty() && v[0] == "stage";
+    const bool write = stage || (!v.empty() && v[0] == "write"), used = !v.empty() && v[0] == "used";
     if (write || used)
         v.erase(v.begin());
     if (v.size() > 1 && v[0] == "at") {
@@ -292,14 +300,14 @@ int main(int argc, char** argv) {
         v.pop_back();
     }
     if (v.empty()) {
-        fprintf(stderr, "usage: ilogs_check [used | write] [at MB_PER_S] PATH.. [THREADS]\n");
+        fprintf(stderr, "usage: ilogs_check [used | write | stage] [at MB_PER_S] PATH.. [THREADS]\n");
         return 1;
     }
     try {
         const double t = now();
         if (write) {
             for (auto& p : v)
-                write_sums(p, threads);
+                write_sums(p, threads, stage);
             return 0;
         }
         std::vector<std::string> all;

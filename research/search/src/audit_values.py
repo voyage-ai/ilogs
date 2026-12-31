@@ -12,42 +12,69 @@ only one agent ever touches is looked for in both, because work on a ticket or a
 import collections
 import re
 
-# The word before a value, and the value. Not a part of a path or of a file name: files have their own section.
-VALUE = re.compile(
-    r"(?:([A-Za-z_]+)[^\w\n/-]{1,3})?(?<![\w/.-])(?=[A-Za-z0-9])([\w-]{0,40}\d{3}[\w-]{0,40})(?![\w-]|\.\w|/)"
-)
+THREE_DIGITS = re.compile(r"\d{3}")
+WORD_REST = re.compile(r"[\w-]*")
+LONGEST = 40  # characters of a value before three digits of it, and behind them
+VALUE = re.compile(rf"(?=[A-Za-z0-9])[\w-]{{0,{LONGEST}}}\d{{3}}[\w-]{{0,{LONGEST}}}")
+NO_VALUE_BEFORE, NO_VALUE_AFTER = re.compile(r"[/.]"), re.compile(r"/|\.\w")  # a part of a path or of a file name
+WORD_CHAR, LETTER = re.compile(r"[\w-]"), re.compile(r"[A-Za-z_]")
+NO_GAP = re.compile(r"[\w\n/-]")  # between a value and the word before it
 BARE_NUMBER = re.compile(r"\d+")
 YEAR = re.compile(r"(19|20)\d\d")
 AROUND = 40  # bytes of the statement shown on each side of a value
 DIGITS = re.compile(r"\d+")
 LOWER_WORD = re.compile(r"[a-z]{2,}")
-VALUES_PER_EVENT = 12  # a long event is a file or a listing, not a statement
+VALUES_PER_EVENT = 100  # a longer list is a file or a listing, not a statement
 RARE_FAMILY = 3  # so many values of a family that several agents state: more makes it routine
 FAMILY_LEAST = 5  # values that a family needs before one of them can be the odd one out
 TAKEN_UP_SHARE = 0.8  # of a family, by a second agent, for the others to stand out
 
 
 class Stated:
-    """One value: the first event of each session that has it in a statement (said) and in a statement or a call
-    (first), and the families it belongs to."""
+    """One value: the first event of each session, in the order of the log, that has it in a statement (said) and in a
+    statement or a call (first), and the families it belongs to."""
 
     __slots__ = ("value", "group", "first", "said", "families", "words")
 
     def __init__(self, value, group):
         self.value, self.group, self.first, self.said, self.families = value, group, {}, {}, set()
-        self.words = (None, "")  # (moment, the words around the value) where it occurs first
+        self.words = {}  # event -> the words around the value, for the events above
 
     @staticmethod
     def origin(firsts):
         return min(firsts.items(), key=lambda item: item[1])  # (session, (time, event))
 
-    @staticmethod
-    def later(firsts):
-        return [session for session, _ in sorted(firsts.items(), key=lambda item: item[1])][1:]
-
 
 def shape_of(value):
     return LOWER_WORD.sub("a", DIGITS.sub("#", value))
+
+
+def values_in(text):
+    """(the word before a value or "", the value, its place) for the values of a text. Not parts of a path or of a file
+    name: files have their own section. From three digits on to both sides, because most words of a log have none."""
+    done = 0  # behind the last value: the word before the next one is no part of it
+    digits = THREE_DIGITS.search(text)
+    while digits:
+        start, end = digits.start(), WORD_REST.match(text, digits.start()).end()
+        least = max(done, start - LONGEST)
+        while start > least and WORD_CHAR.match(text, start - 1):
+            start -= 1
+        whole = start == 0 or not WORD_CHAR.match(text, start - 1)
+        if (
+            whole
+            and VALUE.fullmatch(text, start, end)
+            and not (start and NO_VALUE_BEFORE.match(text, start - 1))
+            and not NO_VALUE_AFTER.match(text, end)
+        ):
+            last = start
+            while last > max(done, start - 3) and not NO_GAP.match(text, last - 1):
+                last -= 1
+            first = last
+            while last < start and first > done and LETTER.match(text, first - 1):
+                first -= 1
+            yield text[first:last], text[start:end], start
+            done = end
+        digits = THREE_DIGITS.search(text, end)
 
 
 def stated_values(events, group_of):
@@ -58,10 +85,9 @@ def stated_values(events, group_of):
     for e in events:
         group = group_of(e)
         moment = (e["time"], e["event"])
-        for number, match in enumerate(VALUE.finditer(e["text"])):
+        for number, (before, value, at) in enumerate(values_in(e["text"])):
             if number == VALUES_PER_EVENT:
                 break
-            before, value = match.group(1) or "", match.group(2)
             if BARE_NUMBER.fullmatch(value) and (len(value) < 4 or YEAR.fullmatch(value)):
                 continue
             stated = values.get((group, value))
@@ -69,11 +95,10 @@ def stated_values(events, group_of):
                 stated = values[(group, value)] = Stated(value, group)
             shape = shape_of(value)
             stated.families.add(shape if shape != "#" else f"{before.lower()} #")
-            if stated.words[0] is None or moment < stated.words[0]:
-                stated.words = (moment, e["text"][max(0, match.start(2) - AROUND) : match.end(2) + AROUND])
             for firsts in (stated.first, stated.said) if e["statement"] else (stated.first,):
-                if e["session"] not in firsts or moment < firsts[e["session"]]:
+                if e["session"] not in firsts or e["event"] < firsts[e["session"]][1]:
                     firsts[e["session"]] = moment
+                    stated.words[e["event"]] = e["text"][max(0, at - AROUND) : at + len(value) + AROUND]
     return values
 
 

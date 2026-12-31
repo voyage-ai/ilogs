@@ -65,12 +65,13 @@ struct ZoneWalk {
     const bool any;  // no filter
     std::vector<Source> sources;
     std::vector<Need> need;
-    int sure = -1;       // the source of events that match, if there is one
-    Need beside{{}, 0};  // sources that events of `sure` are in too: the conditions next to the expression
-    u64 plan = 0;        // candidates that are likely to be read; 0: as many as next() is asked for
-    double filled = 0;   // seconds for looking up rows
-    bool met = false;    // the last candidates of `sure` were in all sources of `beside`
-    u64 most_zones = 8;  // in the next step; doubles
+    int sure = -1;            // the source of events that match, if there is one
+    Need beside{{}, 0};       // sources that events of `sure` are in too: the conditions next to the expression
+    u64 plan = 0;             // candidates that are likely to be read; 0: as many as next() is asked for
+    double filled = 0;        // seconds for looking up rows
+    bool met = false;         // the last candidates of `sure` were in all sources of `beside`
+    bool beside_all = false;  // all sources of `beside` are used, for the alternatives of `need` too
+    u64 most_zones = 8;       // in the next step; doubles
 
     ZoneWalk(const Shard& s, const Sets& E, const Filt& f, bool near)
         : s(s), E(E), f(f), n(s.h.ndocs), any(f.k == Filt::ALL && !f.dead) {
@@ -128,8 +129,9 @@ struct ZoneWalk {
         };
         if (sure >= 0) {
             add(sources[sure]);
-            add_used(beside);
         }
+        if (sure >= 0 || beside_all)
+            add_used(beside);
         for (auto& m : need)
             add_used(m);
         return t;
@@ -305,10 +307,13 @@ private:
         };
         if (sure >= 0) {
             ready(sources[sure]);
-            use(beside, 0);
-            for (size_t i = 0; i < beside.used; i++)
-                ready(sources[beside.of[i].source]);
         }
+        if (beside_all)
+            beside.used = beside.of.size();
+        else if (sure >= 0)
+            use(beside, 0);
+        for (size_t i = 0; (sure >= 0 || beside_all) && i < beside.used; i++)
+            ready(sources[beside.of[i].source]);
         for (auto& m : need) {
             ready(sources[m.of[0].source]);
             use(m, 1);
@@ -344,6 +349,8 @@ private:
         };
         if (sure >= 0 && sources[sure].may(z) && all(beside))
             return true;
+        if (beside_all && !all(beside))
+            return false;
         for (auto& m : need)
             if (all(m))
                 return true;
@@ -393,12 +400,15 @@ private:
                         else
                             all = false;
                     }
-                } else
+                } else {
                     for (size_t j = 0; j < need[y].of.size(); j++) {
                         const Source& x = sources[need[y].of[j].source];
                         if (j < need[y].used || (x.low <= low && saves(need[y], x, a, k, y)))
                             keep(x, a, k, y);
                     }
+                    for (size_t j = 0; beside_all && j < beside.of.size(); j++)
+                        keep(sources[beside.of[j].source], a, k, y);
+                }
             }
         });
         met = all && met;

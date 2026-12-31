@@ -893,6 +893,7 @@ struct RxNfa {
 // The states of the automaton that the text visits, built when first needed; one per thread. Forward a match may start
 // anywhere; backward (RxNfa::back) it ends where the search begins. A state is a set of places in the expression (its
 // core) and the kind of the byte before
+class RxGaps;
 struct RxDfa {
     static constexpr u32 NEW = ~0u, MATCH = ~0u - 1, NO = ~0u - 2,
                          FAST =
@@ -959,8 +960,8 @@ struct RxDfa {
         return s | (co[st[s / S].core].how && st[s / S].ctx != RxNfa::EDGE ? FAST : 0);
     }
     // The states take too many bytes, about: a[^x]{900}b can have a new one of 7 KB for every byte of an event. Asked
-    // before a new state is made, so that one long event does not take all memory either. An automaton may take MOST; when
-    // those of all threads and searches have ALL together it may only fill what it has already, or LEAST
+    // before a new state is made, so that one long event does not take all memory either. An automaton may take MOST;
+    // when those of all threads and searches have ALL together it may only fill what it has already, or LEAST
     static constexpr u64 MOST = 64 << 20, LEAST = 8 << 20, ALL = 1 << 30;
     struct Held {  // the most bytes that an automaton had, as its vectors keep them
         static inline std::atomic<u64> all{0};
@@ -1594,7 +1595,13 @@ struct RxDfa {
         gave_up = false;
         if (hard || told)
             return sure(p, n);
+        if (gaps && many)
+            return counted(p, a, e, n, z);
+        leave = gaps != nullptr;
         const u64 i = find(p, a, e, n, z);
+        leave = false;
+        if (gaps && many)
+            return counted(p, a, e, n, z);
         if (hard || (i != ~0ULL && N.doubt))
             return sure(p, n);
         hit = i;
@@ -1616,9 +1623,16 @@ struct RxDfa {
         return held;
     }
     void next_event() { told = false; }
+    // The same expression without states (Runner::rx_run): run() goes over to it for good when there are more than
+    // MANY. With few the automaton is the quicker one
+    static constexpr size_t MANY = 500;
+    const RxGaps* gaps = nullptr;
+    bool asked = false, many = false, leave = false;  // leave: find() may give up for that
+    bool counted(const u8* p, u64 a, u64 e, u64 n, u64 z);
+    u64 end(const u8* p, u64 n);  // find(p, 0, n, n), which goes over in the same way
     u64 far = 0;  // after find() or run() without a match: none that ends before z begins before this byte
-    // From byte `check` on find() looks at the clock, ever less often. Behind the time `until` it gives up, and nothing is
-    // known then: far is how far it read
+    // From byte `check` on find() looks at the clock, ever less often. Behind the time `until` it gives up, and nothing
+    // is known then: far is how far it read
     u64 check = ~0ULL, until = 0;
     bool gave_up = false;
     u64 hit = 0;  // after run() with a match: where it ends; 0: not known
@@ -1672,6 +1686,10 @@ struct RxDfa {
                     if (full())
                         s = alone(s);
                     t = step(s, cls[p[i]]);
+                    if (leave && st.size() > MANY) {
+                        many = true;
+                        return ~0ULL;
+                    }
                 }
                 if (t == MATCH)
                     return i;
@@ -2692,8 +2710,8 @@ struct Rx {
         std::set<std::string> u;
         for (auto& I : RxChains{T, 64}.of(n, 64)) {
             std::vector<std::string> v, w;
-            // \A first and \Z last are the byte 0xFF there. Elsewhere a string would go from one event into the next, as
-            // of (\W|\A)\Aa, which trim() makes of (?<!\w)\Aa
+            // \A first and \Z last are the byte 0xFF there. Elsewhere a string would go from one event into the next,
+            // as of (\W|\A)\Aa, which trim() makes of (?<!\w)\Aa
             bool never = false, odd = false, taken = false;
             for (size_t j = 0; j < I.size(); j++) {
                 const auto& i = I[j];
@@ -2801,3 +2819,4 @@ struct Rx {
     }
 };
 }  // namespace ilogs_search
+#include "query/regex/gaps.hpp"

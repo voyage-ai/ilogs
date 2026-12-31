@@ -63,16 +63,16 @@ def session(r, name, ids):
     return out
 
 
-def truth(events, part, dead):
+def truth(events, dead):
     """events of one session: [(number, calls, results)] -> (rows [(result, call, tool)], unknown, {result: calls})"""
     calls, by_id, linked = [], {}, {}  # calls: (event, tool)
     failed, unknown = [], 0
-    group, group_part = [], None
+    group = []
     last = max(n for n, _, _ in events if n not in dead)
     for number, made, results in events:
         gone = number in dead  # keeps its place in the links, but nobody sees it
         if made:
-            group, group_part = [], part(number)
+            group = []
         for ident, tool in made:
             group.append(None if gone else (number, tool))
             if not gone:
@@ -82,8 +82,8 @@ def truth(events, part, dead):
         for ident, bad in results:
             if ident:
                 call = by_id.get(ident)
-            else:  # the results after an event with calls belong to its calls; a part of the index knows only its own
-                call = group.pop(0) if group and group_part == part(number) else None
+            else:  # the results after an event with calls belong to its calls; also in later parts of the index
+                call = group.pop(0) if group else None
             if gone:
                 continue
             if call:
@@ -152,7 +152,6 @@ for seed in range(SEED * 1000, SEED * 1000 + ROUNDS):
         if not calls:
             talk.add(number)
     cuts = sorted(r.sample(range(1, len(log)), min(parts, len(log)) - 1))
-    part = lambda number: sum(number >= c for c in cuts)
     shutil.rmtree(W, ignore_errors=True)
     os.makedirs(W + "/new")
     S = None
@@ -176,7 +175,7 @@ for seed in range(SEED * 1000, SEED * 1000 + ROUNDS):
     total = lost = 0
     linked = {}
     for name, events in of.items():
-        want, unknown, links = truth(events, part, dead)
+        want, unknown, links = truth(events, dead)
         linked.update(links)
         got, rows, not_known = section_of(audit.outline(where=["session", "Eq", name], budget=100000))
         assert (got, not_known) == (len(want), unknown), (*what, name, got, len(want), not_known, unknown)
@@ -191,13 +190,11 @@ for seed in range(SEED * 1000, SEED * 1000 + ROUNDS):
     got, rows, not_known = section_of(audit.outline(budget=100000))
     assert (got, not_known) == (total, lost), (*what, got, total, not_known, lost)
     rows_seen, unknown_seen = rows_seen + total, unknown_seen + lost
-    if ids or not cuts:  # Audit.each() ties results to calls as the index does; without ids it does so across parts too
-        told = {}
-        for p in audit.each({"where": ["session", "NotEq", ""]}, text="events"):
-            if p["kind"] == "result" and p.get("call") is not None:
-                told.setdefault(p["event"], set()).add(p["call"])
-        assert told == linked, (*what, [k for k in told | linked if told.get(k) != linked.get(k)][:5])
-    # without ids too: a call and its result in two parts of the index are tied here
+    told = {}  # Audit.each() ties results to calls in the same way
+    for p in audit.each({"where": ["session", "NotEq", ""]}, text="events"):
+        if p["kind"] == "result" and p.get("call") is not None:
+            told.setdefault(p["event"], set()).add(p["call"])
+    assert told == linked, (*what, [k for k in told | linked if told.get(k) != linked.get(k)][:5])
     want = sorted((n, tries) for events in of.values() for n, tries in rows_of_failures(events, dead))
     got = audit.storms(limit=10**6, budget=10**7, procs=2)["rows"]
     assert sorted((int(x["at"][1:]), x["tries"]) for x in got) == want, (*what, got, want)

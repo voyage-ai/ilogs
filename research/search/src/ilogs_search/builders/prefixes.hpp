@@ -216,9 +216,8 @@ struct Prefixes {
         }
         u64 first;   // the first row where a string of SHORT bytes starts; ~0: none
         u64 lo, at;  // the last such string that starts: its first row (~0: none) and the place of that
-        std::vector<Low> low, low_few;
-        std::vector<Open> open, open_few;  // few: of the nodes with fewer rows, from the rows that share less than
-        u64 last_few = ~0ULL;              // SHORT bytes with the one before; the last of these rows
+        std::vector<Low> low;
+        std::vector<Open> open;
     };
     const u8* T;  // readable for 64 + 32 bytes past its end
     const u64 n;
@@ -279,16 +278,20 @@ struct Prefixes {
         if (hi - x.lo >= Listing::FEW && hi - x.lo < Listing::MANY && x.v)
             o.push_back({x.lo, hi - x.lo, x.v, x.at});
     }
-    static void emit(const Open& x, u64 hi, List<HeavyNode>& o) {
+    // Both posting tables use the same prefix intervals. Select their destination at close. Depth SHORT
+    // is handled separately in start() and join() because a longer common prefix also qualifies there.
+    void emit(const Open& x, u64 hi, int thread) {
         if (hi - x.lo >= NODE_ROWS && x.v)
-            o.push_back({x.lo, hi, x.at, x.v, 0});
+            nodes[thread].push_back({x.lo, hi, x.at, x.v, 0});
+        else if (x.v < Listing::SHORT && hi - x.lo >= Listing::FEW)
+            emit(x, hi, few[thread]);
     }
     // row i shares v bytes with the row before it: ends the open ranges that share more. The rows from `from` to i - 1
     // share more than any range that is stored here, or are one; at: a place whose first v bytes are the shared ones
-    template <class X> static void lower(std::vector<Open>& st, u64 from, u64 i, u64 at, u32 v, List<X>& o) {
+    void lower(std::vector<Open>& st, u64 from, u64 i, u64 at, u32 v, int thread) {
         Open x{from, at, v};
         while (!st.empty() && st.back().v > v) {
-            emit(st.back(), i, o);
+            emit(st.back(), i, thread);
             x.lo = st.back().lo;
             x.at = st.back().at;
             st.pop_back();
@@ -297,10 +300,9 @@ struct Prefixes {
             st.push_back(x);
     }
 
-    // Row `row` (place at) shares l < SHORT bytes with the row before it: a string of SHORT bytes ends, a node as deep
-    // or deeper, and another starts
-    void start(Block& B, u64 row, u64 at, u32 l, int thread) {
-        range_of_few(B, row, at, l, thread);
+    // Row `row` (place at) shares fewer than SHORT bytes with the row before it: a string of SHORT bytes ends, a node
+    // as deep or deeper, and another starts
+    void start(Block& B, u64 row, u64 at, int thread) {
         if (B.lo == ~0ULL)
             B.first = row;
         else
@@ -310,20 +312,14 @@ struct Prefixes {
     }
     // the same for the ranges of the nodes: row `row` shares v bytes with the one before, whose place is `before`
     void range(Block& B, u64 row, u64 before, u32 v, int thread) {
-        range(B.low, B.open, row - 1, row, before, v, nodes[thread]);
+        range(B.low, B.open, row - 1, row, before, v, thread);
     }
-    // and of those with fewer rows, where v < SHORT; at: as for lower()
-    void range_of_few(Block& B, u64 row, u64 at, u32 v, int thread) {
-        range(B.low_few, B.open_few, B.last_few, row, at, v, few[thread]);
-        B.last_few = row;
-    }
-    template <class X>
-    static void range(std::vector<Low>& low, std::vector<Open>& open, u64 from, u64 row, u64 at, u32 v, List<X>& o) {
+    void range(std::vector<Low>& low, std::vector<Open>& open, u64 from, u64 row, u64 at, u32 v, int thread) {
         const u32 least = low.empty() ? ~0u : low.back().v;
         if (v > least)
-            return lower(open, from, row, at, v, o);
+            return lower(open, from, row, at, v, thread);
         for (; !open.empty(); open.pop_back())
-            emit(open.back(), row, o);
+            emit(open.back(), row, thread);
         if (v < least)
             low.push_back({row, at, v});
     }
@@ -339,8 +335,8 @@ struct Prefixes {
             if (all[i]->row != ~0ULL)
                 all[i]->v = common(all[i - 1]->last, all[i]->at_first, 0, CAP);
         u64 lo = 0, at = 0;  // of the string of SHORT bytes at hand
-        std::vector<Open> st, st_few;
-        u64 before = 0, last = 0;  // last: as last_few, of all blocks so far
+        std::vector<Open> st;
+        u64 before = 0;
         for (const Block* x : all) {
             const Block& B = *x;
             if (B.row != ~0ULL) {
@@ -351,11 +347,7 @@ struct Prefixes {
                     at = B.at_first;
                 }
                 if (B.row)
-                    lower(st, B.row - 1, B.row, before, B.v, nodes[0]);
-                if (B.row && B.v < Listing::SHORT) {
-                    lower(st_few, last, B.row, before, B.v, few[0]);
-                    last = B.row;
-                }
+                    lower(st, B.row - 1, B.row, before, B.v, 0);
                 before = B.last;
             }
             if (B.first != ~0ULL) {
@@ -365,19 +357,12 @@ struct Prefixes {
                 at = B.at;
             }
             for (const Low& y : B.low)
-                lower(st, y.row - 1, y.row, y.at, y.v, nodes[0]);
+                lower(st, y.row - 1, y.row, y.at, y.v, 0);
             st.insert(st.end(), B.open.begin(), B.open.end());
-            for (const Low& y : B.low_few)
-                lower(st_few, last, y.row, y.at, y.v, few[0]);
-            st_few.insert(st_few.end(), B.open_few.begin(), B.open_few.end());
-            if (B.last_few != ~0ULL)
-                last = B.last_few;
         }
         emit({lo, at, Listing::SHORT}, n, few[0]);
         for (const Open& x : st)
-            emit(x, n, nodes[0]);
-        for (const Open& x : st_few)
-            emit(x, n, few[0]);
+            emit(x, n, 0);
         std::vector<std::vector<Block>>().swap(blocks);
     }
 

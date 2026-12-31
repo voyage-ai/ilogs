@@ -25,7 +25,8 @@ constexpr u32 WBLK = 128;
 constexpr u32 WZ = 4096, MAXP = 20000, SL = 64;  // SL: events of a slot
 struct WdHeader {
     u64 magic = WD_MAGIC, nwords = 0, nblocks = 0, texts = 0, data = 0, min = 0, ndocs = 0, ntops = 0, nrare = 0,
-        lists = 0, wbits = 0, rbits = 0, obits = 0, nones = 0, pad = 0;
+        lists = 0, wbits = 0, rbits = 0, obits = 0, nones = 0,
+        stored_max = 0;  // 1: an optional table follows the posting data
     double mean = 0;
 };  // mean: bytes per event that the factors were made with (0: that of the segment)
 struct __attribute__((packed)) WdOne {
@@ -140,6 +141,7 @@ struct Words {
     const WdOne* one = nullptr;
     const u8 *ls = nullptr, *tops = nullptr;
     u64 nz = 0, tsize = 0;
+    const u8* cached16 = nullptr;
     std::vector<u8> most16;  // of every word with factors per zone: the largest of every 16 zones, made when opened
     static u64 zones(u64 ndocs) { return ndocs / WZ + 1; }
     static u64 top_bytes(u64 nz) {
@@ -171,6 +173,15 @@ struct Words {
         of = (const u32*)part(((1ULL << h->obits) + 1) * 4);
         one = (const WdOne*)part(h->nones * sizeof(WdOne));
         d = p;
+        // The postings and offsets are unchanged. With a stored table the opening of a disk index
+        // reads one byte per 16 zones instead of the whole area of factors and offsets.
+        if (h->stored_max) {
+            const u64 start = (d - r.p) + (h->data + 127) / 64 * 64, bytes = h->ntops * size16();
+            if (h->stored_max != 1 || start > r.n || bytes != r.n - start)
+                throw std::runtime_error(Region::unfit(dir + "/words.bin"));
+            cached16 = r.held(start, bytes);
+            return;
+        }
         most16.assign(h->ntops * size16(), 0);
         // rows of 2 MB at a time, by several threads: this is the largest part that opening an index reads
         const u64 rows = std::max<u64>(1, (2 << 20) / tsize);
@@ -308,7 +319,7 @@ struct Words {
     }
     const u8* top(const WdWord& x) const { return tops + (x.top - 1) * tsize; }
     const u32* top_at(const WdWord& x) const { return (const u32*)(top(x) + (nz + 63) / 64 * 64); }
-    const u8* top16(const WdWord& x) const { return &most16[(x.top - 1) * size16()]; }
+    const u8* top16(const WdWord& x) const { return (cached16 ? cached16 : most16.data()) + (x.top - 1) * size16(); }
     u64 size16() const { return (nz + 1023) / 1024 * 64; }
     // the record of a zone
     static u32 bytes_of(u32 n) { return n < 8 ? 2 * n : 8 + n; }

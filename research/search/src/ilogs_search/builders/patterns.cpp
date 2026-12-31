@@ -115,6 +115,81 @@ static std::vector<std::pair<u64, u32>> counted(const std::vector<u64>& hashes, 
     return out;
 }
 
+static std::vector<std::pair<u64, u32>> grouped(const std::vector<u64>& hashes, int threads) {
+    if (hashes.size() < 65536)
+        return counted(hashes, threads);
+    using Pair = std::pair<u64, u32>;
+    const u32 groups = 512;
+    const u32 chunks = std::min(threads * 2, 128);
+    std::vector<u64> dest(hashes.size());
+    std::vector<u64> count((size_t)groups * chunks), base(groups + 1);
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u32 i = 0; i < chunks; i++) {
+        auto* n = count.data() + i * groups;
+        for (size_t j = hashes.size() * i / chunks; j < hashes.size() * (i + 1) / chunks; j++)
+            n[hashes[j] >> 55]++;
+    }
+    for (u32 g = 0; g < groups; g++) {
+        size_t cur = base[g];
+        for (u32 i = 0; i < chunks; i++) {
+            auto& v = count[i * groups + g];
+            const auto stop = cur + v;
+            v = cur;
+            cur = stop;
+        }
+        base[g + 1] = cur;
+    }
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u32 i = 0; i < chunks; i++) {
+        auto* n = count.data() + i * groups;
+        for (size_t j = hashes.size() * i / chunks; j < hashes.size() * (i + 1) / chunks; j++)
+            dest[n[hashes[j] >> 55]++] = hashes[j];
+    }
+    std::vector<std::vector<Pair>> per(groups);
+#pragma omp parallel num_threads(threads)
+    {
+        std::vector<Pair> table(4096);
+        std::vector<u32> used;
+        auto put = [&](u64 h, u32 n) {
+            size_t k = h & (table.size() - 1);
+            while (table[k].second && table[k].first != h)
+                k = (k + 1) & (table.size() - 1);
+            if (!table[k].second) {
+                used.push_back(k);
+                table[k] = {h, n};
+            } else
+                table[k].second += n;
+        };
+#pragma omp for schedule(dynamic, 1)
+        for (u32 g = 0; g < groups; g++) {
+            for (u64 j = base[g]; j < base[g + 1]; j++) {
+                if (used.size() * 2 >= table.size()) {
+                    std::vector<Pair> tmp(table.size() * 2);
+                    tmp.swap(table);
+                    used.clear();
+                    for (const auto& r : tmp)
+                        if (r.second)
+                            put(r.first, r.second);
+                }
+                put(dest[j], 1);
+            }
+            for (auto k : used) {
+                per[g].push_back(table[k]);
+                table[k].second = 0;
+            }
+            used.clear();
+        }
+    }
+    std::vector<Pair> out;
+    size_t total = 0;
+    for (auto& v : per)
+        total += v.size();
+    out.reserve(total);
+    for (auto& v : per)
+        out.insert(out.end(), v.begin(), v.end());
+    return out;
+}
+
 static void lower(std::atomic<u32>& cell, u32 value) {
     u32 seen = cell.load(std::memory_order_relaxed);
     while (value < seen && !cell.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
@@ -174,7 +249,7 @@ int main(int argc, char** argv) {
     {
         std::vector<Kept> all;
         for (int level = 0; level < PATTERN_LEVELS; level++) {
-            for (const auto& [hash, count] : counted(hashes[level], threads)) {
+            for (const auto& [hash, count] : grouped(hashes[level], threads)) {
                 if (count >= least)
                     all.push_back({hash, count, (u8)level});
             }

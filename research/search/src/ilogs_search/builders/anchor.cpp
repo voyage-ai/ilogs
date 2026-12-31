@@ -1,8 +1,7 @@
 // ilogs_anchor SHARD THREADS K W
-// Writes an.bin (anchors.hpp): positions chosen by content. In every window of W consecutive K-byte strings the one
-// with the smallest hash (the leftmost on ties) is an anchor (a minimizer); its position is stored under its content. A
-// pattern of at least K + W - 1 bytes contains a whole window, whose anchor is stored for every occurrence of the
-// pattern: one lookup finds them all, whatever the alignment. About 2 / (W + 1) of all positions.
+// Writes an.bin (anchors.hpp). Each K + W - 1 byte window selects one K-byte key by content. By default, take the
+// 4-byte seed with the smallest tag and extend toward the center (see an_each). Every occurrence of a pattern
+// with a complete window contains its anchor regardless of alignment.
 // Strings whose positions differ by the same amounts share one list of them (anchors.hpp).
 // Options: ILOGS_AN_LIM (1024): strings with more positions are only marked as too common. ILOGS_AN_BITS: 2^bits
 // buckets (otherwise about 8 to 16 strings in each).
@@ -70,11 +69,22 @@ struct Parts {
             for (u64 c = 0; c < chunks; c++) {
                 // from one window earlier: its anchor, the first, belongs to the chunk before and is left out here
                 const u64 a = c * chunk, e = std::min(windows, a + chunk), a0 = a ? a - 1 : 0;
-                t.clear();
-                s.text.copy(a0, e - a0 + K + W - 2, t);
+                const u64 len = e - a0 + K + W - 2;
+                const u8* ptr = nullptr;
+                if (!s.text.z) {
+                    const auto& starts = s.text.base;
+                    auto upper = std::upper_bound(starts.begin(), starts.end(), a0);
+                    if (upper != starts.end() && a0 + len <= *upper)
+                        ptr = s.text.addr(a0);
+                }
+                if (!ptr) {
+                    t.clear();
+                    s.text.copy(a0, len, t);
+                    ptr = (const u8*)t.data();
+                }
                 u32 n[256] = {};
                 bool skip = a > 0;
-                an_each((const u8*)t.data(), t.size(), K, W, [&](u64 x, u64 hash) {
+                an_each(ptr, len, K, W, [&](u64 x, u64 hash) {
                     const u64 key = an_key(hash), g = part(key) >> more;
                     found[g * chunk + n[g]] = {key, (u32)x};
                     n[g] += !skip;
@@ -277,7 +287,7 @@ int main(int argc, char** argv) {
     }
     const int part_bits = parts->bits;
     parts.reset();
-    text_read(s);  // (and half the memory is free again)
+    text_read(s);      // (and half the memory is free again)
     if (keys >> 32) {  // the buckets count strings in 32 bits; their positions may be more
         fprintf(stderr, "over 2^32 different strings of %u bytes: too much text for one segment, split the logs\n", K);
         return 1;

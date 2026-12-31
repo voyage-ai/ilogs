@@ -81,10 +81,12 @@ struct Segments {
     size_t index_of(u64 event) const {
         if (event >= size)
             throw std::runtime_error("no such event: e" + std::to_string(event));
-        size_t i = list.size() - 1;
-        while (list[i].base > event)
-            i--;
-        return i;
+        if (list.back().base <= event)
+            return list.size() - 1;  // the newest events are asked for most
+        const auto after = [](u64 e, const Segment& s) {
+            return e < s.base;
+        };
+        return std::upper_bound(list.begin(), list.end(), event, after) - list.begin() - 1;
     }
     const Segment& of(u64 event) const { return list[index_of(event)]; }
 };

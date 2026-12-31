@@ -110,6 +110,7 @@ class Calls:
         self.failed = (outcome == agents.FAILED).astype(np.uint8)
         self._link_by_id(result, session, limit)
         self._link_in_order(result, session)
+        self.ends = self._ends(result, session, limit)
 
     @staticmethod
     def _once(event, ses, ident, hashes, tool, result, session, limit):
@@ -186,6 +187,40 @@ class Calls:
         ok = (self.ident[target] == 0) & (self.result[target] == NONE)
         self.result[target[ok]], self.failed[target[ok]] = event[ok], failed[ok]
 
+    def _ends(self, result, session, limit):
+        """The open ends: calls without a result here, and results without a call before them, by session. The session can go
+        on in another segment, which has the other end (audit/across.hpp). open_wait: for a call without an id of the last
+        event with calls of its session, how many results without an id come before its own; NONE: no later one is its own"""
+        event, ident, failed = result
+        out = np.flatnonzero((self.result == NONE) & (self.session > 0))
+        out = out[np.argsort(self.session[out], kind="stable")]
+        place = lambda s, e: s.astype(np.uint64) << np.uint64(32) | e.astype(np.uint64)  # noqa: E731
+        calls = np.sort(place(self.session, self.event))
+        results = np.sort(place(session[event], event)[ident == 0])
+        mine = place(self.session[out], self.event[out])
+        last = np.searchsorted(calls, mine, "right") == np.searchsorted(calls, mine | np.uint64(NONE), "right")
+        begin = np.searchsorted(calls, mine, "left")
+        order = np.argsort(place(self.session, self.event), kind="stable")
+        rank = np.empty(len(order), np.int64)
+        rank[order] = np.arange(len(order))
+        came = np.searchsorted(results, mine | np.uint64(NONE), "right") - np.searchsorted(results, mine, "right")
+        wait = rank[out] - begin - came
+        wait[~last | (self.ident[out] != 0) | (wait < 0)] = NONE
+        known = Places(_within(self.session[self.ident != 0], self.ident[self.ident != 0], limit), self.event[self.ident != 0])
+        late = known.find(_within(session[event], ident, limit), event.astype(np.int64) + 1, after=False) < 0
+        head = np.searchsorted(calls, place(session[event], event), "left")  # the first call that is not before it
+        none = (head == 0) | (calls[np.maximum(head, 1) - 1] >> np.uint64(32) != session[event]) if len(calls) else True
+        late = np.flatnonzero(np.where(ident == 0, none, late) & (session[event] > 0))
+        late = late[np.lexsort((event[late], session[event[late]]))]
+        return {
+            "open_event": self.event[out].astype(np.uint32),
+            "open_id": self.ident[out].astype(np.uint64),
+            "open_wait": wait.astype(np.uint32),
+            "late_event": event[late].astype(np.uint32),
+            "late_id": ident[late].astype(np.uint64),
+            "late_failed": failed[late].astype(np.uint8),
+        }
+
     def arrays(self, ndocs):
         first = np.ones(len(self.event), bool)
         first[1:] = self.event[1:] != self.event[:-1]
@@ -195,11 +230,13 @@ class Calls:
         words = np.packbits(has, bitorder="little").view(np.uint64)[: ndocs // 64 + 1]
         out = {"has": words, "rank": rank.astype(np.uint32)}
         for prefix, pick in (("", first), ("more_", ~first)):
+            ident = self.ident[pick]  # enough to know a call again that was open where the segment before ended
+            out[prefix + "mark"] = np.where(ident > 0, ident >> np.uint64(32) | np.uint64(1), 0).astype(np.uint32)
             out[prefix + "event"] = self.event[pick].astype(np.uint32)
             out[prefix + "hash"] = self.hash[pick]
             out[prefix + "result"] = self.result[pick]
             out[prefix + "failed"] = self.failed[pick]
-        return {**out, **self._answers()}
+        return {**out, **self._answers(), **self.ends}
 
     def _answers(self):
         """from a result to its call: pairs of events, by result, without those where the call is in the event before or
@@ -218,23 +255,30 @@ def _rows_of(same):
     return start, np.append(start[1:], len(same))
 
 
-def _parents(ident, parent, session, limit):
-    """child, parent: events, where the parent is not simply the event before; up, down: the same pairs by parent.
-    follows: a bit per event, whether its parent is the event before"""
+def parent_pairs(ident, name, event, parent, session, limit):
+    """(child, parent) as events, for the events whose parent is there. ident, name: events and their own ids; event,
+    parent: events and the id of the parent"""
+    ident, parent = (ident, name), (event, parent)
     places = Places(_within(session[ident[0]], ident[1], limit), ident[0])
     child, key = parent[0], _within(session[parent[0]], parent[1], limit)
     i = places.find(key, child, after=False)
     late = np.flatnonzero(i < 0)
     i[late] = places.find(key[late], child[late], after=True)
     found = i >= 0
-    child, up = child[found], ident[0][i[found]]
+    return child[found], ident[0][i[found]]
+
+
+def _parents(ident, parent, session, limit):
+    """child, parent: events, where the parent is not simply the event before; up, down: the same pairs by parent.
+    follows: a bit per event, whether its parent is the event before"""
+    child, up = parent_pairs(*ident, *parent, session, limit)
     far = (up != child - 1) & (up != child)
     bits = np.zeros((len(session) // 64 + 1) * 64, np.uint8)
     bits[child[up == child - 1]] = 1
     pairs = np.sort(up[far].astype(np.uint64) << np.uint64(32) | child[far].astype(np.uint64))
     out = {"child": child[far], "parent": up[far], "up": pairs >> np.uint64(32), "down": pairs & np.uint64(NONE)}
     out = {k: v.astype(np.uint32) for k, v in out.items()}
-    return {**out, "follows": np.packbits(bits, bitorder="little").view(np.uint64)}, len(parent[0]), int(found.sum())
+    return {**out, "follows": np.packbits(bits, bitorder="little").view(np.uint64)}, len(parent[0]), len(child)
 
 
 # ---- swarm columns

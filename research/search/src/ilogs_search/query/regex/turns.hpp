@@ -89,6 +89,13 @@ struct RxSets {
             for (u32 d : good) {
                 if (o.top.size() >= q.k)
                     break;
+                // a long text, which alone can take longer than the sets of the other clauses: before it is read
+                if (R.length(d) > cost::STORED_LONG_TEXT_CLAUSES && !known(d) &&
+                    sets_are_due(T, R.length(d) * cost::MEET_BYTE_S)) {
+                    from = d + 1;
+                    again();
+                    break;
+                }
                 if (known(d) || other_conditions(d)) {
                     o.top.push_back(d);
                     hits++;
@@ -331,10 +338,11 @@ private:
 
     // Reading texts for the other clauses took as long as it takes to look up all events of their strings: then the
     // list begins again with these (once)
-    bool sets_are_due(int T) {
-        if (asked_beside || walk.met || walk.beside.of.empty())
+    // next: seconds that the next text takes
+    bool sets_are_due(int T, double next = 0) {
+        if (asked_beside || (walk.met && walk.need.empty()) || walk.beside.of.empty())
             return false;
-        return asked_beside = few ? hits % 2 : walk.beside.spent >= walk.beside_seconds(T);
+        return walk.beside_all = asked_beside = few ? hits % 2 : walk.beside.spent + next >= walk.beside_seconds(T);
     }
     void again() {
         list.clear();

@@ -2,6 +2,7 @@
 // them, and the compiled filters. Its methods are defined in strings.hpp (plain strings: counts, places, events),
 // filters.hpp (the filters of a query, from Python) and queries.hpp (queries and rankings).
 #pragma once
+#include <mutex>
 #include <dirent.h>
 #include <future>
 #include <map>
@@ -420,8 +421,55 @@ struct Index {
         std::shared_ptr<Cols> cols;
     };
     std::unordered_map<std::string, Owner> owners;  // of every field: the first segment that has it
-    Kept<Filts> filters;          // compiled, by what search.py passed
-    Kept<RankOrder> orders;       // of rankings, by the field and the filter
+    // Something made from the fields of all segments when it is first asked for. An index with other segments, or
+    // without some, makes its own
+    struct OfAll {
+        mutable std::mutex mu;
+        mutable std::shared_ptr<void> made;
+        mutable std::vector<std::weak_ptr<Cols>> from;
+        OfAll() = default;
+        OfAll(const OfAll& o) {
+            const std::lock_guard<std::mutex> g(o.mu);
+            made = o.made;
+            from = o.from;
+        }
+        template <class T> std::shared_ptr<const T> get(const std::vector<std::shared_ptr<Cols>>& cols) const {
+            const std::lock_guard<std::mutex> g(mu);
+            const auto same = [](const std::weak_ptr<Cols>& x, const std::shared_ptr<Cols>& y) {
+                return x.lock() == y;
+            };
+            if (!made || from.size() != cols.size() || !std::equal(from.begin(), from.end(), cols.begin(), same)) {
+                made = std::make_shared<T>(cols);
+                from.assign(cols.begin(), cols.end());
+            }
+            return std::static_pointer_cast<const T>(made);
+        }
+    };
+    OfAll session_places;  // audit::SessionPlaces
+    // Something that only this very index can use: a copy, of which the segments are then changed, starts without it
+    struct Own {
+        mutable std::mutex mu;
+        mutable std::shared_ptr<const void> made;
+        mutable std::atomic<const void*> ready{nullptr};  // without the lock, which a fork could find taken
+        Own() = default;
+        Own(const Own&) {}
+        template <class T> const T* made_already() const {
+            return static_cast<const T*>(ready.load(std::memory_order_acquire));
+        }
+        template <class T, class F> const T& get(F make) const {
+            if (const void* const x = ready.load(std::memory_order_acquire))
+                return *static_cast<const T*>(x);
+            const std::lock_guard<std::mutex> g(mu);
+            if (!made)
+                made = std::shared_ptr<const T>(make());
+            ready.store(made.get(), std::memory_order_release);
+            return *static_cast<const T*>(made.get());
+        }
+    };
+    Own segments_made, places_made;  // audit::Segments, audit::SessionPlaces
+    Own marks_linked, marks_alone;   // audit::CallMarks: with the calls of sessions in several segments, or without
+    Kept<Filts> filters;             // compiled, by what search.py passed
+    Kept<RankOrder> orders;          // of rankings, by the field and the filter
     Index(const std::string& path, bool ram) {
         std::vector<std::string> dirs;
         if (access((path + "/hdr.bin").c_str(), F_OK) == 0)
@@ -614,6 +662,12 @@ struct Index {
             return;
         }
     }
+    // the segment of event d, or the last one
+    size_t segment_at(u64 d) const {
+        if (doc_base.back() <= d)
+            return doc_base.size() - 1;  // the newest events are asked for most
+        return std::upper_bound(doc_base.begin(), doc_base.end(), d) - doc_base.begin() - 1;
+    }
     // the same index without these events (all that are deleted, not only new ones)
     std::shared_ptr<Index> without(std::vector<u64> ids) const {
         auto o = std::make_shared<Index>(*this);
@@ -695,12 +749,14 @@ struct Index {
         o->sets.resize(n);
         o->marks.resize(n);
         // those of segments that are gone would keep their files open
-        o->shapes.erase(std::remove_if(o->shapes.begin(), o->shapes.end(),
-                                       [&](const auto& x) {
-                                           return std::none_of(o->shards.begin(), o->shards.end(),
-                                                               [&](const Shard* s) { return s->shapes == x.get(); });
-                                       }),
-                        o->shapes.end());
+        if (n < shards.size()) {
+            std::unordered_set<const void*> used;
+            for (const Shard* s : o->shards)
+                used.insert(s->shapes);
+            o->shapes.erase(
+                std::remove_if(o->shapes.begin(), o->shapes.end(), [&](const auto& x) { return !used.count(x.get()); }),
+                o->shapes.end());
+        }
         while (!o->parts.empty() && o->parts.back().end() > n)
             o->parts.pop_back();
         for (size_t i = o->parts.empty() ? 0 : o->parts.back().end(); i < n; i++)

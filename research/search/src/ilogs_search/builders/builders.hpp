@@ -188,8 +188,8 @@ static inline void in_memory(std::vector<const Region*> files, int threads) {
     });
 }
 
-// The bytes [a, a + n) of an open file, whole pages, are at p too (of big_alloc): the pages of the file, which the system
-// can take back, replace them there, while others read them
+// The bytes [a, a + n) of an open file, whole pages, are at p too (of big_alloc): the pages of the file, which the
+// system can take back, replace them there, while others read them
 static inline void as_file(int fd, u8* p, u64 a, u64 n) {
     if (mmap(p, n, PROT_READ, MAP_SHARED | MAP_FIXED, fd, a) == MAP_FAILED)
         throw std::runtime_error("cannot map a file");
@@ -467,9 +467,28 @@ struct RunLengths {
             fprintf(stderr, "all 256 byte values within 65536 rows\n");
             abort();
         }
-        for (int c = 0; c < 256; c++)
-            st[k * 256 + c] = (u64)f[c] << 8 | loc[c];
         uint16_t cnt[256] = {};
+        // A prefix cannot exceed the frequency of its symbol in the superblock. The single-symbol
+        // case has at most 64512 occurrences before any measured block, so 16 bits always suffice.
+        // Compile masks for packing four adjacent fields with a single parallel bit extract.
+        u32 nbits = 0;
+        u32 off[65] = {};
+        u64 field_mask[64] = {};
+        for (int c = 0; c < 256; c++) {
+            if (!f[c]) {
+                st[k * 256 + c] = 255;
+                continue;
+            }
+            const u32 w = std::min(16, 32 - __builtin_clz(f[c]));
+            const u32 d = loc[c];
+            if (!(d & 3))
+                off[d / 4] = nbits;
+            field_mask[d / 4] |= ((1ULL << w) - 1) << (16 * (d & 3));
+            st[k * 256 + c] = ((u64)f[c] << 24) | (nbits << 12) | ((w - 1) << 8) | d;
+            nbits += w;
+        }
+        const u32 words16 = (nbits + 15) / 16;
+        off[(nl + 3) / 4] = nbits;
         u8* o = room.o.data();
         const u8* const o0 = o;
         u32 marks = 0;
@@ -518,10 +537,26 @@ struct RunLengths {
             o[12 + c] = 0;
             memcpy(o, &k0, 12);
             o += 12 + ((c + 1) & ~1u);
-            const uint16_t w[2] = {raw ? (uint16_t)0xFFFF : (uint16_t)nr, (uint16_t)nl};
+            const uint16_t field = raw ? 0xffff : (uint16_t)nr;
+            const uint16_t w[2] = {field, (uint16_t)words16};
             memcpy(o, w, 4);
-            memcpy(o + 4, cnt, 2 * nl);
-            o += 4 + 2 * nl;
+            o += 4;
+            u32 carry = 0;
+            for (u32 i = 0; i < (nl + 3) / 4; i++) {
+                u64 q;
+                memcpy(&q, cnt + 4 * i, 8);
+                const u64 bits = _pext_u64(q, field_mask[i]);
+                const u32 shift = off[i] & 7;
+                const u64 lo = (bits << shift) | carry;
+                memcpy(o + (off[i] >> 3), &lo, 8);
+                const u32 len = off[i + 1] - off[i];
+                carry = shift + len < 8 ? (u32)lo : (off[i + 1] & 7) ? (u32)(bits >> (len - (off[i + 1] & 7))) : 0;
+            }
+            if (nbits & 7)
+                o[nbits >> 3] = (u8)carry;
+            if (((nbits + 7) >> 3) & 1)
+                o[words16 * 2 - 1] = 0;
+            o += 2 * words16;
             if (raw) {
                 memcpy(o, B + x, rows);
                 o += rows;
@@ -554,8 +589,10 @@ struct RunLengths {
         for (u64 k = 0; k < ns; k++)
             for (int c = 0; c < 256; c++) {
                 u64& e = st[k * 256 + c];
-                const u64 f = e >> 8;
-                e = acc[c] << 8 | (e & 255);
+                const u64 f = e >> 24;
+                if (acc[c] >> 40)
+                    throw std::runtime_error("40-bit BWT count limit");
+                e = acc[c] << 24 | (e & 0xffffff);
                 acc[c] += f;
             }
         for (int c = 0; c < 256; c++) {

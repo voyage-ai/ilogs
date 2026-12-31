@@ -120,6 +120,7 @@ struct Shard {
             make_doc_hint();
         }
         meta_start = (const u64*)moff.p;
+        row_events.bind(bwt, h.C);
         if (!switches().no_rows)
             row_events.open(d + "/rows.bin", ram, h.n, h.ndocs);
         if (!row_events || !wt.on_disk || row_events.first_piece.size() != row_events.h->lines / RowTab::PER + 2)
@@ -169,8 +170,8 @@ struct Shard {
             throw std::runtime_error(Region::unfit(from + "/hdr.bin"));
         same_format(from, h.format);
         if (h.arity != 1 || h.samp_mode != 1)
-            throw std::runtime_error("index layout that is no longer read (build it again with ilogs_search/builders/add.py): " +
-                                     dir);
+            throw std::runtime_error(
+                "index layout that is no longer read (build it again with ilogs_search/builders/add.py): " + dir);
         if (!h.samp_unit)
             h.samp_unit = 1;  // headers written before this field have padding there
     }
@@ -935,7 +936,7 @@ struct Shard {
                 if (!g.mask)
                     continue;
                 const u8* b = bwt.block_runs(g.row);
-                const uint32_t nr = ((const uint16_t*)b)[0];
+                const uint32_t nr = RunLengthBwt::runs_of(b);
                 const u8* H = b + 4 + 2 * ((const uint16_t*)b)[1];
                 const uint32_t bo = (uint32_t)(g.row & (bwt.block_rows - 1));
                 auto put = [&](uint32_t f, u64 part, u8 c, u64 in) {
@@ -954,7 +955,8 @@ struct Shard {
                         g.mask &= ~(part << f);
                     }
                 } else {
-                    const u8* L = H + nr;
+                    RunLengthBwt::Lengths tmp;
+                    const u8* L = tmp.get(b, H, nr);
                     uint32_t at, f = (uint32_t)__builtin_ctzll(g.mask), k = RunLengthBwt::find_run(L, nr, bo + f, at);
                     while (true) {
                         const uint32_t end = at + L[k] + 1u - bo;  // the run holds rows [f, end) of the group
@@ -1095,6 +1097,24 @@ struct Shard {
         locate_rows(rows, p);
         pos.insert(pos.end(), p.begin(), p.end());
     }
+    // For a partial length: try the extension, then the prefix. Check
+    // the bytes in either case, with the full search as the fallback.
+    bool partial_key(const u8* q, u32 m, Listing::Hit& x) const {
+        const u64 shorter = starts.h->lens & ((1ULL << m) - 1);
+        if (!shorter)
+            return false;
+        const u32 L = 63 - __builtin_clzll(shorter);
+        const u64 whole = Starts::hash(q, m), prefix = Starts::hash(q, L);
+        const u8* const a = starts.line(whole);
+        const u8* const b = starts.line(prefix);
+        hint(a);
+        hint(b);
+        const auto test = [&](u32 at) {
+            listed.fetch_at(at);
+            return listed.find_at(at, q, m, x);
+        };
+        return starts.each(whole, a, test) || starts.each(prefix, b, test);
+    }
     // q in listed.bin, or nothing found
     Listing::Hit list_find(const u8* q, size_t m) const {
         if (!listed || !Listing::fits(q, m))
@@ -1147,6 +1167,16 @@ struct Shard {
             return x.record;
         }
         u64 pos;
+        u32 record;
+        if (tree.record_of && tree.deep.cap && !text.z && tree.deep.bytes == h.n &&
+            tree.deep.find(q, m, cnt, record, [&](u64 at) {
+                if (at > text.end() || m > text.end() - at)
+                    return false;
+                if (g_on_disk)
+                    text.fetch(at);
+                return text.eq(at, q, m);
+            }))
+            return record;
         const HtSlot* const z = tree.record_of ? ht_find(q, m, cnt, pos) : nullptr;
         return z ? tree.record_of[z - tree.slots] : Listing::NO_RECORD;
     }
@@ -1361,6 +1391,17 @@ struct Shard {
         docs_at(at);
         d.insert(d.end(), at.begin(), at.end());
     }
+    // For consumers which immediately tally IDs, set bits or sort the complete list.
+    void docs_bag(const Span* v, size_t n, std::vector<uint32_t>& out) const {
+        if (!row_events)
+            return docs_of(v, n, out);
+        u64 count = 0;
+        for (size_t j = 0; j < n; j++)
+            count += v[j].second - v[j].first;
+        out.resize(count + 8);
+        row_events.bag(v, n, out.data());
+        out.resize(count);
+    }
     // events of the rows of n ranges, in the order of the rows
     void docs_of(const Span* v, size_t n, std::vector<uint32_t>& o) const {
         u64 t = 0;
@@ -1398,8 +1439,8 @@ struct Shard {
         });
     }
     // of the rows number a to e of several ranges; at: how many come before each range, and all
-    void docs_part(const std::vector<Span>& v, const std::vector<u64>& at, u64 a, u64 e,
-                   std::vector<uint32_t>& o) const {
+    void docs_part(const std::vector<Span>& v, const std::vector<u64>& at, u64 a, u64 e, std::vector<uint32_t>& o,
+                   bool unordered = false) const {
         std::vector<Span> w;
         o.clear();
         if (a >= e)
@@ -1409,7 +1450,10 @@ struct Shard {
             if (l < h)
                 w.push_back({v[i].first + l - at[i], v[i].first + h - at[i]});
         }
-        docs_of(w.data(), w.size(), o);
+        if (unordered)
+            docs_bag(w.data(), w.size(), o);
+        else
+            docs_of(w.data(), w.size(), o);
     }
     template <class F> void docs_split(u64 n, std::vector<uint32_t>& o, int T, F spans) const {
         const u64 step = row_events ? 16384 : 512;

@@ -22,18 +22,33 @@ template <class F> static u64 write_starts(const std::string& f, u64 n, u64 page
         throw std::runtime_error("listed.bin has too many pages");
     for (u32 L : Starts::LENS)
         h.lens |= 1ULL << L;
+    // A key longer than 8 bytes may use its prefix's line instead.
+    // Keep all 8-byte keys and the exceptions. An older reader will see
+    // just the complete lengths in lens, which still answer every query.
+    constexpr u64 KEEP = ((1ULL << 9) - 1) | (1ULL << 16);
+    const u64 lengths = h.lens;
+    h.pad = (1ULL << 63) | (h.lens & ~KEEP);
+    h.lens &= KEEP;
     // the entries by the ranges of lines that they go to, in the order of the pages whatever the threads are
     std::vector<std::vector<std::vector<Entry>>> v(threads, std::vector<std::vector<Entry>>(RANGES));
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
     for (int t = 0; t < threads; t++)
         for (u64 i = pages * t / threads; i < pages * (t + 1) / threads; i++) {
             const u8* const p = page(i);
-            Listing::each_at(p, [&](const u8* s, u32 pd, u32 d, u32 line) {
-                for (u32 L : Starts::LENS)
-                    if (L > pd && L <= d) {
-                        const u64 g = Starts::hash(s, L);
-                        v[t][reduce(g, RANGES)].push_back({g, (u32)(i * 64 + line)});
-                    }
+            // At a page boundary, any prefix inherited from the preceding
+            // page is necessarily on a different line.
+            u32 recent[33];
+            std::fill(recent, recent + 33, ~0u);
+            Listing::each_at(p, [&](const u8* text, u32 pd, u32 d, u32 line) {
+                for (u64 m = lengths & ((1ULL << (d + 1)) - (1ULL << (pd + 1))); m; m &= m - 1) {
+                    const u32 L = __builtin_ctzll(m);
+                    if (h.lens >> L & 1)
+                        recent[L] = line;
+                    else if (recent[L > 16 ? 16 : 8] == line)
+                        continue;
+                    const u64 g = Starts::hash(text, L);
+                    v[t][reduce(g, RANGES)].push_back({g, (u32)(i * 64 + line)});
+                }
             });
         }
     for (auto& x : v)

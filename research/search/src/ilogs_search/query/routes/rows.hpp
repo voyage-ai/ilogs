@@ -101,7 +101,7 @@ inline std::vector<u64> Runner::locate_docs(bool in_order) const {
     std::vector<u64> d;
     std::vector<u32> p;
     if (drv == ROWS) {
-        s.docs_of(found.data(), found.size(), p);
+        s.docs_bag(found.data(), found.size(), p);
         d.assign(p.begin(), p.end());
     } else {
         std::vector<Shard::Span> rows_of;  // read together, as the waits then overlap
@@ -119,7 +119,7 @@ inline std::vector<u64> Runner::locate_docs(bool in_order) const {
                 rows_of.push_back({H.lo, H.hi});
             }
         if (!rows_of.empty()) {
-            s.docs_of(rows_of.data(), rows_of.size(), p);
+            s.docs_bag(rows_of.data(), rows_of.size(), p);
             d.insert(d.end(), p.begin(), p.end());
         }
     }
@@ -367,7 +367,7 @@ inline bool Runner::from_rows(Rows& S, const std::vector<std::pair<u64, u64>>& R
         par(U, U, [&](size_t u, int) {
             std::vector<u32> p;
             const size_t a = r.size() * u / U;
-            s.docs_of(&r[a], r.size() * (u + 1) / U - a, p);
+            s.docs_bag(&r[a], r.size() * (u + 1) / U - a, p);
             for (u64 d : p)
                 if (d < from && d >= bar)
                     part[u].push_back(d);

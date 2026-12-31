@@ -353,7 +353,7 @@ struct Ranker {
                       const std::vector<u32>& others, const ShortFactors& low) const {
         static thread_local std::vector<u32> events, ends;
         events.clear();
-        s.docs_part(spans, rows_before, 0, rows_before.back(), events);
+        s.docs_part(spans, rows_before, 0, rows_before.back(), events, true);
         events.insert(events.end(), others.begin(), others.end());
         const size_t n = events.size();
         if (!n) {
@@ -521,7 +521,7 @@ struct Ranker {
                 pile.add(others, bits);
             std::vector<u32> events;
             for (u64 i = a; i < e; i += 8192) {
-                s.docs_part(spans, rows_before, i, std::min(e, i + 8192), events);
+                s.docs_part(spans, rows_before, i, std::min(e, i + 8192), events, true);
                 pile.add(events, bits);
             }
         });

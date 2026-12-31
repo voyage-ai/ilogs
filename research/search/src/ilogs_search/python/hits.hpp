@@ -141,6 +141,14 @@ struct Find {
     const Rx* rx = nullptr;
     std::unique_ptr<RxNfa> bw;
     std::unique_ptr<RxDfa> df, db;
+    std::unique_ptr<RxGaps> gf, gb;  // the same two for repeats with a large count, where they make many states
+    static void with_gaps(RxDfa& D, std::unique_ptr<RxGaps>& g, const RxTree& T, bool back) {
+        g.reset(new RxGaps());
+        g->prepare(T, back);
+        if (g->on)
+            D.gaps = g.get();
+        D.many = g->on && switches().gaps == 2;
+    }
     std::unique_ptr<Regex::Th> th;
     static size_t next_any_case(const Needle& N, const u8* p, size_t n) {
         const auto& x = N.x;
@@ -203,11 +211,11 @@ struct Find {
                 db.reset();
                 bw.reset();
                 if (rx && rx->ok && rx->fw)
-                    df.reset(new RxDfa(*rx->fw));
+                    with_gaps(*(df = std::make_unique<RxDfa>(*rx->fw)), gf, rx->T, false);
                 if (df && !looks(rx->T, rx->T.root)) {
                     try {
                         bw = Rx::backward(rx->T, s.h.C);
-                        db.reset(new RxDfa(*bw));
+                        with_gaps(*(db = std::make_unique<RxDfa>(*bw)), gb, rx->T, true);
                     } catch (const std::length_error&) {
                     }
                 }
@@ -220,7 +228,7 @@ struct Find {
                     b = n > 0;
                     return n > 0;
                 }
-                const u64 e = df->find(p, 0, n, n);
+                const u64 e = df->end(p, n);
                 if (e == ~0ULL)
                     return false;
                 b = e;
@@ -356,11 +364,21 @@ struct Find {
     size_t back(const u8* p, size_t e, size_t n) {
         RxDfa& d = *db;
         const RxNfa& N = d.N;
+        const auto loop = [&] {
+            RxGaps::Run r;
+            return d.gaps->start(r, p, e, n);
+        };
+        if (d.gaps && d.many)
+            return loop();
         if (d.full())
             d.clear();
         u32 s = d.first(e < n ? N.kind(p[e]) : RxNfa::EDGE) & ~RxDfa::FAST;
         size_t i = e;
         for (;;) {
+            if (d.gaps && d.st.size() > RxDfa::MANY) {
+                d.many = true;
+                return loop();
+            }
             if (d.full())
                 s = d.alone(s);
             const u32 t = d.to(s, i ? N.cls[p[i - 1]] : N.W);

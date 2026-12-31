@@ -161,7 +161,7 @@ struct Direct {
             }
             const size_t a = few.size();
             few.resize(a + m + 8);
-            E.docs(v.data(), v.size(), few.data() + a);
+            E.bag(v.data(), v.size(), few.data() + a);
             few.resize(a + m);
         }
     }
@@ -410,7 +410,7 @@ struct Direct {
                     else
                         v[m++] = {at, at + 64};
                 }
-                E.docs(v, m, o.data());
+                E.bag(v, m, o.data());
                 put(o.data(), 64 * c, U > 1 ? rest : older);
             }
             if (U > 1 && !rest.empty()) {
@@ -456,7 +456,7 @@ struct Direct {
                     }
                 if (!c)
                     continue;
-                E.docs(v, c, o.data());
+                E.bag(v, c, o.data());
                 take(me, seen, o.data(), 64 * c);
                 u64 x = lo.load(std::memory_order_relaxed);
                 while (me.lo > x && !lo.compare_exchange_weak(x, me.lo)) {
@@ -646,21 +646,29 @@ struct Direct {
         std::vector<u32> o(64 * 64 + 8);
         std::pair<u64, u64> w[64];
         int c = 0;
+        u64 total = 0;
         const auto flush = [&] {
             u64 m = 0;
             for (int i = 0; i < c; i++)
                 m += w[i].second - w[i].first;
             if (c) {
-                E.docs(w, c, o.data());
+                E.bag(w, c, o.data());
                 take(t, gone, o.data(), m);
             }
             c = 0;
+            total = 0;
         };
         const auto open = [&](u64 a, u64 e) {
             while (a < e) {
                 const u64 z = std::min(e, a / 64 * 64 + 64);
                 if (X1[a / 64] >= t.lo) {
-                    w[c++] = {a, z};
+                    if (total + z - a > 64 * 64)
+                        flush();
+                    if (c && w[c - 1].second == a)
+                        w[c - 1].second = z;
+                    else
+                        w[c++] = {a, z};
+                    total += z - a;
                     if (c == 64)
                         flush();
                 }
@@ -669,8 +677,28 @@ struct Direct {
         };
         for (auto& r : loose)
             hint_pages(X1 + r.first / 64, ((r.second - 1) / 64 - r.first / 64 + 1) * 4);
-        for (auto& r : loose)
-            open(r.first, r.second);
+        for (const auto& r : loose) {
+            for (const auto& c : N) {
+                if (r.first < r.second) {
+                    hint(c.g + r.first / (BL * L2));
+                    hint(c.g + (r.second - 1) / (BL * L2));
+                }
+            }
+        }
+        for (const auto& r : loose)
+            for (u64 a = r.first; a < r.second;) {
+                const u64 b = std::min(r.second, (a / BL + 1) * BL);
+                bool possible = false;
+                for (const auto& x : N) {
+                    if (x.at(a / BL) > t.lo) {
+                        possible = true;
+                        break;
+                    }
+                }
+                if (possible)
+                    open(a, b);
+                a = b;
+            }
         flush();
         v.erase(std::remove_if(v.begin(), v.end(), [&](const It& x) { return x.first <= t.lo; }), v.end());
         const auto less = [](const It& a, const It& b) {

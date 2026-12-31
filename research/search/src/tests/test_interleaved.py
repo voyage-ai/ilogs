@@ -1,6 +1,6 @@
 """Sessions whose events lie between those of others, as in the logs of a swarm: near(), before= and after=, per= and the
-links of calls without ids, against a walk over the events. A session ends where a segment ends; merge() joins the segments
-that were added. Also deleted events and events without a time.
+links of calls without ids, against a walk over the events. A session goes on in a later segment with its first event
+there; so do the links of calls. Also deleted events and events without a time.
   python tests/test_interleaved.py FOLDER [ROUNDS=40]     SEED: environment"""
 
 import json
@@ -34,8 +34,7 @@ def check(A, parts, dead, what_):
 
     def walk(d, by, far):
         """(how far, event) for the other events of the session of d in this direction. Only events of the session count"""
-        end = first[of[d] + 1] if by > 0 else first[of[d]] - 1
-        return list(enumerate((x for x in range(d + by, end, by) if name[x] == name[d]), 1))[:far]
+        return list(enumerate((x for x in range(d + by, len(ev) if by > 0 else -1, by) if name[x] == name[d]), 1))[:far]
 
     for _ in range(8):
         x, y = r.choice(["aa", "bb", "cc"]), r.choice(["aa", "bb", "cc"])
@@ -81,15 +80,14 @@ def check(A, parts, dead, what_):
         taken, want = {}, []
         for d in range(len(ev))[::-1]:
             if d not in dead and x in json.loads(ev[d]["text"])["content"]:
-                taken[of[d], name[d]] = taken.get((of[d], name[d]), 0) + 1
-                if not name[d] or taken[of[d], name[d]] <= k:
+                taken[name[d]] = taken.get(name[d], 0) + 1
+                if not name[d] or taken[name[d]] <= k:
                     want.append(d)
         got = [ref(h) for h in A.find(x, per=k, limit=10**6, budget=10**8, own=False)["hits"]]
         assert got == want, ("per", seed, n, what_, x, k, got[:9], want[:9])
     # calls without ids: the results after an event with calls belong to its calls, the first to the first
-    left = {}
+    left, waiting = {}, {}
     for i in range(len(parts)):
-        waiting = {}
         for d in range(first[i], first[i + 1]):
             e = json.loads(ev[d]["text"])
             if e.get("tool_calls"):

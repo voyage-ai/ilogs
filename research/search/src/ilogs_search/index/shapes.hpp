@@ -260,24 +260,58 @@ struct Shape {
                 o[LINE] = is(6);
                 o[WORD] = o[DIGIT] | o[SMALL] | o[LARGE] | o[LINE];
             }
-            u64 before = 0, start = 0;  // whether the last byte was in a word, where that began
+
+            u64 start = 0;
+            bool before = false;
             for (u64 b = 0; b < blocks; b++) {
-                const u64 x = m[b * MASKS + WORD];
-                for (u64 turn = x ^ (x << 1 | before); turn; turn &= turn - 1) {
-                    const u64 at = b * 64 + _tzcnt_u64(turn);
-                    if (x >> (at & 63) & 1) {
-                        start = at;
-                        continue;
+                const u64* mask = &m[b * MASKS];
+                const u64 x = mask[WORD];
+                u64 starts = x & ~((x << 1) | before);
+                u64 ends = ~x & ((x << 1) | before);
+                const u64 base = b * 64;
+                while (ends) {
+                    const u64 end = _tzcnt_u64(ends);
+                    ends &= ends - 1;
+                    if (!before) {
+                        start = base + _tzcnt_u64(starts);
+                        starts &= starts - 1;
                     }
+                    before = false;
                     w.emplace_back();
                     W& o = w.back();
                     o.at = start;
-                    o.n = at - start;
-                    word(p, o);
-                    u64 y[2];
-                    memcpy(y, o.x, 16);
-                    o.hash = mix(y[0] ^ (u64)o.bytes << 56, mix(y[1], o.bytes));
+                    o.n = base + end - start;
+                    u8 kind = 0;
+                    if (start >= base) {
+                        const u64 part = _bzhi_u64(~0ull << (start - base), end);
+                        const auto all_of = [&](u64 y) {
+                            return (y & part) == part;
+                        };
+                        if (all_of(mask[SMALL]))
+                            kind = all_of(mask[AF]) ? 'x' : 'l';
+                        else if (all_of(mask[DIGIT]))
+                            kind = 'D';
+                        else if (all_of(mask[LARGE]))
+                            kind = all_of(mask[XF]) ? 'X' : 'U';
+                        else if (all_of(mask[DIGIT] | mask[AF]))
+                            kind = 'H';
+                        else if (all_of(mask[DIGIT] | mask[XF]))
+                            kind = 'I';
+                    }
+                    if (kind) {
+                        const u64 h[2] = {kind | (o.n << 8), 0};
+                        memcpy(o.x, h, 16);
+                        o.bytes = 2;
+                        o.hash = mix(h[0] ^ (2ull << 56), mix(0, 2));
+                    } else {
+                        word(p, o);
+                        u64 y[2];
+                        memcpy(y, o.x, 16);
+                        o.hash = mix(y[0] ^ (u64)o.bytes << 56, mix(y[1], o.bytes));
+                    }
                 }
+                if (starts)
+                    start = base + _tzcnt_u64(starts);
                 before = x >> 63;
             }
         }

@@ -39,8 +39,8 @@ struct Bits {
 // move a line of memory to and fro for each. So the table is cut into regions that a cache holds, the hashes are sorted
 // by them into lists, and the thread that makes a list long sets all its bits at once
 struct Setter {
-    static constexpr u32 LINE = 16, BLOCK = 512, MANY = 2560;  // hashes per line and block, blocks of a long list
-    static constexpr int REGIONS = 11;                         // 2^12 regions of 2 MB for a text of 34 to 69 GB
+    static constexpr u32 LINE = 16, BLOCK = 2048, MANY = 640;  // hashes per line and block, blocks of a long list
+    static constexpr int REGIONS = 9;                          // up to 512 regions of 16 MB for a text of 34 to 69 GB
     struct Block {
         u32 x[BLOCK];
     };
@@ -258,11 +258,29 @@ struct PieceReader {
             f(Pieces::more(x, b));
     }
     template <class F> static void all_fours(const Bits& fours, F f) {
-#pragma omp for schedule(dynamic, 4096)
-        for (u64 i = 0; i < fours.rows / 64; i++)
-            for (u64 w = fours.w[i]; w; w &= w - 1)
-                for (int n = Pieces::SMALL; n <= 4; n++)
-                    small((i << 6 | (u64)__builtin_ctzll(w)) << 32, n, f);
+        static_assert(Pieces::SMALL == 2);
+        // Fours groups all strings sharing the first three bytes in four
+        // consecutive 64-bit words. The first two span 1024 such words.
+#pragma omp for schedule(dynamic, 1)
+        for (u64 a = 0; a < fours.rows / 64; a += 1024) {
+            bool any = false;
+            const u64 e = std::min(fours.rows / 64, a + 1024);
+            for (u64 i = a; i < e; i += 4) {
+                const u64 limit = std::min(i + 4, e);
+                u64 q = 0;
+                for (u64 j = i; j < limit; j++)
+                    q |= fours.w[j];
+                if (!q)
+                    continue;
+                any = true;
+                small(i << 38, 3, f);
+                for (u64 j = i; j < limit; j++)
+                    for (u64 w = fours.w[j]; w; w &= w - 1)
+                        small(((j << 6) | (u64)__builtin_ctzll(w)) << 32, 4, f);
+            }
+            if (any)
+                small(a << 38, 2, f);
+        }
     }
     // f(hash) for the pieces of text, which is without the separators of events, also of those with one of the values
     // of the event; text grows by 64 bytes. A stretch that came before is skipped: with the same values altogether,

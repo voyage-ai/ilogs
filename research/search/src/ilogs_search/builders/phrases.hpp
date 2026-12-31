@@ -34,7 +34,7 @@
 namespace ilogs_search {
 
 struct Phrases {
-    static constexpr u32 W = 16, CUT = 32;
+    static constexpr u32 W = 8, CUT = 32;
     static constexpr u64 FEW = 1 << 25;  // a sequence of fewer phrases is sorted by libsais
     static constexpr u64 LONG = 1024;    // the suffixes of phrases from this length on are put in order once: long_ones
     static_assert(LONG >= 255);          // (what suffixes of these share is not known better than 255: see share)
@@ -71,13 +71,13 @@ struct Phrases {
     // A phrase suffix: with it goes all that its rows need, as far as it fits, so that the phrases are not looked up
     // once more for most of them
     struct Ref {
-        // one row; two; up to 254, or more, all of one phrase; of several phrases
-        enum Kind { ONE, TWO, SOME, MANY, MIXED };
+        // one row; two; up to 254, or more, all of one phrase; of several phrases, merged on demand or in advance
+        enum Kind { ONE, TWO, SOME, MANY, MIXED, MERGED };
         static constexpr u8 WHOLE = 0xFE;  // instead of the byte before it, if it is the phrase; not in the text
         u64 a;  // its place in the text (one of them; TWO: of the first row): 40 | the byte before it: 8 | kind: 3 |
                 // length >> 25, TWO: length: 13
-        u64 b;  // ONE: event. TWO: the events. SOME: first occurrence: 31 | length: 25 | rows: 8. Else: phrase: 31 |
-                // length: 25
+        u64 b;  // ONE: event. TWO: the events. SOME and MERGED: first occurrence: 31 | length: 25 | rows: 8
+                // (255: read the count at that occurrence). Otherwise phrase: 31 | length: 25
         static constexpr u64 PLACES = (1ULL << 40) - 1;
         static u64 place(u64 a) { return a & PLACES; }
         u64 place() const { return place(a); }
@@ -175,11 +175,11 @@ struct Phrases {
         return h ^ h >> 32;
     }
 
-    // whether the W bytes at p repeat after 8 or fewer (of any unit). No phrase starts there: a long run of one byte
-    // would be cut at every byte
+    // whether the W bytes at p repeat after W / 2 or fewer (of any unit). No phrase starts there: a long run of one
+    // byte would be cut at every byte
     bool repeats(const u8* p) const {
         const __m128i x = _mm_loadu_si128((const __m128i*)p);
-        for (u32 s = unit; s <= 8; s += unit)
+        for (u32 s = unit; s <= W / 2; s += unit)
             if (const u32 all = (1u << (W - s)) - 1;
                 (_mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_loadu_si128((const __m128i*)(p + s)))) & all) == all)
                 return true;
@@ -196,32 +196,37 @@ struct Phrases {
         return e > a ? mix(h, x << (64 - 8 * (e - a))) : h;
     }
 
-    // Where phrases may start: a number per byte, from the hashes of the W bytes from there on, of which the last bits
-    // of each leave after W bytes: 1024 at a time. A bit for each that starts one if the text does not repeat there
+    // SplitMix64 on each 8-byte window. Prefer cuts at non-alphanumeric bytes so more phrases end at
+    // a field boundary and share a suffix. The decision depends only on the W bytes starting at the cut.
     struct Starts1024 {
         static constexpr u64 N = 1024;
-        u32 G[256], least;
+        u32 least;
         void find(const u8* t, u64* bits) const {
-            alignas(64) u32 g[N + 64];
-            for (u64 i = 0; i < N + 16; i += 16)
-                _mm512_store_si512(g + i, _mm512_i32gather_epi32(
-                                              _mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i*)(t + i))), G, 4));
-            _mm512_store_si512(g + N + 16, _mm512_setzero_si512());
-            // sums over 2, 4, 8 and 16 bytes
-            const auto twice = [&](u32 k) {
-                for (u64 i = 0; i < N + 16; i += 16)
-                    _mm512_store_si512(g + i, _mm512_add_epi32(_mm512_slli_epi32(_mm512_load_si512(g + i), 2 * k),
-                                                               _mm512_loadu_si512(g + i + k)));
-            };
-            static_assert(W == 16);
-            for (u32 k = 1; k < W; k *= 2)
-                twice(k);
-            const __m512i all = _mm512_set1_epi8((char)0xFF), some = _mm512_set1_epi32((int)least);
+            static_assert(W == 8);
+            const __m512i one = _mm512_set1_epi64(0xbf58476d1ce4e5b9ULL);
+            const __m512i two = _mm512_set1_epi64(0x94d049bb133111ebULL);
+            const __m512i high = _mm512_set1_epi64((u64)least * 25 / 12), low = _mm512_set1_epi64(least / 2);
             for (u64 i = 0; i < N; i += 64) {
-                u64 x = _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(t + i), all);
-                for (u64 k = 0; k < 64; k += 16)
-                    x |= (u64)_mm512_cmplt_epu32_mask(_mm512_load_si512(g + i + k), some) << k;
-                bits[i / 64] = x;
+                const __m512i c = _mm512_loadu_si512(t + i);
+                u64 cuts = _mm512_cmpeq_epi8_mask(c, _mm512_set1_epi8((char)0xFF));
+                const __m512i lower = _mm512_or_si512(c, _mm512_set1_epi8(32));
+                const auto digit =
+                    _mm512_cmplt_epu8_mask(_mm512_sub_epi8(c, _mm512_set1_epi8('0')), _mm512_set1_epi8(10));
+                const auto alpha =
+                    _mm512_cmplt_epu8_mask(_mm512_sub_epi8(lower, _mm512_set1_epi8('a')), _mm512_set1_epi8(26));
+                const u64 preferred = ~(alpha | digit);
+                // Each lane considers one of eight words of the same alignment.
+                for (u64 j = 0; j < 8; j++) {
+                    __m512i x = _mm512_loadu_si512(t + i + j);
+                    x = _mm512_mullo_epi64(_mm512_xor_si512(x, _mm512_srli_epi64(x, 30)), one);
+                    x = _mm512_mullo_epi64(_mm512_xor_si512(x, _mm512_srli_epi64(x, 27)), two);
+                    x = _mm512_and_si512(_mm512_xor_si512(x, _mm512_srli_epi64(x, 31)),
+                                         _mm512_set1_epi64(0xFFFFFFFFULL));
+                    constexpr u64 M = 0x0101010101010101ULL;
+                    const __m512i gate = _mm512_mask_blend_epi64(_pext_u64(preferred >> j, M), low, high);
+                    cuts |= _pdep_u64(_mm512_cmplt_epu64_mask(x, gate), M) << j;
+                }
+                bits[i / 64] = cuts;
             }
         }
     };
@@ -264,14 +269,8 @@ struct Phrases {
     // 1. the phrases, about `every` units long, and their hashes to `hash`
     void cut(Big<u64>& hash, u64 every) {
         Starts1024 s;
-        u64 x = 88172645463325252ULL;
-        for (u32& g : s.G) {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            g = x >> 16;
-        }
-        s.least = ~0u / every * unit;
+        // Recursive passes test once per 4-byte symbol, targeting a cut every 24 symbols.
+        s.least = unit == 1 ? ~0u / every : ~0u / (every * 24 / CUT);
         constexpr u64 C = 1 << 24;
         const u64 nc = (n + C - 1) / C;
 #pragma pack(push, 4)
@@ -732,7 +731,9 @@ struct Phrases {
         };
         u32 before = 0, here = gap(0);
         for (u64 g = 0; g * GAP < k; g++) {
-            const u32 after = gap(g + 1), most = std::max(W, std::max(before, std::max(here, after)));
+            // At least W bytes already agree. Even outside the heavy nodes we need the rest through SHORT.
+            const u32 after = gap(g + 1);
+            const u32 most = std::max(Listing::SHORT - W, std::max(before, std::max(here, after)));
             for (u64 x = g * GAP, e = std::min(k - 1, x + GAP); x < e; x += FEW) {
                 const u64 z = std::min(e, x + FEW);
                 for (u64 j = z; j < std::min(k, z + FEW); j++)
@@ -893,10 +894,11 @@ struct Phrases {
         range.assign(1, 0);
         split.clear();
         u64 i = 0, in_range = 0, before = 0;
-        // What was read off takes memory (the BWT, events and strings), and every range costs a look at all phrases. So
-        // the first ranges are the largest
+        // Each range costs a pass over all phrases. Start smaller while the other builders still hold
+        // the original text, then allow larger lists until the BWT, events and strings need the room.
         const auto most = [&] {
-            const double bytes = (1.8 - 1.2 * before / (some.size() + 1)) * n - (double)d * sizeof(Source);
+            const double fraction = before || unit > 1 ? 1.8 - 1.2 * before / (some.size() + 1) : 0.75;
+            const double bytes = fraction * n - (double)d * sizeof(Source);
             return std::max(bytes, 4e9) / sizeof(Listed) / every;
         };
         std::vector<u64> size;  // of every bucket, in the sample
@@ -1254,6 +1256,7 @@ struct Phrases {
         occurrences(sequence);
         tm.step("occurrences of the phrases");
         groups();
+        materialize();
         tm.step("groups");
         sources();
         tm.step("phrases by place");
@@ -1283,6 +1286,7 @@ struct Phrases {
 #pragma omp parallel num_threads(threads)
         {
             std::vector<Group> own;
+            std::vector<Segment> local;
 #pragma omp for schedule(dynamic, 16384) nowait
             for (u64 q = 0; q < d; q++) {
                 const u32 least = std::max(common[q], W);
@@ -1293,6 +1297,9 @@ struct Phrases {
                     if (c < low) {
                         if (e > q + 1 && rows >= OFTEN)
                             own.push_back({(u32)q, (u32)(e - q), low, rows, 0});
+                        const u32 floor = std::max(c, least);
+                        if (unit == 1 && e > q + 1 && rows >= 4 && rows < OFTEN && low - floor >= 4)
+                            local.push_back({(u32)q, floor, low, (u32)rows, 0, 0});
                         low = c;
                     }
                     if (e < d)
@@ -1300,7 +1307,10 @@ struct Phrases {
                 }
             }
 #pragma omp critical
-            group.insert(group.end(), own.begin(), own.end());
+            {
+                group.insert(group.end(), own.begin(), own.end());
+                segments.insert(segments.end(), local.begin(), local.end());
+            }
         }
         // a phrase may be in many groups, each inside the next: the largest are kept, up to some rows per phrase
         const auto all = [&] {
@@ -1434,6 +1444,8 @@ struct Phrases {
         }
     }
     u64 rows_of(const Ref& r) const {  // how many
+        if (r.kind() == Ref::MERGED)
+            return r.some() < 255 ? r.some() : merged[r.number()].rank;
         if (r.kind() < Ref::MANY)
             return r.kind() == Ref::SOME ? r.some() : r.kind() + 1;
         u64 q = r.number(), k = times(q);
@@ -1507,6 +1519,80 @@ struct Phrases {
         const u8* share;         // the bytes that each shares with the one before; 255: or more. Not of the first one
         u64 n, row;              // row: the first of theirs
     };
+    // When the same phrases share several suffix lengths (low, high], their occurrences have the same
+    // rank order for all of them. Keep one merge per such interval. Large groups already have turns.
+    struct Segment {
+        u32 q, low, high, rows, at, link;
+    };
+    Big<u32> heads;
+    Big<Occurrence> merged;
+    std::vector<Segment> segments;
+
+    void materialize() {
+        if (segments.empty())
+            return;
+        // Drop the shortest intervals first. Keep at most m entries, so every offset fits in Ref's 31 bits.
+        u64 width = 4;
+        for (;; width *= 2) {
+            u64 requested = 0;
+            for (const Segment& s : segments)
+                if (s.high - s.low >= width)
+                    requested += s.rows;
+            if (requested <= m)
+                break;
+        }
+        heads.make(d);
+        u64 total = 0, count = 0;
+        for (const Segment s : segments) {
+            if (s.high - s.low < width)
+                continue;
+            segments[count++] = {s.q, s.low, s.high, s.rows, (u32)total, heads[s.q]};
+            heads[s.q] = (u32)count;
+            total += s.rows;
+        }
+        segments.resize(count);
+        merged.make(total);
+#pragma omp parallel num_threads(threads)
+        {
+            Mixed x;
+#pragma omp for schedule(dynamic, 128)
+            for (u64 i = 0; i < count; i++) {
+                const Segment& s = segments[i];
+                // Only the longest suffix can have different preceding bytes. mixed() collects them there.
+                const Ref r{(u64)Ref::MIXED << 48 | (u64)(s.high >> 25) << 51, (u64)s.q | (u64)(s.high & 0x1FFFFFF)
+                                                                                              << 31};
+                const u64 k = mixed(r, x);
+                if (k != s.rows)
+                    std::abort();
+                if (k >= HAVE) {
+                    for (u64 j = 0; j < k; j++)
+                        x.ends[j] = x.sorted[j].end();
+                    shared(x.ends.data(), k, x.same.data());
+                    for (u64 j = 1; j < k; j++)
+                        x.sorted[j].set_same(x.same[j]);
+                }
+                x.sorted[0].rank = (u32)k;  // ranks are no longer needed after the merge
+                memcpy(merged + s.at, x.sorted.data(), k * sizeof(Occurrence));
+            }
+        }
+    }
+
+    Ref collapse(const Ref& r) const {
+        if (r.kind() != Ref::MIXED || !heads.p)
+            return r;
+        const u32 l = r.length();
+        for (u32 i = heads[r.number()]; i; i = segments[i - 1].link) {
+            const Segment& s = segments[i - 1];
+            if (l > s.high || l <= s.low)
+                continue;
+            const u64 a = (r.a & ~((7ULL << 48) | (255ULL << 40))) | ((u64)Ref::MERGED << 48) |
+                          ((u64)(l == s.high ? Ref::WHOLE : r.before()) << 40);
+            const u64 b = (r.b & ~0x7FFFFFFFULL) | s.at | ((u64)std::min(255u, s.rows) << 56);
+            return {a, b};
+        }
+        return r;
+    }
+
     // The rows of these suffixes: rows(first row, how many, their occurrences, the byte before all of them or -1 if
     // each has its own, length of the suffix, its first 8 bytes); and the frequent strings. Returns the row after
     template <class Rows> u64 read(const Sorted& v, Prefixes* strings, Prefixes::Block* B, Mixed& x, Rows& rows) const {
@@ -1518,7 +1604,9 @@ struct Phrases {
         for (u64 i = 0; i < v.n; i++) {
             if (i + 32 < v.n) {
                 const Ref r{v.a[i + 32], v.b[i + 32]};
-                if (r.kind() == Ref::SOME)
+                if (r.kind() == Ref::MERGED)
+                    __builtin_prefetch(merged + r.number());
+                else if (r.kind() == Ref::SOME)
                     __builtin_prefetch(occ + r.number());
                 else if (r.kind() > Ref::SOME)
                     __builtin_prefetch(phrase + r.number());
@@ -1526,11 +1614,11 @@ struct Phrases {
                     __builtin_prefetch(common + r.number() + 1);
             }
             if (i + 16 < v.n)
-                if (const Ref r{v.a[i + 16], v.b[i + 16]}; r.kind() > Ref::SOME)
+                if (const Ref r{v.a[i + 16], v.b[i + 16]}; r.kind() > Ref::SOME && r.kind() != Ref::MERGED)
                     __builtin_prefetch(first(r.number()));
             const Ref r{v.a[i], v.b[i]};
             const u64 text = v.key[i];
-            const bool one = r.kind() != Ref::MIXED;  // of one phrase
+            const bool one = r.kind() != Ref::MIXED;  // one ready list of occurrences
             // (the second one is at another place, which nobody asks for: source_of)
             const Occurrence few[2] = {{r.place(), r.event(), 0}, {r.place() | 1, r.second(), 0}};
             const Occurrence* o = few;
@@ -1539,7 +1627,10 @@ struct Phrases {
             if (r.kind() > Ref::TWO) {
                 l = r.length();
                 k = one ? rows_of(r) : mixed(r, x);
-                o = !one ? x.sorted.data() : r.kind() == Ref::SOME ? occ + r.number() : first(r.number());
+                o = r.kind() == Ref::MERGED ? merged + r.number()
+                    : !one                  ? x.sorted.data()
+                    : r.kind() == Ref::SOME ? occ + r.number()
+                                            : first(r.number());
             }
             u32 same = 0;
             for (u64 at = 0, h = k; at < k; at += h) {  // those of a group piece by piece
@@ -1561,7 +1652,7 @@ struct Phrases {
                         B->begin(row, p);
                     else {
                         if (s < 32)
-                            strings->start(*B, row, p, s, thread);
+                            strings->start(*B, row, p, thread);
                         strings->range(*B, row, before, s, thread);
                     }
                     before = p;
@@ -1579,14 +1670,12 @@ struct Phrases {
                             continue;
                         same = s;
                         if (s < 32)
-                            strings->start(*B, row + at + j, o[j].end() - l, s, thread);
+                            strings->start(*B, row + at + j, o[j].end() - l, thread);
                         strings->range(*B, row + at + j, j ? o[j - 1].end() - l : before, s, thread);
                     }
                 } else if (k > 1) {
                     const u32 length = r.kind() == Ref::TWO ? r.length_of_two() : l;
                     strings->range(*B, row + 1, before, std::min(CAP, length), thread);
-                    if (length < Listing::SHORT)
-                        strings->range_of_few(*B, row + 1, before, length, thread);
                 }
                 if (r.kind() != Ref::TWO)
                     before = o[h - 1].end() - l;
@@ -1638,7 +1727,8 @@ struct Phrases {
                         }
                     }
                     each_suffix(source[i], lo, hi, [&](u64 k1, u64 k2, const Ref& r) {
-                        to.put(shelf_of(key_of(k1, k2)) - s0, {k1, k2, r}, rows_of(r));
+                        const Ref v = collapse(r);
+                        to.put(shelf_of(key_of(k1, k2)) - s0, {k1, k2, v}, rows_of(v));
                     });
                 }
                 _mm_sfence();
@@ -1737,6 +1827,9 @@ struct Phrases {
         phrase.drop();
         common.drop();
         occ.drop();
+        merged.drop();
+        heads.drop();
+        segments.clear();
         turn.drop();
         source.drop();
     }

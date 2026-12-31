@@ -303,7 +303,15 @@ static void write_early(Stage1& st, u64 S, int threads) {
     delete hp;
     st.text = std::async(std::launch::async, [&st, f = o + "/text.bin"] {
         const FilePieces to(f, st.n - 1);
-        put_all(to, st.T, st.n - 1, 1);
+        // Once written, each whole page can replace its private copy in the suffix sort.
+        // Keep the partial page private for the sentinel and padding beyond the text.
+        constexpr u64 C = 1ULL << 30;
+        for (u64 a = 0; a < st.n - 1; a += C) {
+            const u64 bytes = std::min(st.n - 1 - a, C);
+            to.put(st.T + a, bytes, a);
+            if (bytes >= 4096)
+                as_file(to.fd, st.T + a, a, bytes / 4096 * 4096);
+        }
         to.close();
         printf("[text] %s\n", f.c_str());
         fflush(stdout);
@@ -339,6 +347,7 @@ static void write_tree_from(const Stage1& st, const Header& h, const u8* L, Node
     s.bwt.marks = true;
     call.rows = [&] {
         s.row_events.set(table.get());
+        s.row_events.bind(s.bwt, s.h.C);
         malloc_trim(0);  // the pass over the rows needs the most: before it goes back what the threads have freed
     };
     write_tree_files(dir, s, std::move(nodes), std::move(few), NODE_ROWS, NODE_DEPTH, threads, Options(), call);
@@ -389,7 +398,29 @@ static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBloc
             fflush(stdout);
         };
         TreeCalls call;
-        call.passed = rows_there;
+        const bool together = all && Options().events;
+        std::vector<u8> passed(together ? rows.kept.check.size() : 0, 0);
+        std::atomic<bool> bad_frame{false};
+        if (together) {
+            call.inspect = [&](u64 a, u32* ids, u64 m) {
+                constexpr u64 BLOCK = KeptEvents::BLOCK;
+                const u64 b = a / BLOCK;
+                if (a % BLOCK || b >= passed.size() || m != std::min(BLOCK, s.h.n - a) ||
+                    __atomic_exchange_n(&passed[b], 1, __ATOMIC_RELAXED) ||
+                    KeptEvents::checksum(ids, m) != rows.kept.check[b]) {
+                    bad_frame = true;
+                    // Avoid indexing external tables with unverified IDs before exiting the parallel region.
+                    std::fill(ids, ids + m, 0);
+                }
+            };
+            call.passed = [&] {
+                if (bad_frame || std::find(passed.begin(), passed.end(), 0) != passed.end())
+                    throw std::runtime_error("rows: mismatched or missing block in row pass");
+                printf("[step] checked %llu row blocks during tree pass\n", (unsigned long long)passed.size());
+                rows_there();
+            };
+        } else
+            call.passed = rows_there;
         call.rows_read = [&] {
             ready.get();
             b.drop();
@@ -406,16 +437,16 @@ static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBloc
             tree = std::async(std::launch::async, write_tree_from, std::cref(st), std::cref(s.h), L,
                               Prefixes::together(strings->nodes), Prefixes::together(strings->few), table.get_future(),
                               threads, call);
+            // The tree owns the two packed lists. The concurrent writer uses only filter.
+            strings->drop();
             tm.step("frequent strings");
         }
         b.make();
         tm.step("rows.bin");
-        if (all) {
+        if (all)
             table.set_value(b.file);
-            strings->drop();
-        }
-        b.write(st.job.out);
-        tm.step("rows.bin checked, written");
+        b.write(st.job.out, together);
+        tm.step(together ? "rows.bin written" : "rows.bin checked, written");
         lists.get();
         index.get();  // who waits for the rows (ilogs_heavy) opens the text index too
         tm.step("lists and index waited for");

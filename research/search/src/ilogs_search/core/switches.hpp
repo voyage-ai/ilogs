@@ -43,6 +43,9 @@ struct Switches {
     // ILOGS_SCAN=1 or 2, for tests: that table always, or in turns with the automaton (0: where it is measured to be
     // faster, so that a fault of one of the two shows at random)
     int scan = (int)number("ILOGS_SCAN", 0);
+    // ILOGS_GAPS=0, 1 or 2: expressions 64 places at a time (gaps.hpp) never, where a repeat with a large count makes
+    // many states, or always where it can
+    int gaps = (int)number("ILOGS_GAPS", 1);
     // ILOGS_REGEX_STEPS, ILOGS_REGEX_MOST: the steps that one event, and that all events of a search, may take for what
     // the automata cannot decide (pcre.hpp; 0: the default)
     u64 regex_steps = number("ILOGS_REGEX_STEPS", 0);

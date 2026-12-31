@@ -1,12 +1,10 @@
 // The BWT of the text in runs (wt.bin), for repetitive text: rank of a byte and the byte of a row, which is all
 // that backward search and the walk from a row to its text position need.
 //   wt.bin = super table | block pointers | blocks
-//   super table  for every 65536 rows, 256 x u64: count of each byte in all earlier rows (56 bits) << 8 | its index
-//                among the bytes that occur in these rows (255: none; over 255 different bytes cannot happen: the
-//                builder guards 0xFF)
+//   super table  per 65536 rows, each u64 holds a 40-bit global prefix, 12-bit local counter offset,
+//                4-bit width minus one, and 8-bit symbol index (255 = absent).
 //   pointers     u32 per block of 1024 rows, in units of 16 bytes
-//   block        u16 runs (0xFFFF: raw) | u16 number of local bytes | u16 counts of the local bytes since the start
-//                of the 65536 rows | u8 run heads, u8 run lengths - 1 (a longer run is split), or 1024 raw bytes
+//   block        marks | u16 runs (0xFFFF: raw) | u16 number of count words | packed counts | run data
 // A rank reads the super entry and the pointer (independent of each other), then the block (a few adjacent lines).
 #pragma once
 #include "core/disk.hpp"
@@ -21,6 +19,20 @@ static inline u64 rl_blocks(u64 n, u64 block_rows) {
     return n / block_rows + 1;
 }
 struct RunLengthBwt {
+    static inline uint32_t runs_of(const u8* b) { return ((const uint16_t*)b)[0]; }
+    static inline uint32_t run_bytes(uint32_t n, uint32_t raw, const u8*) { return n == 0xffff ? raw : 2 * n; }
+    struct Lengths {
+        // One byte per run, containing its length minus one, immediately after the symbols.
+        static inline const u8* get(const u8*, const u8* h, uint32_t n) { return n == 0xffff ? nullptr : h + n; }
+    };
+    // A 32-bit load covers any 1..16-bit counter at any bit position.
+    static inline uint32_t local(const u8* b, u64 e) {
+        const uint32_t off = (e >> 12) & 4095;
+        uint32_t x;
+        memcpy(&x, b + 4 + (off >> 3), 4);
+        return _bzhi_u32(x >> (off & 7), ((e >> 8) & 15) + 1);
+    }
+
     const u64* supers = nullptr;
     const uint32_t* pointers = nullptr;
     // The same in a fourth of the memory (open.bin), for files on a disk: 60 blocks per line, the pointer of the first
@@ -166,41 +178,49 @@ struct RunLengthBwt {
         const u64 e = supers[(i / RSB) * 256 + c];
         const uint32_t x = e & 255;
         if (x == 255)
-            return e >> 8;
+            return e >> 24;
         const u8* b = block_runs(i);
-        return (e >> 8) + ((const uint16_t*)b)[2 + x] + scan(b, (uint32_t)(i & (block_rows - 1)), c);
+        return (e >> 24) + RunLengthBwt::local(b, e) + scan(b, (uint32_t)(i & (block_rows - 1)), c);
     }
     // byte of row i and its occurrences in the block before i; the rest of the rank is head(c, i), which reads another
     // line
     inline u8 sym_in(u64 i, u64& in) const {
         const u8* b = block_runs(i);
-        const uint32_t nr = ((const uint16_t*)b)[0], o = (uint32_t)(i & (block_rows - 1));
+        const uint32_t nr = RunLengthBwt::runs_of(b), o = (uint32_t)(i & (block_rows - 1));
         const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
         if (nr == 0xFFFF) {
             const u8 c = h[o];
             in = count_raw(h, o, c);
             return c;
         }
-        const u8* l = h + nr;
+        Lengths tmp;
+        const u8* l = tmp.get(b, h, nr);
         uint32_t at;
         const uint32_t k = find_run(l, nr, o, at);
         const u8 c = h[k];
         in = count_runs(h, l, k, c) + (o - at);
         return c;
     }
+    inline u64 prefix(u8 c, u64 i) const {
+        const u64* p = supers + (i / RSB) * 256 + c;
+        also_read(p);
+        const u64 e = *p;
+        return (e >> 24) + ((e & 255) == 255 ? 0 : local(block_runs(i), e));
+    }
     inline u64 head(u8 c, u64 i) const {
         also_read(&supers[(i / RSB) * 256 + c]);
         const u64 e = supers[(i / RSB) * 256 + c];
-        return (e >> 8) + ((const uint16_t*)block_runs(i))[2 + (e & 255)];
+        return (e >> 24) + RunLengthBwt::local(block_runs(i), e);
     }  // c occurs near i
     inline u8 sym(u64 i) const {
         const u8* b = block_runs(i);
-        const uint32_t nr = ((const uint16_t*)b)[0], o = (uint32_t)(i & (block_rows - 1));
+        const uint32_t nr = RunLengthBwt::runs_of(b), o = (uint32_t)(i & (block_rows - 1));
         const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
         if (nr == 0xFFFF)
             return h[o];
         uint32_t at;
-        return h[find_run(h + nr, nr, o, at)];
+        Lengths tmp;
+        return h[find_run(tmp.get(b, h, nr), nr, o, at)];
     }
     inline void fetch_counts(u8 c, u64 i) const {
         hint(supers + (i / RSB) * 256 + c);

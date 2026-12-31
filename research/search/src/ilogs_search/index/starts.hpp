@@ -77,6 +77,9 @@ struct Starts {
         }
     }
     bool has(u32 L) const { return h && L <= 32 && h->lens >> L & 1; }
+    // A partial length has an entry only when the prefix does not
+    // already name its block. Query the key and the prefix together.
+    bool partial(size_t m) const { return h && m > 8 && m <= 32 && (h->pad >> 63) && (h->pad >> m & 1); }
     static constexpr u32 NONE = ~0u;
     // the first such place, or NONE
     u32 place(u64 g, const u8* x) const {

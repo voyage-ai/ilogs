@@ -128,11 +128,12 @@ struct Before {
     }
     // adds the first rows of a block, by byte, for the bytes of `may`
     static void count(const u8* b, u32 to, const u64* may, u32* n) {
-        const u32 nr = ((const uint16_t*)b)[0];
+        const u32 nr = RunLengthBwt::runs_of(b);
         const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
         const __m512i set = _mm512_broadcast_i64x4(_mm256_loadu_si256((const __m256i*)may));
         const bool raw = nr == 0xFFFF;
-        const u8* const l = h + nr;
+        RunLengthBwt::Lengths tmp;
+        const u8* const l = tmp.get(b, h, nr);
         u32 at = to, k = to;
         if (!raw)
             k = RunLengthBwt::find_run(l, nr, to, at);
@@ -166,8 +167,7 @@ struct Before {
     static u64 rank(const Shard& s, u64 row, u8 c, u32 n) {
         also_read(&s.bwt.supers[row / RSB * 256 + c]);
         const u64 e = s.bwt.supers[row / RSB * 256 + c];
-        return s.h.C[c] + (e >> 8) +
-               ((e & 255) == 255 ? 0 : ((const uint16_t*)s.bwt.block_runs(row))[2 + (e & 255)] + n);
+        return s.h.C[c] + (e >> 24) + ((e & 255) == 255 ? 0 : RunLengthBwt::local(s.bwt.block_runs(row), e) + n);
     }
 };
 

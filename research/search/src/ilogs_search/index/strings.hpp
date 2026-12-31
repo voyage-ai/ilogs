@@ -252,6 +252,11 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, One& o) {
         o.occ = o.H.count();
         return;
     }
+    if (!g_on_disk && s.starts.partial(m) && Listing::fits(q, m)) {
+        Listing::Hit x;
+        if (s.partial_key(q, (u32)m, x))
+            return listed(x);
+    }
     const auto tree = [&] {
         return (o.number = s.record_of(q, m, o.occ)) != Listing::NO_RECORD;
     };
@@ -308,8 +313,15 @@ static inline void find_one(const Shard& s, const u8* q, size_t m, One& o) {
 // The rows of a common string of a length that a table has, in memory: found with a few looks, no search. False: it is
 // rare, or of another length
 static inline bool count_at_once(const Shard& s, const u8* q, size_t m, u64& rows) {
-    if (g_on_disk || g_params.tree != 1 || (m >= 4 && !s.starts.has((u32)std::min<size_t>(m, 33))))
+    if (g_on_disk || g_params.tree != 1)
         return false;
+    if (m >= 4 && !s.starts.has((u32)std::min<size_t>(m, 33))) {
+        Listing::Hit x;
+        if (!s.starts.partial(m) || !Listing::fits(q, m) || !s.partial_key(q, (u32)m, x))
+            return false;
+        rows = x.hi - x.lo;
+        return true;
+    }
     if (m < 4)
         return s.tables.rows(q, m, rows);
     const u64 g = Starts::hash(q, (u32)m);

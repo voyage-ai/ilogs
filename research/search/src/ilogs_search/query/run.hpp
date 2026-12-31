@@ -218,7 +218,25 @@ inline u64 Runner::stored_events(const Plan& p, Out& o, std::vector<u64>& d, std
     }
     if (!rows_of.empty()) {
         std::vector<u32> part;
-        s.docs_of(rows_of.data(), rows_of.size(), part);
+        if (horizon && s.newest.of64) {
+            Ranges useful;
+            for (const auto& r : rows_of) {
+                for (u64 a = r.first; a < r.second;) {
+                    const u64 b = std::min(r.second, (a / 64 + 1) * 64);
+                    also_read(s.newest.of64 + a / 64);
+                    if (s.newest.of64[a / 64] >= horizon) {
+                        if (!useful.empty() && useful.back().second == a)
+                            useful.back().second = b;
+                        else
+                            useful.push_back({a, b});
+                    }
+                    a = b;
+                }
+            }
+            rows_of.swap(useful);
+        }
+        if (!rows_of.empty())
+            s.docs_bag(rows_of.data(), rows_of.size(), part);
         d.insert(d.end(), part.begin(), part.end());
     }
     // those below the horizon are of no use
@@ -280,6 +298,98 @@ inline bool Runner::rx_by_rows(const Plan& p) const {
                  : rx_plan(cost::RX_NEWEST_STEPS, cost::RX_NEWEST_FOLLOW, cost::RX_NEWEST_LIMIT_S);
 }
 
+// An unanchored repetition of a single ASCII set matches iff a run
+// at least this long occurs wholly inside one event. Respect all existing
+// restrictions on supported regular expressions. Other shapes use the planner.
+inline bool class_count(const Query& q, const Shard& s, Out& o) {
+#if defined(__AVX512VBMI__) && defined(__BMI2__)
+    if (!q.count || q.k || q.probe || q.every || q.fz || !q.group.empty() || !q.none.empty() || !q.all.empty() ||
+        q.f.k != Filt::ALL || q.f.dead || q.T != 1 || !q.re || !q.rx || !q.rx->fw || !q.rx->ok || q.rx->far ||
+        q.rx->behind || q.rx->one || q.rx->any || q.rx->never || s.text.z || s.text.parts.size() != 1 ||
+        s.text.base[0] || q.f.d0 >= q.f.d1 || q.f.d1 > s.h.ndocs)
+        return false;
+    const auto& t = q.rx->T;
+    const auto& root = t.t[t.root];
+    BSet set;
+    u32 len = 0;
+    const auto append = [&](const RxTree::Node& p, u32 times) {
+        if (p.k != RxTree::SET || times > 32 || !times || len + times > 32)
+            return false;
+        const auto a = p.s & t.P;
+        if (len && !(a == set))
+            return false;
+        set = a;
+        len += times;
+        return true;
+    };
+    const auto visit = [&](int i) {
+        const auto& x = t.t[i];
+        if (x.k == RxTree::REP && x.v.size() == 1 && x.hi >= x.lo)
+            return append(t.t[x.v[0]], x.lo);
+        return append(x, 1);
+    };
+    if (root.k == RxTree::CAT) {
+        for (int i : root.v)
+            if (!visit(i))
+                return false;
+    } else if (!visit(t.root))
+        return false;
+    alignas(64) u8 table[128] = {};
+    u64 mass = 0;
+    long double squares = 0;
+    int nbytes = 0;
+    for (int i = 0; i < 256; i++)
+        if (set.has((u8)i)) {
+            if (i >= 128)
+                return false;
+            table[i] = 0xff;
+            nbytes++;
+            const auto frequency = s.h.C[i + 1] - s.h.C[i];
+            mass += frequency;
+            squares += (long double)frequency * frequency;
+        }
+    // A selective pattern should keep using the suffix index.
+    // A wide set may still have only one or two frequent bytes. In that
+    // case the existing search has few likely branches to examine.
+    if (len < 3 || nbytes < 16 || mass * 5 < s.h.n || (long double)mass * mass < 10 * squares)
+        return false;
+    const __m512i lo = _mm512_load_si512(table), hi = _mm512_load_si512(table + 64);
+    const u64 end = s.text.end(), stride = 65 - len;
+    const u8* const text = s.text.parts[0]->p;
+    u64 count = 0;
+    for (u64 d = q.f.d0; d < q.f.d1; d++) {
+        const u64 from = s.doc_start[d] + 1, to = d + 1 < s.h.ndocs ? s.doc_start[d + 1] : end;
+        if (to < from || to > end)
+            throw std::runtime_error("invalid event range");
+        u64 hinted = 0;
+        for (u64 i = from; i + len <= to; i += stride) {
+            if (g_on_disk && std::min(i + 64, to) > hinted) {
+                hinted = std::min(to, i + 16384);
+                hint_pages(text + i, hinted - i);
+            }
+            const u64 valid = _bzhi_u64(~0ULL, (u32)std::min<u64>(64, to - i));
+            const __m512i v = _mm512_maskz_loadu_epi8(valid, text + i);
+            u64 m = valid & ~_mm512_movepi8_mask(v) & _mm512_movepi8_mask(_mm512_permutex2var_epi8(lo, v, hi));
+            // After doubling, bit 1 means all positions in a window match.
+            u32 k = 1;
+            while (k + k <= len) {
+                m &= m >> k;
+                k += k;
+            }
+            if (m & (m >> (len - k))) {
+                count++;
+                break;
+            }
+        }
+    }
+    o.docs = count;
+    o.plan = "class runs";
+    return true;
+#else
+    return false;
+#endif
+}
+
 // An expression with an automaton that runs forward: the quick ways first, then the plan of its rows (P), which
 // answers counts and groups (by_rx). True: o is the answer.
 inline bool Runner::regex_first(Plan& p, Out& o) {
@@ -312,6 +422,8 @@ inline bool Runner::regex_first(Plan& p, Out& o) {
         by_rx(o, p.group, force);
         return true;
     }
+    if (all && !force && !rx_off() && !P.ok && class_count(q, s, o))
+        return true;
     P.ok = P.ok || rx_by_rows(p);
     trace(p, "covers");
     if (switches().trace)
@@ -603,7 +715,7 @@ inline void Runner::count_all(Plan& p, Gate& gate, Out& o) {
         o.plan += "|scan";
     if (lists && !found_rest.empty()) {
         std::vector<u32> part;
-        s.docs_of(found_rest.data(), found_rest.size(), part);
+        s.docs_bag(found_rest.data(), found_rest.size(), part);
         rest_set = EvSet::get(n);
         for (u32 d : part)
             rest_set->add(d);

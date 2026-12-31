@@ -116,7 +116,10 @@ struct SetBuilder {
         q.assign(1, i);
         seen[i] = i;
         o.clear();
-        for (size_t k = 0; k < q.size() && o.size() < most; k++)
+        // References change the representation, never the event set. Bound work
+        // even if many neighboring nodes point to the same candidate lists.
+        constexpr size_t stop = 96;
+        for (size_t k = 0; k < q.size() && k < stop && o.size() < most; k++)
             for (int y : {up[q[k]], suf[q[k]]})
                 if (y >= 0 && seen[y] != i) {
                     seen[y] = i;

@@ -305,14 +305,15 @@ struct Variants {
             return;
         }
         const auto runs = [&](const u8* b, u32 to, u32* n) {
-            const u32 nr = ((const uint16_t*)b)[0];
+            const u32 nr = RunLengthBwt::runs_of(b);
             const u8* h = b + 4 + 2 * ((const uint16_t*)b)[1];
             if (nr == 0xFFFF) {
                 for (u32 i = 0; i < to; i++)
                     n[h[i]]++;
                 return;
             }  // the first rows of a block, by byte
-            const u8* l = h + nr;
+            RunLengthBwt::Lengths tmp;
+            const u8* l = tmp.get(b, h, nr);
             for (u32 i = 0, at = 0; at < to; i++) {
                 const u32 e = std::min(at + l[i] + 1, to);
                 n[h[i]] += e - at;
@@ -327,8 +328,8 @@ struct Variants {
         for (size_t i = 0; i < n; i++) {
             const u8 c = cs[i];
             const u64 e = H[c], e2 = H2[c];
-            const u64 a = (e >> 8) + ((e & 255) == 255 ? 0 : ((const uint16_t*)b)[2 + (e & 255)]) + x[c],
-                      z = (e2 >> 8) + ((e2 & 255) == 255 ? 0 : ((const uint16_t*)b2)[2 + (e2 & 255)]) + y[c];
+            const u64 a = (e >> 24) + ((e & 255) == 255 ? 0 : RunLengthBwt::local(b, e)) + x[c],
+                      z = (e2 >> 24) + ((e2 & 255) == 255 ? 0 : RunLengthBwt::local(b2, e2)) + y[c];
             if (a < z)
                 f(c, s.h.C[c] + a, s.h.C[c] + z);
         }
@@ -370,6 +371,7 @@ struct Variants {
     };  // a place: b: its bit, S: bytes before it that are unchanged; set: bytes that can come next there; o, y: the
         // look after that
     struct Cur {
+        RunLengthBwt::Lengths tmp;
         Nd a;
         u32 id, n, x[4], np;
         u64 at, U, pl[4], ok[4], R[3];
@@ -434,7 +436,7 @@ struct Variants {
     // rows in one block: which runs hold them, and for a byte before n of them its rows in the block before them
     void runs(Cur& q) const {
         const u8* b = s.bwt.block_runs(q.a.lo);
-        const u32 nr = ((const uint16_t*)b)[0], o = (u32)(q.a.lo & (s.bwt.block_rows - 1)),
+        const u32 nr = RunLengthBwt::runs_of(b), o = (u32)(q.a.lo & (s.bwt.block_rows - 1)),
                   e = o + (u32)(q.a.hi - q.a.lo);
         q.h = b + 4 + 2 * ((const uint16_t*)b)[1];
         q.l = nullptr;
@@ -443,7 +445,7 @@ struct Variants {
         q.d = q.over = 0;
         if (nr == 0xFFFF)
             return;
-        const u8* l = q.l = q.h + nr;
+        const u8* l = q.l = q.tmp.get(b, q.h, nr);
         u32 at;
         u32 k = q.k0 = RunLengthBwt::find_run(l, nr, o, at);
         q.d = o - at;
@@ -624,7 +626,8 @@ struct Variants {
                 for (u64 r : {q.a.lo, q.a.hi}) {
                     const u8 *blk = V.block_runs(r), *b0 = V.block_start(r);
                     const u32 nr = ((const uint16_t*)blk)[0];
-                    const u8* e = blk + 4 + 2 * ((const uint16_t*)blk)[1] + (nr == 0xFFFF ? V.block_rows : 2 * nr);
+                    const u8* e = blk + 4 + 2 * ((const uint16_t*)blk)[1] +
+                                  RunLengthBwt::run_bytes(nr, V.block_rows, blk + 4 + 2 * ((const uint16_t*)blk)[1]);
                     for (const u8* x = b0 + 384; x < e; x += 64)
                         hint(x);
                     if (q.one)

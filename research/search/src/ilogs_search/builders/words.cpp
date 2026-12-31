@@ -567,7 +567,14 @@ struct WordsBuilder {
             for (auto& p : piles->pile)
                 size[k].first += p.n[k];
         }
-        std::sort(size.rbegin(), size.rend());
+        // Finish whole groups earlier, so their postings can be returned before the remaining
+        // buckets are sorted. Start with the group of the largest bucket.
+        std::array<u64, Piles::GROUPS> largest{};
+        for (auto [n, k] : size)
+            largest[k / piles->per] = std::max(largest[k / piles->per], n);
+        std::sort(size.begin(), size.end(), [&](const auto& a, const auto& b) {
+            return std::tie(largest[a.second / piles->per], a) > std::tie(largest[b.second / piles->per], b);
+        });
 #pragma omp parallel for schedule(dynamic, 1) num_threads(T)
         for (int i = 0; i < B; i++)
             fill_bucket(size[i].second);
@@ -752,6 +759,9 @@ struct WordsBuilder {
                   ab = place(h.nblocks * sizeof(WdBlock)), ap = place(h.ntops * tsize), ar = place(rf.size() * 8),
                   al = place(h.lists + 8), aof = place(of.size() * 4), ao = place(h.nones * sizeof(WdOne)),
                   ad = place(h.data + 64);
+        const u64 size16 = (nz + 1023) / 1024 * 64;
+        std::vector<u8> maximum(h.stored_max ? size16 * h.ntops : 0);
+        const u64 tail = place(maximum.size());
         const FilePieces file(fn, end);
         const auto put = [&](const void* p, u64 n, u64 to) {
             file.put(p, n, to);
@@ -780,6 +790,14 @@ struct WordsBuilder {
             put(o.d.data(), o.d.size(), ad + a.d);
             o.d.resize(o.d.size() + 64);
             put(o.z.data(), o.z.size(), ap + a.p * tsize);
+            if (h.stored_max) {
+                for (u64 i = 0; i < o.z.size() / tsize; i++) {
+                    const u8* x = o.z.data() + i * tsize;
+                    u8* y = maximum.data() + (a.p + i) * size16;
+                    for (u64 z = 0; z < nz; z += 16)
+                        y[z / 16] = *std::max_element(x + z, x + std::min(z + 16, nz));
+                }
+            }
             for (auto& b : o.b)
                 b.at += a.d;
             put(o.b.data(), o.b.size() * sizeof(WdBlock), ab + a.b * sizeof(WdBlock));
@@ -791,6 +809,8 @@ struct WordsBuilder {
             }
             put(o.w.data(), o.w.size() * sizeof(WdWord), aw + a.w * sizeof(WdWord));
         }
+        if (h.stored_max)
+            put(maximum.data(), maximum.size(), tail);
         file.close();
     }
 };
@@ -816,6 +836,8 @@ int main(int argc, char** argv) {
     text_read(s);
     const double t3 = now();
     b.lay_out();
+    // Set this before write_ranks derives the identifier of the segment from the finalized header.
+    b.h.stored_max = b.nz >= 128 && b.h.ntops * b.tsize >= (4 << 20);
     if (b.ranks)
         b.write_ranks(dir + "/ranks.bin");
     b.write(dir + "/words.bin");

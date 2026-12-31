@@ -69,6 +69,11 @@ struct SessionEvents {
     }
 };
 struct Cols {
+    // another number for every segment that this process opens: what was read from one is known again by it
+    const u64 serial = [] {
+        static std::atomic<u64> last{0};
+        return ++last;
+    }();
     std::vector<std::string> scored;       /* fields of scores.bin */
     Region r, r2, r3, names, swarm_names;  // the last two: the names of the values
     Shelf shelf;                           // not open: make() and Runs::open make what it would hold
@@ -76,8 +81,8 @@ struct Cols {
     const NearHeader* nh = nullptr;
     std::map<std::string, Col> c;
     u64 n = 0;
-    Array<u32> tiny;                        // of open.bin, for python/index.hpp
-    Array<std::pair<u32, u32>> ses;         // first and last + 1 document of every session number
+    Array<u32> tiny;                 // of open.bin, for python/index.hpp
+    Array<std::pair<u32, u32>> ses;  // first and last + 1 document of every session number
     // whether events of other sessions lie between those of a session
     bool sessions_mixed() const {
         std::call_once(mixed_once, [&] {

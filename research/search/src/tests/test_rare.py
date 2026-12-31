@@ -718,14 +718,19 @@ def opened(folder):
     return {y for f in x for y in re.findall(re.escape(folder) + r"\.new/([\w.]+)", f)}
 
 
+# small files are read into memory; so that there are others, one event is long
+lines = [json.loads(x) for x in open(W + "/part.jsonl")]
+lines[-1]["text"] += " " + " ".join(f"x{i}" for i in range(30000))
+with open(W + "/large.jsonl", "w") as f:
+    f.writelines(json.dumps(x) + "\n" for x in lines)
 for ram in (True, False):
     for d in glob.glob(W + "/open*"):
         shutil.rmtree(d)
-    build([W + "/part.jsonl"], W + "/open", 1, 0, (), several=True)
+    build([W + "/large.jsonl"], W + "/open", 1, 0, (), several=True)
     S = Search(W + "/open", ram=ram)
     for n in range(5):
         for _ in range(3):
-            S.add([W + "/part.jsonl"], threads=2)
+            S.add([W + "/large.jsonl"], threads=2)
         if n % 2:
             S.tabulate(threads=2)
         for q in (

@@ -587,6 +587,21 @@ struct Listing {
             u32 j = same, shared;
             const u32 k = starts ? 0 : seek(s, q, m, j, starts, shared);
             if (starts) {
+                // A tag collision could name a later block containing
+                // descendants of the key. Accept only its first block.
+                if (!k) {
+                    if (!b && m < g.h.key)
+                        return false;
+                    if (b) {
+                        if (same == m)
+                            return false;
+                        u32 prior = same, prior_shared;
+                        bool earlier = false;
+                        seek(Strings(g.block(b - 1)), q, m, prior, earlier, prior_shared);
+                        if (earlier)
+                            return false;
+                    }
+                }
                 found(BlockHead(*(const u64*)x), e, k, o);
                 return true;
             }

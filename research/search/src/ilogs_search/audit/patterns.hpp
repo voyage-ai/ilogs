@@ -13,6 +13,7 @@
 // every other. Counts per pattern still have it under "(other)", its parent.
 #pragma once
 #include "audit/events.hpp"
+#include "audit/marks.hpp"
 #include "index/pattern_text.hpp"
 #include "index/patterns.hpp"
 #include "python/index.hpp"
@@ -205,48 +206,13 @@ public:
         return at(i, event - segments.list[i].base);
     }
 
-    // Which events failed, one bit each: a tool call whose result is an error (calls.bin), or an event that says it
-    // is an error (the field `error`). Made at the first call that asks.
-    const std::vector<u64>& failed(const Segments& segments) const {
-        std::lock_guard<Lock> guard(lazy_);
-        if (!failed_.empty())
-            return failed_;
-        failed_.assign(segments.size / 64 + 2, 0);
-        for (const Segment& s : segments.list) {
-            if (s.error && s.error_yes != ~0u) {
-                const u64 words = s.size / 64 + 1;
-                std::vector<u64> mine(words, 0);
-#pragma omp parallel for schedule(static) num_threads(8)
-                for (u64 word = 0; word < words; word++) {
-                    u64 bits = 0;
-                    for (u64 d = word * 64; d < std::min(s.size, word * 64 + 64); d++)
-                        bits |= (u64)(s.error->at(d) == s.error_yes) << (d & 63);
-                    mine[word] = bits;
-                }
-                for (u64 d = 0; d < s.size; d++) {  // the segment does not start at a multiple of 64 as a rule
-                    if (!mine[d >> 6])
-                        d |= 63;
-                    else if (mine[d >> 6] >> (d & 63) & 1)
-                        failed_[(s.base + d) >> 6] |= 1ULL << ((s.base + d) & 63);
-                }
-            }
-            if (s.calls) {
-                s.calls->each(0, s.size, [&](const CallTable::Call& call) {
-                    if (call.failed)
-                        failed_[(s.base + call.event) >> 6] |= 1ULL << ((s.base + call.event) & 63);
-                });
-            }
-        }
-        return failed_;
-    }
     static bool bit(const std::vector<u64>& bits, u64 event) { return bits[event >> 6] >> (event & 63) & 1; }
 
     // The patterns of the events of `set` (null: all events of the index), at `wanted` level, with their numbers
-    // there, first and last event; ascending by pattern. only_failed: count only the events that failed.
-    std::vector<PatternCount> counts(const Segments& segments, const EventSet* set, int wanted, bool only_failed,
-                                     int threads) const {
+    // there, first and last event; ascending by pattern. bad: count only these events (marks.hpp); null: all.
+    std::vector<PatternCount> counts(const Segments& segments, const EventSet* set, int wanted,
+                                     const std::vector<u64>* bad, int threads) const {
         const std::vector<u32>& map = level_map(wanted);
-        const std::vector<u64>* bad = only_failed ? &failed(segments) : nullptr;
         const std::vector<Piece> pieces = pieces_of(segments, set);
         const u64 events = set ? set->ids.size() : segments.size;
         if (events < patterns / 4) {
@@ -396,10 +362,11 @@ public:
 
     // All hits of a rule, ascending by the event of A; `sessions_hit`: in how many sessions. The events looked at are
     // those of `set` (null: all of the index), each session on its own in the order of its events; events without a
-    // session are left out. At most `limit` hits are kept, `total` says how many there are.
+    // session are left out. marks: null if the rule asks neither for calls nor for failures. At most `limit` hits are
+    // kept, `total` says how many there are.
     std::vector<RuleHit> rule(const Segments& segments, Rule kind, const RuleSide& a, const RuleSide& b, u64 within,
-                              const EventSet* set, u64 limit, u64& total, u64& sessions_hit, int threads) const {
-        const std::vector<u64>& bad = failed(segments);
+                              const EventSet* set, u64 limit, u64& total, u64& sessions_hit, int threads,
+                              const CallMarks* marks) const {
         if (a.calls || b.calls) {
             for (const Segment& s : segments.list) {
                 if (!s.calls)
@@ -411,12 +378,12 @@ public:
             u64 event;
             u8 is_a, is_b;
         };
-        const auto on = [&](const RuleSide& side, const Segment& s, u32 id, u64 event) {
+        const auto on = [&](const RuleSide& side, u32 id, u64 event) {
             if (side.patterns && !side.patterns->has(id))
                 return false;
-            if (side.failed >= 0 && (int)bit(bad, event) != side.failed)
+            if (side.failed >= 0 && (int)bit(marks->failed, event) != side.failed)
                 return false;
-            return !side.calls || s.call_of(event - s.base) != 0;
+            return !side.calls || bit(marks->calls, event);
         };
         // one session: `events` are those of A or B, ascending, `place` their position among all events of the
         // session that were looked at
@@ -437,7 +404,7 @@ public:
             }
             u64 last_b = NONE;
             for (const Seen& e : events) {
-                if (e.is_a && last_b != NONE && bit(bad, last_b))
+                if (e.is_a && last_b != NONE && bit(marks->failed, last_b))
                     hits.push_back({e.event, last_b});
                 if (e.is_b)
                     last_b = e.event;
@@ -468,7 +435,7 @@ public:
                             if (s.session->at(d) != code || s.deleted(d))
                                 continue;  // the events of a session are consecutive as a rule, not always
                             const u32 id = this->at(i, d);
-                            const bool is_a = on(a, s, id, s.base + d), is_b = on(b, s, id, s.base + d);
+                            const bool is_a = on(a, id, s.base + d), is_b = on(b, id, s.base + d);
                             if (is_a || is_b) {
                                 events.push_back({s.base + d, is_a, is_b});
                                 place.push_back(looked_at);
@@ -513,7 +480,7 @@ public:
                         const size_t at = segments.index_of(event);
                         const Segment& s = segments.list[at];
                         const u32 id = this->at(at, event - s.base);
-                        const bool is_a = on(a, s, id, event), is_b = on(b, s, id, event);
+                        const bool is_a = on(a, id, event), is_b = on(b, id, event);
                         if (is_a || is_b) {
                             events.push_back({event, is_a, is_b});
                             place.push_back(i - starts[g]);
@@ -747,7 +714,6 @@ private:
 
     mutable Lock lazy_;
     mutable std::vector<u32> level_maps_[PATTERN_LEVELS];
-    mutable std::vector<u64> failed_;
 };
 
 }  // namespace ilogs_search::audit

@@ -11,20 +11,27 @@
 #include "audit/show.hpp"
 #include "audit/contrast.hpp"
 #include "audit/links.hpp"
+#include "audit/across.hpp"
 #include "audit/patterns.hpp"
 #include <optional>
 #include <pybind11/numpy.h>
 namespace ilogs_search::audit {
 using Ids = py::array_t<u64, py::array::c_style | py::array::forcecast>;
 
-inline Segments segments_of(const Index& ix) {
-    Segments segments;
-    for (size_t i = 0; i < ix.shards.size(); i++) {
-        const Shard& shard = *ix.shards[i];
-        segments.list.push_back(make_segment(shard, *ix.cols[i], ix.dead[i].get(), ix.doc_base[i]));
-        segments.size = ix.doc_base[i] + shard.h.ndocs;
-    }
-    return segments;
+// Made once per index: a survey asks for it some thousand times, and an index can have as many segments.
+inline const Segments& segments_of(const Index& ix) {
+    return ix.segments_made.get<Segments>([&] {
+        auto segments = std::make_shared<Segments>();
+        for (size_t i = 0; i < ix.shards.size(); i++) {
+            const Shard& shard = *ix.shards[i];
+            segments->list.push_back(make_segment(shard, *ix.cols[i], ix.dead[i].get(), ix.doc_base[i]));
+            segments->size = ix.doc_base[i] + shard.h.ndocs;
+        }
+        return segments;
+    });
+}
+inline const SessionPlaces& places_of(const Index& ix) {
+    return ix.places_made.get<SessionPlaces>([&] { return ix.session_places.get<SessionPlaces>(ix.cols); });
 }
 
 // Runs the query for its newest `limit` events and their exact number (limit NONE: all of them).
@@ -328,7 +335,7 @@ inline void bind(py::module_& m) {
         auto some = std::make_shared<EventSet>(set);
         py::gil_scoped_release release;
         some->ids.clear();
-        const Segments segments = segments_of(ix);
+        const Segments& segments = segments_of(ix);
         for_each_segment(segments, set.ids, [&](const Segment& s, size_t from, size_t to) {
             const Filt& filter = (*tests)[&s - segments.list.data()];
             for (size_t i = from; i < to; i++) {
@@ -346,7 +353,7 @@ inline void bind(py::module_& m) {
         std::vector<std::vector<u64>> found(values.size());
         {
             py::gil_scoped_release release;
-            const Segments segments = segments_of(ix);
+            const Segments& segments = segments_of(ix);
             size_t open = most ? values.size() : 0;
             for_each_segment(segments, set.ids, [&](const Segment& s, size_t from, size_t to) {
                 const Col* col = column(*s.cols, field.c_str());
@@ -392,6 +399,9 @@ inline void bind(py::module_& m) {
         for (size_t i = 0; i < ix.shards.size(); i++)
             out.append(py::make_tuple(ix.shards[i]->dir, ix.doc_base[i], ix.shards[i]->h.ndocs));
         return out;
+    });
+    a.def("serials", [](const Index& ix) {  // of the segments: another number for each that this process opened
+        return column_of(ix.cols.size(), [&](size_t i) { return ix.cols[i]->serial; });
     });
     a.def("has_calls", [](const Index& ix) {
         for (const Segment& s : segments_of(ix).list) {
@@ -497,9 +507,10 @@ inline void bind(py::module_& m) {
         auto kept = std::make_shared<EventSet>();
         {
             py::gil_scoped_release release;
-            const Segments segments = segments_of(ix);
-            result =
-                set_b ? near_set(segments, *set_a, *set_b, options) : near_filter(segments, *set_a, *tests, options);
+            const Segments& segments = segments_of(ix);
+            const SessionPlaces& places = places_of(ix);
+            result = set_b ? near_set(segments, places, *set_a, *set_b, options)
+                           : near_filter(segments, places, *set_a, *tests, options);
             kept->ids = std::move(result.a);
             kept->total = kept->ids.size();
             kept->plan = set_a->plan;
@@ -535,41 +546,50 @@ inline void bind(py::module_& m) {
         return column_of(v.size(), [&](size_t i) { return v[i]; });
     });
     a.def("neighbors", [](const Index& ix, u64 event, u64 before, u64 after) {
-        const std::vector<u64> v = neighbors(segments_of(ix), event, before, after);
+        const std::vector<u64> v = neighbors(segments_of(ix), places_of(ix), event, before, after);
         return column_of(v.size(), [&](size_t i) { return v[i]; });
     });
     a.def("session_ranges", [](const Index& ix, const std::string& name) {
         py::list out;  // (first event, last + 1) in every segment that has events of the session
-        for (const Segment& s : segments_of(ix).list) {
-            const u32 code = code_of(s.session, name);
-            if (code == ~0u || code == 0)
-                continue;
-            out.append(py::make_tuple(s.base + s.cols->ses[code].first, s.base + s.cols->ses[code].second));
-        }
+        const Segments& segments = segments_of(ix);
+        places_of(ix).each(name, [&](const SessionPlaces::At& at) {
+            const Segment& s = segments.list[at.segment];
+            const auto [first, end] = s.cols->ses[at.code];
+            out.append(py::make_tuple(s.base + first, s.base + end));
+        });
         return out;
     });
+    a.def("mixed_stretches", [](const Index& ix, const std::shared_ptr<EventSet>& scope) {
+        const auto v = mixed_stretches(segments_of(ix), scope ? &scope->ids : nullptr);
+        return py::make_tuple(column_of(v.size(), [&](size_t i) { return v[i].first; }),
+                              column_of(v.size(), [&](size_t i) { return v[i].second; }));
+    });
     a.def("session_range_of", [](const Index& ix, u64 event) -> py::tuple {
-        const Segments segments = segments_of(ix);
-        const Segment& s = segments.of(event);
+        const Segments& segments = segments_of(ix);
+        const Segment& s = segments.of(event);  // in all segments
         const u32 code = s.session_of(event - s.base);
         if (!code)
             return py::make_tuple(event, event + 1);
-        return py::make_tuple(s.base + s.cols->ses[code].first, s.base + s.cols->ses[code].second);
+        SessionPlaces::At first{(u32)(&s - segments.list.data()), code}, last = first;
+        const SessionPlaces& places = places_of(ix);
+        if (const auto* const all = places.of(s.session->values[code]))
+            first = all->front(), last = all->back();
+        const Segment &a = segments.list[first.segment], &e = segments.list[last.segment];
+        return py::make_tuple(a.base + a.cols->ses[first.code].first, e.base + e.cols->ses[last.code].second);
     });
-    a.def("outline", [](const Index& ix, u64 first, u64 last, size_t max_lines, size_t width, int threads,
-                        const Ids& skip) {
-        Outline result;
-        const std::vector<u64> left_out = ids_of(skip);
-        {
-            py::gil_scoped_release release;
-            const Segments segments = segments_of(ix);
-            const Segment& s = segments.of(first);
-            if (last < first || last >= s.base + s.size)
-                throw std::runtime_error("a range of events lies in one session");
-            result = outline(s, first - s.base, last - s.base + 1, max_lines, width, threads, left_out);
-        }
-        return outline_result(result);
-    });
+    a.def("outline",
+          [](const Index& ix, u64 first, u64 last, size_t max_lines, size_t width, int threads, const Ids& skip) {
+              Outline result;
+              const std::vector<u64> left_out = ids_of(skip);
+              {
+                  py::gil_scoped_release release;
+                  const Segments& segments = segments_of(ix);
+                  if (last < first || last >= segments.size)
+                      throw std::runtime_error("a range of events goes from an event to a later one");
+                  result = outline(segments, first, last, max_lines, width, threads, left_out);
+              }
+              return outline_result(result);
+          });
     a.def("session_table", [](const Index& ix, int threads) {
         ScannedSessions table;
         {
@@ -579,7 +599,7 @@ inline void bind(py::module_& m) {
         return table_result(table);
     });
     a.def("links", [](const Index& ix, u64 event) -> py::object {
-        const Segments segments = segments_of(ix);
+        const Segments& segments = segments_of(ix);
         const Segment& s = segments.of(event);
         if (!s.calls)
             return py::none();  // no calls.bin: the caller looks for call ids in the text instead
@@ -594,6 +614,106 @@ inline void bind(py::module_& m) {
         d["parent"] = found.parent;
         return d;
     });
+    // The calls of sessions in several segments (across.hpp)
+    py::class_<AcrossCalls, std::shared_ptr<AcrossCalls>> across(a.to, "AcrossCalls");
+    across.def(py::init<>());
+    Checked<decltype(across)&>{across}  // joins what is new in the index. False: a segment has no session files
+        .def("update",
+             [](AcrossCalls& x, const Index& ix) {
+                 py::gil_scoped_release release;
+                 return x.update(ix, segments_of(ix), places_of(ix));
+             })
+        // sessions with so many failed calls one after another, see there
+        .def("failed_rows",
+             [](const AcrossCalls& x, const Index& ix, const std::vector<u64>& skip, u64 least, int threads) {
+                 py::gil_scoped_release release;
+                 return x.failed_rows(segments_of(ix), places_of(ix), skip, least, threads);
+             })
+        // for those of the names that are in several segments: (places of the linked ones, {name: a number for each},
+        // how many are not linked)
+        .def("table",
+             [](const AcrossCalls& x, const Index& ix, const std::vector<std::string>& names) {
+                 const Segments& segments = segments_of(ix);
+                 const SessionPlaces& places = places_of(ix);
+                 std::vector<u64> at;
+                 std::vector<AcrossSession::Numbers> rows;
+                 u64 left = 0;
+                 for (size_t i = 0; i < names.size(); i++) {
+                     if (const AcrossSession* const s = x.of(segments, places, names[i])) {
+                         at.push_back(i);
+                         rows.push_back(s->numbers());
+                     } else {
+                         left += places.of(names[i]) != nullptr;
+                     }
+                 }
+                 py::dict d;
+                 using N = AcrossSession::Numbers;
+                 const std::pair<const char*, u64 N::*> columns[] = {
+                     {"calls", &N::calls},
+                     {"failed", &N::failed},
+                     {"open", &N::open},
+                     {"distinct", &N::distinct},
+                     {"top_same", &N::top_same},
+                     {"longest_repeat", &N::longest_repeat},
+                     {"repeat_event", &N::repeat_event},
+                     {"failed_repeat", &N::failed_repeat},
+                     {"failed_event", &N::failed_event},
+                 };
+                 for (const auto& [name, member] : columns)
+                     d[name] = column_of(rows.size(), [&, member = member](size_t i) { return rows[i].*member; });
+                 return py::make_tuple(column_of(at.size(), [&](size_t i) { return at[i]; }), d, left);
+             })
+        // the calls of these sessions, as Index.calls has them, with the place of the session; and which places these
+        // are: those linked over their segments
+        .def("calls",
+             [](const AcrossCalls& x, const Index& ix, const std::vector<std::string>& names) {
+                 const Segments& segments = segments_of(ix);
+                 const SessionPlaces& places = places_of(ix);
+                 std::vector<std::pair<const AcrossSession::Call*, u64>> out;
+                 std::vector<u64> linked;
+                 for (size_t i = 0; i < names.size(); i++) {
+                     const AcrossSession* const s = x.of(segments, places, names[i]);
+                     if (!s)
+                         continue;
+                     linked.push_back(i);
+                     for (const auto& c : s->calls)
+                         out.push_back({&c, i});
+                 }
+                 py::dict d;
+                 d["event"] = column_of(out.size(), [&](size_t i) { return out[i].first->event; });
+                 d["result"] = column_of(out.size(), [&](size_t i) { return out[i].first->result; });
+                 d["failed"] = column_of(out.size(), [&](size_t i) { return (u64)out[i].first->failed; });
+                 d["session"] = column_of(out.size(), [&](size_t i) { return out[i].second; });
+                 return py::make_tuple(d, column_of(linked.size(), [&](size_t i) { return linked[i]; }));
+             })
+        // as the function links, without the parent; None: the session is in one segment, or not linked
+        .def("links", [](const AcrossCalls& x, const Index& ix, const std::string& name, u64 event) -> py::object {
+            const AcrossSession* const s = x.of(segments_of(ix), places_of(ix), name);
+            if (!s)
+                return py::none();
+            py::list results, calls;
+            u64 open = 0;
+            auto c = std::lower_bound(s->calls.begin(), s->calls.end(), event,
+                                      [](const AcrossSession::Call& a, u64 e) { return a.event < e; });
+            for (; c != s->calls.end() && c->event == event; c++) {
+                if (c->result == NONE)
+                    open++;
+                else
+                    results.append(py::make_tuple(c->result, (bool)c->failed));
+            }
+            u64 before = NONE;
+            for (const auto& other : s->calls) {
+                if (other.event > event)
+                    break;
+                if (other.result == event && other.event != event && other.event != before)
+                    calls.append(before = other.event);
+            }
+            py::dict d;
+            d["results"] = results;
+            d["open"] = open;
+            d["calls"] = calls;
+            return d;
+        });
     a.def("by_time", [](const Index& ix, const EventSet& set, size_t offset, size_t limit) {
         std::vector<Timed>
             page;  // a page of the events in order of time: (events, is the order of each unknown, untimed)
@@ -606,14 +726,14 @@ inline void bind(py::module_& m) {
                               column_of(page.size(), [&](size_t i) { return (u64)page[i].tied; }), untimed);
     });
     a.def("times", [](const Index& ix, const Ids& events) {  // seconds since 1970 of some events, 0: the log has none
-        const Segments segments = segments_of(ix);
+        const Segments& segments = segments_of(ix);
         return column_of((size_t)events.size(), [&](size_t i) {
             const Segment& s = segments.of(events.data()[i]);
             return s.time_of(events.data()[i] - s.base);
         });
     });
     a.def("values_at", [](const Index& ix, const std::string& field, const Ids& events) {
-        const Segments segments =
+        const Segments& segments =
             segments_of(ix);  // the value of a named field at some events ("" where there is none)
         py::list out;
         for (ssize_t i = 0; i < events.size(); i++) {
@@ -626,7 +746,7 @@ inline void bind(py::module_& m) {
     });
     // the place of the session of every event in a list of names; -1: it is not there
     a.def("session_places", [](const Index& ix, const Ids& events, const std::vector<std::string>& names) {
-        const Segments segments = segments_of(ix);
+        const Segments& segments = segments_of(ix);
         std::unordered_map<std::string_view, long long> of;
         for (size_t i = 0; i < names.size(); i++)
             of.emplace(names[i], (long long)i);
@@ -681,7 +801,7 @@ inline void bind(py::module_& m) {
             py::gil_scoped_release release;
             for (size_t i = 0; whole && i < ix.shards.size(); i++)
                 whole = all.add(*ix.cols[i], ix.doc_base[i]);
-            const Segments segments = segments_of(ix);
+            const Segments& segments = segments_of(ix);
             for (const ilogs_search::SessionRow& r : all.rows) {
                 const Segment* s = r.first == ilogs_search::SessionRow::NONE ? nullptr : &segments.of(r.first);
                 sources.push_back(s ? value_at(s->source, r.first - s->base) : std::string_view());

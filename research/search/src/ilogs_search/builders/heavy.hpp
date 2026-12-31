@@ -75,8 +75,117 @@ static u32 above(const N& x, u8 listed) {
 // Every node, but for what listed.bin has, into the table under one or two prefixes of its string (the depths a query
 // looks up first), with a place of the string in the text. listed: listed_part; node_of: the node of every slot, if
 // wanted. Returns the nodes left out.
+
+// A chain follows a single long extension of a frequent prefix.
+// Every entry names the same row interval for (previous depth, depth].
+// A query off that branch uses normal suffix search.
+static inline bool deep_paths(const Shard& s, const Nodes& v) {
+    return v.size() > std::max<u64>(16384, s.h.n / 128);
+}
+static inline void write_paths(const std::string& dir, const Shard& s, const Nodes& v, const std::vector<u32>& par,
+                               const std::vector<u32>& number) {
+    // This builder can also be run again on an existing directory.
+    if (unlink((dir + "/paths.bin").c_str()) && errno != ENOENT)
+        throw std::runtime_error("cannot refresh paths.bin");
+    if (!deep_paths(s, v))
+        return;
+    constexpr u32 D = PathIndex::PREFIX;
+    size_t roots = 0;
+    for (const auto& x : v)
+        roots += x.d >= D && x.pd < D;
+    if (!roots || roots > 4000000)
+        return;  // ordinary suffix lookup can always answer
+    const u64 cap = 2 * roots + 1;
+    std::vector<PathIndex::Slot> table(cap);
+    std::vector<PathIndex::Step> steps, pool;
+    std::vector<PathIndex::Page> pages;
+    std::unordered_map<u64, u32> offsets;
+    const u32 every = 16;
+    u64 used = 0;
+    std::string prefix;
+    for (size_t i = 0; i < v.size(); i++) {
+        if (v[i].pd >= D || v[i].d < D)
+            continue;
+        size_t top = i, end = i + 1;
+        while (end < v.size() && v[end].lo < v[i].hi) {
+            if (v[end].d > v[top].d)
+                top = end;
+            end++;
+        }
+        const auto& tip = v[top];
+        if (tip.pos >= s.text.end() || tip.d > s.text.end() - tip.pos)
+            continue;
+        prefix.clear();
+        s.text.copy(tip.pos, D, prefix);
+        if (prefix.size() != D)
+            continue;
+        u64 bucket = reduce(ht_hash((const u8*)prefix.data(), D), cap);
+        while (table[bucket].last)
+            bucket = bucket + 1 == cap ? 0 : bucket + 1;
+        auto& dest = table[bucket];
+        dest.pos = tip.pos;
+        dest.first = (u32)pages.size();
+        steps.clear();
+        for (u32 at = top;; at = par[at]) {
+            const auto& x = v[at];
+            const u64 count = x.hi - x.lo;
+            steps.push_back({(uint16_t)x.d, (uint16_t)(count <= 65535 ? count : 0), number[at]});
+            if (at == i)
+                break;
+            if (par[at] < i || par[at] >= at)
+                throw std::runtime_error("missing path predecessor");
+        }
+        std::reverse(steps.begin(), steps.end());
+        used += steps.size();
+        // Choose boundaries from the stored event records. Two paths with
+        // shifted depths then share whole runs after their next boundary.
+        for (size_t l = 0; l < steps.size();) {
+            size_t hi = l + 1;
+            while (hi < steps.size() && hi - l < 64) {
+                const u64 hash = ht_mix(1, steps[hi - 1].record);
+                if (hi - l >= 4 && every && hash % every == 0)
+                    break;
+                hi++;
+            }
+            u64 h = hi - l;
+            const uint16_t depth = steps[hi - 1].depth;
+            for (size_t j = l; j < hi; j++) {
+                auto& x = steps[j];
+                x.depth = depth - x.depth;
+                h = ht_mix(h, (u64(x.record) << 32) | (u64(x.count) << 16) | x.depth);
+            }
+            const auto found = offsets.find(h);
+            u32 ref = 0;
+            if (found != offsets.end() && found->second + hi - l <= pool.size() &&
+                memcmp(pool.data() + found->second, steps.data() + l, 8 * (hi - l)) == 0)
+                ref = found->second;
+            else {
+                ref = (u32)pool.size();
+                pool.insert(pool.end(), steps.begin() + l, steps.begin() + hi);
+                offsets[h] = ref;
+            }
+            pages.push_back({ref, (uint16_t)(hi - l), depth});
+            l = hi;
+        }
+        dest.last = (u32)pages.size();
+        i = end - 1;
+    }
+    if (pool.empty())
+        return;
+    const PathIndex::Header h{PathIndex::MAGIC, cap, pool.size(), s.h.n, pages.size()};
+    const u64 dir_at = sizeof(h) + table.size() * 16, data_at = dir_at + pages.size() * 8;
+    FilePieces out(dir + "/paths.bin", data_at + pool.size() * 8);
+    out.put(&h, sizeof(h), 0);
+    out.put(table.data(), table.size() * 16, sizeof(h));
+    out.put(pages.data(), pages.size() * 8, dir_at);
+    out.put(pool.data(), pool.size() * 8, data_at);
+    out.close();
+    printf("[stat] %zu roots, %zu pages, %zu stored of %lu path nodes\n", roots, pages.size(), pool.size(), used);
+}
+
 static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& listed, HtSlot* HS, u64 ns,
                       std::vector<uint32_t>& node_of, int threads) {
+    const bool compress_paths = deep_paths(s, v);
     const bool events = !node_of.empty();
     u64 bad = 0;
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) reduction(+ : bad)
@@ -84,7 +193,7 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
         const u64 e = std::min<u64>(c + 64, v.size());
         std::vector<u32> deep;
         for (u64 i = c; i < e; i++)
-            if (v[i].d > listed[i])
+            if (v[i].d > listed[i] && (!compress_paths || v[i].pd < PathIndex::PREFIX))
                 deep.push_back((u32)i);
         // the text, the slots and their nodes are far apart in memory: each is asked for ahead, for all 64 nodes
         struct Key {
@@ -248,6 +357,7 @@ struct TreeCalls {
     };  // s.row_events is not read any more
     std::function<void()> written = [] {
     };  // all files are there; the memory is given back afterwards
+    std::function<void(u64, u32*, u64)> inspect;
 };
 
 // What the pass over the rows gives: ev.bin (the events of every node, equal records once), counts.bin, sets.bin and
@@ -265,8 +375,21 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     // and 2 rows for every zone of events, as a set has 2 bytes per zone. (With 8, counts of two strings together
     // took 1.5 times as long on 175 M short events)
     with_set.find(v, std::max<u64>({s.h.n / opt.top, 1024, s.h.ndocs / 2048}), threads);
+    // Long chains of nested prefixes can have a different node for each
+    // byte. Cache full membership only while the directory stays sparse.
+    // Keep the exact interval, count and newest events on every node.
+    const u64 budget = std::max<u64>(4096, s.h.n / 256);
+    if (with_set.size() > budget) {
+        auto& slots = with_set.node;
+        const size_t old = slots.size();
+        const u64 cutoff = PathIndex::PREFIX - 1;
+        slots.erase(std::remove_if(slots.begin(), slots.end(), [&](u32 i) { return v[i].pd >= cutoff; }), slots.end());
+        printf("[stat] %zu instead of %zu stored event sets\n", slots.size(), old);
+        fflush(stdout);
+    }
     const double t0 = now();
     RowPass<Nodes> pass(s, v, par, facts, counted, with_set, opt.full_docs, threads);
+    pass.inspect = call.inspect;
     pass.run(threads);
     call.passed();
     const double t1 = now();
@@ -296,6 +419,7 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     }
     std::vector<u32> number;  // of the record of every node
     unique_records(pass.rec, full, number, threads);
+    write_paths(dir, s, v, par, number);
     std::vector<u32>().swap(full);
 #pragma omp parallel for schedule(static) num_threads(threads)
     for (u64 y = 0; y < node_of.size(); y++)
@@ -325,11 +449,11 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
 }
 
 // slots of the table: a node has one or two keys, and three of four slots are used. nodes: how many it has
-static u64 slots_for(const Nodes& v, const std::vector<u8>& listed, u64& nodes, int threads) {
+static u64 slots_for(const Nodes& v, const std::vector<u8>& listed, u64& nodes, int threads, bool paths) {
     u64 keys = 0, n = 0;
 #pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : keys, n)
     for (u64 i = 0; i < v.size(); i++)
-        if (v[i].d > listed[i]) {
+        if (v[i].d > listed[i] && (!paths || v[i].pd < PathIndex::PREFIX)) {
             const u32 from = above(v[i], listed[i]);
             keys += from + 1 == fattest(from, v[i].d) ? 1 : 2;
             n++;
@@ -357,7 +481,7 @@ static void write_tree_files(const std::string& dir, Shard& s, Nodes v, Items<Sm
     const double t2 = now();
     HtHeader hd;
     std::vector<u8> listed = listed_part(s, v, threads);
-    const u64 ns = slots_for(v, listed, hd.nnodes, threads);
+    const u64 ns = slots_for(v, listed, hd.nnodes, threads, deep_paths(s, v));
     hd.nslots = ns;
     hd.T = T;
     hd.maxd = MD;

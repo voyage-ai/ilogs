@@ -17,18 +17,43 @@
 namespace ilogs_search {
 typedef uint32_t u32;
 typedef uint16_t u16;
-constexpr u64 GR_MAGIC = 0x346d617267736c69ULL;  // "ilsgram4"
+constexpr u64 GR_MAGIC = 0x346d617267736c69ULL;     // "ilsgram4"
+constexpr u64 GR_FEW_KEYS = 0x73346d617267736cULL;  // "lsgram4s": of a small segment, only the keys that occur
 constexpr u32 GKEYS = 1u << 18, GZ = 4096, GW = GZ / 64;
 struct GrHeader {
     u64 magic, ndocs, nz, bytes, part, first, start, x;
-};  // then GKEYS x GrKey, u32 first event of each zone (nz + 1, at byte first), a bitmap per zone of the parts that
-    // start an event (at byte start), the keys' directories and data
+};  // then the table of keys (GrKeys), u32 first event of each zone (nz + 1, at byte first), a bitmap per zone of the
+    // parts that start an event (at byte start), the keys' directories and data
 struct GrKey {
     u64 at;
     u32 df;
     u32 zones;
 };  // at: byte in the file; zones: listed ones, DENSE: all; df 0: no event has it
 constexpr u32 DENSE = 0xFFFFFFFF;
+// The table of keys: GKEYS x GrKey. That is 4 MB, more than the text of a small segment, which has instead a line for
+// PER keys that follow each other, with a bit for each that occurs, and then a GrKey for each of those, in order
+struct GrKeys {
+    struct Line {
+        static constexpr u32 PER = 480, LINES = (GKEYS + PER - 1) / PER;
+        u32 before;  // keys that occur in the lines before
+        u32 has[PER / 32];
+    };
+    const GrKey* k = nullptr;
+    const Line* lines = nullptr;  // null: all keys are in k
+    GrKey operator[](u32 key) const {
+        if (!lines)
+            return k[key];
+        const Line& l = lines[key / Line::PER];
+        const u32 i = key % Line::PER, bits = l.has[i / 32], bit = 1u << i % 32;
+        if (!(bits & bit))
+            return {0, 0, 0};
+        u32 at = l.before + __builtin_popcount(bits & (bit - 1));
+        for (u32 j = 0; j < i / 32; j++)
+            at += __builtin_popcount(l.has[j]);
+        return k[at];
+    }
+};
+static_assert(sizeof(GrKeys::Line) == 64);
 // where the lists of PER zones that follow each other are: 13 bits: from `base` on, 3 bits: the form. The last one is
 // the end of the others
 struct GrPlaces {
@@ -77,7 +102,7 @@ static inline u32 gkey(const u8* p) {
 struct Grams {
     Region r;
     const GrHeader* h = nullptr;
-    const GrKey* k = nullptr;
+    GrKeys k;
     const u32* first = nullptr;
     const u64* starts = nullptr;
     void open(const std::string& dir, bool ram, u64 ndocs, const char* name = "/grams.bin") {
@@ -85,9 +110,18 @@ struct Grams {
             return;
         r.open_file(dir + name, ram);
         h = (const GrHeader*)r.held(0, sizeof(GrHeader));
-        if (h->magic != GR_MAGIC || h->ndocs != ndocs)
+        if ((h->magic != GR_MAGIC && h->magic != GR_FEW_KEYS) || h->ndocs != ndocs)
             throw std::runtime_error(Region::unfit(dir + name));
-        k = (const GrKey*)r.held(sizeof(GrHeader), GKEYS * sizeof(GrKey));
+        u64 at = sizeof(GrHeader), n = GKEYS;
+        if (h->magic == GR_FEW_KEYS) {
+            constexpr u32 LINES = GrKeys::Line::LINES;
+            k.lines = (const GrKeys::Line*)r.held(at, LINES * sizeof(GrKeys::Line));
+            at += LINES * sizeof(GrKeys::Line);
+            n = k.lines[LINES - 1].before;
+            for (u32 x : k.lines[LINES - 1].has)
+                n += __builtin_popcount(x);
+        }
+        k.k = (const GrKey*)r.held(at, n * sizeof(GrKey));
         first = (const u32*)r.held(h->first, (h->nz + 1) * 4);
         starts = (const u64*)r.held(h->start, h->nz * GW * 8);
     }
@@ -113,7 +147,7 @@ struct Grams {
         u32 n, i, df;
     };  // one key, read from the last zone to the first: i zones are left (sparse)
     Cur cur(u32 key) const {
-        const GrKey& x = k[key];
+        const GrKey x = k[key];
         Cur c;
         c.o = (const GrPlaces*)(r.p + x.at);
         c.df = x.df;

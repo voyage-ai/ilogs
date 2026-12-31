@@ -7,6 +7,137 @@
 
 namespace ilogs_search {
 
+// A phrase suffix bucket has a common two-byte prefix. When at most 2^16 suffixes
+// remain, replace those bytes by a trailing ordinal, sorting one word per suffix.
+// Equal 48-bit keys still need the normal deeper string comparison.
+struct Tagged48 {
+    static constexpr u64 LOW = 65535, PREFIX = LOW << 48;
+    using V = __m512i;
+    // AVX-512 bitonic networks. Sentinel and a possible maximum word are interchangeable.
+    template <int Distance, int Mask> static inline V cmp(V x) {
+        V y;
+        if constexpr (Distance == 1)
+            y = _mm512_shuffle_epi32(x, _MM_PERM_BADC);
+        else if constexpr (Distance == 2)
+            y = _mm512_shuffle_i64x2(x, x, _MM_SHUFFLE(2, 3, 0, 1));
+        else
+            y = _mm512_shuffle_i64x2(x, x, _MM_SHUFFLE(1, 0, 3, 2));
+        return _mm512_mask_max_epu64(_mm512_min_epu64(x, y), Mask, x, y);
+    }
+    static inline V reverse(V x) { return _mm512_permutexvar_epi64(_mm512_set_epi64(0, 1, 2, 3, 4, 5, 6, 7), x); }
+    static inline V finish8(V x) { return cmp<1, 0xaa>(cmp<2, 0xcc>(cmp<4, 0xf0>(x))); }
+    static inline V sort8(V x) { return finish8(cmp<1, 0x5a>(cmp<2, 0x3c>(cmp<1, 0x66>(x)))); }
+    static inline void split(V& a, V& b) {
+        V x = _mm512_min_epu64(a, b);
+        b = _mm512_max_epu64(a, b);
+        a = x;
+    }
+    static inline void finish16(V& a, V& b) {
+        split(a, b);
+        a = finish8(a);
+        b = finish8(b);
+    }
+    static inline void sort16(V& a, V& b) {
+        a = sort8(a);
+        b = reverse(sort8(b));
+        finish16(a, b);
+    }
+    static inline __mmask8 tail(u64 n) { return (__mmask8)((1u << n) - 1); }
+    static inline V read(const u64* p, u64 n) { return _mm512_mask_loadu_epi64(_mm512_set1_epi64(-1), tail(n), p); }
+    static inline void leaf(u64* p, u64 n) {
+        if (n < 2)
+            return;
+        if (n <= 8) {
+            _mm512_mask_storeu_epi64(p, tail(n), sort8(read(p, n)));
+            return;
+        }
+        V a = _mm512_loadu_si512(p);
+        if (n <= 16) {
+            V b = read(p + 8, n - 8);
+            sort16(a, b);
+            _mm512_storeu_si512(p, a);
+            _mm512_mask_storeu_epi64(p + 8, tail(n - 8), b);
+            return;
+        }
+        V b = _mm512_loadu_si512(p + 8), c = read(p + 16, std::min<u64>(8, n - 16));
+        V d = n > 24 ? read(p + 24, n - 24) : _mm512_set1_epi64(-1);
+        sort16(a, b);
+        sort16(c, d);
+        V e = reverse(d), f = reverse(c);
+        split(a, e);
+        split(b, f);
+        finish16(a, b);
+        finish16(e, f);
+        _mm512_storeu_si512(p, a);
+        _mm512_storeu_si512(p + 8, b);
+        _mm512_mask_storeu_epi64(p + 16, tail(std::min<u64>(8, n - 16)), e);
+        if (n > 24)
+            _mm512_mask_storeu_epi64(p + 24, tail(n - 24), f);
+    }
+    // Scratch has n + 8 slots. Smaller keys remain in situ. A gap of 8 between the
+    // other two bands permits a full vector store into the growing upper band.
+    static void sort(u64* k, u64 n, u64* scratch) {
+        while (n > 32) {
+            const V sample = _mm512_i64gather_epi64(
+                _mm512_mullo_epi64(_mm512_set_epi64(15, 13, 11, 9, 7, 5, 3, 1), _mm512_set1_epi64(n / 16)), k, 8);
+            const u64 pivot = _mm_cvtsi128_si64(_mm512_extracti64x2_epi64(sort8(sample), 2)) & ~LOW;
+            const V P = _mm512_set1_epi64(pivot), Q = _mm512_set1_epi64(pivot | LOW);
+            u64 a = 0, b = 0, e = n + 8;
+            for (u64 i = 0; i < n; i += 8) {
+                const __mmask8 valid = n - i >= 8 ? 255 : tail(n - i);
+                const V x = _mm512_maskz_loadu_epi64(valid, k + i);
+                const __mmask8 lt = _mm512_mask_cmplt_epu64_mask(valid, x, P);
+                const __mmask8 gt = _mm512_mask_cmpgt_epu64_mask(valid, x, Q);
+                const __mmask8 eq = valid & ~(lt | gt);
+                const int l = __builtin_popcount(lt);
+                _mm512_mask_storeu_epi64(k + a, tail(l), _mm512_maskz_compress_epi64(lt, x));
+                a += l;
+                _mm512_storeu_si512(scratch + b, _mm512_maskz_compress_epi64(gt, x));
+                b += __builtin_popcount(gt);
+                if (eq) {
+                    e -= __builtin_popcount(eq);
+                    _mm512_mask_compressstoreu_epi64(scratch + e, eq, x);
+                }
+            }
+            const u64 equal = n - a - b;
+            memcpy(k + a, scratch + e, equal * sizeof(u64));
+            memcpy(k + n - b, scratch, b * sizeof(u64));
+            if (a < b) {
+                sort(k, a, scratch);
+                k += a + equal;
+                n = b;
+            } else {
+                sort(k + n - b, b, scratch);
+                n = a;
+            }
+        }
+        leaf(k, n);
+    }
+    // Use only for the first 8 known bytes, with w initially the identity.
+    // A nonuniform prefix falls through without modifying k or w.
+    static bool run(u64* k, u64* w, u64 n, u64* scratch) {
+        if (n < 32 || n > LOW + 1)
+            return false;
+        const u64 top = k[0] & PREFIX;
+        u64 change = 0;
+        for (u64 j = 0; j < n; ++j)
+            change |= k[j] ^ top;
+        if (change & PREFIX)
+            return false;
+        if (!change)
+            return true;
+        for (u64 j = 0; j < n; ++j)
+            k[j] = (k[j] << 16) | j;
+        sort(k, n, scratch);
+        for (u64 j = 0; j < n; ++j) {
+            const u64 x = k[j];
+            w[j] = x & LOW;
+            k[j] = top | (x >> 16);
+        }
+        return true;
+    }
+};
+
 // Pairs (key, value) by key: quicksort, 8 pairs at a time
 struct PairSort {
     static void few(u64* k, u64* v, u64 n) {
@@ -168,7 +299,9 @@ template <class S> struct StringSort {
             b.h.clear();
             for (const Group& x : b.g) {
                 u64 *const kk = k + x.at, *const ww = w + x.at;
-                if (x.n == 2) {
+                if (S::SHARED && first && x.at == 0 && x.n == n && Tagged48::run(kk, ww, n, b.tk.data())) {
+                    // Equal keys continue through the standard deeper comparison.
+                } else if (x.n == 2) {
                     if (kk[0] > kk[1]) {
                         std::swap(kk[0], kk[1]);
                         std::swap(ww[0], ww[1]);

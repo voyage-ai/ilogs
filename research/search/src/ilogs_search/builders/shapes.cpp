@@ -198,16 +198,26 @@ struct ShapeBuilder {
             };
             std::vector<Other> others;  // the shapes of an event that are not in `last`: looked up when all are fetched
             std::string names;
-#pragma omp for schedule(dynamic, 1)
+#pragma omp for schedule(static)
             for (u64 b = 0; b < blocks; b++) {
                 for (u64 d = b * block; d < std::min(n, (b + 1) * block); d++) {
                     const u64 a = s.doc_start[d] + 1, e = (d + 1 < n ? s.doc_start[d + 1] : s.h.n - 1);
-                    t.clear();
-                    if (e > a)
-                        s.text.copy(a, e - a, t);
-                    const u64 len = t.size();
-                    t.append(64, '\0');
-                    Shape::each((const u8*)t.data(), len, cut, [&](u64 g, u64 first, auto shape) {
+                    const u64 len = e > a ? e - a : 0;
+                    const u8* ptr = nullptr;
+                    if (!s.text.z && e >= a) {
+                        const auto& v = s.text.base;
+                        const auto y = std::upper_bound(v.begin(), v.end(), a);
+                        if (y != v.end() && e + 64 <= *y)
+                            ptr = s.text.addr(a);
+                    }
+                    if (!ptr) {
+                        t.clear();
+                        if (len)
+                            s.text.copy(a, len, t);
+                        t.append(64, '\0');
+                        ptr = (const u8*)t.data();
+                    }
+                    Shape::each(ptr, len, cut, [&](u64 g, u64 first, auto shape) {
                         Last& was = last[g >> 47];
                         if (was.g == g && was.d == d)
                             return;

@@ -9,15 +9,17 @@
 
 namespace ilogs_search {
 
-constexpr u32 FORMAT = 2;
+// Formats 3 and 4 were used by development builds with different BWT and anchor layouts.
+constexpr u32 FORMAT = 5;
 
 // throws if what is at `path` has another number; 0: none, as before there was one
 static inline void same_format(const std::string& path, u32 format) {
     if (format == FORMAT)
         return;
     const std::string of = format ? "format " + std::to_string(format) : "an older format, without a number";
-    throw std::runtime_error(path + " was built by another version of ilogs: it has " + of + ", and this version reads " +
-                             "format " + std::to_string(FORMAT) + ". Build it again from its logs with " +
+    throw std::runtime_error(path + " was built by another version of ilogs: it has " + of +
+                             ", and this version reads " + "format " + std::to_string(FORMAT) +
+                             ". Build it again from its logs with " +
                              "ilogs_search/builders/add.py, or use the version that built it");
 }
 

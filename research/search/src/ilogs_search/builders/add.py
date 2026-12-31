@@ -588,6 +588,10 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
                 f"and here are {there / 1e9:.0f} GB: split the logs, or build on a larger machine"
             )
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
+    # On short events per-worker lists compete with the event tables. Limit the team
+    # after preparation, only where the estimated table cost exceeds the text cost.
+    if PER_EVENT * events > PER_BYTE_LATER * size:
+        threads = min(threads, max(64, int(1.25 * (size / 1e6) ** 0.5)))
     small = size < LARGE
     TEXT = dict(ILOGS_TEXT_ONLY="1")  # for the builders that open the segment before its text index is there
 
@@ -622,7 +626,7 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
         on_line = lambda x: x.startswith("[read]") and steps.done[read].set()
         steps.after(needs, name, lambda: step(name, *a, **env, on_line=on_line), says=[read])
 
-    reader("events", "anchors", X + "/ilogs_anchor", out, threads, 24, 24, **LATER, **TEXT)
+    reader("events", "anchors", X + "/ilogs_anchor", out, threads, 26, 22, **LATER, **TEXT)
 
     after("events", "metadata", X + "/ilogs_ztext", out, 9, 1024, 0 if small else 64, threads, "meta", **TEXT)
     fields = (sys.executable, "fields", out, "--procs", threads, *kept)
@@ -632,8 +636,9 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     reader("anchors_read", "words", X + "/ilogs_words", out, threads, **LATER, WD_MEAN=repr(mean),
            WD_RANKS=str(int(several)), **TEXT)  # fmt: skip
     # the events of the shapes of words
-    reader("words_read", "shapes", X + "/ilogs_shapes", out, threads, **LATER, **TEXT)
-    after("words text", "pieces", X + "/ilogs_grams", out, threads, **LATER, **TEXT)
+    # Read shapes from the published text. No prepared part needs to stay for this reader.
+    reader("words_read text metadata", "shapes", X + "/ilogs_shapes", out, threads, **LATER, **TEXT)
+    after("words shapes_read text", "pieces", X + "/ilogs_grams", out, threads, **LATER, **TEXT)
 
     def score():
         try:
@@ -656,9 +661,9 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     if scores:
         steps.after("text", "scores", score)  # best.bin reads the columns
     if several:  # what its text and fields have: which segments a search can skip
-        # (for a large one after "rows", as it can use all CPUs and the text index leaves some free from then on. A small
-        # one, as of add(), would wait for this step alone)
-        needs = "text fields" + ("" if small else " rows") + (" scores" if scores else "")
+        # The router needs the text, fields and scores. Once suffix sorting is done it can
+        # use spare cores while row IDs are being written.
+        needs = "text fields" + ("" if small else " index") + (" scores" if scores else "")
         after(needs, "route", X + "/ilogs_route", out, threads, **LAST, **TEXT)
 
     if again and prep_new:  # a merge reads them; nobody writes them any more
@@ -685,11 +690,27 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
         held.forget_texts()
 
     if passing:
-        steps.after("text anchors_read words_read shapes_read metadata", "parts read", parts_read)
+        steps.after("text anchors_read words_read metadata", "parts read", parts_read)
 
     def forget(f):
         if os.path.exists(f):
             os.remove(f)
+
+    stage_sums = last and not small
+    if stage_sums:
+        # The text builder signals [done] after the final file write. Its process can
+        # take several seconds to free memory. Use that time to compute checksums but
+        # keep the directory unfinished until every writer exits successfully.
+        ready = [event for name, event in steps.done.items() if name != "text_index"]
+
+        def stage():
+            for event in ready:
+                event.wait()
+            if not steps.failed:
+                os.remove(out + "/parts.txt")
+                step("sums", X + "/ilogs_check", "stage", out, min(8, threads))
+
+        steps.after("", "stage checksums", stage)
 
     built, unwritten = threading.Event(), []
     early = threading.Thread(target=write_early, args=([out, out + ".prep"], built, unwritten), daemon=True)
@@ -704,11 +725,20 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     early.join()
     if unwritten:
         raise unwritten[0]
-    os.remove(out + "/parts.txt")  # the text is in text.bin, the metadata in meta.zix: a search reads no part any more
-    if last:
-        t = time.time()
-        finish([out], threads)
-        took["sums"] = round(time.time() - t, 2)
+    if stage_sums:
+        if not os.path.isfile(out + "/unfinished"):
+            raise RuntimeError(f"{out}: missing unfinished segment marker")
+        os.replace(out + "/sums.bin.tmp", out + "/sums.bin")
+        sync_folder(out)
+        sync_folder(os.path.dirname(os.path.abspath(out)))
+        os.remove(out + "/unfinished")
+        sync_folder(out)
+    else:
+        os.remove(out + "/parts.txt")
+        if last:
+            t = time.time()
+            finish([out], threads)
+            took["sums"] = round(time.time() - t, 2)
     took["all"] = round(time.time() - t0, 2)
     if odd[0]:
         took["not_json"] = odd

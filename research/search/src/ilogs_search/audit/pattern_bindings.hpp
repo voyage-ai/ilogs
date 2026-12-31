@@ -27,6 +27,14 @@ inline RuleSide side_of(const PatternView& view, const py::object& ids, bool fin
     return side;
 }
 
+// Which events make a call or failed. Audit calls mark_calls first; else each segment stands by itself
+inline const CallMarks& marks_of(const Index& ix) {
+    if (const auto* const x = ix.marks_linked.made_already<CallMarks>())
+        return *x;
+    return ix.marks_alone.get<CallMarks>(
+        [&] { return std::make_shared<CallMarks>(segments_of(ix), nullptr, nullptr); });
+}
+
 template <class T, class Get> py::array_t<T> array_from(size_t n, Get get) {
     py::array_t<T> out(n);
     T* p = out.mutable_data();
@@ -83,7 +91,8 @@ inline void bind_patterns(Checked<py::module_>& a) {
         std::vector<PatternCount> counts;
         {
             py::gil_scoped_release release;
-            counts = view->counts(segments_of(ix), events.get(), level, failed, threads);
+            counts =
+                view->counts(segments_of(ix), events.get(), level, failed ? &marks_of(ix).failed : nullptr, threads);
         }
         const size_t n = counts.size();
         return py::dict("id"_a = array_from<u32>(n, [&](size_t i) { return counts[i].id; }),
@@ -102,14 +111,21 @@ inline void bind_patterns(Checked<py::module_>& a) {
     // the pattern of some events, and whether each failed
     a.def("pattern_at", [](const Index& ix, const Ids& events) {
         const auto view = view_of(ix);
-        const Segments segments = segments_of(ix);
+        const Segments& segments = segments_of(ix);
         const auto e = events.unchecked<1>();
         return array_from<u32>(e.shape(0), [&](size_t i) { return view->pattern_of(segments, e(i)); });
     });
+    // With the calls of sessions in several segments (null: a segment has no session files), once per index; how many
+    // of these sessions are not linked
+    a.def("mark_calls", [](const Index& ix, const std::shared_ptr<AcrossCalls>& known) {
+        py::gil_scoped_release release;
+        return ix.marks_linked
+            .get<CallMarks>([&] { return std::make_shared<CallMarks>(segments_of(ix), &places_of(ix), known.get()); })
+            .left;
+    });
     a.def("failed_at", [](const Index& ix, const Ids& events) {
-        const auto view = view_of(ix);
-        const Segments segments = segments_of(ix);
-        const std::vector<u64>& failed = view->failed(segments);
+        const Segments& segments = segments_of(ix);
+        const std::vector<u64>& failed = marks_of(ix).failed;
         const auto e = events.unchecked<1>();
         return array_from<u8>(e.shape(0), [&](size_t i) {
             if (e(i) >= segments.size)
@@ -151,9 +167,10 @@ inline void bind_patterns(Checked<py::module_>& a) {
         u64 sessions = 0;
         {
             py::gil_scoped_release release;
+            const bool asks = kind == "after_failed" || a_failed >= 0 || b_failed >= 0 || a_calls || b_calls;
             const auto rule = kind == "no_after" ? PatternView::Rule::NO_AFTER : PatternView::Rule::AFTER_FAILED;
             hits = view->rule(segments_of(ix), rule, side_a, side_b, within, events.get(), limit, total, sessions,
-                              threads);
+                              threads, asks ? &marks_of(ix) : nullptr);
         }
         return py::dict("total"_a = total, "sessions"_a = sessions,
                         "a"_a = array_from<u64>(hits.size(), [&](size_t i) { return hits[i].a; }),
@@ -167,7 +184,7 @@ inline void bind_patterns(Checked<py::module_>& a) {
     // the first event of every session number of the view (NONE: it has none that is not deleted)
     a.def("pattern_sessions", [](const Index& ix) {
         const auto view = view_of(ix);
-        const Segments segments = segments_of(ix);
+        const Segments& segments = segments_of(ix);
         std::vector<u64> first(view->sessions, NONE);
         for (size_t i = 0; i < segments.list.size(); i++) {
             const Segment& s = segments.list[i];
@@ -184,7 +201,7 @@ inline void bind_patterns(Checked<py::module_>& a) {
     a.def("pattern_units",
           [](const Index& ix, const py::array_t<u32, py::array::c_style | py::array::forcecast>& unit) {
               const auto view = view_of(ix);
-              const Segments segments = segments_of(ix);
+              const Segments& segments = segments_of(ix);
               if ((u64)unit.size() != view->sessions)
                   throw std::runtime_error("pattern_units: one unit per session number");
               const u32* of = unit.data();

@@ -1095,7 +1095,7 @@ inline Runner::Candidates Runner::rx_candidates(size_t most, double each) const 
             E->events(s, v, *a, q.T);
             d = list(*a);
         } else
-            s.docs_of(v.data(), v.size(), d);
+            s.docs_bag(v.data(), v.size(), d);
         if (g_on_disk && q.f.k != Filt::ALL)
             for (u32 x : d)
                 q.f.ask(x);

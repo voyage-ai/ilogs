@@ -1,5 +1,5 @@
-// Anchor table (an.bin, ilogs_anchor): positions in the text chosen by content (minimizers: the smallest hash of every
-// window of W strings of K bytes), by the hash of the K bytes there. A long pattern holds an anchor wherever it
+// Anchor table (an.bin, ilogs_anchor): select a position by content in each K + W - 1 byte window.
+// The table is keyed by the hash of all K bytes at that position. A long pattern holds an anchor wherever it
 // occurs, so its occurrences are among the positions of its rarest anchor, and are found by comparing the text there.
 // Layout: header; directory of 2^b buckets (how many strings with several positions and with one come before each);
 // the buckets, each in one piece; the lists. A bucket of S strings with several positions and O with one:
@@ -19,7 +19,7 @@
 
 namespace ilogs_search {
 
-constexpr u64 AN_MAGIC = 0x3372686e61787366ULL;            // "fsxanhr3"
+constexpr u64 AN_MAGIC = 0x3772686e61787366ULL;            // "fsxanhr7"
 constexpr u64 AN_M36 = (1ULL << 36) - 1, AN_MOST = 65534;  // AN_MOST: the highest limit of positions per string
 struct AnHeader {
     // nent: positions of all strings (at most lim + 1 each); units: bytes of the lists
@@ -84,7 +84,7 @@ static inline __m512i an_hash8(const u8* p, u64 left, u32 K) {
 }
 // f(offset, hash) for the anchors of p[0, n), increasing: the leftmost smallest hash of every window of W strings of K
 // bytes. Windows are taken in blocks: all hashes, the smallest of every window, then the windows where it changes
-template <class F> static inline void an_each(const u8* p, u64 n, u32 K, u32 W, F f) {
+template <class F> static inline void an_original(const u8* p, u64 n, u32 K, u32 W, F f) {
     if (n < K + W - 1)
         return;
     constexpr u64 BLOCK = 1024;
@@ -139,9 +139,94 @@ template <class F> static inline void an_each(const u8* p, u64 n, u32 K, u32 W, 
         }
     }
 }
-static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>& out) {
+
+static inline __m512i an_short16(const u8* p, u64 left) {
+    const auto data = _mm512_maskz_loadu_epi8(left >= 64 ? ~0ULL : (1ULL << left) - 1, p);
+    const auto shifts = _mm512_set_epi32(0x1211100f, 0x11100f0e, 0x100f0e0d, 0x0f0e0d0c, 0x0e0d0c0b, 0x0d0c0b0a,
+                                         0x0c0b0a09, 0x0b0a0908, 0x0a090807, 0x09080706, 0x08070605, 0x07060504,
+                                         0x06050403, 0x05040302, 0x04030201, 0x03020100);
+    auto v = _mm512_permutexvar_epi8(shifts, data);
+    v = _mm512_mullo_epi32(_mm512_xor_si512(v, _mm512_srli_epi32(v, 16)), _mm512_set1_epi32(0x7feb352d));
+    v = _mm512_mullo_epi32(_mm512_xor_si512(v, _mm512_srli_epi32(v, 15)), _mm512_set1_epi32(0x846ca68b));
+    return _mm512_xor_si512(v, _mm512_srli_epi32(v, 16));
+}
+// Project the lowest 4-byte tag in a complete window to a K-byte key.
+// If its seed is on the left, start the key there, otherwise end it there.
+// K - 4 <= W keeps the whole key inside the window. The low 11 bits
+// break ties leftmost within a block. On a one-byte slide the winner
+// persists, enters at the right or replaces a winner leaving at the left,
+// so the projected positions never decrease. Hash all K bytes for lookup.
+template <class F> static inline void an_each(const u8* p, u64 n, u32 K, u32 W, F f) {
+    if (n < K + W - 1)
+        return;
+    constexpr u32 SEED = 4;
+    const u32 H = K - SEED, D = W + H;
+    if (K < 8 || K > 32 || W > 512 || H > W) {
+        an_original(p, n, K, W, f);
+        return;
+    }
+    constexpr u64 BLOCK = 1024;
+    const u64 windows = n - K - W + 2;
+    alignas(64) u32 least[BLOCK + 512 + 96], changes[BLOCK + 32];
+    u64 previous = ~0ULL;
+    for (u64 a = 0; a < windows; a += BLOCK) {
+        const u64 m = std::min(BLOCK, windows - a), nh = m + D - 1;
+
+        for (u64 i = 0; i < nh; i += 16) {
+            const auto seq = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            const auto index = _mm512_add_epi32(seq, _mm512_set1_epi32(i));
+            auto v = an_short16(p + a + i, n - a - i);
+            const auto tag = _mm512_or_si512(_mm512_and_si512(v, _mm512_set1_epi32(~2047)), index);
+            _mm512_store_si512(least + i, tag);
+        }
+        _mm512_store_si512(least + ((nh + 15) & ~15ull), _mm512_set1_epi32(-1));
+        const auto least_of = [&](u64 distance, u64 count) {
+            for (u64 i = 0; i < count; i += 16)
+                _mm512_store_si512(least + i, _mm512_min_epu32(_mm512_load_si512(least + i),
+                                                               _mm512_loadu_si512(least + i + distance)));
+        };
+        u64 width = 1;
+        for (; width * 2 <= D; width *= 2)
+            least_of(width, nh - 2 * width + 1);
+        if (width < D)
+            least_of(D - width, m);
+        for (u64 i = 0; i < m; i += 16) {
+            const auto seq = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            const auto cut = _mm512_add_epi32(seq, _mm512_set1_epi32(i + D / 2));
+            const auto winner = _mm512_and_si512(_mm512_load_si512(least + i), _mm512_set1_epi32(2047));
+            const auto from_right = _mm512_cmpge_epu32_mask(winner, cut);
+            const auto key = _mm512_mask_sub_epi32(winner, from_right, winner, _mm512_set1_epi32(H));
+            _mm512_store_si512(least + i, key);
+        }
+
+        u32 used = 1;
+        changes[0] = least[0];
+        for (u64 i = 1; i < m; i += 16) {
+            const auto v = _mm512_loadu_si512(least + i);
+            const auto prior = _mm512_load_si512(least + i - 1);
+            const __mmask16 take =
+                _mm512_cmpneq_epu32_mask(v, prior) & _bzhi_u32(0xffff, (u32)std::min<u64>(16, m - i));
+            _mm512_mask_compressstoreu_epi32(changes + used, take, v);
+            used += __builtin_popcount(take);
+        }
+        for (u32 j = 0; j < used; j++) {
+            const u64 at = a + (changes[j] & 2047);
+            if (at == previous)
+                continue;
+            previous = at;
+            f(at, an_hash(p + at, K));
+        }
+    }
+}
+static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>& out, bool legacy = false) {
     out.clear();
-    an_each(p, n, K, W, [&](u64 at, u64) { out.push_back((u32)at); });
+    auto emit = [&](u64 at, u64) {
+        out.push_back((u32)at);
+    };
+    if (legacy)
+        an_original(p, n, K, W, emit);
+    else
+        an_each(p, n, K, W, emit);
 }
 
 struct Anchors {
@@ -155,7 +240,7 @@ struct Anchors {
             return;
         file.open_file(dir + "/an.bin", ram);
         header = (const AnHeader*)file.held(0, sizeof(AnHeader));
-        if (header->magic != AN_MAGIC)
+        if (header->magic != AN_MAGIC && header->magic != 0x3372686e61787366ULL)
             throw std::runtime_error("an.bin of an older layout (build it again with ilogs_anchor): " + dir);
         buckets = (const AnBucket*)(file.p + sizeof(AnHeader));
         strings = (const u8*)(buckets + (1ULL << header->b) + 1);
@@ -250,7 +335,7 @@ struct Anchors {
         const size_t A = std::min<size_t>(
             m, std::max<size_t>(g_params.anchor_bytes,
                                 K + header->w - 1));  // the first bytes give enough anchors for most patterns
-        an_select(q, A, K, (u32)header->w, sel);
+        an_select(q, A, K, (u32)header->w, sel, header->magic != AN_MAGIC);
         r1 = Run();
         r2 = Run();
         r1.n = r2.n = ~0u;
@@ -266,7 +351,7 @@ struct Anchors {
                 done = 0;
                 round = 0;
                 const size_t from = A - (K + header->w - 2), len = std::min<size_t>(m - from, 512);
-                an_select(q + from, len, K, (u32)header->w, sel);
+                an_select(q + from, len, K, (u32)header->w, sel, header->magic != AN_MAGIC);
                 na = (u32)sel.size();
                 for (u32& x : sel)
                     x += (u32)from;
