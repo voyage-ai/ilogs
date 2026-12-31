@@ -229,3 +229,103 @@ filesystem cache. It excludes loading from remote storage, flushing restored fil
 the index and checking it. We verified checksums, compared every restored file byte for byte and
 matched occurrence counts, event counts and the newest ten IDs for 2,000 queries per sample
 across the control build, the original index and its restored copy.</p></details>"""
+
+
+
+def reference_runs(data, baseline):
+    names = {"scan": "C++ scan", "trigram": "C++ trigrams", "sa": "C++ suffix array", "duckdb": "DuckDB",
+             "rg": "ripgrep", "grep": "GNU grep", "tantivy": "Tantivy"}
+    assert set(data) == set(names)
+    complete = [k for k in names if data[k]["shards"] == list(range(21))]
+    assert set(names) - set(complete) <= {"sa"}
+    ns = len(data["sa"]["shards"])
+    assert ns in (20, 21) and data["sa"]["shards"] == list(range(ns))
+    if ns < 21:
+        names["sa"] += f" ({ns}/21 segments)"
+    raw = baseline["v16"]
+
+    def cells(values):
+        return "".join(f"<td>{x}</td>" for x in values)
+
+    def fit(name):
+        row = data[name]
+        workers = row["threads"] if row["build_s"] else "—"
+        nums = [workers, f'{row["bytes"]/1e12:.2f}', f'{row["prep_s"]/60:.1f}',
+                f'{row["build_s"]/60:.1f}' if row["build_s"] else "—",
+                f'{(row["build_s"]+row["prep_s"])/60:.1f}']
+        return f'<tr><td class=l>{names[name]}</td>{cells(nums)}</tr>'
+
+    def time(x):
+        if x >= 1:
+            return f"{x:.2f} s"
+        if x >= .001:
+            return f"{x*1e3:.1f} ms"
+        return f"{x*1e6:.1f} µs"
+
+    def latency(name, field="events"):
+        row = data[name]
+        key = "events_s" if field == "events" else "count_s"
+        denom = row["event_attempts"] if field == "events" else ns * 2000
+        answered = row[field]
+        assert 0 < answered <= denom
+        values = [f"{answered:,} / {denom:,}"] + [time(x) for x in row[key] + row["matched_" + key]]
+        return f'<tr><td class=l>{names[name]}</td>{cells(values)}</tr>'
+
+    def category(label):
+        return f'<tr><th class=l colspan=6>{label}</th></tr>'
+
+    tri, sa, tv = data["trigram"], data["sa"], data["tantivy"]
+    assert tri["events"] == tri["top"] == 42000
+    assert sa["occ"] == ns * 2000
+    assert not any(data[k]["missing_early"] for k in ("scan", "trigram"))
+    assert tv["events"] == 21 * (2000 - 17)
+    assert sa["events"] == sa["top"] and tv["events"] == tv["top"]
+    assert all(data[k]["events"] == data[k]["event_attempts"] for k in ("rg", "grep", "scan", "duckdb"))
+    assert all(data[k]["top"] == 2100 for k in ("scan", "duckdb"))
+    assert not any(data[k]["diff_" + f] for k in names if k != "tantivy" for f in ("events", "top", "occ"))
+    return f"""<h3 id=tb-baselines>Search speed and storage on the same 1 TB</h3>
+<p>The C++ trigram index used {tri['bytes']/1e12:.2f} TB versus {raw['bytes']/1e12:.2f} TB for ilogs.
+For an event count and the ten newest matches on one segment, its median was {time(tri["events_s"][0])}
+versus {time(tri["matched_events_s"][0])} for ilogs. Both returned identical answers on all 42,000 requests.
+The suffix array counted occurrences, including overlaps, slightly faster at the median.
+For that task ilogs was faster at p99.</p>
+<div style="overflow-x:auto"><table id=tb-local style="width:100%">
+<caption style="caption-side:top"><b>Single-segment searches.</b> Each row pairs the baseline and v16
+on precisely the requests the baseline answered. These times exclude network and merging costs.</caption>
+<tr><th class=l>Engine</th><th>Answered / tried</th><th>Median</th><th>p99</th><th>v16 median</th><th>v16 p99</th></tr>
+{category('Count matching events and return the newest ten')}
+{''.join(latency(k) for k in ('scan','trigram','sa','duckdb'))}
+{category('Count matching events only, with v16 also returning the newest ten')}
+{latency('rg')}{latency('grep')}
+{category('Count all occurrences')}
+{latency('sa','occ')}
+</table></div>
+<p>Every completed literal result agreed with ilogs. The suffix array skipped event enumeration
+on {sa["occ"]-sa["events"]:,} searches with over 20 million occurrences in a segment. Its occurrence counts
+covered {sa["occ"]:,} searches across {ns} segments.
+{"The last segment was interrupted, so we omit this engine from the build comparison." if ns < 21 else ""} The line-based engines replace embedded newlines with spaces,
+so agreement on this query set need not extend to arbitrary strings.</p>
+<details><summary>Build time, storage and token matching</summary>
+<div style="overflow-x:auto"><table id=tb-baseline-fit style="width:100%">
+<caption style="caption-side:top"><b>Storage in TB and minutes summed over all 21 segments.</b>
+Preparation converts local JSONL to the input each tool needs. The ilogs build includes that work.
+C++ build times exclude loading prepared files into memory. All times exclude input transfer to the machine.</caption>
+<tr><th class=l>Engine</th><th>Build threads</th><th>TB</th><th>Prep</th><th>Build</th><th>Total</th></tr>
+<tr><td class=l>ilogs v16</td><td>128</td><td>{raw['bytes']/1e12:.2f}</td><td>incl.</td>
+<td>{raw['build_s']/60:.1f}</td><td>{raw['build_s']/60:.1f}</td></tr>
+{''.join(fit(k) for k in complete)}
+</table></div>
+<p>The C++ engines store text and event offsets plus any index. The line scans use plain text.
+DuckDB reports memory in use after the queries. Tantivy keeps token positions and event IDs
+without the text. The ilogs index includes text, filters and ranking data.</p>
+<p>Tantivy searches token phrases. Seventeen queries produced no tokens. It answered {tv['events']:,} of 42,000 requests, with
+a median of {time(tv['events_s'][0])} and p99 of {time(tv['events_s'][1])}.
+Compared with matching arbitrary substrings, event counts differed on {tv['diff_events']:,}
+requests and newest results on {tv['diff_top']:,}. These are different search semantics.</p>
+<p>Each segment used the same ordered queries. GNU grep took the first 40, ripgrep, DuckDB and the
+C++ scan took the first 100, and the other engines tried all 2,000 per completed segment. The scan, ripgrep and DuckDB were
+configured for 112 threads. GNU grep used one process. Both grep timings include process startup. The C++ indexes searched on one thread,
+except that trigrams fall back to a scan for strings shorter than three bytes.
+DuckDB ran two statements for the count and the newest events. The suffix array timed occurrence
+counts after event lookup. We timed ilogs in the opposite order and averaged its two passes per request.
+The second lookup can benefit from a warm cache. Hosts and build thread counts varied between engines.</p></details>"""
