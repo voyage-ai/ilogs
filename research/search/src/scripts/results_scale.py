@@ -15,7 +15,7 @@ def answers(file):
     return [(a["occ"], a["events"], a["top"]) for a in rows]
 
 
-def paired(folder, variant, mix, mode, events):
+def paired(folder, variant, mix, mode, events, cold_rounds=2):
     trial = read(folder / f"{mix}.json")
     assert trial["reference"] == "pre16" and trial["variant"] == variant
     run = trial["modes"][mode]
@@ -25,7 +25,7 @@ def paired(folder, variant, mix, mode, events):
     n = a["queries"]
     assert n == b["queries"] == len(run["labels"])
     assert n == {"paired": 3840, "mix": 1680, "cold": 352}[mix]
-    rounds = 2 if mix == "cold" else 4
+    rounds = cold_rounds if mix == "cold" else 4
     assert trial["rounds"] == rounds and run["equal_answers"] == n * (rounds + int(mix != "cold"))
     optional = set()
     for i, epoch, arm, x, y in run["optional_count_changes"]:
@@ -44,7 +44,7 @@ def paired(folder, variant, mix, mode, events):
         # Identify the request defining the candidate p99 without recording its text.
         stamps = [statistics.median(v) for v in run["query_ns"][1]]
         i = sorted(range(n), key=stamps.__getitem__)[int(n * .99)]
-        nums.update(tail_family=run["labels"][i],
+        nums.update(tail_index=i, tail_family=run["labels"][i],
                     tail_ms=[[t / 1e6 for t in series[i]] for series in run["query_ns"]])
     return nums, (a["query_fingerprint"], run["answer_fingerprint"])
 
@@ -88,19 +88,51 @@ def compare(root, variant):
     return out, stamps
 
 
-def export(root, archive_only=False):
+def follow(root, name, previous, original):
+    """Compare independently rebuilt controls with eight rounds of paired cold reads."""
+    trial = root / name
+    log, = trial.glob("test_*_3.log")
+    lines = log.read_text().splitlines()
+    assert lines[-1] == "done" and "paired 2000 exact" in lines and "byte identical" in lines
+    folder, = trial.glob("27*")
+    ref = root / "tb16/bench/ilogs/3"
+    versions = ("pre16", "dev17j")
+    builds = [read(folder / f"build_{v}.json") for v in versions]
+    assert builds[0]["host"] == builds[1]["host"]
+    assert [b["size"] for b in builds] == previous["size"]
+    for v, b in zip(versions, builds):
+        assert b["threads"] == 88 and b["events"] == previous["events"] and b["text"] == previous["text"]
+        assert answers(folder / f"{v}.json") == answers(ref / "rc16c_1.json")
+    result, fingerprints = paired(folder, versions[1], "cold", "disk", previous["events"], 8)
+    is_repeat = name == "exact17j"
+    assert (fingerprints[0] == original[0]) == is_repeat
+    if is_repeat:
+        assert fingerprints[1] == original[1]
+        run = read(folder / "cold.json")["modes"]["disk"]
+        i = previous["cold_disk"]["tail_index"]
+        assert run["labels"][i] == "rank_regex"
+        result["original_tail_ms"] = [[t / 1e6 for t in series[i]] for series in run["query_ns"]]
+    return result
+
+
+def export(root, archive_only=False, followup=False):
     archive, left = compare(root, "dev17i")
     if archive_only:
         return dict(archive=archive)
     plain, right = compare(root, "dev17j")
     for key in left:
         assert right[key] == left[key], key
-    return dict(archive=archive, plain=plain)
+    result = dict(archive=archive, plain=plain)
+    if followup:
+        result["cold_repeat"] = follow(root, "exact17j", plain[3], right[3, "cold_disk"])
+        result["cold_fresh"] = follow(root, "repeat17j", plain[3], right[3, "cold_disk"])
+    return result
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("--archive-only", action="store_true")
+    p.add_argument("--followup", action="store_true")
     args = p.parse_args()
-    print(json.dumps(export(args.root, args.archive_only), indent=2))
+    print(json.dumps(export(args.root, args.archive_only, args.followup), indent=2))

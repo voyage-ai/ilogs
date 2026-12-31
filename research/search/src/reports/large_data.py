@@ -424,7 +424,14 @@ def scale_trial(data):
             return "".join(f'<td>{ratio(x[stat]):+.1%}</td>' for stat in ("p50_us", "p99_us", "sum_s"))
         return f'<tr><td class=l>{name}</td>{cell("0")}{cell("3")}</tr>'
 
-    assert set(data) == {"plain", "archive"}
+    assert set(data) == {"plain", "archive", "cold_repeat", "cold_fresh"}
+    same = data["cold_repeat"]
+    fresh = data["cold_fresh"]
+    def show(row, key):
+        return " → ".join(f"{n / 1000:.1f}" for n in row[key])
+
+    from statistics import median
+    old, new = [median(v) for v in same["original_tail_ms"]]
     out = []
     for key, label in (("plain", "Raw"), ("archive", "Shared")):
         assert set(data[key]) == {"0", "3"}
@@ -462,6 +469,11 @@ on the same host. The order flipped between segments. Percent changes use each p
 With 352 requests, that percentile is the fourth slowest. A ranked regular expression at
 that point took {times[1][0]} and {times[1][1]} ms in the two rounds, against
 {times[0][0]} and {times[0][1]} ms on v16. Total time changed by {ratio(cold["sum_s"]):+.1%}.</p>
+<p>We rebuilt both indexes in reverse order and ran the same cold requests eight times.
+The p99 was {show(same, "p99_us")} ms (v16 → raw). The median for that particular expression was
+{old:.1f} → {new:.1f} ms. A second rebuild with a different draw of 352 requests gave
+{show(fresh, "p99_us")} ms at p99. Total time changed by {ratio(same["sum_s"]):+.1%} on the
+original requests and {ratio(fresh["sum_s"]):+.1%} on the second draw. All requested answers agreed.</p>
 <details><summary>Typical and tail latency on each segment</summary>
 <div style="overflow-x:auto"><table id=scale-search style="width:100%">
 <caption style="caption-side:top"><b>Search time relative to the paired v16 build.</b> Negative is faster.
@@ -476,3 +488,47 @@ thresholds and 1,680 mixed requests over four rounds. We tested the raw version 
 352 more requests over two rounds with requests to evict the index pages before each search. Requested answers agreed.
 For newest-only queries we allowed the engine to omit an unrequested count.
 These two segments helped develop the prototypes. They do not measure transfer to new data.</p></details>"""
+
+
+def distributed_search(d):
+    assert (d["requests"], d["passes"], d["segments"], d["workers"]) == (2000, 3, 21, 4)
+    assert d["segments_per_worker"] == [5, 5, 5, 6] and not d["ram"]
+    assert d["documents"] == 4554170931 and d["threads_per_build"] == 64
+    times = d["timing"]
+    passes = d["per_pass"]
+    assert len(passes) == d["passes"]
+    def show(key):
+        return " → ".join(f'{1e6 * run["events_s"][key]:,.0f}' for run in passes)
+
+    def cells(values):
+        return "".join(f"<td>{1e6 * v:,.0f}</td>" for v in values)
+
+    def row(label, key):
+        return f'<tr><td class=l>{label}</td>{cells(times[key + "_s"])}{cells(times[key + "_max_s"])}</tr>'
+
+    return f"""<h3 id=tb-network>Searching all 21 segments over the network</h3>
+<p>The median wait was <b>{1e6*times["events_s"][0]:,.0f} µs</b> for an exact event count
+and the ten newest matching IDs across {d["documents"]/1e9:.2f} billion events.
+Four machines ran v16 from local disk, with five or six segments each.
+The client ran on one of them. It sent each request to all four, waited for every reply,
+summed the counts and merged the IDs in segment order.</p>
+<div style="overflow-x:auto"><table id=tb-client style="width:100%">
+<caption style="caption-side:top"><b>Measured latency in µs on 1 TB.</b> The client time includes
+communication and merging. The slowest worker time covers search alone.</caption>
+<tr><th class=l>Request</th><th>Client median</th><th>Client p99</th><th>Worker median</th><th>Worker p99</th></tr>
+{row("Occurrences", "count")}
+{row("Events + newest ten", "events")}
+<tr><td class=l>Echo</td>{cells(d["echo_s"])}<td>–</td><td>–</td></tr>
+</table></div>
+<details><summary>How we measured the requests and checked the answers</summary>
+<p>One client issued one request at a time over persistent connections. Workers had identical
+query lists. Each request sent a query ID with padding equal to the string length. We timed
+1,000 echoes without a search, then three passes over 2,000 strings, alternating the order
+of the two operations. Each column summarizes per-string medians across passes, except
+for the echoes. For events and newest IDs, client medians by pass were {show(0)} µs
+and p99s were {show(1)} µs. We left the OS cache intact after each build and between passes.
+Other jobs shared these machines. There was no competing query load on this index.</p>
+<p>We checked the query list, segment order and event counts, then compared every reply
+with a separate merge of the 21 individual segment results. All 6,000 occurrence counts, event counts and newest lists matched. Each worker built its segments in sequence using 64 CPUs.
+The index occupied {d["index_bytes"]/1e12:.2f} TB. The longest sum of build times on a worker
+was {d["build_worker_max_s"]/60:.1f} minutes, excluding input staging and scheduling.</p></details>"""
