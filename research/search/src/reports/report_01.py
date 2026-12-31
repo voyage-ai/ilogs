@@ -6,7 +6,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 import html, json, os, re, subprocess, sys
 from datetime import datetime
 from release_summary import comparison, heldout
-from large_data import distributed_search, scale_trial, archive_trial, dictionary, pilots, reference_runs, snapshot, terabyte
+from large_data import build_trials, distributed_search, scale_trial, archive_trial, dictionary, pilots, reference_runs, snapshot, terabyte
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
@@ -565,6 +565,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 {pilots(jl(f"{AG}/v16/pilots.json"))}
 {archive_trial(jl(f"{AG}/v16/archive.json"))}
 {scale_trial(jl(f"{AG}/v16/scale.json"))}
+{build_trials(jl(f"{AG}/v17/builds.json"))}
 {dictionary(jl(f"{AG}/v16/dictionary.json"))}
 {snapshot(jl(f"{AG}/v16/snapshot.json"))}
 <h3>Earlier distributed tests with v9</h3>

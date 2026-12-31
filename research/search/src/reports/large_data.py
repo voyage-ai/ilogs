@@ -532,3 +532,80 @@ Other jobs shared these machines. There was no competing query load on this inde
 with a separate merge of the 21 individual segment results. All 6,000 occurrence counts, event counts and newest lists matched. Each worker built its segments in sequence using 64 CPUs.
 The index occupied {d["index_bytes"]/1e12:.2f} TB. The longest sum of build times on a worker
 was {d["build_worker_max_s"]/60:.1f} minutes, excluding input staging and scheduling.</p></details>"""
+
+
+def build_trials(d):
+    from statistics import median
+
+    def totals(samples, field):
+        return [sum(values) for values in zip(*(item[field] for item in samples))]
+
+    def change(values):
+        return values[1] / values[0] - 1
+
+    def seconds(pair):
+        return " → ".join(f"{v:.1f}" for v in pair)
+
+    def row(name, samples):
+        size, wall, cpu = [totals(samples, k) for k in ("size", "wall", "cpu")]
+        n = sum(x["text"] for x in samples)
+        return f"""<tr><td class=l>{name}</td><td>{n/1e9:.1f}</td><td>{seconds(wall)}</td>
+<td>{change(wall):+.1%}</td><td>{change(cpu):+.1%}</td><td>{change(size):+.1%}</td></tr>"""
+
+    stage, early = [list(d[k].values()) for k in ("stage", "early")]
+    small = d["columns"]
+    assert len(stage) == len(early) == 2 and len(small) == 4
+    assert all(x["size"][0] == x["size"][1] for x in stage + early)
+    slow = max(stage, key=lambda r:r["step"][0])
+    quick = min(stage, key=lambda r:r["step"][0])
+    peak = sorted((x["peak"][1] - x["peak"][0]) / 1e9 for x in stage)
+    assert peak[0] > 0
+    col = totals(small, "columns")
+    startup = [median(x["startup"]["disk_seconds"][j] for x in small) for j in range(2)]
+    private = [median(x["startup"]["ram_RssAnon"][j] for x in small) * 1024 / 1e6 for j in range(2)]
+    tail = max(v["p99"] for x in small for v in x["latency"].values())
+    probes = sum(sum(v["n"] for v in x["latency"].values()) for x in small)
+    more = extra = ""
+    if "large_columns" in d:
+        full = d["large_columns"]
+        more = row("Compress columns", [full])
+        at = full["startup"]["disk_seconds"]
+        extra = f"""On the full segment, opening in disk mode took {at[0]:.2f} → {at[1]:.2f} s
+(the mean of two opens per version)."""
+    return f"""<h3 id=build-trials>Which changes cut the time to build?</h3>
+<p>Keeping intermediate files in memory saved {1 - totals(stage,'wall')[1] / totals(stage,'wall')[0]:.1%}
+across two builds. Most of that came from one segment, where preparing the files took
+{seconds(slow["step"])} s. The other took {seconds(quick["step"])} s.
+We cap temporary storage at one fifth of the memory budget and one third of free shared memory.
+If the sort needs the space, the builder moves the files to disk. Peak anonymous and shared memory
+together rose by {peak[0]:.1f} GB and {peak[1]:.1f} GB on the two segments.</p>
+<div style="overflow-x:auto"><table id=build-changes style="width:100%">
+<caption style="caption-side:top"><b>Each change compared with its own control.</b>
+The first two changes each ran on two different full segments in opposite build orders.
+Full segments used 88 CPUs and the four smaller samples used 32. Times sum across builds.
+The changes overlap, so the percentages do not add up to a combined saving.</caption>
+<tr><th class=l>Change</th><th>Text (GB)</th><th>Build (s)</th><th>Wall</th><th>CPU</th><th>Size</th></tr>
+{row("Stage temporary files in memory", stage)}
+{row("Prepare lookup tables earlier", early)}
+{more}
+{row("Compress columns, smaller samples", small)}</table></div>
+<p>The lookup tables let the reader open a segment without recomputing summaries.
+We can build them as soon as row IDs and columns are ready, while other lists are still being written.
+Making the tables took longer in isolation ({seconds(totals(early,"step"))} s),
+but less of that work delayed the end of each build.</p>
+<details><summary>Column compression, memory costs and checks</summary>
+<p>Search reads all the metadata columns and classifier scores at startup.
+We compressed each file as independent 1 MiB zstd frames when that saved at least one eighth.
+On the four smaller samples these files shrank from {col[0]/1e9:.2f} GB to {col[1]/1e6:.0f} MB.
+The reduction in the whole index ranged from {min(-change(x["size"]) for x in small):.1%}
+to {max(-change(x["size"]) for x in small):.1%}. Logs with less repetition may gain less.</p>
+<p>With disk-backed search the median time to open a segment rose from {1000*startup[0]:.0f} to {1000*startup[1]:.0f} ms.
+{extra} In RAM, each process holds its own decoded arrays. Median anonymous memory on the smaller samples
+rose from {private[0]:.0f} to {private[1]:.0f} MB as file-backed memory fell. These medians use each sample’s
+median of three new processes per version after one warmup.</p>
+<p>Every pair agreed on 2,000 occurrence counts, distinct event counts and newest-ten lists.
+We also compared nine or ten output files byte for byte for the scheduling changes.
+A separate zstd decoder recovered both original column files. On the smaller samples, all
+{probes:,} mixed and near-threshold requests across RAM and warm disk agreed on the requested answers
+in a warmup and four timed rounds. The largest p99 increase across these sample and workload pairs
+was {tail-1:.1%}. All samples here were used for development.</p></details>"""
