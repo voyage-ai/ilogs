@@ -400,3 +400,79 @@ the local index pages and cleared the engine’s page state. The process read
 The cold and warm workloads differ. Each row compares matching requests on the two versions.
 All requested answers matched. These measurements are local to a single segment and do
 not establish the cost of searching 100 TB.</p>{warmed}</details>"""
+
+
+def scale_trial(data):
+    def totals(rows, field):
+        return [sum(item[field][j] for item in rows.values()) for j in range(2)]
+
+    def ratio(xs):
+        return xs[1]/xs[0] - 1
+
+    def row(name, group):
+        rows = data[group]
+        size = totals(rows, "size")
+        wall = totals(rows, "wall_s")
+        cpu = totals(rows, "cpu_s")
+        return f"""<tr><td class=l>{name}</td><td>{size[0]/1e9:.1f} → {size[1]/1e9:.1f}</td>
+<td>{ratio(size):+.1%}</td><td>{wall[0]:.0f} → {wall[1]:.0f}</td><td>{ratio(wall):+.1%}</td>
+<td>{ratio(cpu):+.1%}</td></tr>"""
+
+    def latency(name, group, workload):
+        def cell(k):
+            x = data[group][k][workload]
+            return "".join(f'<td>{ratio(x[stat]):+.1%}</td>' for stat in ("p50_us", "p99_us", "sum_s"))
+        return f'<tr><td class=l>{name}</td>{cell("0")}{cell("3")}</tr>'
+
+    assert set(data) == {"plain", "archive"}
+    out = []
+    for key, label in (("plain", "Raw"), ("archive", "Shared")):
+        assert set(data[key]) == {"0", "3"}
+        for what, desc in (("mix_ram","mixed RAM"), ("mix_disk","mixed warm disk"),
+                           ("paired_ram","threshold RAM"), ("paired_disk","threshold warm disk")):
+            out.append(latency(label + ", " + desc, key, what))
+    out.append(latency("Raw, mixed cold disk", "plain", "cold_disk"))
+    text = sum(item["text"] for item in data["plain"].values())
+    cold = data["plain"]["3"]["cold_disk"]
+    assert cold["tail_family"] == "rank_regex"
+    times = [[round(t) for t in arm] for arm in cold["tail_ms"]]
+    raw = data["plain"]
+    shared = data["archive"]
+    ram = sorted(ratio(x["mix_ram"]["sum_s"]) for x in shared.values())
+    threshold = max(ratio(x[f"paired_{m}"]["p99_us"]) for x in raw.values() for m in ("ram","disk"))
+    return f"""<h3 id=scale-trial>Do the savings hold on full segments?</h3>
+<p>With the original text intact, the new index took <b>{-ratio(totals(raw,"size")):.1%} less space</b>
+on two full development segments ({text/1e9:.1f} GB of text). Build CPU time fell
+{-ratio(totals(raw,"cpu_s")):.1%}. Near the search thresholds, p99 latency rose at most {threshold:.1%}.
+Sharing text saved more space but raised total time for mixed requests in RAM by
+{ram[0]:.0%} to {ram[1]:.0%}.</p>
+<p>
+The first segment has long events and the other has over six times as many shorter events.
+The raw prototype keeps the text contiguous and packs event offsets alongside the
+changes to rows, sets and score lists. The shared prototype uses one-hop references
+and an earlier version of the offset tables. Each had its own v16 control. With only two pairs per prototype, wall time is noisy.</p>
+<div style="overflow-x:auto"><table id=scale-fit style="width:100%">
+<caption style="caption-side:top"><b>Two builds per version, summed.</b> Each pair used 88 CPUs
+on the same host. The order flipped between segments. Percent changes use each prototype’s own v16 control.</caption>
+<tr><th class=l>Prototype</th><th>Index (GB)</th><th>Size</th><th>Build (s)</th>
+<th>Wall</th><th>CPU</th></tr>
+{row("Raw", "plain")}{row("Shared", "archive")}</table></div>
+<p>Cold disk was less consistent. On the segment with shorter events, p99 rose
+{ratio(cold["p99_us"]):.0%}, from {cold["p99_us"][0]/1000:.0f} to {cold["p99_us"][1]/1000:.0f} ms.
+With 352 requests, that percentile is the fourth slowest. A ranked regular expression at
+that point took {times[1][0]} and {times[1][1]} ms in the two rounds, against
+{times[0][0]} and {times[0][1]} ms on v16. Total time changed by {ratio(cold["sum_s"]):+.1%}.</p>
+<details><summary>Typical and tail latency on each segment</summary>
+<div style="overflow-x:auto"><table id=scale-search style="width:100%">
+<caption style="caption-side:top"><b>Search time relative to the paired v16 build.</b> Negative is faster.
+Total is the sum of per-query medians. The mix includes literals, regular expressions and ranking.</caption>
+<tr><th></th><th colspan=3>39 million events</th><th colspan=3>250 million events</th></tr>
+<tr><th class=l>Workload</th><th>Median</th><th>p99</th><th>Total</th><th>Median</th><th>p99</th><th>Total</th></tr>
+{"".join(out)}</table></div>
+<p>Every build matched the earlier 1 TB run on all 2,000 queries per segment,
+including occurrence counts, distinct events and the newest ten IDs. Both prototypes
+reproduced every byte of text. On each segment we also compared 3,840 requests near
+thresholds and 1,680 mixed requests over four rounds. We tested the raw version on
+352 more requests over two rounds with requests to evict the index pages before each search. Requested answers agreed.
+For newest-only queries we allowed the engine to omit an unrequested count.
+These two segments helped develop the prototypes. They do not measure transfer to new data.</p></details>"""
