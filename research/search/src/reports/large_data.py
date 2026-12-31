@@ -1,0 +1,65 @@
+"""Results for paired 1 TB builds. The benchmark runs a separate search on each segment."""
+
+
+def terabyte(d):
+    old, new = d["v15"], d["v16"]
+    n, q = d["segments"], d["segments"] * 2000
+    scale = 100e12 / d["source"]
+
+    def diff(x, y):
+        return f"{(y / x - 1):+.1%}"
+
+    def change(a):
+        return diff(*d[a]["wall"])
+
+    def row(label, x, y, digits=1):
+        return f'<tr><td class=l>{label}</td><td>{x:,.{digits}f}</td><td>{y:,.{digits}f}</td><td>{diff(x, y)}</td></tr>'
+
+    builds = [
+        row("Index including text (TB)", old["bytes"] / 1e12, new["bytes"] / 1e12, 2),
+        row("Build time summed over segments (min)", old["build_s"] / 60, new["build_s"] / 60),
+        row("CPU time (CPU-hours)", old["cpu_s"] / 3600, new["cpu_s"] / 3600),
+        row("Highest peak memory (GB)", old["peak_gb"], new["peak_gb"]),
+    ]
+    timing = []
+    for key, name in [("count_s", "Occurrence count"), ("events_s", "Event count and newest ten")]:
+        for i, label in enumerate(["median", "p99"]):
+            timing.append(row(f"{name}, {label} (&micro;s)", old["segment_times"][key][i] * 1e6,
+                              new["segment_times"][key][i] * 1e6, 2))
+    components = sorted(set(old["files"]) | set(new["files"]),
+                        key=lambda f: old["files"].get(f, 0) - new["files"].get(f, 0), reverse=True)
+    saved = [(name, old["files"].get(name, 0) - new["files"].get(name, 0)) for name in components]
+    parts = ", ".join(f"<code>{name}</code> ({delta / 1e9:.0f} GB)" for name, delta in saved[:3])
+    return f"""<h3 id=tb-v16>1 TB of agent logs with v16</h3>
+<p>Across {d["source"] / 1e12:.2f} TB of text and {d["events"] / 1e9:.2f} billion events, v16 used
+<b>{1 - new["bytes"] / old["bytes"]:.1%} less disk</b> and <b>{1 - new["build_s"] / old["build_s"]:.1%} less total build time</b>.
+The index shrank on all {d["all"]["smaller"]} segments. Builds were faster on {d["all"]["faster"]}.
+The size improvement was more consistent than the build speedup, which depended on build order.
+Peak memory increased by {new["peak_gb"] - old["peak_gb"]:.0f} GB.
+Median search times changed little. At p99, occurrence counts took {new["segment_times"]["count_s"][1] / old["segment_times"]["count_s"][1] - 1:.0%} longer
+and finding the newest ten events took {new["segment_times"]["events_s"][1] / old["segment_times"]["events_s"][1] - 1:.0%} longer.</p>
+<div style="overflow-x:auto"><table id=tb16-pair style="width:100%">
+<caption style="caption-side:top"><b>Paired builds and single-segment searches.</b> Within each pair, both builds ran on the same host with 128 CPUs.
+The index includes routing tables, classifier scores, the original text and checksums.</caption>
+<tr><th class=l>Measurement</th><th>v15</th><th>v16</th><th>Change</th></tr>
+{"".join(builds + timing)}</table></div>
+<p>Both versions agreed on all {q:,} combinations of search and segment, including the occurrence count,
+event count and ordered IDs of the newest ten results. We averaged two in-memory timings for each combination
+before taking percentiles. These times cover one segment and exclude network and merge time.
+The first check compared the source byte count to the indexed length. We corrected it to include one separator per event and the extra newline record on the first segment, then verified both builds and all saved answers for every segment.</p>
+<details><summary>Build order, memory and scale</summary>
+<p>We split the logs into {n} segments and alternated which version built first. The first build typically spent more time
+preparing the input. When v16 went first ({d["v16_first"]["n"]} segments), its total build time changed by {change("v16_first")}.
+When v15 went first ({d["v15_first"]["n"]} segments), the change was {change("v15_first")}.
+The sum of segment times measures the work of one 128-CPU worker building them in sequence.
+The benchmark ran several workers concurrently. Preparing the local JSONL input from the source logs is outside the timer.
+The timer starts with the engine reading that JSONL. Peak memory excludes the filesystem cache.</p>
+<p>The largest storage savings came from {parts}.
+The corpus includes the original 50 GB sample. The larger run tests scale and the effect of short events.
+The <a href="#heldout-v16">held-out check</a> tests generalization to new files.</p>
+<p><b>Projection to 100 TB.</b> At this mix of event lengths and segment sizes, a single copy of the index
+would take about {new["bytes"] * scale / 1e12:,.0f} TB with v16 and {old["bytes"] * scale / 1e12:,.0f} TB with v15.
+At 128 CPUs per worker the builds would take about {new["build_s"] * scale / 3600:,.0f} and
+{old["build_s"] * scale / 3600:,.0f} worker-hours, respectively.
+This linear estimate excludes replicas, network transfer, staging and scheduling delays. It does not predict distributed search latency.</p>
+</details>"""

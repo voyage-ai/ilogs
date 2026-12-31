@@ -6,6 +6,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 import html, json, os, re, subprocess, sys
 from datetime import datetime
 from release_summary import comparison, heldout
+from large_data import terabyte
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/search
@@ -558,6 +559,8 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 <li>Earlier versions were developed on web text (46 GB of FineWeb-Edu), where v1 counted 138 times faster than infini-gram mini; those runs are in the history of this file.</li></ul></details>
 
 <h2 id=sec-4>4. Larger data</h2>
+{terabyte(jl(f"{AG}/v16/tb.json"))}
+<h3>Earlier distributed tests with v9</h3>
 <p>Two tests of v9 at about 1 TB: more agent logs ({al["events"] / 1e9:.2f} billion events) and web pages from FineWeb ({fw["events"] / 1e6:.0f} million). Every node holds two or three segments of about 50 GB and searches them on one thread; a client asks all nodes at once and merges the answers. The last rows of <a href="#tab-1">Table 1</a> give the time that the client waits, in the third pass over the same 2,000 searches; the first pass, before the parts they need were in memory, took about 1 ms (median).</p>
 <ul>
 <li><b>Searches stay fast.</b> Finding events in the agent logs takes {t(al["ask"]["8 events"][0])} (median), of which the slowest node searches for {t(al["ask"]["8 events"][2])}; in one segment of 50 GB, a search takes {t(al["ask"]["first events"][2])}. The rest is the network and the merging. ripgrep on 112 threads per node takes {t(al["rg_s"])}. In each test, 50 of 50 searches found as many events as ripgrep on every node.</li>
@@ -623,6 +626,7 @@ v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatc
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
+1 TB (Sec. 4), v16 against v15 at 3f5ffa97. Use the original 21 agent-log segments in numerical order. Include the extra newline event on segment zero and a one-byte separator per event in the physical byte counts. Use scripts/build_watch.py on each pair with 128 CPUs. Build v16 first on even-numbered segments, then reverse that order on odd segments. Use scripts/bench_base.py with the same 2,000 strings on every segment, once in build order and once in reverse. scripts/results_tb16.py summarizes the verified pairs.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.
 v6 and v7 in turns: scripts/old/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.
 Tests against brute force: tests/test_query.py, test_words.py, test_regex.py, test_add.py, test_text_index.py, test_events.py, test_anchor.py, test_batch.py, test_ranked.py, test_routes.py, test_totals.py, test_together.py, test_serve.py, test_segments.py, test_rare.py, test_ranks.py, test_forks.py, test_exact.py, test_gaps.py, test_taken.py, test_listed.py, test_long.py."""
