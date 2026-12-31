@@ -609,3 +609,71 @@ A separate zstd decoder recovered both original column files. On the smaller sam
 {probes:,} mixed and near-threshold requests across RAM and warm disk agreed on the requested answers
 in a warmup and four timed rounds. The largest p99 increase across these sample and workload pairs
 was {tail-1:.1%}. All samples here were used for development.</p></details>"""
+
+def infini_trial(d):
+    engines = {"igm": "infini-gram-mini", "infinigram": "infini-gram (GPT-2)"}
+    names = {**engines, "v16": "ilogs v16", "sa": "C++ suffix array"}
+    mini = d["igm"]
+    a = mini["measurements"]
+    tables, comparisons, coverage = [], [], []
+
+    def latency(p):
+        return " / ".join(f"{t:,.1f}" for t in p)
+
+    for key, name in engines.items():
+        x = d[key]
+        rows = []
+        for engine, run in x["measurements"].items():
+            threads = ", ".join(map(str, run["threads"]))
+            rows.append(f"""<tr><td class=l>{names[engine]}</td><td>{threads}</td>
+<td>{run['index']/1e9:,.1f}</td><td>{run['build_s']/60:,.1f}</td>
+<td>{latency(run['serial'])}</td><td>{latency(run['parallel'])}</td></tr>""")
+        ids = ", ".join(map(str, x["segments"]))
+        tables.append(f"""<div style="overflow-x:auto"><table id=counts-{key} style="width:100%">
+<caption style="caption-side:top"><b>{name} and controls on the same {x["text"]/1e9:,.1f} GB of text.</b>
+{len(x["segments"])} of 21 segments ({ids}). Count times in µs show p50 / p99.</caption>
+<tr><th class=l>Engine</th><th>Threads</th><th>Index (GB)</th><th>Build (min)</th>
+<th>Serial (µs)</th><th>Ideal parallel (µs)</th></tr>{''.join(rows)}</table></div>""")
+        coverage.append(f"""<tr><td class=l>{name}</td><td>{x["local"]["occ"][1]:,}</td>
+<td>{x["attempted"] - x["timeout"]:,}</td><td>{x["timeout"]:,}</td><td>{x["missing"]:,}</td></tr>""")
+        for scope in ("local", "merged"):
+            cells = "".join(
+                f"<td>{changed:,} / {n:,}</td>"
+                for changed, n in (x[scope][field] for field in ("occ", "events", "top"))
+            )
+            comparisons.append(f"<tr><td class=l>{name}</td><td>{scope.title()}</td>{cells}</tr>")
+    local = mini["local"]
+    return f"""<h3 id=infini>How much space can a smaller count index save?</h3>
+<p>On {mini["text"]/1e9:,.1f} GB of text, infini-gram-mini used
+{a["igm"]["index"]/a["v16"]["index"]:.0%} of the space of ilogs v16 and took
+{a["igm"]["build_s"]/a["v16"]["build_s"]:.0f}× as long to build.
+All {local["occ"][1]:,} local byte counts agreed. Finding the matching events was harder.
+Of {mini["attempted"]:,} requests, {mini["timeout"]:,} timed out.
+Among the {local["events"][1]:,} that finished, {local["events"][0]:,} distinct event counts
+and {local["top"][0]:,} newest-ten {"list" if local["top"][0] == 1 else "lists"} differed from a direct scan.</p>
+<p>These comparisons cover only the segments each engine finished counting.
+Early completions may favor easier inputs. Each comparison uses its own matched controls.
+The GPT-2 version looks for whole tokens, so its answers can differ from byte searches even
+when both engines are correct.</p>
+{''.join(tables)}
+<p>Build times sum measured local builds. The suffix array excludes input preparation.
+For each of 2,000 queries we sum the segment times for the serial estimate and take the slowest
+segment for ideal parallel execution. Both estimates exclude communication and merging.
+We average two v16 runs per query and exclude GPT-2 query tokenization.</p>
+<details><summary>Coverage, timeouts and agreement with byte search</summary>
+<div style="overflow-x:auto"><table id=infini-coverage style="width:100%">
+<caption style="caption-side:top"><b>Local requests across 21 segments.</b>
+We requested 42,000 counts per engine and allowed 20 seconds per query and segment to enumerate
+matches for the first 100 queries. The last three columns cover these 2,100 requests.</caption>
+<tr><th class=l>Engine</th><th>Counts</th><th>Answered</th><th>Timed out</th><th>Unobserved</th></tr>
+{''.join(coverage)}</table></div>
+<div style="overflow-x:auto"><table id=infini-agreement style="width:100%">
+<caption style="caption-side:top"><b>Differences / requests answered by both engines.</b>
+Local answers use individual segments. Merged answers cover each engine’s listed subset.</caption>
+<tr><th class=l>Engine</th><th>Scope</th><th>Occurrences</th><th>Distinct events</th><th>Newest ten</th></tr>
+{''.join(comparisons)}</table></div>
+<p>We checked local occurrence counts against the byte suffix array and local events against a scan.
+The comparisons with v16 gave the same totals. Merged answers use the suffix array as a reference.
+Ten newer matches can settle a newest-ten list even if an older segment times out.
+Unobserved requests include interrupted runs. Preemptions before counts were saved cost
+{d["lost_s"]/3600:,.1f} allocation hours including staging, excluded from the build sums above.</p></details>"""
