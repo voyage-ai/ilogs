@@ -126,3 +126,56 @@ intersections, alternatives, exclusions and filtered searches near the frequency
 All requested answers agreed. We took each request’s median over four timed rounds after a warm-up,
 then calculated the percentiles across requests. These samples are part of the development corpus.
 The 1 TB v16 numbers above exclude this prototype.</p></details>"""
+
+
+def dictionary(d):
+    """Development measurements for an exact literal search prototype."""
+    assert sorted(map(int, d)) == [0, 2, 3, 5, 6]
+    items = list(d.values())
+    events = sum(x["events"] for x in items)
+    checks = sum(2000 + x["targeted"] for x in items)
+    scans = sum(x["direct"] for x in items)
+    largest = max(x["model_saved"] / x["index"] for x in items)
+    typical = [x["regular"][1][0] / x["regular"][0][0] - 1 for x in items]
+    tail = max(x["targeted_us"][1][1] / x["targeted_us"][0][1] - 1 for x in items)
+
+    def row(k, x):
+        cells = []
+        for test in ("regular", "targeted_us"):
+            for i in range(2):
+                a, b = (y[i] for y in x[test])
+                cells.append(f"<td>{a:.1f} → {b:.1f}</td>")
+        saved = x["model_saved"] / x["index"]
+        label = "&lt;0.1%" if 0 <= saved < 0.001 else f"{saved:.1%}"
+        return (f'<tr><td class=l>{k}</td><td>{x["shared"] / x["events"]:.0%}</td>'
+                f'<td>{label}</td>{"".join(cells)}</tr>')
+
+    return f"""<details id=tb-dictionary><summary>Can repeated events share one search index?</summary>
+<p>In one sample, {max(x["shared"]/x["events"] for x in items):.0%} of events used a small set of repeated texts. We tried indexing each of those texts
+once and keeping a list of the events with that exact text. The largest projected saving was <b>{largest:.1%}</b>
+of a full index. The extra lookup increased latency by {min(typical):.0%} to {max(typical):.0%} at the median on the standard
+queries. Searches for substrings of repeated texts often got faster at the median, but their p99 rose
+by as much as {tail:.0%}. These results favor keeping v16’s layout.</p>
+<div style="overflow-x:auto"><table id=tb16-dictionary style="width:100%">
+<caption style="caption-side:top"><b>Shared texts and literal search latency.</b> The second column is the share of
+events moved into the dictionary. The third is an estimate. Times are measured in microseconds from v16
+to the prototype, including both counts and the newest ten IDs.</caption>
+<tr><th class=l>Segment</th><th>Shared</th><th>Modeled saving</th><th>Standard median</th><th>Standard p99</th>
+<th>Targeted median</th><th>Targeted p99</th></tr>
+{"".join(row(k, x) for k, x in sorted(d.items()))}</table></div>
+<p>We indexed texts of 1–64 bytes appearing at least 64 times in a compressed suffix trie.
+Each node records occurrences weighted by repetition, the number of distinct events and the ten newest IDs.
+For every substring of up to eight bytes in the dictionary we precomputed the combined answer from both indexes.
+Longer queries merge both results at search time. The remaining events retain their original relative order.</p>
+<p>We used the first tenth of each file, rounded to a complete record, in five development segments.
+We recovered all {events:,} event texts byte for byte. The prototype and v16 agreed on {checks:,} searches,
+including 2,000 standard queries per segment and substrings sampled from the dictionary.
+We checked {scans} cases against direct scans near length and frequency cutoffs.
+Each timing is the median of six in-memory trials per query, followed by percentiles across queries.
+The two engines ran in separate passes with alternating order.</p>
+<p>To estimate storage we replaced the text, offsets, row mapping, event sets, frequent-string tables,
+BWT and newest-event bounds with the measured files for the remaining events. We added the trie,
+posting lists, both directions of the ID mapping, text offsets and the in-memory answer table.
+We charged all other files at their v16 sizes. Events with identical text can have different metadata.
+The prototype handles literal searches only. It lacks a way to combine the two indexes for filters
+and ranking, so full build time and any additional space for those operations remain unknown.</p></details>"""
