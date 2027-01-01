@@ -1,0 +1,236 @@
+{
+  "checks": {
+    "completed_pairs_used": 2,
+    "segments_tested": 4,
+    "queries_per_segment": 2000,
+    "matched_searches_per_schedule": 8000,
+    "matched_results_across_three_schedules": 24000,
+    "search_fields": [
+      "occurrences",
+      "distinct event count",
+      "ordered newest ten"
+    ],
+    "references": "Two historical v16 and two paired runs of each version per segment.",
+    "inventory": "Every trial file name and size matched its version. File contents were not compared."
+  },
+  "measurements": {
+    "pairs": [
+      {
+        "source_GB": 101.002155946,
+        "order": [
+          "v16_parallel",
+          "v17_parallel",
+          "v17_serial"
+        ],
+        "wall_s": {
+          "v16_parallel": 545.564223539,
+          "v17_parallel": 367.636797675,
+          "v17_serial": 531.718999164
+        }
+      },
+      {
+        "source_GB": 86.226576197,
+        "order": [
+          "v17_serial",
+          "v17_parallel",
+          "v16_parallel"
+        ],
+        "wall_s": {
+          "v17_serial": 515.739192309,
+          "v17_parallel": 378.331373096,
+          "v16_parallel": 543.084186203
+        }
+      }
+    ],
+    "source_GB": 187.228732143,
+    "wall_s": {
+      "v16_parallel": 1088.6484097419998,
+      "v17_parallel": 745.968170771,
+      "v17_serial": 1047.4581914730002
+    },
+    "v17_parallel_wall_reduction_vs_serial_pct": 28.783012358519656,
+    "v17_parallel_throughput_gain_vs_serial_pct": 40.41593629797815,
+    "v17_parallel_wall_reduction_vs_v16_parallel_pct": 31.477585959291666
+  },
+  "corpus_88": {
+    "v16": {
+      "wall_s": 9533.74,
+      "cpu_s": 474895,
+      "average_logical_cpus": 49.81203599007315,
+      "source_GB_per_h": 381.94673505650456,
+      "index_TB": 4.41938059091,
+      "max_observed_anon_plus_shared_GB": 406.811930624
+    },
+    "v17": {
+      "wall_s": 7581.07,
+      "cpu_s": 434828,
+      "average_logical_cpus": 57.35707492477975,
+      "source_GB_per_h": 480.32545087667046,
+      "index_TB": 3.68775252026,
+      "max_observed_anon_plus_shared_GB": 388.650860544
+    }
+  },
+  "trial_inputs_88": {
+    "v16": {
+      "wall_s": 1728.1200000000001,
+      "cpu_s": 86832,
+      "average_logical_cpus": 50.24651065898201,
+      "source_GB_per_h": 390.03277302201235,
+      "index_TB": 0.816604904001,
+      "max_observed_anon_plus_shared_GB": 386.242871296
+    },
+    "v17": {
+      "wall_s": 1432.04,
+      "cpu_s": 81193,
+      "average_logical_cpus": 56.69743861903299,
+      "source_GB_per_h": 470.67360947655095,
+      "index_TB": 0.675042133892,
+      "max_observed_anon_plus_shared_GB": 336.98820096
+    }
+  },
+  "projection": {
+    "source_TB": 100.0,
+    "segments": 2076.1354767480448,
+    "inputs": {
+      "jsonl_TB": 187.05995192002422,
+      "compressed_TB": 16.20992421947441
+    },
+    "standalone_88": {
+      "v16": {
+        "worker_h": 261.8166116414273,
+        "cpu_h": 13041.618481881784,
+        "index_TB": 436.91584904952333
+      },
+      "v17": {
+        "worker_h": 208.19217432156483,
+        "cpu_h": 11941.2941413148,
+        "index_TB": 364.58446841803806
+      }
+    },
+    "schedules": {
+      "v16_parallel": {
+        "source_GB_per_h": 619.137849909263,
+        "ratio_to_selected_88": 0.6299611194488807,
+        "trial_mix_h": 161.51491952019313,
+        "full_mix_h": 164.9342857599464
+      },
+      "v17_parallel": {
+        "source_GB_per_h": 903.5552214220601,
+        "ratio_to_selected_88": 0.5209129429143041,
+        "trial_mix_h": 110.67392189114356,
+        "full_mix_h": 108.44999821757416
+      },
+      "v17_serial": {
+        "source_GB_per_h": 643.4848103740989,
+        "ratio_to_selected_88": 0.7314447860904725,
+        "trial_mix_h": 155.4038236611422,
+        "full_mix_h": 152.28108041234734
+      }
+    },
+    "v17_parallel": {
+      "ideal_two_workers_h": 104.09608716078242,
+      "two_observed_peak_sum_GB": 777.301721088,
+      "min_local_GB_per_s": {
+        "index_only": 0.9338263265461613,
+        "with_local_staging": 1.4129512560949573,
+        "with_cold_input": 1.8920761856437538,
+        "with_cold_input_and_export": 2.8259025121899146
+      },
+      "min_disk_hours": [
+        {
+          "disk_GB_per_s": 0.5,
+          "hours": {
+            "index_only": 202.54692689891002,
+            "with_local_staging": 306.4691224100346,
+            "with_cold_input": 410.3913179211592,
+            "with_cold_input_and_export": 612.9382448200691
+          }
+        },
+        {
+          "disk_GB_per_s": 1.0,
+          "hours": {
+            "index_only": 101.27346344945501,
+            "with_local_staging": 153.2345612050173,
+            "with_cold_input": 205.1956589605796,
+            "with_cold_input_and_export": 306.4691224100346
+          }
+        },
+        {
+          "disk_GB_per_s": 1.5,
+          "hours": {
+            "index_only": 67.51564229963668,
+            "with_local_staging": 102.1563741366782,
+            "with_cold_input": 136.79710597371974,
+            "with_cold_input_and_export": 204.3127482733564
+          }
+        },
+        {
+          "disk_GB_per_s": 2.0,
+          "hours": {
+            "index_only": 50.636731724727504,
+            "with_local_staging": 76.61728060250864,
+            "with_cold_input": 102.5978294802898,
+            "with_cold_input_and_export": 153.2345612050173
+          }
+        },
+        {
+          "disk_GB_per_s": 3.0,
+          "hours": {
+            "index_only": 33.75782114981834,
+            "with_local_staging": 51.0781870683391,
+            "with_cold_input": 68.39855298685987,
+            "with_cold_input_and_export": 102.1563741366782
+          }
+        }
+      ],
+      "fleet": [
+        {
+          "machines": 1,
+          "build_h": 108.44999821757416,
+          "aggregate_export_GB_per_s": 0.9338263265461613,
+          "aggregate_compressed_input_GB_per_s": 0.04151919595792225,
+          "single_copy_TB_per_machine": 364.58446841803806
+        },
+        {
+          "machines": 4,
+          "build_h": 27.11249955439354,
+          "aggregate_export_GB_per_s": 3.735305306184645,
+          "aggregate_compressed_input_GB_per_s": 0.166076783831689,
+          "single_copy_TB_per_machine": 91.14611710450951
+        },
+        {
+          "machines": 8,
+          "build_h": 13.55624977719677,
+          "aggregate_export_GB_per_s": 7.47061061236929,
+          "aggregate_compressed_input_GB_per_s": 0.332153567663378,
+          "single_copy_TB_per_machine": 45.57305855225476
+        },
+        {
+          "machines": 16,
+          "build_h": 6.778124888598385,
+          "aggregate_export_GB_per_s": 14.94122122473858,
+          "aggregate_compressed_input_GB_per_s": 0.664307135326756,
+          "single_copy_TB_per_machine": 22.78652927612738
+        },
+        {
+          "machines": 32,
+          "build_h": 3.3890624442991926,
+          "aggregate_export_GB_per_s": 29.88244244947716,
+          "aggregate_compressed_input_GB_per_s": 1.328614270653512,
+          "single_copy_TB_per_machine": 11.39326463806369
+        }
+      ]
+    }
+  },
+  "assumptions": [
+    "Decimal units. Source is logical text before separators. All 21 segment sizes and their mix stay fixed.",
+    "Wall times include completed local files and cleanup after warm input. Staging and remote export are extra.",
+    "Parallel runs use two 88-thread workers with overlapping final writes. Serial runs use one 128-thread builder.",
+    "One run per schedule per pair. Order reverses on alternate pairs. The comparison includes driver differences.",
+    "trial_mix_h scales the measured pairs directly. full_mix_h multiplies the full 88-thread time by the schedule-to-88 ratio on those pairs. These are scenarios, not 100 TB measurements.",
+    "The fleet splits work evenly with independent resources. Coordination, stragglers, retries and replication are excluded.",
+    "Two observed peaks sum separate sampled maxima, including shared memory and excluding file cache. Concurrent memory use was not measured.",
+    "Local I/O figures are cumulative floors. Add expanded JSONL writes for staging, one JSONL read for cold input, and one index read for export. Temporary I/O and checksum rereads are excluded.",
+    "Disk floors overlap computation where possible. At minimum use the larger of the compute estimate and applicable I/O floor."
+  ]
+}

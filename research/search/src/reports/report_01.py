@@ -5,6 +5,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 
 import html, json, os, re, subprocess, sys
 from datetime import datetime
+from dual_summary import socket_trials
 from paired_release import network_release
 from release_summary import comparison, heldout
 from paired_release import paired_release, standard
@@ -566,6 +567,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 <h2 id=sec-4>4. Larger data</h2>
 {paired_release(jl(f"{AG}/v17/tb.json"), jl(f"{AG}/v17/tiles.json"))}
 {network_release(jl(f"{AG}/v16/network.json"), jl(f"{AG}/v17/network.json"))}
+{socket_trials(jl(f"{AG}/v17/dual.json"), "v16", "v17")}
 {terabyte(jl(f"{AG}/v16/tb.json"))}
 {distributed_search(jl(f"{AG}/v16/network.json"))}
 {reference_runs(jl(f"{AG}/v16/tb_baselines.json"), jl(f"{AG}/v16/tb.json"))}
@@ -643,7 +645,7 @@ v17 uses src/scripts/run_v17.sbatch with 128 CPUs, v16 at 8587513c, ROUNDS=2 and
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
-1 TB (Sec. 4), v17 against v16 at 8587513c. Use the same 21 segments as for v16. For each pair, run both versions on the same 88 CPUs, v17 first for even segment numbers and second for odd numbers. Compare the 2,000 strings twice per segment and version, reversing order in the second round. For the mixed searches and the searches near thresholds use alternating blocks of 32 and four measured rounds. Run scripts/results_tb17.py ROOT rc17 to check all 21 pairs. Use scripts/results_tiles.py TILE_DIR for the two compressed text trials. For the v17 four-host run, use scripts/results_net17.py RUN_DIR rc17 to check all three passes against the individual segment answers and the paired index sizes.
+1 TB (Sec. 4), v17 against v16 at 8587513c. Use the same 21 segments as for v16. For each pair, run both versions on the same 88 CPUs, v17 first for even segment numbers and second for odd numbers. Compare the 2,000 strings twice per segment and version, reversing order in the second round. For the mixed searches and the searches near thresholds use alternating blocks of 32 and four measured rounds. Run scripts/results_tb17.py ROOT rc17 to check all 21 pairs. Use scripts/results_tiles.py TILE_DIR for the two compressed text trials. For the v17 four-host run, use scripts/results_net17.py RUN_DIR rc17 to check all three passes against the individual segment answers and the paired index sizes. For two concurrent builds use segments 1–2 and 3–4. Time the complete pair with segments.py on two sockets or build_watch.py sequentially with 128 threads. Run scripts/results_dual17.py from the benchmark directory to verify the three schedules.
 1 TB (Sec. 4), v16 against v15 at 3f5ffa97. Use the original 21 agent-log segments in numerical order. Include the extra newline event on segment zero and a one-byte separator per event in the physical byte counts. Use scripts/build_watch.py on each pair with 128 CPUs. Build v16 first on even-numbered segments, then reverse that order on odd segments. Use scripts/bench_base.py with the same 2,000 strings on every segment, once in build order and once in reverse. scripts/results_tb16.py summarizes the verified pairs.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.
 v6 and v7 in turns: scripts/old/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.
