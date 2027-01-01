@@ -12,7 +12,7 @@ addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMCo
 Counts: 1,000 test strings; events: 1,000 searches that agents ran (100 of both kinds for engines that read the whole text or stop at 20 s, 40 for grep). Everything in memory except the column for a cold disk. * written for this comparison. Details in Sec. <a href="#sec-2">2</a>.</caption>
 <tr><th class=l rowspan=2>engine</th><th rowspan=2>size</th><th rowspan=2>fit time</th><th colspan=3 class=c>count the matches of a string</th><th colspan=2 class=c>find the events, newest 10 first</th></tr><tr><th>median</th><th>slowest 1%</th><th>cold disk</th><th>median</th><th>slowest 1%</th></tr><tr class=sec><td class=l colspan=8>Baselines</td></tr><tr class=ref><td class=l>infini-gram mini<div class=op>FM-index, 1 thread</div></td><td>0.48x</td><td>95.2 min</td><td>202 &micro;s</td><td>7.5 ms</td><td>134 ms</td><td>over 20 s</td><td>over 20 s</td></tr><tr><td class=l>infini-gram 2.6<div class=op>whole tokens only, 1 thread</div></td><td>2.97x <span class="dd neg">(0.16x)</span></td><td>73.9 min <span class="dd pos">(1.3x)</span></td><td>95 &micro;s <span class="dd pos">(2.1x)</span></td><td>143 &micro;s <span class="dd pos">(53x)</span></td><td>2.2 ms <span class="dd pos">(62x)</span></td><td>199 ms <span class="dd pos">(130x)</span></td><td>over 20 s</td></tr><tr class=ref><td class=l>grep<div class=op>no index, 1 process</div></td><td>1.00x <span class="dd neg">(0.48x)</span></td><td>none</td><td>17.7 s <span class="dd neg">(1/88,000x)</span></td><td>50.4 s <span class="dd neg">(1/6,700x)</span></td><td>24.5 s <span class="dd neg">(1/180x)</span></td><td>26.8 s</td><td>39.6 s</td></tr><tr><td class=l>ripgrep 13<div class=op>no index, 128 threads</div></td><td>1.00x <span class="dd neg">(0.48x)</span></td><td>none</td><td>550 ms <span class="dd neg">(1/2,700x)</span></td><td>619 ms <span class="dd neg">(1/82x)</span></td><td>3.2 s <span class="dd neg">(1/24x)</span></td><td>568 ms <span class="dd pos">(47x)</span></td><td>638 ms <span class="dd pos">(62x)</span></td></tr><tr><td class=l>scan in memory *<div class=op>no index, 128 threads</div></td><td>1.01x <span class="dd neg">(0.47x)</span></td><td>none</td><td>255 ms <span class="dd neg">(1/1,300x)</span></td><td>325 ms <span class="dd neg">(1/43x)</span></td><td>&ndash;</td><td>274 ms <span class="dd pos">(98x)</span></td><td>448 ms <span class="dd pos">(88x)</span></td></tr><tr><td class=l>DuckDB 2.0<div class=op>table in memory, 128 threads</div></td><td>1.29x <span class="dd neg">(0.37x)</span></td><td>2.3 min <span class="dd pos">(42x)</span></td><td>746 ms <span class="dd neg">(1/3,700x)</span></td><td>2.0 s <span class="dd neg">(1/270x)</span></td><td>&ndash;</td><td>967 ms <span class="dd pos">(28x)</span></td><td>2.3 s <span class="dd pos">(17x)</span></td></tr><tr><td class=l>trigram index *<div class=op>1 thread</div></td><td>1.45x <span class="dd neg">(0.33x)</span></td><td>2.0 min <span class="dd pos">(49x)</span></td><td>41 ms <span class="dd neg">(1/200x)</span></td><td>4.7 s <span class="dd neg">(1/620x)</span></td><td>&ndash;</td><td>214 ms <span class="dd pos">(120x)</span></td><td>7.2 s <span class="dd pos">(5.5x)</span></td></tr><tr><td class=l>suffix array *<div class=op>1 thread</div></td><td>6.01x <span class="dd neg">(1/13x)</span></td><td>28.2 min <span class="dd pos">(3.4x)</span></td><td>1.1 &micro;s <span class="dd pos">(190x)</span></td><td>35 &micro;s <span class="dd pos">(220x)</span></td><td>&ndash;</td><td>2.1 ms <span class="dd pos">(13,000x)</span></td><td>not answered</td></tr><tr><td class=l>tantivy 0.27<div class=op>whole words only, 1 thread</div></td><td>0.34x <span class="dd pos">(1.4x)</span></td><td>15.8 min <span class="dd pos">(6.0x)</span></td><td>3.5 ms <span class="dd neg">(1/17x)</span></td><td>362 ms <span class="dd neg">(1/48x)</span></td><td>34 ms <span class="dd pos">(4.0x)</span></td><td>4.2 ms <span class="dd pos">(6,400x)</span></td><td>104 ms <span class="dd pos">(380x)</span></td></tr><tr class=sec><td class=l colspan=8>ilogs (this work), one row per version</td></tr><tr><td class=l>v1: first version on logs<div class=op>tuned on web text</div></td><td>2.97x <span class="dd neg">(0.16x)</span></td><td>18.2 min <span class="dd pos">(5.2x)</span></td><td>9.9 &micro;s <span class="dd pos">(20x)</span></td><td>5.6 ms <span class="dd pos">(1.4x)</span></td><td>815 &micro;s <span class="dd pos">(160x)</span></td><td>&ndash;</td><td>&ndash;</td></tr><tr><td class=l>v2: + common blocks skipped<div class=op>in long searches</div></td><td>2.97x <span class="dd neg">(0.16x)</span></td><td>18.2 min <span class="dd pos">(5.2x)</span></td><td>8.4 &micro;s <span class="dd pos">(24x)</span></td><td>226 &micro;s <span class="dd pos">(33x)</span></td><td>815 &micro;s <span class="dd pos">(160x)</span></td><td>&ndash;</td><td>&ndash;</td></tr><tr><td class=l>v3: + common-string tree<div class=op>strings with 256+ matches</div></td><td>3.15x <span class="dd neg">(0.15x)</span></td><td>19.5 min <span class="dd pos">(4.9x)</span></td><td>8.1 &micro;s <span class="dd pos">(25x)</span></td><td>121 &micro;s <span class="dd pos">(62x)</span></td><td>842 &micro;s <span class="dd pos">(160x)</span></td><td>&ndash;</td><td>&ndash;</td></tr><tr><td class=l>v4: + runs, anchor table<div class=op>text index 3x smaller</div></td><td>2.13x <span class="dd neg">(0.22x)</span></td><td>19.5 min <span class="dd pos">(4.9x)</span></td><td>3.2 &micro;s <span class="dd pos">(64x)</span></td><td>64 &micro;s <span class="dd pos">(120x)</span></td><td>642 &micro;s <span class="dd pos">(210x)</span></td><td>30 ms <span class="dd pos">(900x)</span></td><td>not answered</td></tr><tr><td class=l>v5: + stored events<div class=op>number and newest 10</div></td><td>2.35x <span class="dd neg">(0.20x)</span></td><td>25.2 min <span class="dd pos">(3.8x)</span></td><td>4.0 &micro;s <span class="dd pos">(51x)</span></td><td>70 &micro;s <span class="dd pos">(110x)</span></td><td>680 &micro;s <span class="dd pos">(200x)</span></td><td>2.4 &micro;s <span class="dd pos">(11Mx)</span></td><td>972 &micro;s <span class="dd pos">(41,000x)</span></td></tr><tr><td class=l>v6: + faster rare strings<div class=op>positions every 16 bytes</div></td><td>2.57x <span class="dd neg">(0.19x)</span></td><td>27.7 min <span class="dd pos">(3.4x)</span></td><td>3.3 &micro;s <span class="dd pos">(61x)</span></td><td>61 &micro;s <span class="dd pos">(120x)</span></td><td>661 &micro;s <span class="dd pos">(200x)</span></td><td>1.9 &micro;s <span class="dd pos">(14Mx)</span></td><td>204 &micro;s <span class="dd pos">(190,000x)</span></td></tr><tr><td class=l>v7: + fields, words, classifiers<div class=op>more kinds of queries</div></td><td>2.58x <span class="dd neg">(0.19x)</span></td><td>29.4 min <span class="dd pos">(3.2x)</span></td><td>4.1 &micro;s <span class="dd pos">(49x)</span></td><td>75 &micro;s <span class="dd pos">(100x)</span></td><td>661 &micro;s <span class="dd pos">(200x)</span></td><td>2.3 &micro;s <span class="dd pos">(12Mx)</span></td><td>235 &micro;s <span class="dd pos">(170,000x)</span></td></tr><tr><td class=l>v8: + stored event sets, shapes<div class=op>slow queries made fast</div></td><td>5.24x <span class="dd neg">(1/11x)</span></td><td>56.4 min <span class="dd pos">(1.7x)</span></td><td>2.8 &micro;s <span class="dd pos">(71x)</span></td><td>61 &micro;s <span class="dd pos">(120x)</span></td><td>704 &micro;s <span class="dd pos">(190x)</span></td><td>1.9 &micro;s <span class="dd pos">(14Mx)</span></td><td>7.9 &micro;s <span class="dd pos">(5.0Mx)</span></td></tr><tr><td class=l>v9: smaller tables, faster build<div class=op>steps side by side</div></td><td>4.87x <span class="dd neg">(1/10x)</span></td><td>32.6 min <span class="dd pos">(2.9x)</span></td><td>2.5 &micro;s <span class="dd pos">(80x)</span></td><td>56 &micro;s <span class="dd pos">(140x)</span></td><td>635 &micro;s <span class="dd pos">(210x)</span></td><td>1.7 &micro;s <span class="dd pos">(16Mx)</span></td><td>6.4 &micro;s <span class="dd pos">(6.2Mx)</span></td></tr><tr><td class=l>v10: made for many segments<div class=op>less work per segment</div></td><td>4.81x <span class="dd neg">(1/10x)</span></td><td>16.8 min <span class="dd pos">(5.6x)</span></td><td>2.7 &micro;s <span class="dd pos">(75x)</span></td><td>58 &micro;s <span class="dd pos">(130x)</span></td><td>350 &micro;s <span class="dd pos">(380x)</span></td><td>1.9 &micro;s <span class="dd pos">(14Mx)</span></td><td>8.7 &micro;s <span class="dd pos">(4.6Mx)</span></td></tr><tr><td class=l>v11: a third of the work to build<div class=op>only distinct phrases sorted</div></td><td>4.81x <span class="dd neg">(1/10x)</span></td><td>8.2 min <span class="dd pos">(12x)</span></td><td>2.4 &micro;s <span class="dd pos">(83x)</span></td><td>46 &micro;s <span class="dd pos">(170x)</span></td><td>337 &micro;s <span class="dd pos">(400x)</span></td><td>1.7 &micro;s <span class="dd pos">(16Mx)</span></td><td>6.7 &micro;s <span class="dd pos">(6.0Mx)</span></td></tr><tr><td class=l>v12: faster build, many segments<div class=op>servers, rankings</div></td><td>4.92x <span class="dd neg">(1/10x)</span></td><td>5.8 min <span class="dd pos">(16x)</span></td><td>2.3 &micro;s <span class="dd pos">(88x)</span></td><td>46 &micro;s <span class="dd pos">(160x)</span></td><td>323 &micro;s <span class="dd pos">(420x)</span></td><td>1.8 &micro;s <span class="dd pos">(15Mx)</span></td><td>7.4 &micro;s <span class="dd pos">(5.3Mx)</span></td></tr><tr><td class=l>v13: fewer reads from a disk<div class=op>strings in order</div></td><td>5.10x <span class="dd neg">(1/11x)</span></td><td>5.8 min <span class="dd pos">(16x)</span></td><td>2.1 &micro;s <span class="dd pos">(96x)</span></td><td>44 &micro;s <span class="dd pos">(170x)</span></td><td>312 &micro;s <span class="dd pos">(430x)</span></td><td>1.7 &micro;s <span class="dd pos">(16Mx)</span></td><td>7.4 &micro;s <span class="dd pos">(5.4Mx)</span></td></tr><tr><td class=l>v14: two strings, typos, filters<div class=op>reads asked for together</div></td><td>5.10x <span class="dd neg">(1/11x)</span></td><td>5.8 min <span class="dd pos">(16x)</span></td><td>2.3 &micro;s <span class="dd pos">(87x)</span></td><td>47 &micro;s <span class="dd pos">(160x)</span></td><td>306 &micro;s <span class="dd pos">(440x)</span></td><td>1.9 &micro;s <span class="dd pos">(14Mx)</span></td><td>7.6 &micro;s <span class="dd pos">(5.2Mx)</span></td></tr><tr><td class=l>v15: faster build, smaller index<div class=op>checked files</div></td><td>4.64x <span class="dd neg">(0.10x)</span></td><td>5.0 min <span class="dd pos">(19x)</span></td><td>2.0 &micro;s <span class="dd pos">(99x)</span></td><td>32 &micro;s <span class="dd pos">(230x)</span></td><td>278 &micro;s <span class="dd pos">(480x)</span></td><td>1.4 &micro;s <span class="dd pos">(20Mx)</span></td><td>7.3 &micro;s <span class="dd pos">(5.4Mx)</span></td></tr><tr class=best><td class=l>v16: compact rows and smaller tables<div class=op>format 5</div></td><td>4.26x <span class="dd neg">(0.11x)</span></td><td>4.4 min <span class="dd pos">(22x)</span></td><td>2.1 &micro;s <span class="dd pos">(98x)</span></td><td>34 &micro;s <span class="dd pos">(220x)</span></td><td>284 &micro;s <span class="dd pos">(470x)</span></td><td>1.4 &micro;s <span class="dd pos">(19Mx)</span></td><td>7.9 &micro;s <span class="dd pos">(5.0Mx)</span></td></tr><tr><td class=l>v6 in six segments<div class=op>built side by side, 6 threads</div></td><td>2.59x <span class="dd neg">(0.18x)</span></td><td>10.0 min <span class="dd pos">(9.5x)</span></td><td>7.2 &micro;s <span class="dd pos">(28x)</span></td><td>60 &micro;s <span class="dd pos">(130x)</span></td><td>1.2 ms <span class="dd pos">(110x)</span></td><td>19 &micro;s <span class="dd pos">(1.4Mx)</span></td><td>293 &micro;s <span class="dd pos">(140,000x)</span></td></tr><tr class=sec><td class=l colspan=8>ilogs v9 on larger data, times with the network</td></tr><tr><td class=l>agent logs, 1.01 TB<div class=op>21 segments on 8 nodes</div></td><td>5.25x</td><td>53 to 78 min<div class=op>per segment</div></td><td>78 &micro;s</td><td>314 &micro;s</td><td>2.8 ms</td><td>88 &micro;s</td><td>248 &micro;s</td></tr><tr><td class=l>web pages (FineWeb), 0.88 TB<div class=op>18 segments on 6 nodes</div></td><td>6.32x</td><td>34 to 37 min<div class=op>per segment</div></td><td>75 &micro;s</td><td>163 &micro;s</td><td>5.2 ms</td><td>95 &micro;s</td><td>196 &micro;s</td></tr></table>
 <table id=tab-2 class=q><caption><b>Table 2.</b> Query types to support, after turbopuffer (its operators in small print). Time: median / slowest 1% for the first 10 results on one thread, or for exact counts on 16 threads. How each works is in <a href="00_plan.html">report 00</a>.</caption><tr><th class=l>query</th><th class=l>example on agent logs</th><th class=l>today</th><th class=l>time</th><th class=l>what limits it</th></tr><tr><td class=l><b>Exact string, newest first</b><div class=op>Glob *term*, order_by, limit</div></td><td class=l>every event with a commit hash, a path or an error message</td><td class=l>works</td><td class=l>3.8 &micro;s / 48 &micro;s</td><td class=l>quotes and line breaks are escaped in the logs, so up to five forms of the string are looked up</td></tr><tr><td class=l><b>Filters</b><div class=op>Eq, NotEq, In, NotIn, Lt, Gt, And, Or, Not</div></td><td class=l>tool = Bash, last 7 days</td><td class=l>works</td><td class=l>2.6 &micro;s / 9.8 &micro;s</td><td class=l>only fields that the logs name; a third of the events have a time, and most plain terminal lines have no role</td></tr><tr><td class=l><b>String and filter</b><div class=op>Glob or Regex inside And</div></td><td class=l>this path, in Bash calls only</td><td class=l>works</td><td class=l>tool = Bash: 22 &micro;s / 238 &micro;s<br>one session: 11 &micro;s / 248 &micro;s</td><td class=l>a common string whose events rarely pass the filter</td></tr><tr><td class=l><b>Several strings, either, or without</b><div class=op>And, Or, Not</div></td><td class=l>docker and build, without retry</td><td class=l>works</td><td class=l>both: 35 &micro;s / 2.2 ms<br>either: 17 &micro;s / 56 &micro;s<br>without: 23 &micro;s / 267 &micro;s</td><td class=l>two common strings that are rarely in the same event</td></tr><tr><td class=l><b>Regular expressions</b><div class=op>Regex, Glob</div></td><td class=l>File "[^"]+", line \d+</td><td class=l>works</td><td class=l>246 &micro;s / 4.2 ms</td><td class=l>expressions without a plain piece read the logs until they have 10 results</td></tr><tr><td class=l><b>Exact counts and groups</b><div class=op>aggregate_by Count, group_by</div></td><td class=l>errors per tool, per session or per day</td><td class=l>works</td><td class=l>count: 1.4 &micro;s / 3.9 &micro;s<br>per tool: 22 &micro;s / 230 &micro;s</td><td class=l>groups of a string with millions of matches</td></tr><tr><td class=l><b>Ignoring case</b><div class=op>IGlob</div></td><td class=l>TimeoutError in any case</td><td class=l>works</td><td class=l>32 &micro;s / 70 &micro;s</td><td class=l>short words in common letters</td></tr><tr><td class=l><b>Typos</b><div class=op>Fuzzy</div></td><td class=l>recieve_message</td><td class=l>works</td><td class=l>1 typo: 44 &micro;s / 328 &micro;s<br>2 typos: 191 &micro;s / 2.8 ms</td><td class=l>two typos in a short string: very many misspellings occur</td></tr><tr><td class=l><b>Best match for words</b><div class=op>BM25</div></td><td class=l>flaky database tests</td><td class=l>works</td><td class=l>78 &micro;s / 662 &micro;s</td><td class=l>very common words only</td></tr><tr><td class=l><b>Events like this one</b><div class=op>ANN, kNN</div></td><td class=l>other runs that failed the same way</td><td class=l>works</td><td class=l>122 &micro;s / 3.7 ms</td><td class=l>finds similar wording, not the same meaning in other words</td></tr><tr><td class=l><b>Events of a kind</b><div class=op>ANN, kNN</div></td><td class=l>the most phishing-like Bash calls</td><td class=l>partly</td><td class=l>2.5 &micro;s / 15 &micro;s<br>tool = Bash: 2.8 &micro;s / 9.9 &micro;s</td><td class=l>the lookup is fast, but on these logs the classifiers flag mostly wrong events</td></tr><tr><td class=l><b>New logs</b><div class=op>upsert, strong consistency</div></td><td class=l>the session that is running now</td><td class=l>works</td><td class=l>&ndash;</td><td class=l>a batch counts once its segment is built; no replicas</td></tr><tr><td class=l><b>Delete, change</b><div class=op>delete, patch</div></td><td class=l>remove a user's session</td><td class=l>works</td><td class=l>&ndash;</td><td class=l>the text stays in the files until its segment is merged with drop=True or built again; slower counts from 20,000 deleted events per segment</td></tr><tr><td class=l><b>Several searches in one</b><div class=op>RRF, rerank_by</div></td><td class=l>exact error text plus similar wording</td><td class=l>works</td><td class=l>&ndash;</td><td class=l>as slow as the sum of its parts</td></tr><tr><td class=l><b>Many separate data sets</b><div class=op>namespaces</div></td><td class=l>one per user or team</td><td class=l>partly</td><td class=l>&ndash;</td><td class=l>thousands of small indexes in one process are untested</td></tr></table>
-<p class=box><b>Summary.</b> ilogs search is an index for exact search in agent logs, on CPU. In 50 GB of logs it finds the events of a typical search that agents ran, newest first, in 1.4 &micro;s; 99% take less than 7.9 &micro;s. grep needs 26.8 s, ripgrep on 128 threads 568 ms, and infini-gram mini more than 20 s. Counting a string takes 2.1 &micro;s, 98x faster than infini-gram mini. It pays with size: 4.26x the text against 0.48x. Six other engines for exact strings confirm the answers (Table <a href="#tab-1">1</a>). Generated 2026-12-31 18:56 ET.</p>
+<p class=box><b>Summary.</b> ilogs search is an index for exact search in agent logs, on CPU. In 50 GB of logs it finds the events of a typical search that agents ran, newest first, in 1.4 &micro;s; 99% take less than 7.9 &micro;s. grep needs 26.8 s, ripgrep on 128 threads 568 ms, and infini-gram mini more than 20 s. Counting a string takes 2.1 &micro;s, 98x faster than infini-gram mini. It pays with size: 4.26x the text against 0.48x. Six other engines for exact strings confirm the answers (Table <a href="#tab-1">1</a>). Generated 2026-12-31 20:18 ET.</p>
 <ul class=lead>
 <li><b>Goal:</b> one index that finds any string in agent logs as fast as possible, on CPU. Speed comes first, size second.</li>
 <li><b>Data:</b> logs of 17 agent sources (Sec. <a href="#sec-1">1</a>).</li>
@@ -125,6 +125,113 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 <li>Earlier versions were developed on web text (46 GB of FineWeb-Edu), where v1 counted 138 times faster than infini-gram mini; those runs are in the history of this file.</li></ul></details>
 
 <h2 id=sec-4>4. Larger data</h2>
+<h3 id=tb-v17>What changed with v17 on 1 TB?</h3>
+<p>Across 21 segments, v17 used <b>16.6% less disk</b>.
+The index was smaller and built faster on every segment. Summing the individual builds,
+v17 cut wall time by <b>20.5%</b> and CPU time by
+8.4% (131.9 → 120.8 CPU-hours).</p>
+<div style="overflow-x:auto"><table id=tb17-fit style="width:100%">
+<caption style="caption-side:top"><b>Fresh paired builds, v16 → v17.</b>
+Both versions ran on the same host with 88 CPUs for each pair. Times sum each segment’s wall time.
+The last two rows regroup the same pairs by build order.</caption>
+<tr><th class=l>Group</th><th>Segments</th><th>Index (TB)</th><th>Size</th><th>Build (min)</th>
+<th>Time</th><th>CPU time</th></tr><tr><td class=l>All</td><td>21</td>
+<td>4.42 → 3.69</td><td>-16.6%</td><td>158.9 → 126.4</td>
+<td>-20.5%</td><td>-8.4%</td></tr><tr><td class=l>Development</td><td>9</td>
+<td>1.88 → 1.58</td><td>-16.2%</td><td>63.7 → 53.2</td>
+<td>-16.4%</td><td>-6.8%</td></tr><tr><td class=l>Remaining segments</td><td>12</td>
+<td>2.54 → 2.11</td><td>-16.8%</td><td>95.2 → 73.1</td>
+<td>-23.2%</td><td>-9.6%</td></tr><tr><td class=l>v16 first</td><td>10</td>
+<td>2.04 → 1.69</td><td>-17.2%</td><td>72.1 → 56.2</td>
+<td>-22.1%</td><td>-7.1%</td></tr><tr><td class=l>v17 first</td><td>11</td>
+<td>2.38 → 2.00</td><td>-16.0%</td><td>86.8 → 70.2</td>
+<td>-19.2%</td><td>-9.5%</td></tr></table></div>
+<p>v17 stores small groups of event IDs with a shared table of high bits. Identical ranked
+events can share a posting when their bytes and block widths match. The highest 8,192 ranks
+get 4 KiB blocks, the next 24,576 get 16 KiB, and later ranks can use wider blocks. Coarser
+blocks make the index smaller but can leave more candidates to check. The builder also packs
+offsets, compresses metadata columns, starts lookup tables earlier and uses spare shared memory
+for temporary data when space permits.</p>
+<p>We developed v17 on segments 0–8 and froze its code before testing it on 9–20.
+All come from the same collection, and earlier releases used all 21.
+At the same mix and segment size, <b>100 TB</b> would take
+437 → 365 TB of disk and 262 → 208 hours on one 88-CPU worker.
+This linear estimate excludes replication, input staging and coordination across hosts.</p>
+<details><summary>Where the space went and what it costs to open an index</summary>
+<div style="overflow-x:auto"><table id=tb17-files style="width:100%">
+<caption style="caption-side:top"><b>Storage by component, v16 → v17.</b>
+Both versions store the original normalized text in full.</caption>
+<tr><th class=l>Component</th><th>Size (GB)</th><th>Saved (GB)</th></tr><tr><td class=l>Event IDs in suffix order</td><td>819.1 → 693.6</td><td>125.5</td></tr><tr><td class=l>Membership sets</td><td>450.3 → 333.0</td><td>117.3</td></tr><tr><td class=l>Ranked matches</td><td>219.2 → 81.2</td><td>138.0</td></tr><tr><td class=l>Fields and scores</td><td>103.1 → 5.6</td><td>97.5</td></tr><tr><td class=l>Burrows–Wheeler transform</td><td>269.8 → 179.8</td><td>90.0</td></tr><tr><td class=l>Prefix tree and event records</td><td>166.4 → 105.4</td><td>61.0</td></tr><tr><td class=l>Newest events by row block</td><td>64.5 → 32.7</td><td>31.8</td></tr><tr><td class=l>Anchors for long strings</td><td>167.7 → 153.1</td><td>14.7</td></tr><tr><td class=l>Word and character lists</td><td>477.0 → 477.0</td><td>0.0</td></tr><tr><td class=l>Event and metadata offsets</td><td>72.9 → 20.6</td><td>52.3</td></tr><tr><td class=l>Text</td><td>1,016.0 → 1,016.0</td><td>0.0</td></tr><tr><td class=l>Other files, including checksums</td><td>593.2 → 589.6</td><td>3.6</td></tr></table></div>
+<p>During construction, the largest sampled sum of anonymous and shared memory in a job was
+406.8 → 388.7 GB. This includes temporary files in shared memory. It excludes the disk cache.
+Median segment open times rose from 2.57 to 2.78 s in RAM and from
+0.91 to 1.53 s in disk mode. Both modes decode the compressed metadata columns at startup in v17.</p>
+</details>
+<p>For mixed searches, median latency changed by +2.2% in RAM
+and +1.5% on warm disk. A larger cost appears in the slowest
+ranked searches for 10–28 byte prefixes. Their p99 rose from 30.3 to
+43.4 ms in RAM and from 30.9 to 45.0 ms on warm disk.</p>
+<div style="overflow-x:auto"><table id=tb17-queries style="width:100%">
+<caption style="caption-side:top"><b>Single-segment search times in µs, v16 → v17.</b>
+Each row pools query and segment pairs. Network and merging time are excluded.</caption>
+<tr><th class=l>Request</th><th>Pairs</th><th>Median (µs)</th><th>Change</th>
+<th>p99 (µs)</th><th>Change</th></tr><tr><td class=l>Occurrence count</td><td>42,000</td><td>1.35 → 1.37</td>
+<td>+1.0%</td><td>21.99 → 22.37</td><td>+1.7%</td></tr><tr><td class=l>Distinct events and newest ten</td><td>42,000</td><td>1.24 → 1.26</td>
+<td>+2.3%</td><td>10.36 → 10.60</td><td>+2.3%</td></tr><tr><td class=l>Mixed requests, RAM</td><td>32,438</td><td>22.26 → 22.75</td>
+<td>+2.2%</td><td>22,307.25 → 23,280.87</td><td>+4.4%</td></tr><tr><td class=l>Mixed requests, warm disk</td><td>32,438</td><td>56.18 → 57.02</td>
+<td>+1.5%</td><td>33,046.49 → 32,070.76</td><td>-3.0%</td></tr><tr><td class=l>Near thresholds, RAM</td><td>80,640</td><td>36.80 → 37.95</td>
+<td>+3.1%</td><td>1,854.57 → 1,815.56</td><td>-2.1%</td></tr><tr><td class=l>Near thresholds, warm disk</td><td>80,640</td><td>156.70 → 142.46</td>
+<td>-9.1%</td><td>9,180.22 → 8,304.44</td><td>-9.5%</td></tr>
+</table></div>
+<p>All 42,000 query and segment pairs matched the original v16 results
+on occurrence counts, distinct event counts and the ordered IDs of the ten newest matches.
+The first two rows use the mean of two RAM measurements per pair.
+The remaining rows use the median of four timed rounds per pair after a warmup.
+The two versions took turns on the same CPU in batches of 32.</p>
+<details><summary>Which searches did we check?</summary>
+<p>The mixed requests include literals, alternatives, regular expressions, substrings up to
+1,000 bytes and searches ordered by classifier score. We sampled additional terms by frequency
+near the thresholds for switching query plans. We used them in pairs, alternatives, exclusions
+and role filters, requesting either a count or the ten newest matches.</p>
+<p>All 226,156 additional request and mode combinations agreed in every round on the requested
+counts, ordered IDs and scores. For newest-only requests the engine may also know a count.
+We checked each returned count against a separate count request. Across both versions and all rounds,
+0 observations differed from their first warmup in whether that
+optional count was available.</p>
+<p>On a separate collection previously used to test v16, the two v16 builds and v17
+agreed on 26,929 requests across ordinary, short and long events and 60 incremental additions.
+A Python scan answered 446 of 448 searches. An independent randomized test made 293,386 comparisons
+with no discrepancies. It omitted 1,952 comparisons under its reference and runtime rules.
+Two calls exceeded the time limit with row lookup forcibly disabled. No default call timed out.</p></details>
+<details><summary>Which searches slowed down?</summary>
+<p>Ranking candidates by score can cost more even when the typical query changes little.
+The longer prefixes below come from the first 10–28 bytes of sampled events. Length is a
+proxy for rarity. These requests ask for 10 or 50 results. The tool filter uses a short prefix.</p>
+<div style="overflow-x:auto"><table id=tb17-tail style="width:100%">
+<caption style="caption-side:top"><b>Selected query families, change from v16.</b>
+Positive values mean longer waits. The total sums each request’s median time and gives more
+weight to slow requests.</caption>
+<tr><th rowspan=2 class=l>Search</th><th rowspan=2>Pairs</th><th colspan=3>RAM</th><th colspan=3>Warm disk</th></tr>
+<tr><th>Median</th><th>p99</th><th>Total</th><th>Median</th><th>p99</th><th>Total</th></tr>
+<tr><td class=l>Short prefix, ranked</td><td>2,100</td><td>+1.0%</td><td>+5.8%</td><td>+8.8%</td><td>+0.0%</td><td>-4.2%</td><td>+1.5%</td></tr><tr><td class=l>Longer prefix, ranked</td><td>2,100</td><td>+3.5%</td><td>+43.3%</td><td>+13.5%</td><td>+0.7%</td><td>+45.7%</td><td>+11.1%</td></tr><tr><td class=l>Tool filter, ranked</td><td>2,100</td><td>-0.6%</td><td>+7.0%</td><td>+7.2%</td><td>-0.4%</td><td>+9.5%</td><td>+3.7%</td></tr><tr><td class=l>Regular expression, ranked</td><td>2,100</td><td>-1.4%</td><td>+13.1%</td><td>+2.8%</td><td>-2.2%</td><td>+1.1%</td><td>-1.3%</td></tr><tr><td class=l>Literal, count</td><td>1,680</td><td>+1.2%</td><td>+11.9%</td><td>+12.0%</td><td>+1.2%</td><td>-10.4%</td><td>-6.7%</td></tr><tr><td class=l>Literal, newest</td><td>1,680</td><td>+4.1%</td><td>+0.1%</td><td>+0.8%</td><td>-1.7%</td><td>-1.4%</td><td>-1.7%</td></tr><tr><td class=l>Frequent term with exclusion, newest</td><td>2,520</td><td>-4.3%</td><td>-2.0%</td><td>-4.2%</td><td>-5.5%</td><td>-9.1%</td><td>-2.9%</td></tr><tr><td class=l>Pair near the set threshold, newest</td><td>2,520</td><td>-3.8%</td><td>-3.3%</td><td>-4.0%</td><td>-3.2%</td><td>+0.3%</td><td>-1.0%</td></tr></table></div></details>
+<details><summary>Why leave the text uncompressed?</summary>
+<p>We tried packing LZ4 blocks into 4 KiB pages, with identical blocks in each group of 256
+sharing a pointer. Both block sizes recovered the original bytes and matched the search results.
+The smaller index still read more data on cold searches. Decompression also made warm searches
+slower. In RAM, where the prototype decompresses the entire text on open, total mixed search time
+changed by +1.6% and
++1.2%, respectively.</p>
+<div style="overflow-x:auto"><table id=tb17-tiles style="width:100%">
+<caption style="caption-side:top"><b>Compressed text compared with v17.</b>
+Two 32-CPU paired builds per block size used the first twelfth of each input file in segments
+0 and 3. Search multiples compare total time for 3,360 warm or 704 cold requests, with a separate
+column for the warm p99. Read volume covers both cold rounds.</caption>
+<tr><th class=l>Block</th><th>Index</th><th>Build</th><th>Warm</th><th>Warm p99</th>
+<th>Cold</th><th>Reads (GB)</th></tr><tr><td class=l>1 KiB</td><td>-7.3%</td>
+<td>+0.2%</td><td>3.9×</td><td>4.4×</td>
+<td>2.4×</td><td>2.6 → 4.3</td></tr><tr><td class=l>2 KiB</td><td>-8.5%</td>
+<td>+1.4%</td><td>3.8×</td><td>4.0×</td>
+<td>2.6×</td><td>2.6 → 4.0</td></tr></table></div></details>
 <h3 id=tb-v16>1 TB of agent logs with v16</h3>
 <p>Across 1.01 TB of text and 4.55 billion events, v16 used
 <b>9.3% less disk</b> and <b>5.7% less total build time</b>.
@@ -231,38 +338,38 @@ DuckDB ran two statements for the count and the newest events. The suffix array 
 counts after event lookup. We timed ilogs in the opposite order and averaged its two passes per request.
 The second lookup can benefit from a warm cache. Hosts and build thread counts varied between engines.</p></details>
 <h3 id=infini>How much space can a smaller count index save?</h3>
-<p>On 244.7 GB of text, infini-gram-mini used
+<p>On 295.3 GB of text, infini-gram-mini used
 17% of the space of ilogs v16 and took
 45× as long to build.
-All 10,000 local byte counts agreed. Finding the matching events was harder.
-Of 500 requests, 146 timed out.
-Among the 354 that finished, 12 distinct event counts
+All 12,000 local byte counts agreed. Finding the matching events was harder.
+Of 600 requests, 175 timed out.
+Among the 425 that finished, 13 distinct event counts
 and 1 newest-ten list differed from a direct scan.</p>
 <p>These comparisons cover only the segments each engine finished counting.
 Early completions may favor easier inputs. Each comparison uses its own matched controls.
 The GPT-2 version looks for whole tokens, so its answers can differ from byte searches even
 when both engines are correct.</p>
 <div style="overflow-x:auto"><table id=counts-igm style="width:100%">
-<caption style="caption-side:top"><b>infini-gram-mini and controls on the same 244.7 GB of text.</b>
-5 of 21 segments (0, 6, 7, 9, 12). Count times in µs show p50 / p99.</caption>
+<caption style="caption-side:top"><b>infini-gram-mini and controls on the same 295.3 GB of text.</b>
+6 of 21 segments (0, 6, 7, 9, 12, 17). Count times in µs show p50 / p99.</caption>
 <tr><th class=l>Engine</th><th>Threads</th><th>Index (GB)</th><th>Build (min)</th>
 <th>Serial (µs)</th><th>Ideal parallel (µs)</th></tr><tr><td class=l>infini-gram-mini</td><td>128</td>
-<td>179.1</td><td>1,457.8</td>
-<td>608.9 / 7,058.8</td><td>168.7 / 4,679.4</td></tr><tr><td class=l>ilogs v16</td><td>128</td>
-<td>1,081.7</td><td>32.2</td>
-<td>9.0 / 99.1</td><td>3.2 / 43.1</td></tr><tr><td class=l>C++ suffix array</td><td>112</td>
-<td>1,477.0</td><td>137.0</td>
-<td>8.4 / 202.8</td><td>2.9 / 52.5</td></tr></table></div><div style="overflow-x:auto"><table id=counts-infinigram style="width:100%">
-<caption style="caption-side:top"><b>infini-gram (GPT-2) and controls on the same 148.5 GB of text.</b>
-3 of 21 segments (0, 9, 14). Count times in µs show p50 / p99.</caption>
+<td>218.3</td><td>1,761.2</td>
+<td>714.3 / 7,169.8</td><td>171.9 / 4,679.4</td></tr><tr><td class=l>ilogs v16</td><td>128</td>
+<td>1,307.1</td><td>38.9</td>
+<td>10.5 / 116.1</td><td>3.3 / 43.1</td></tr><tr><td class=l>C++ suffix array</td><td>112</td>
+<td>1,782.6</td><td>165.4</td>
+<td>9.9 / 247.5</td><td>3.2 / 54.0</td></tr></table></div><div style="overflow-x:auto"><table id=counts-infinigram style="width:100%">
+<caption style="caption-side:top"><b>infini-gram (GPT-2) and controls on the same 350.7 GB of text.</b>
+7 of 21 segments (0, 9, 10, 14, 16, 17, 18). Count times in µs show p50 / p99.</caption>
 <tr><th class=l>Engine</th><th>Threads</th><th>Index (GB)</th><th>Build (min)</th>
 <th>Serial (µs)</th><th>Ideal parallel (µs)</th></tr><tr><td class=l>infini-gram (GPT-2)</td><td>128</td>
-<td>448.5</td><td>669.4</td>
-<td>333.8 / 624.5</td><td>118.8 / 285.5</td></tr><tr><td class=l>ilogs v16</td><td>128</td>
-<td>629.3</td><td>16.5</td>
-<td>5.7 / 69.8</td><td>2.9 / 41.9</td></tr><tr><td class=l>C++ suffix array</td><td>112</td>
-<td>895.1</td><td>83.1</td>
-<td>4.7 / 124.3</td><td>2.2 / 50.1</td></tr></table></div>
+<td>1,068.7</td><td>2,031.1</td>
+<td>797.2 / 1,384.1</td><td>130.4 / 341.7</td></tr><tr><td class=l>ilogs v16</td><td>128</td>
+<td>1,517.1</td><td>41.6</td>
+<td>12.5 / 133.5</td><td>3.5 / 49.4</td></tr><tr><td class=l>C++ suffix array</td><td>112</td>
+<td>2,115.5</td><td>195.9</td>
+<td>10.1 / 278.6</td><td>2.8 / 52.2</td></tr></table></div>
 <p>Build times sum measured local builds. The suffix array excludes input preparation.
 For each of 2,000 queries we sum the segment times for the serial estimate and take the slowest
 segment for ideal parallel execution. Both estimates exclude communication and merging.
@@ -273,19 +380,19 @@ We average two v16 runs per query and exclude GPT-2 query tokenization.</p>
 We requested 42,000 counts per engine and allowed 20 seconds per query and segment to enumerate
 matches for the first 100 queries. The last three columns cover these 2,100 requests.</caption>
 <tr><th class=l>Engine</th><th>Counts</th><th>Answered</th><th>Timed out</th><th>Unobserved</th></tr>
-<tr><td class=l>infini-gram-mini</td><td>10,000</td>
-<td>354</td><td>146</td><td>1,600</td></tr><tr><td class=l>infini-gram (GPT-2)</td><td>6,000</td>
-<td>245</td><td>25</td><td>1,830</td></tr></table></div>
+<tr><td class=l>infini-gram-mini</td><td>12,000</td>
+<td>425</td><td>175</td><td>1,500</td></tr><tr><td class=l>infini-gram (GPT-2)</td><td>14,000</td>
+<td>606</td><td>64</td><td>1,430</td></tr></table></div>
 <div style="overflow-x:auto"><table id=infini-agreement style="width:100%">
 <caption style="caption-side:top"><b>Differences / requests answered by both engines.</b>
 Local answers use individual segments. Merged answers cover each engine’s listed subset.</caption>
 <tr><th class=l>Engine</th><th>Scope</th><th>Occurrences</th><th>Distinct events</th><th>Newest ten</th></tr>
-<tr><td class=l>infini-gram-mini</td><td>Local</td><td>0 / 10,000</td><td>12 / 354</td><td>1 / 354</td></tr><tr><td class=l>infini-gram-mini</td><td>Merged</td><td>0 / 2,000</td><td>4 / 67</td><td>1 / 73</td></tr><tr><td class=l>infini-gram (GPT-2)</td><td>Local</td><td>3,649 / 6,000</td><td>129 / 245</td><td>118 / 245</td></tr><tr><td class=l>infini-gram (GPT-2)</td><td>Merged</td><td>1,690 / 2,000</td><td>48 / 64</td><td>54 / 73</td></tr></table></div>
+<tr><td class=l>infini-gram-mini</td><td>Local</td><td>0 / 12,000</td><td>13 / 425</td><td>1 / 425</td></tr><tr><td class=l>infini-gram-mini</td><td>Merged</td><td>0 / 2,000</td><td>4 / 67</td><td>1 / 70</td></tr><tr><td class=l>infini-gram (GPT-2)</td><td>Local</td><td>7,550 / 14,000</td><td>264 / 606</td><td>237 / 606</td></tr><tr><td class=l>infini-gram (GPT-2)</td><td>Merged</td><td>1,698 / 2,000</td><td>48 / 64</td><td>54 / 75</td></tr></table></div>
 <p>We checked local occurrence counts against the byte suffix array and local events against a scan.
 The comparisons with v16 gave the same totals. Merged answers use the suffix array as a reference.
 Ten newer matches can settle a newest-ten list even if an older segment times out.
 Unobserved requests include interrupted runs. Preemptions before counts were saved cost
-84.4 allocation hours including staging, excluded from the build sums above.</p></details>
+91.3 allocation hours including staging, excluded from the build sums above.</p></details>
 <h3 id=tb-pilots>Can we build more per machine and store less?</h3>
 <p>Running two v16 builds at once, one per CPU socket, cut elapsed time by <b>13.7%</b>
 across 187 GB. Each segment took longer to finish, but the pair finished sooner.
@@ -568,6 +675,7 @@ v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatc
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS=&quot;build memory disk&quot;. Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents&#x27; own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
+1 TB (Sec. 4), v17 against v16 at 8587513c. Use the same 21 segments as for v16. For each pair, run both versions on the same 88 CPUs, v17 first for even segment numbers and second for odd numbers. Compare the 2,000 strings twice per segment and version, reversing order in the second round. For the mixed searches and the searches near thresholds use alternating blocks of 32 and four measured rounds. Run scripts/results_tb17.py ROOT rc17 to check all 21 pairs. Use scripts/results_tiles.py TILE_DIR for the two compressed text trials.
 1 TB (Sec. 4), v16 against v15 at 3f5ffa97. Use the original 21 agent-log segments in numerical order. Include the extra newline event on segment zero and a one-byte separator per event in the physical byte counts. Use scripts/build_watch.py on each pair with 128 CPUs. Build v16 first on even-numbered segments, then reverse that order on odd segments. Use scripts/bench_base.py with the same 2,000 strings on every segment, once in build order and once in reverse. scripts/results_tb16.py summarizes the verified pairs.
 1 TB (Sec. 4), with the code of v9 (commit 38da4258): scripts/tb/: tb.sbatch and fw.sbatch build the segments, conv.sh converts the agent logs to v9, full.sh and full_fw.sh time and check them, types2.sh times the other query types, collect.py and collect_fw.py write results/agent/tb/. scripts/bench_turns.py times two versions in turns.
 v6 and v7 in turns: scripts/old/dev_ab.sbatch. The code and scripts of v1 to v3 are in commit 5321efe3. Up to commit 724b869b the folder ilogs_search was called fsx, its programs fsx_* and its switches FSX_*.
