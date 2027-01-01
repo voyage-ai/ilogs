@@ -1,17 +1,10 @@
 {
- "as_of": "2027-01-01 12:51",
+ "as_of": "2027-01-01 13:32",
  "running": [
-  {
-   "id": "lists19",
-   "work": "Event lists shared between files (Claude)",
-   "about": "sets, grams, words, listed, best, shapes and patterns take 1.1 of 3.5 TB per TB of logs. Measure how often a list of one file equals, or nearly equals, a list of another, and store it once.",
-   "files": "builders/sets.cpp, grams.cpp, words.cpp, listed_file.hpp and their readers",
-   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
-  },
   {
    "id": "rows19",
    "work": "Smaller map from rows to events (Claude)",
-   "about": "rows.bin takes 567 GB per TB, the lookup tables beside it about as much. Which rows are ever read, longer references between rows, and a smaller table for strings of 24 bytes and more.",
+   "about": "rows.bin takes 567 GB per TB, the lookup tables beside it somewhat more. Which rows are ever read, longer references between rows, and a smaller table for strings of 24 bytes and more.",
    "files": "index/rows.hpp, anchors.hpp, rows_table.hpp, anchor.cpp",
    "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   },
@@ -93,9 +86,14 @@
  ],
  "findings": [
   {
+   "when": "Jan 1, 13:40",
+   "finding": "<b>Sharing lists of events between files does not pay.</b> Measured on whole indexes of three segments, as a share of the index. Lists of words that equal a set of a frequent string: 0.01%. Trigram lists built from the stored sets: at most 1.4 to 2.1%, and reading one takes 4 to 11 times as long. Words as a difference to the nearest set: at most 0.9%. Better codes that know only how many events a zone has: at most 0.9%. The savings overlap.",
+   "then": "Dropped, nothing built. The only change without a second list to read is a form for stretches of consecutive events in sets.bin: 0.1 to 0.8%, speed not measured. Numbers in exp/keep_notes/r9/lists/REPORT.md."
+  },
+  {
    "when": "Jan 1, 12:50",
-   "finding": "<b>Where the cost of 50 TB lies, from v18 on 1 TB.</b> The index takes 3.47 times the text: 29% is the text itself, 31% lists of events, 29% the map from rows to events and its lookup tables. Builds take 117 CPU hours per TB, two thirds of it in sorting, rows and frequent strings. Calculated in line with the size, 50 TB need 173 TB of disk and 5,900 CPU hours.",
-   "then": "The six steps in Table 20 each take one of these parts."
+   "finding": "<b>Where the cost of 50 TB lies, from v18 on 1 TB.</b> The index takes 3.47 times the text: 29% is the text itself, 25% lists of events, 35% the map from rows to events and its lookup tables. Builds take 117 CPU hours per TB, two thirds of it in sorting, rows and frequent strings. Calculated in line with the size, 50 TB need 173 TB of disk and 5,900 CPU hours.",
+   "then": "One step in Table 20 for each of these parts. Corrected at 13:40: listed.bin is a lookup table, we had counted it as lists of events."
   },
   {
    "when": "Dec 31, 23:48",
