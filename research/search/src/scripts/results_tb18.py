@@ -163,6 +163,7 @@ def check(root, variant, k, completed=True):
     return dict(
         source=raw["bytes"],
         events=docs,
+        source_events=raw["docs"],
         text=text,
         stamp=stamp,
         builds=builds,
@@ -230,6 +231,25 @@ def summarize(rows):
     )
 
 
+def length_groups(rows):
+    """Sensitivity to input mix. Rank whole segments, keeping the same pairs for both versions."""
+    ordered = sorted(rows, key=lambda r: r["source"] / r["source_events"])
+    assert len(ordered) == 21 and sum(r["source_events"] for r in ordered) == 4554170930
+    groups = []
+    for i in range(0, len(ordered), 7):
+        batch = ordered[i:i + 7]
+
+        def totals(f):
+            return [sum(f(r["builds"][j]) for r in batch) for j in range(2)]
+
+        groups.append(dict(
+            segments=len(batch), source=sum(r["source"] for r in batch),
+            events=sum(r["source_events"] for r in batch), index=totals(lambda b: b["size"]),
+            cpu_s=totals(lambda b: b["cpu"]), wall_s=totals(lambda b: b["seconds"]["all"]),
+        ))
+    return groups
+
+
 def export(root, variant):
     rows = [check(root, variant, k) for k in range(21)]
     assert all(r["stamp"] == rows[0]["stamp"] for r in rows)
@@ -247,6 +267,7 @@ def export(root, variant):
         staged += sum(sizes.values())
     return dict(
         staged_jsonl_bytes=staged,
+        length_groups=length_groups(rows),
         all=summarize(rows),
         development=summarize(rows[:9]),
         transfer=summarize(rows[9:]),

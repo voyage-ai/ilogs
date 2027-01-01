@@ -7,7 +7,7 @@ import html, json, os, re, subprocess, sys
 from datetime import datetime
 from dual_summary import socket_trials
 from paired_release import network_release
-from release18 import dual18, stage18, paired18, network18, cold18, archive18, archive_transfer18, flat18, words18
+from release18 import full_ingest18, dual18, stage18, paired18, network18, cold18, archive18, archive_transfer18, flat18, words18
 from release_summary import comparison, heldout
 from paired_release import paired_release, standard
 from large_data import infini_trial, build_trials, distributed_search, scale_trial, archive_trial, dictionary, pilots, reference_runs, snapshot, terabyte
@@ -436,10 +436,11 @@ def render():
         if qs
         else ""
     )
+    tb18_all = jl(f"{AG}/v18/tb.json")["all"]
     summary = (
         f"ilogs search is an index for exact search in agent logs, on CPU. In {c['bytes'] / 1e9:.0f} GB of logs it finds the events of a typical search that agents ran, newest first, in {t(b['events'][0])}; 99% take less than {t(b['events'][1])}. "
         f"grep needs {t(R['grep']['events'][0])}, ripgrep on 128 threads {t(R['rg']['events'][0])}, and infini-gram mini {'more than 20 s' if gm['events'][0] == INF else t(gm['events'][0])}. Counting a string takes {t(b['count'][0])}, {x(gm['count'][0], b['count'][0])} faster than infini-gram mini. "
-        f'It pays with size: {b["size"]:.2f}x the text against {gm["size"]:.2f}x. Six other engines for exact strings confirm the answers (<a href="#tab-1">Table 1</a>). Generated {now} ET.'
+        f'It pays with size: {b["size"]:.2f}x the text against {gm["size"]:.2f}x. Six other engines for exact strings confirm the answers (<a href="#tab-1">Table 1</a>). On <a href="#tb-v18">1 TB</a>, v18 used {tb18_all["bytes"]["total"][1]/1e12:.2f} TB, {1-tb18_all["bytes"]["total"][1]/tb18_all["bytes"]["total"][0]:.1%} less than v17, with no clear change in build time. Generated {now} ET.'
     )
     tree = jl(f"{AG}/htree_256.json")
     ci = jl(f"{AG}/base/count_index.json")
@@ -574,6 +575,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 {network18(jl(f"{AG}/v17/network.json"), jl(f"{AG}/v18/network.json"))}
 {dual18(jl(f"{AG}/v18/dual.json"))}
 {stage18(jl(f"{AG}/v18/stage.json"))}
+{full_ingest18(jl(f"{AG}/v18/stage_full.json"))}
 {flat18(jl(f"{AG}/v18/flat.json"))}
 {words18(jl(f"{AG}/v18/words.json"))}
 {archive18(jl(f"{AG}/v18/archive.json"))}
@@ -602,7 +604,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 </ul>
 
 <h2 id=sec-5>5. Towards a petabyte</h2>
-<p>1 PB of logs would be about 20,000 segments of 50 GB. We only test on a few segments, so a change counts when its cost does not grow with their number.</p>
+<p>The following experiments used earlier versions. For v18, scaling the 21 measured segments linearly to 1 PB of similar logs gives {tb18_all["bytes"]["total"][1]/tb18_all["source"]:.2f} PB of index for one copy. See the <a href="#tb-v18">1 TB measurements and 100 TB estimates</a> for the assumptions. We have not tested a petabyte.</p>
 <ul>
 <li><b>Build rate.</b> One build at a time on 128 threads turns {per_h("v12")[0]:.0f} GB of the usual logs into an index per hour, or {per_h("v12")[1]:.0f} GB of logs with many short events; v11 reached {per_h("v11")[0]:.0f} and {per_h("v11")[1]:.0f} GB. Two builds fit on a node, one per socket: four segments took {s13["node"]["usual"][0] / 60:.0f} minutes that way on 176 threads, or {node["usual"]:.0f} GB per hour ({rate:.0f} with v11), and {s13["node"]["short"][0] / 60:.0f} minutes or {node["short"]:.0f} GB per hour with many short events. Memory reached {s13["node"]["short"][2]} GB. These are single runs of v12; v13 needs {m13("v13", "cpu_seconds") / m13("v12", "cpu_seconds") - 1:.0%} more CPU time. A script builds a list of segments and goes on after a stop.</li>
 <li><b>Many segments on one server.</b> The segments of a server now share its worker threads, and what a segment needs in memory is read from a file when it is used. With {srv["segments"]} small segments on {srv["cpus"]} CPUs, a server answers {srv["text_new"][0]},000 to {srv["text_new"][1]},000 searches for a string per second instead of {srv["text_old"] * 1000:.0f}, and {srv["count_new"][0]},000 to {srv["count_new"][1]},000 counts instead of {srv["count_old"] * 1000:.0f} ({srv["disk_count_new"][0]},000 to {srv["disk_count_new"][1]},000 from disk). Each further segment of 50 GB takes {srv["mb_new"]} MB of memory instead of {srv["mb_old"]} MB.
@@ -617,7 +619,7 @@ Regular expressions and typos take about as long as before. Other jobs ran on th
 Each server passes on up to about 4,000 searches per second; beyond that, one process is the limit. On one segment of 50 GB read from disk, the slowest 1% of rankings went from {sv["rank50"][0]} to {sv["rank50"][1]} ms and of searches for two strings from {sv["two50"][0]} to {sv["two50"][1]} ms.</li>
 <li><b>Logs that keep arriving.</b> Making one segment of 50 GB from ten of 5 GB without sorting them again was built and dropped: it took {r7["merge_cpu"]:,} CPU seconds, more than a new build. What costs most is how often the same logs are built again, so few steps between small and large segments are best. With v12, 1 MB of new logs can be searched after {arr["mb1_new"]} s instead of {arr["mb1_old"]} s and 10 MB after {arr["mb10_new"]} s instead of {arr["mb10_old"]} s, and going from batches of 10 MB to a segment of 4.5 GB takes {arr["cpu"]} times less CPU time.</li>
 </ul>
-<table id=tab-3 class=q><caption><b>Table 3.</b> What 1 PB of logs would take: calculated from tests on one to three segments, not measured. It assumes 20,000 segments that all behave like the tested ones, one copy of each, and searches that ask every segment unless noted.</caption>
+<table id=tab-3 class=q><caption><b>Table 3.</b> Earlier estimates for 1 PB, based on tests of one to three segments before v18. It assumes 20,000 segments that all behave like the tested ones, one copy of each, and searches that ask every segment unless noted.</caption>
 <tr><th class=l>part</th><th class=l>estimate</th><th class=l>from</th></tr>
 <tr><td class=l>Index on disk</td><td class=l>{one * 2e4 / 1e15:.1f} PB</td><td class=l>{one / 1e9:.0f} GB per segment; logs with shorter events take about 10% more (<a href="#sec-4">Sec. 4</a>)</td></tr>
 <tr><td class=l>Build</td><td class=l>{1e6 / node["usual"] / 24:.0f} to {1e6 / node["short"] / 24:.0f} days on one node</td><td class=l>the usual logs, and logs with many short events; two builds at a time, measured with v12 (80 days with v11 for the usual logs; one build at a time takes {days["v12"][0]:.0f} to {days["v12"][1]:.0f} days). Nodes work independently</td></tr>
@@ -631,10 +633,10 @@ Each server passes on up to about 4,000 searches per second; beyond that, one pr
 <p>The hard cases at this size are regular expressions without a fixed string of 8 bytes, common words, and rankings, because no segment can be skipped for them.</p>
 
 <h2 id=sec-6>6. Next steps</h2>
-<ul><li>Many different segments of 50 GB on real machines with a real network, also under load.</li><li>Fewer reads from disk for searches with a filter, two strings or a rare string: at 1 PB nearly the whole index lies on disk. In a simulation where every read takes 30 ms, a count takes {s13["delay30"]["count"][1]} ms instead of {s13["delay30"]["count"][0]}, but the newest events of a tool still {s13["delay30"]["newest, tool"][1]} ms instead of {s13["delay30"]["newest, tool"][0]:,} (means). Real object storage is untested.</li><li>Slow regular expressions: with searches for one of several strings, they take almost all CPU time of the counts that agents ask for.</li><li>Memory of builds: logs that consist mostly of long runs of one character can need more than a node has.</li><li>The table of counts built in steps: for three segments it needed 651 GB of memory.</li><li>Known faults that are left: an index file that was cut short can crash a search, and a build with a full disk only warns when the classifier scores are missing.</li><li>A smaller index at the same speed. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
+<ul><li>Repeat the <a href="#tb18-network">four-host comparison</a> under concurrent client load. The current 1 TB measurements used one request at a time.</li><li>Fewer reads from disk for searches with a filter, two strings or a rare string: at 1 PB nearly the whole index lies on disk. In a simulation where every read takes 30 ms, a count takes {s13["delay30"]["count"][1]} ms instead of {s13["delay30"]["count"][0]}, but the newest events of a tool still {s13["delay30"]["newest, tool"][1]} ms instead of {s13["delay30"]["newest, tool"][0]:,} (means). Real object storage is untested.</li><li>Slow regular expressions: with searches for one of several strings, they take almost all CPU time of the counts that agents ask for.</li><li>Memory of builds: logs that consist mostly of long runs of one character can need more than a node has.</li><li>The table of counts built in steps: for three segments it needed 651 GB of memory.</li><li>Known faults that are left: an index file that was cut short can crash a search, and a build with a full disk only warns when the classifier scores are missing.</li><li>A smaller index at the same speed. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
 
 <details id=sec-cost><summary>Computational cost</summary>
-<p>{len(jobs)} Slurm jobs for the agent logs, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU.</p></details>
+<p>{len(jobs)} Slurm jobs in the earlier agent-log accounting snapshot, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU. This excludes the later 1 TB campaigns.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary>
 <pre>{E(REPRO)}</pre></details>
 </body></html>"""
@@ -656,7 +658,7 @@ v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
 v18 at b0efd617 uses src/scripts/run_v18.sbatch with 128 CPUs, v17 at 71d8e465, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v18.py RAW DEST to check both rounds and src/scripts/results_cold18.py RAW for the cold search families. Each paired comparison has its own fresh controls.
 Use scripts/results_schedules18.py PARALLEL_FIRST SERIAL_FIRST TRANSFER_SERIAL_FIRST to check the three comparisons with 112 logical CPUs.
-For expansion and preparation on six complete segments, use scripts/results_stage18.py ROOT stage19 stage19b. It checks all six orders, file digests, event totals and memory samples.
+For expansion and preparation on six complete segments, use scripts/results_stage18.py ROOT stage19 stage19b. It checks all six orders, file digests, event totals and memory samples. Use scripts/results_stagefull18.py ROOT for the two 88-CPU pairs that timed expansion and the complete build.
 Separate development tests use scripts/results_flat18.py FOLDER for the temporary array, scripts/results_words18.py ROOT JOB_A JOB_B REVERSE for the word index and scripts/results_archive18.py ROOT for the compressed text layouts. Add --full for the two complete segments with batched reads. These read the paired trial outputs and export aggregates.
 v17 uses src/scripts/run_v17.sbatch with 128 CPUs, v16 at 8587513c, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v17.py RAW DEST to check and aggregate both rounds. The v16 row in Table 1 is historical. The v17 comparison uses fresh v16 builds.
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.

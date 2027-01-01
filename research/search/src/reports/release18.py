@@ -104,6 +104,7 @@ of index, {(size[0] - size[1])*factor/1e12:,.1f} TB less than v17, and {wall[1]*
 excludes data transfer, replication and coordination. We chose the design on segments 0–8 and froze the
 engine before running it on 9–20. Earlier versions used the entire collection, so this checks transfer
 within one source.</p>
+{input_mix18(data["length_groups"])}
 <details><summary>What could limit build speed at 100 TB?</summary>
 <p>At the measured input mix, flushing all expanded JSONL to local disk adds {staged:.0f} TB to the
 {size[1]*factor/1e12:.0f} TB of index writes. Even with perfect overlap, that takes at least
@@ -510,3 +511,60 @@ CPU sets are disjoint. One worker used CPUs from both sockets on each pair.</p>
 lists of the ten newest IDs from six earlier runs across v16–v18. All file names and sizes
 matched v18. We did not compare the file contents byte for byte. The 100 TB estimate uses
 the 21 separate builds on 88 CPUs. It does not apply the speedup from these pairs.</p></details>"""
+
+
+def full_ingest18(data):
+    assert len(data) == 2 and [p["first"] for p in data] == ["disk", "ram"]
+    def total(name):
+        return [sum(column) for column in zip(*(p[name] for p in data), strict=True)]
+    def line(p):
+        order = "Disk" if p["first"] == "disk" else "RAM"
+        return row(f'{p["source"]/1e9:.1f} GB', order, pair(p["stage_s"]), pair(p["build_s"]),
+                   pair(p["total_s"]), delta(p["total_s"]), pair(p["peak_bytes"], 1e9, 0))
+    cost = table(
+        "stage-full-v18", "<b>Disk → RAM for the entire expanded input.</b> Each pair used the same machine and 88 logical CPUs. The timer starts with the compressed files in the local cache and ends when the index builder exits.",
+        ["Text", "Ran first", "Expand (s)", "Build (s)", "Total (s)", "Time", "Peak GB"],
+        [line(p) for p in data],
+    )
+    return f"""<details><summary>How much did RAM staging change a full build?</summary>
+<p>We repeated the two schedules that expand a whole segment before parsing it.
+On {sum(p["source"] for p in data)/1e9:.1f} GB of text, summed expansion time was
+{pair(total("stage_s"))} seconds, and the complete runs took {pair(total("total_s"))}
+seconds ({delta(total("total_s"))}). One pair ran slightly slower with RAM staging.
+The preparation trials used different machines and fewer CPUs. We did not run the
+overlapping parser through a full build.</p>
+{cost}
+<p>These two development segments ran in opposite orders on different machines.
+Build time includes parsing, index construction and checksums. We retained the expanded inputs
+until the end. Peak memory covers anonymous and shared pages sampled during the build and
+excludes the disk cache. The timer excludes staging the compressed files, cleanup and search
+validation. Both methods matched v18 on all file sizes and six earlier v16–v18 runs on all
+4,000 occurrence counts, event counts and ordered lists of the newest ten IDs.</p></details>"""
+
+
+def input_mix18(groups):
+    assert len(groups) == 3 and all(g["segments"] == 7 for g in groups)
+    assert sum(g["events"] for g in groups) == 4554170930
+    assert sum(g["source"] for g in groups) == 1011494684966
+
+    def scenario(label, g):
+        scale = 100e12 / g["source"]
+        return row(label, f'{g["source"]/1e9:.1f}', f'{g["source"]/g["events"]:.0f}',
+                   delta(g["index"]), delta(g["wall_s"]), f'{g["index"][1]*scale/1e12:.1f}',
+                   f'{g["wall_s"][1]*scale/3600:.0f}', f'{g["cpu_s"][1]*scale/3600:,.0f}')
+
+    sensitivity = table(
+        "tb18-mix", "<b>Three input mixes, seven segments each.</b> Size and build changes compare v18 with v17 on the measured inputs. The last three columns extrapolate v18 to 100 TB, with one 88-CPU worker and one index copy.",
+        ["Mean event length", "Input GB", "Bytes/event", "Size", "Build time", "Index TB", "Elapsed h", "CPU h"],
+        [scenario(label, g) for label, g in zip(("Shortest", "Middle", "Longest"), groups, strict=True)],
+    )
+    saved = [1 - g["index"][1]/g["index"][0] for g in groups]
+    return f"""<details><summary>How sensitive is the 100 TB estimate to event length?</summary>
+<p>We sorted the 21 segments by average bytes per event and split them into equal thirds.
+The index savings held across all three groups ({min(saved):.1%} to {max(saved):.1%}).
+Build time moved in both directions. The groups also differ in content and host conditions,
+so the differences cannot be attributed to event length alone.</p>
+{sensitivity}
+<p>Each scenario repeats its group’s mix at the original segment sizes. We divide total text
+bytes by total events, excluding the sentinel. The projections omit input staging, network
+transfer and replication. The estimates apply only to these three mixes of logs.</p></details>"""
