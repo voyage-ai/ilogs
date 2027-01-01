@@ -232,3 +232,42 @@ Peak memory excludes the filesystem cache. With two runs, small differences and 
 <p>Both rounds agreed on {counts["report count"] + counts["report_cold count"]:,} literal counts, {counts["agents top"]:,} ordered result lists,
 {counts["regex events"]:,} regex counts and {counts["cold identifier hashes"]:,} hashes of cold result lists. These totals include repeats.
 For requests that only ask for the newest matches, the engine can skip the count.</p>"""
+
+
+def network_release(old, new):
+    for field in ("segments", "workers", "documents", "requests", "passes", "ram",
+                  "threads_per_build", "text_bytes", "segments_per_worker"):
+        assert old[field] == new[field], field
+    assert not new["ram"] and new["workers"] == 4 and new["passes"] == 3 and new["requests"] == 2000
+    def times(pair):
+        return " / ".join(f"{s*1e6:,.0f}" for s in pair)
+
+    def row(name, d):
+        t = d["timing"]
+        return f"""<tr><td class=l>{name}</td><td>{times(t["count_s"])}</td>
+<td>{times(t["events_s"])}</td><td>{times(t["events_max_s"])}</td><td>{times(d["echo_s"])}</td></tr>"""
+
+    a, b = new["timing"]["events_s"]
+    def first(run):
+        mid, slow = run["per_pass"][0]["events_s"]
+        return f"{mid*1e6:,.0f} µs and {slow*1e3:.2f} ms"
+    return f"""<h3 id=tb17-network>What did a client see on four machines?</h3>
+<p>For all 21 segments together, an event count and the newest ten IDs took
+<b>{a*1e6:,.0f} µs at the median</b> and {b*1e3:.2f} ms at p99 with v17.
+These are measured round trips including communication, search and merging.
+The v16 and v17 runs used the same workload on separate allocations.
+Host load and network conditions can affect the difference.</p>
+<p>The first pass was slower. For event counts and the newest ten IDs, the median and p99 were
+{first(old)} on v16 and {first(new)} on v17. Most of the difference between versions appeared on repeat searches.</p>
+<div style="overflow-x:auto"><table id=tb17-client style="width:100%">
+<caption style="caption-side:top"><b>1 TB across four hosts, median / p99 in µs.</b>
+The first two timings cover client requests. The worker column measures search alone for
+the slowest of the four workers on each events request. Echo sends a request without searching.</caption>
+<tr><th class=l>Version</th><th>Occurrences</th><th>Events + newest ten</th>
+<th>Slowest worker</th><th>Echo</th></tr>{row("v16",old)}{row("v17",new)}</table></div>
+<p>Each machine built five or six segments with 64 CPUs, then served them from local disk with the
+operating system cache intact. The client on one worker sent one query at a time over persistent
+connections. Each worker had the queries in advance and received an ID padded to the query length.
+We report percentiles over the median of three passes per query, plus 1,000 echoes per run.
+All 6,000 v17 responses matched a separate merge of the individual segment results for occurrence
+counts, distinct events and the ten newest IDs. The v17 files matched the sizes from the 88-CPU builds.</p>"""
