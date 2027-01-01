@@ -187,7 +187,7 @@ column for the warm p99. Read volume covers both cold rounds.</caption>
 <th>Cold</th><th>Reads (GB)</th></tr>{tile_row("1024")}{tile_row("2048")}</table></div></details>"""
 
 
-def standard(read):
+def standard(read, versions=("v16", "v17")):
     from statistics import mean, median
 
     pair, data = read("pair"), read("singles")
@@ -204,7 +204,7 @@ def standard(read):
         a, b = values
         return f"<tr><td class=l>{label}</td><td>{a:,.{digits}f} {unit}</td><td>{b:,.{digits}f} {unit}</td><td>{gap(a, b)}</td></tr>"
 
-    versions = ("v16", "v17")
+    old, new = versions
     rows = [
         line("Build time", [speed(v, "all") for v in versions], "s"),
         line("CPU time", [speed(v, "cpu_seconds") for v in versions], "s", 0),
@@ -216,17 +216,17 @@ def standard(read):
         ("Newest ten, RAM", "agents", "events_s"),
         ("Count a string, cold disk", "report_cold", "s"),
     ):
-        vals = [sorted(r[k] * 1e6 for r in read(prefix + f)["rows"]) for prefix in ("v16_again_", "")]
+        vals = [sorted(r[k] * 1e6 for r in read(prefix + f)["rows"]) for prefix in (old + "_again_", "")]
         rows.append(line(name + " · median", [median(a) for a in vals], "&micro;s", 2))
         rows.append(line(name + " · p99", [a[int(0.99 * len(a))] for a in vals], "&micro;s", 2))
     rows.append(line("Regex count, mean", [data["regex"][v] for v in versions], "ms"))
     rows.append(line("Open cached index, median", [data["opening"][v]["cached"][0] for v in versions], "s", 2))
     counts = data["checks"]["checked"]
-    return f"""<p>On {data["text"] / 1e9:.1f} GB of text, v17 used <b>{gap(size["v16"], size["v17"])} disk space</b> and <b>{gap(speed("v16", "all"), speed("v17", "all"))} build time</b> than v16.
-The two v17 builds took {runs("v17")} seconds. The two v16 builds took {runs("v16")} seconds.</p>
-<div style="max-width:100%;overflow-x:auto"><table id=paired-v17 style="width:100%">
-<caption style="caption-side:top"><b>v17 against v16.</b> One host, 128 CPUs, {data["events"]:,} events. Build order was v17, v16, v16, v17. The RAM rows use all 6,000 literal searches and 2,000 event searches per round. Table&nbsp;<a href="#tab-1">1</a> uses a subset of each.</caption>
-<tr><th class=l>Measurement</th><th>v16</th><th>v17</th><th>Change</th></tr>{"".join(rows)}</table></div>
+    return f"""<p>On {data["text"] / 1e9:.1f} GB of text, {new} used <b>{gap(size[old], size[new])} disk space</b> and <b>{gap(speed(old, "all"), speed(new, "all"))} build time</b> than {old}.
+The two {new} builds took {runs(new)} seconds. The two {old} builds took {runs(old)} seconds.</p>
+<div style="max-width:100%;overflow-x:auto"><table id=paired-{new} style="width:100%">
+<caption style="caption-side:top"><b>{new} against {old}.</b> One host, 128 CPUs, {data["events"]:,} events. Build order was {new}, {old}, {old}, {new}. The RAM rows use all 6,000 literal searches and 2,000 event searches per round. Table&nbsp;<a href="#tab-1">1</a> uses a subset of each.</caption>
+<tr><th class=l>Measurement</th><th>{old}</th><th>{new}</th><th>Change</th></tr>{"".join(rows)}</table></div>
 <p>Each build time is the mean of two runs. Search percentiles use the median time for each query across two rounds in opposite order.
 Peak memory excludes the filesystem cache. With two runs, small differences and changes in the slowest 1% need replication.</p>
 <p>Both rounds agreed on {counts["report count"] + counts["report_cold count"]:,} literal counts, {counts["agents top"]:,} ordered result lists,

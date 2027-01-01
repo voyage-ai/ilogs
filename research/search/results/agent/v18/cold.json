@@ -1,0 +1,413 @@
+{
+  "basis": "Triples give v17, v18 and relative change in percent. Positive values mean longer times or more reads.",
+  "method": "Two rounds on one input. Literal count averages each request across rounds before computing percentiles. Family summaries pool both rounds, 300 cases each. p99 uses sorted index floor(0.99 n). Pages use process read_bytes divided by 4096.",
+  "checks": {
+    "paired_literal_counts": 1200,
+    "matching_result_list_hashes": 7200,
+    "matching_available_counts": 5014,
+    "unavailable_paired_counts": 2186
+  },
+  "literal_count": {
+    "median_ms": [
+      0.28131,
+      0.27972,
+      -0.57
+    ],
+    "p99_ms": [
+      3.72207,
+      3.585,
+      -3.68
+    ],
+    "mean_ms": [
+      0.50381,
+      0.50942,
+      1.11
+    ]
+  },
+  "families": {
+    "Plain count": {
+      "median_ms": [
+        0.1275,
+        0.12615,
+        -1.05
+      ],
+      "p99_ms": [
+        1.27417,
+        1.38587,
+        8.77
+      ],
+      "mean_ms": [
+        0.22024,
+        0.24024,
+        9.08
+      ],
+      "median_4KiB_pages": [
+        1.0,
+        1.0,
+        0.0
+      ],
+      "mean_4KiB_pages": [
+        12.52333,
+        13.21333,
+        5.51
+      ],
+      "median_pct_by_round": [
+        -0.01,
+        -1.99
+      ],
+      "v18_slower_pct": 47.5
+    },
+    "Plain newest": {
+      "median_ms": [
+        0.22444,
+        0.2268,
+        1.05
+      ],
+      "p99_ms": [
+        1.25395,
+        1.41268,
+        12.66
+      ],
+      "mean_ms": [
+        0.31328,
+        0.36379,
+        16.12
+      ],
+      "median_4KiB_pages": [
+        2.0,
+        2.0,
+        0.0
+      ],
+      "mean_4KiB_pages": [
+        14.96667,
+        16.80333,
+        12.27
+      ],
+      "median_pct_by_round": [
+        0.45,
+        1.5
+      ],
+      "v18_slower_pct": 58.0
+    },
+    "Newest by tool": {
+      "median_ms": [
+        0.36784,
+        0.4407,
+        19.81
+      ],
+      "p99_ms": [
+        2.57769,
+        2.30547,
+        -10.56
+      ],
+      "mean_ms": [
+        0.53501,
+        0.60898,
+        13.82
+      ],
+      "median_4KiB_pages": [
+        14.0,
+        13.5,
+        -3.57
+      ],
+      "mean_4KiB_pages": [
+        37.38,
+        41.18667,
+        10.18
+      ],
+      "median_pct_by_round": [
+        22.07,
+        18.22
+      ],
+      "v18_slower_pct": 64.0
+    },
+    "Newest by error": {
+      "median_ms": [
+        0.37017,
+        0.44629,
+        20.56
+      ],
+      "p99_ms": [
+        3.08081,
+        3.52248,
+        14.34
+      ],
+      "mean_ms": [
+        0.54484,
+        0.6217,
+        14.11
+      ],
+      "median_4KiB_pages": [
+        14.0,
+        13.0,
+        -7.14
+      ],
+      "mean_4KiB_pages": [
+        40.31667,
+        44.04333,
+        9.24
+      ],
+      "median_pct_by_round": [
+        22.91,
+        19.55
+      ],
+      "v18_slower_pct": 67.7
+    },
+    "Newest by date": {
+      "median_ms": [
+        0.39496,
+        0.50552,
+        27.99
+      ],
+      "p99_ms": [
+        6.79794,
+        8.23885,
+        21.2
+      ],
+      "mean_ms": [
+        0.71607,
+        0.84034,
+        17.35
+      ],
+      "median_4KiB_pages": [
+        17.0,
+        20.0,
+        17.65
+      ],
+      "mean_4KiB_pages": [
+        55.21833,
+        61.52333,
+        11.42
+      ],
+      "median_pct_by_round": [
+        24.18,
+        28.93
+      ],
+      "v18_slower_pct": 67.8
+    },
+    "Newest by session": {
+      "median_ms": [
+        0.44132,
+        0.51635,
+        17.0
+      ],
+      "p99_ms": [
+        10.82581,
+        6.04867,
+        -44.13
+      ],
+      "mean_ms": [
+        0.70827,
+        0.76185,
+        7.56
+      ],
+      "median_4KiB_pages": [
+        14.0,
+        13.0,
+        -7.14
+      ],
+      "mean_4KiB_pages": [
+        51.89,
+        48.08,
+        -7.34
+      ],
+      "median_pct_by_round": [
+        18.4,
+        17.01
+      ],
+      "v18_slower_pct": 64.3
+    },
+    "Count by tool": {
+      "median_ms": [
+        0.38479,
+        0.43137,
+        12.1
+      ],
+      "p99_ms": [
+        1.39033,
+        1.59252,
+        14.54
+      ],
+      "mean_ms": [
+        0.45482,
+        0.52061,
+        14.46
+      ],
+      "median_4KiB_pages": [
+        11.5,
+        10.0,
+        -13.04
+      ],
+      "mean_4KiB_pages": [
+        24.30333,
+        27.44333,
+        12.92
+      ],
+      "median_pct_by_round": [
+        13.2,
+        12.38
+      ],
+      "v18_slower_pct": 64.8
+    },
+    "Missing string count": {
+      "median_ms": [
+        0.2677,
+        0.27278,
+        1.9
+      ],
+      "p99_ms": [
+        0.61152,
+        0.74292,
+        21.49
+      ],
+      "mean_ms": [
+        0.27134,
+        0.29018,
+        6.94
+      ],
+      "median_4KiB_pages": [
+        13.0,
+        11.0,
+        -15.38
+      ],
+      "mean_4KiB_pages": [
+        14.06667,
+        12.97333,
+        -7.77
+      ],
+      "median_pct_by_round": [
+        4.42,
+        3.21
+      ],
+      "v18_slower_pct": 57.0
+    },
+    "Both strings, newest": {
+      "median_ms": [
+        1.24827,
+        1.57373,
+        26.07
+      ],
+      "p99_ms": [
+        54.3166,
+        51.64441,
+        -4.92
+      ],
+      "mean_ms": [
+        5.27082,
+        6.33145,
+        20.12
+      ],
+      "median_4KiB_pages": [
+        133.0,
+        163.0,
+        22.56
+      ],
+      "mean_4KiB_pages": [
+        734.53667,
+        759.96667,
+        3.46
+      ],
+      "median_pct_by_round": [
+        23.37,
+        31.57
+      ],
+      "v18_slower_pct": 71.7
+    },
+    "Both strings, count": {
+      "median_ms": [
+        0.98108,
+        1.26176,
+        28.61
+      ],
+      "p99_ms": [
+        22.73945,
+        20.35738,
+        -10.48
+      ],
+      "mean_ms": [
+        2.60806,
+        2.71506,
+        4.1
+      ],
+      "median_4KiB_pages": [
+        96.5,
+        107.5,
+        11.4
+      ],
+      "mean_4KiB_pages": [
+        371.75333,
+        361.96333,
+        -2.63
+      ],
+      "median_pct_by_round": [
+        26.81,
+        29.35
+      ],
+      "v18_slower_pct": 64.2
+    },
+    "Any string, newest": {
+      "median_ms": [
+        0.45224,
+        0.41733,
+        -7.72
+      ],
+      "p99_ms": [
+        3.9644,
+        4.10274,
+        3.49
+      ],
+      "mean_ms": [
+        0.6543,
+        0.7036,
+        7.54
+      ],
+      "median_4KiB_pages": [
+        10.0,
+        10.0,
+        0.0
+      ],
+      "mean_4KiB_pages": [
+        46.85667,
+        47.70333,
+        1.81
+      ],
+      "median_pct_by_round": [
+        -12.43,
+        -3.19
+      ],
+      "v18_slower_pct": 57.0
+    },
+    "Any string, count": {
+      "median_ms": [
+        3.61688,
+        4.67128,
+        29.15
+      ],
+      "p99_ms": [
+        42.85467,
+        43.05584,
+        0.47
+      ],
+      "mean_ms": [
+        7.68258,
+        8.15783,
+        6.19
+      ],
+      "median_4KiB_pages": [
+        448.5,
+        545.0,
+        21.52
+      ],
+      "mean_4KiB_pages": [
+        1111.18333,
+        1106.5,
+        -0.42
+      ],
+      "median_pct_by_round": [
+        28.63,
+        28.56
+      ],
+      "v18_slower_pct": 62.5
+    }
+  }
+}
