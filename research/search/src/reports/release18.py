@@ -24,6 +24,7 @@ def paired18(data, audit):
     d = data["all"]
     assert d["segments"] == 21 and d["times"]["events"]["n"] == 42000
     factor = 100e12 / d["source"]
+    staged = data["staged_jsonl_bytes"] * factor / 1e12
     size, wall, cpu = (d[k]["total"] for k in ("bytes", "wall_s", "cpu_s"))
     sizes = d["files"]
     assert size[0] > size[1] and d["bytes"]["improved"] == 21
@@ -103,6 +104,16 @@ of index, {(size[0] - size[1])*factor/1e12:,.1f} TB less than v17, and {wall[1]*
 excludes data transfer, replication and coordination. We chose the design on segments 0–8 and froze the
 engine before running it on 9–20. Earlier versions used the entire collection, so this checks transfer
 within one source.</p>
+<details><summary>What could limit build speed at 100 TB?</summary>
+<p>At the measured input mix, flushing all expanded JSONL to local disk adds {staged:.0f} TB to the
+{size[1]*factor/1e12:.0f} TB of index writes. Even with perfect overlap, that takes at least
+{(size[1]*factor/1e12+staged)*1000/3600:.0f} hours on a device sustaining 1 GB/s.
+For two independent 88-CPU workers to finish in {wall[1]*factor/7200:.0f} hours, their
+combined write rate would need to average {(size[1]+data["staged_jsonl_bytes"])/wall[1]*2/1e9:.2f} GB/s.
+If the expanded files also come back from disk once, the minimum combined read and write
+rate rises to {(size[1]+2*data["staged_jsonl_bytes"])/wall[1]*2/1e9:.2f} GB/s. These lower bounds omit
+other temporary files and checksum reads. Keeping the expanded files in memory would avoid
+those writes. A short-lived file in the page cache may also disappear before it reaches disk.</p></details>
 <details><summary>How the pointers work</summary>
 <p>Adjacent suffixes often refer to the same sequence of events after shifting one byte.
 A row block can point to an existing sequence, sometimes skipping a gap. The builder reserves
@@ -247,6 +258,9 @@ def words18(data):
         return sum(r[key] for r in data)
 
     words = both("words")
+
+    def average(key):
+        return [(a + b) / 2 for a, b in zip(both(key), both("reverse_" + key), strict=True)]
     assert len(data) == 2 and total("events") == 289040156
     return f"""<details><summary>How much space could a smaller word index save?</summary>
 <p>We grouped offsets for 14 ranges of events under one base address and used a separate
@@ -255,9 +269,11 @@ reduced the word index from {words[0]/1e9:.2f} to {words[1]/1e9:.2f} GB.
 The {1-words[1]/words[0]:.1%} saving on this file amounts to <b>{(words[0]-words[1])/total("control_index"):.2%}
 of the complete v18 indexes</b>. Smaller directories saved {total("directory_saving")/1e6:.0f} MB
 and shorter gaps saved {total("gap_saving")/1e6:.0f} MB.</p>
-<p>On each of two development segments, we ran v18 first and the trial second with 32 CPUs.
-Summed time for writing the word and ranking indexes was {pair(both("wall_s"))} seconds,
-with a {delta(both("cpu_s"))} change in CPU time. A separate decoder checked
+<p>We tested both build orders on two development segments with 32 CPUs.
+Time spent writing the word and ranking indexes changed by {delta(both("wall_s"))} with
+v18 first and {delta(both("reverse_wall_s"))} with v18 second. Averaged over both orders,
+the two segments took {pair(average("wall_s"))} seconds, with a {delta(average("cpu_s"))}
+change in CPU time. The timing gain did not hold in both orders. A separate decoder checked
 {total("active_zones"):,} active ranges and {total("blocks"):,} blocks.
 We did not time complete builds or searches on these two segments for this layout.</p></details>"""
 

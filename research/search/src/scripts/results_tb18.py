@@ -238,7 +238,15 @@ def export(root, variant):
     for r in rows:
         for b in r["builds"]:
             assert 0 <= b["step_shmem_bytes"] <= b["step_peak_bytes"] <= (629 << 30)
+    staged = 0
+    for k in range(len(rows)):
+        source = root / "tb16/inputs" / str(k)
+        sizes = read(source / "ready.json")["files"]
+        assert {p.name[:-4] for p in source.glob("*.jsonl.zst")} == sizes.keys()
+        assert all(n > 0 for n in sizes.values())
+        staged += sum(sizes.values())
     return dict(
+        staged_jsonl_bytes=staged,
         all=summarize(rows),
         development=summarize(rows[:9]),
         transfer=summarize(rows[9:]),
