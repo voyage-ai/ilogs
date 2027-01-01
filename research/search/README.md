@@ -131,7 +131,7 @@ next to it. Commands are run in `src/`.
     make -C ilogs_search -j 20                      # ilogs_search/build: the module and the builders
     ILOGS_BUILD=build ILOGS_BIN=build python tests/test_query.py INDEX 150
 
-v17 uses index format 6. Format 5 was used by v16. Formats 3 and 4 were reserved for incompatible development builds. Rebuild older indexes from their logs with
+v18 uses index format 7. Formats 5 and 6 were used by v16 and v17 respectively. Formats 3 and 4 were reserved for incompatible development builds. Rebuild older indexes from their logs with
 `python ilogs_search/builders/add.py NEW_INDEX FILE...` in `src/`. Keep the old index until you have checked the new one.
 The reader, append and merge paths reject an incompatible format.
 
@@ -140,6 +140,7 @@ Then run the generated tests for overlapping passages, interrupted builds, check
 
     make -C ilogs_search -f Makefile -f ../tests/test_compact.mk test-builders
     make -C ilogs_search -f Makefile -f ../tests/test_row_packets.mk test-row-packets
+    make -C ilogs_search -f Makefile -f ../tests/test_gram_codec.mk test-gram-codec
     python tests/test_build16.py
     python tests/test_counted.py 30
 

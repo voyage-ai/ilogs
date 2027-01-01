@@ -938,8 +938,13 @@ struct Scan {
         for (int i = 0; i < k; i++) {
             l.seen[i] = s[i].live;
             if (s[i].live) {
-                l.m[i] = s[i].lim;
-                l.gr[i] = (u16)s[i].groups;
+                if (G.alias) {
+                    l.m[i].fill(~0ULL);
+                    l.gr[i] = 0xFFFF;
+                } else {
+                    l.m[i] = s[i].lim;
+                    l.gr[i] = (u16)s[i].groups;
+                }
                 left++;
             }
         }
@@ -985,6 +990,13 @@ struct Scan {
                 }
             first = false;
         }
+        if (G.alias)
+            for (int i = 0; i < k; ++i)
+                if (l.seen[i]) {
+                    const auto phys = l.m[i];
+                    l.m[i] = s[i].lim;
+                    l.seen[i] = G.logical(s[i].z, phys.data(), l.m[i].data());
+                }
     }
     bool may(Gate& g, u64 z, u64 lo) const {  // quickly: can the zone hold an event from lo on?
         const u64 a = std::max<u64>(G.first[z], lo), e = std::min<u64>(G.first[z + 1], f.d1);

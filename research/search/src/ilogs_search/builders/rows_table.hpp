@@ -2,7 +2,7 @@
 // events of the rows while it goes through the suffixes in order, before there is a text index. So it keeps the events
 // of all rows that may need an own entry (KeptEvents), which it knows without the index; all others lead to these.
 // ilogs_rows computes the events from an index that is there. Options: ROWS_SHORT (runs of the BWT shorter than this
-// have own entries, 10), ROWS_EVERY (one 4-byte string in so many has own entries, 32)
+// have own entries, 14), ROWS_EVERY (one 4-byte string in so many has own entries, 64)
 #pragma once
 #include "builders.hpp"
 #include <array>
@@ -13,8 +13,8 @@
 namespace ilogs_search {
 
 struct RowOptions {
-    u64 short_run = option("ROWS_SHORT", 10);
-    u64 every = option("ROWS_EVERY", 32);
+    u64 short_run = option("ROWS_SHORT", 14);
+    u64 every = option("ROWS_EVERY", 64);
     u64 least = 3;   // a piece has at least so many rows
     u64 far = 4000;  // most steps back before a row gets an own entry after all
     // whether the rows of a string of 4 bytes have own entries (if they are not too many); the first byte is the lowest
@@ -370,7 +370,122 @@ struct RowsBuilder {
         X.make(n / 64 + 5);
     }
 
+    enum State : u8 { STORED, BACKWARD, PAIR, TRIPLE, ALIAS, RETAINED, WHOLE };
     std::vector<u8> skipped;
+    std::vector<u64> handles;
+
+    // LF maps rows [row,end) in one BWT run onto consecutive rows starting at 'to'.
+    // The inverse map (psi) preserves their event IDs in order, except at event boundaries.
+    // Sample it at both ends of every line while visiting these disjoint runs.
+    struct Sample {
+        u64 row : 36, before : 9, after : 9, byte : 8;
+    };
+    static_assert(sizeof(Sample) == 8 && RT_LR < 512);
+    std::vector<Sample> psi, tail_psi;
+    void record_psi(u8 c, u64 row, u64 end, u64 to) {
+        if (c >= 0xFA)
+            return;
+        end = std::min(end, s.h.C[0xFA]);
+        if (end <= row)
+            return;
+        constexpr u64 LR = RowTab::LR;
+        const u64 last = to + (end - row);
+        for (u64 x = (to + LR - 1) / LR * LR; x < last; x += LR)
+            psi[x / LR] = {row + (x - to), std::min(x - to, LR - 1), std::min(last - x, LR), c};
+        for (u64 x = (to + LR) / LR * LR - 1; x < last; x += LR)
+            tail_psi[x / LR] = {row + (x - to), std::min(x - to + 1, LR), 0, c};
+    }
+
+    // Every interval of LR rows contains exactly one aligned sample. If the same run
+    // covers the whole interval, one translation gives its next interval, even unaligned.
+    // Follow at most 32 such steps at build time. The reader goes straight to the target.
+    template <class F> void successors(u64 i, F visit) const {
+        constexpr u64 LR = RowTab::LR;
+        u64 p = i * LR;
+        for (u32 step = 0; step < 32; step++) {
+            const u64 j = (p + LR - 1) / LR, back = j * LR - p;
+            const Sample x = psi[j];
+            if (x.before < back || x.after < LR - back)
+                break;
+            p = x.row - back;
+            const u64 a = p / LR, z = (p + LR - 1) / LR;
+            if (i != a && i != z && !visit(p, a, z))
+                break;
+        }
+    }
+    bool available(u64 i) const { return skipped[i] == STORED || skipped[i] == RETAINED; }
+    void choose_aliases() {
+        constexpr u64 LR = RowTab::LR;
+        const u64 full = n / LR;
+        handles.resize(skipped.size());
+#pragma omp parallel for schedule(dynamic, 4096)
+        for (u64 i = 0; i < full; i++) {
+            if (skipped[i])
+                continue;
+            successors(i, [&](u64 p, u64 a, u64 z) {
+                if (!skipped[a] && !skipped[z])
+                    handles[i] = RowTab::alias_handle(p);
+                return true;
+            });
+            if (handles[i])
+                continue;
+            // Across multiple runs, select just the LR positions containing this byte.
+            // When there are only two runs their lengths suffice, avoiding a BWT read.
+            const Sample x = psi[i], y = tail_psi[i];
+            if (x.after && y.before && x.byte == y.byte && y.row >= x.row + LR && y.row - x.row < RowTab::MAX_SPAN) {
+                const u64 gap = y.row - x.row + 1 - LR;
+                const u64 info = x.after + y.before == LR ? RowTab::BREAK + x.after : x.byte;
+                handles[i] = RowTab::alias_handle(x.row, gap, info);
+            }
+        }
+        std::vector<Sample>().swap(tail_psi);
+
+        // Greedily reserve the target lines, contiguous ranges first. Targets may be
+        // shared. No target can itself be omitted or turn into another alias.
+        for (bool gapped : {false, true})
+            for (u64 i = 0; i < full; i++) {
+                const u64 v = handles[i];
+                if (!v || skipped[i] || !!RowTab::gap(v) != gapped)
+                    continue;
+                const u64 p = v & RowTab::ROW_MASK, a = p / LR, z = (p + LR + RowTab::gap(v) - 1) / LR;
+                if (a <= i && i <= z)
+                    continue;
+                u64 j = a;
+                while (j <= z && available(j))
+                    j++;
+                if (j <= z)
+                    continue;
+                skipped[i] = ALIAS;
+                std::fill(skipped.begin() + a, skipped.begin() + z + 1, RETAINED);
+            }
+
+        // Some far targets now conflict. Try a closer one, preferring lines already reserved.
+        for (u64 i = 0; i < full; i++) {
+            if (skipped[i] || !psi[i].after)
+                continue;
+            u32 least = 3;
+            successors(i, [&](u64 p, u64 a, u64 z) {
+                if (available(a) && available(z)) {
+                    const u32 cost = (skipped[a] == STORED) + (a != z && skipped[z] == STORED);
+                    if (cost < least) {
+                        least = cost;
+                        handles[i] = RowTab::alias_handle(p);
+                    }
+                }
+                return least != 0;
+            });
+            if (least < 3) {
+                const u64 p = handles[i] & RowTab::ROW_MASK;
+                skipped[i] = ALIAS;
+                skipped[p / LR] = skipped[(p + LR - 1) / LR] = RETAINED;
+            }
+        }
+        std::vector<Sample>().swap(psi);
+        for (auto& x : skipped)
+            if (x == RETAINED)
+                x = STORED;
+    }
+
     Zeros<u64> target;
     // Extra omissions start with two different nonlowercase bytes.
     // An original omission has a lowercase first byte, so a backward
@@ -382,7 +497,7 @@ struct RowsBuilder {
     };
     std::vector<Edge> edges;
     void select_extra() {
-        // A line marked 2 is still eligible. For a directed cut from
+        // Pair and triple candidates are still eligible. For a directed cut from
         // selected first bytes to unselected second bytes, a backward
         // step must leave the cut because its second byte is selected.
         // Improve line coverage by changing one byte at a time.
@@ -390,7 +505,7 @@ struct RowsBuilder {
         std::array<Neighbors, 250> outgoing, incoming;
         for (auto& e : edges) {
             for (u64 l = e.first; l < e.last; l++)
-                e.weight += skipped[l] == 2;
+                e.weight += skipped[l] == PAIR || skipped[l] == TRIPLE;
             if (e.weight) {
                 outgoing[e.x].emplace_back(e.y, e.weight);
                 incoming[e.y].emplace_back(e.x, e.weight);
@@ -433,19 +548,45 @@ struct RowsBuilder {
         }
         for (const auto& e : edges)
             if (!chosen[e.x] || chosen[e.y])
-                std::fill(skipped.begin() + e.first, skipped.begin() + e.last, 0);
-        for (auto& x : skipped)
-            if (x == 2)
-                x = 1;
+                std::fill(skipped.begin() + e.first, skipped.begin() + e.last, STORED);
+        for (u64 l = 0; l < skipped.size(); l++) {
+            if (skipped[l] == PAIR)
+                skipped[l] = BACKWARD;
+            else if (skipped[l] == TRIPLE) {
+                // Reserve the extra LF work for lines with at least a quarter of the rows stored.
+                u32 own = 0;
+                for (u32 j = 0; j < RT_LW; j++)
+                    own += __builtin_popcountll(X[l * RT_LW + j]);
+                skipped[l] = own >= RT_LR / 4 ? BACKWARD : STORED;
+            }
+        }
     }
     void choose_lines() {
         constexpr u64 LR = RowTab::LR;
-        skipped.assign((n + LR - 1) / LR, 0);
+        skipped.assign((n + LR - 1) / LR, STORED);
         // A row beginning with a lower-case ASCII letter and followed by anything else cannot
         // meet this condition after a backward step. Its new second byte is a lower-case letter.
         const auto lower = [](u32 c) {
             return c >= 'a' && c <= 'z';
         };
+        // Also cut between selected and unselected letters when all three leading bytes
+        // are lowercase. LF from an original lowercase omission has a nonlowercase third
+        // byte. LF from a triple has a selected second byte. Neither can enter this cut.
+        for (u32 b = 'a'; b <= 'z'; b++) {
+            u64 lo = s.h.C['a'], hi = s.h.C['z' + 1];
+            s.bstep((u8)b, lo, hi);
+            for (u32 a = 'a'; a <= 'z'; a++) {
+                if (a == b)
+                    continue;
+                u64 x = lo, y = hi;
+                s.bstep((u8)a, x, y);
+                const u64 first = (x + LR - 1) / LR, last = y / LR;
+                if (first >= last)
+                    continue;
+                edges.push_back({a, b, first, last, 0});
+                std::fill(skipped.begin() + first, skipped.begin() + last, TRIPLE);
+            }
+        }
         for (u32 a = 'a'; a <= 'z'; a++)
             for (u32 b = 0; b < 0xFA; b++)
                 if (!lower(b) && s.h.C[b + 1] > s.h.C[b]) {
@@ -453,7 +594,7 @@ struct RowsBuilder {
                     s.bstep((u8)a, lo, hi);
                     const u64 start = (lo + LR - 1) / LR, end = hi / LR;
                     if (end > start)
-                        std::fill(skipped.begin() + start, skipped.begin() + end, 1);
+                        std::fill(skipped.begin() + start, skipped.begin() + end, BACKWARD);
                 }
         for (u32 a = 0; a < 0xFA; a++) {
             if (lower(a) || s.h.C[a + 1] - s.h.C[a] < LR)
@@ -467,7 +608,7 @@ struct RowsBuilder {
                 if (first >= last)
                     continue;
                 edges.push_back({a, b, first, last, 0});
-                std::fill(skipped.begin() + first, skipped.begin() + last, 2);
+                std::fill(skipped.begin() + first, skipped.begin() + last, PAIR);
             }
         }
     }
@@ -497,6 +638,8 @@ struct RowsBuilder {
     // the events, where it leads to the event before; then the stretches of all other rows. After mark_chosen_strings
     void find_stretches() {
         choose_lines();
+        psi.resize(skipped.size());
+        tail_psi.resize(skipped.size());
         fill(X, s.h.C[0xFA], n);
         struct Found {
             Off x;
@@ -521,13 +664,14 @@ struct RowsBuilder {
                     [&](u8 c, u64 x, u64 e) {
                         const u64 t = to[c];
                         to[c] += e - x;
+                        record_psi(c, x, e, t);
                         if (c >= 0xFA)
                             for (u64 l = x / RowTab::LR; l <= (e - 1) / RowTab::LR; l++)
-                                __atomic_store_n(&skipped[l], 0, __ATOMIC_RELAXED);
+                                __atomic_store_n(&skipped[l], STORED, __ATOMIC_RELAXED);
                         if (c >= 'a' && c <= 'z')
                             for (u64 l = x / RowTab::LR; l <= (e - 1) / RowTab::LR; l++)
-                                if (__atomic_load_n(&skipped[l], __ATOMIC_RELAXED) == 2)
-                                    __atomic_store_n(&skipped[l], 0, __ATOMIC_RELAXED);
+                                if (__atomic_load_n(&skipped[l], __ATOMIC_RELAXED) == PAIR)
+                                    __atomic_store_n(&skipped[l], STORED, __ATOMIC_RELAXED);
                         if (e - x < opt.short_run || c >= 0xFA) {
                             if (x != own_end) {
                                 fill(X, own, own_end);
@@ -551,6 +695,7 @@ struct RowsBuilder {
             }
         }
         select_extra();
+        choose_aliases();
         std::sort(longer.begin(), longer.end());
         for (int c = 0; c < 256; c++)  // runs with the same byte lead to rows in the same order
             for (u64 b = 0; b < chunks; b++) {
@@ -745,7 +890,13 @@ struct RowsBuilder {
                     at += k;
                     continue;
                 }
-                if (k < opt.least || v[i].k > opt.far)
+                // A whole-line piece can store its event ordinal directly.
+                // save_targets has already retained all its destinations.
+                if (k == LR && v[i].k <= opt.far && k >= opt.least) {
+                    std::fill_n(L[l].own, RT_LW, 0);
+                    skipped[l] = WHOLE;
+                    handles[l] = at;
+                } else if (k < opt.least || v[i].k > opt.far)
                     leads.push_back({row, k, at});
                 else {
                     RowLine& x = L[l];
@@ -929,6 +1080,10 @@ struct RowsBuilder {
                     memset(&Z[l], 0, sizeof Z[l]);
                     memcpy(Z[l].p, &L[l].p, 5);
                     memcpy(Z[l].e, &L[l].e, 5);
+                    if (skipped[l] == ALIAS)
+                        Z[l].k = RtLine::ALIAS;
+                    else if (skipped[l] == WHOLE)
+                        Z[l].k = RtLine::PIECE;
                 } else
                     pack_line(L[l], Z[l], ov[c]);
         ob.assign(pc.size() + 1, 0);
@@ -1256,12 +1411,19 @@ struct RowsBuilder {
         std::vector<Tuple>().swap(dict);
     }
     void lay_out() {
+        compress_ids();
+        target.drop();
+        std::vector<u8>().swap(skipped);
         std::vector<u64> lengths(pc.size() + 1);
 #pragma omp parallel for schedule(static)
         for (size_t c = 0; c < pc.size(); c++) {
             u64 z = 0;
-            for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++)
+            for (u64 l = c * CH; l < std::min(h.lines, (c + 1) * CH); l++) {
+                // Only direct raw IDs need a handle. Inline records retain the ordinary format.
+                if (Z[l].k == 1 && (Z[l].own[0] & 1) && !(RowTab::get5(Z[l].e) & RowTab::COLD))
+                    Z[l].k = RtLine::OWN;
                 z += RowTab::line_size(Z[l]);
+            }
             lengths[c + 1] = z;
         }
         for (size_t c = 0; c < pc.size(); c++)
@@ -1269,9 +1431,6 @@ struct RowsBuilder {
         h.packed_size = lengths.back();
         if ((h.packed_size >> 3) > UINT32_MAX)
             throw std::runtime_error("row directory too large");
-        compress_ids();
-        target.drop();
-        std::vector<u8>().swap(skipped);
         // Release the unused representation before allocating rows.bin.
         if (h.dict_slots)
             kept.memory.clear();
@@ -1313,7 +1472,13 @@ struct RowsBuilder {
                 if (!z.k)
                     continue;
                 u8* dst = headers + byte;
-                if (z.k == 255)
+                if (z.k == RtLine::ALIAS)
+                    memcpy(dst, &handles[l], 8);
+                else if (z.k == RtLine::OWN || z.k == RtLine::PIECE) {
+                    const u64 base = z.k == RtLine::OWN ? RowTab::get5(z.e) : entry(handles[l]);
+                    const u64 code = RowTab::direct_handle(base);
+                    memcpy(dst, &code, 8);
+                } else if (z.k == 255)
                     memcpy(dst, &z, 17);
                 else {
                     memcpy(dst, &z, 11 + z.k);
@@ -1344,6 +1509,7 @@ struct RowsBuilder {
             drop_stage();
         std::vector<std::vector<RtBits>>().swap(ov);
 
+        std::vector<u64>().swap(handles);
         Z.drop();
         L.drop();
         of_chunks.clear();

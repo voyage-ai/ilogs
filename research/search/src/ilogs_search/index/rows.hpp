@@ -5,14 +5,16 @@
 // in one packed list E, in order; the others are pieces of up to 384 rows that point at consecutive entries of E. Per
 // 384 rows one variable-length line (at most 64 bytes): where its stretches (of own entries, or pieces) start and which
 // are own, and its first entry and piece; the few lines with more stretches than fit have two bitmaps elsewhere.
-// Whatever the pieces are, the builder compares every row with its event, so the table is exact.
+// A line that needs only an event address or an inverse-LF range uses an eight-byte handle. Other lines
+// can be omitted if a backward step reaches stored records. An inverse-LF range always terminates in
+// ordinary lines or direct event handles, so it never requires a recursive lookup.
 #pragma once
 #include "core/array.hpp"
 #include "index/bwt.hpp"
 #include "core/files.hpp"
 
 namespace ilogs_search {
-constexpr u64 RT_MAGIC = 0x3973776f72676c69ULL;  // "ilgrows9"
+constexpr u64 RT_MAGIC = 0x4173776f72676c69ULL;  // "ilgrowsA"
 struct RtHeader {
     u64 magic = RT_MAGIC, n = 0, ndocs = 0, ne = 0, np = 0, w = 0, lines = 0, over = 0;
     // With dict_slots != 0, event_bytes includes an eight-ID dictionary,
@@ -23,6 +25,8 @@ struct RtHeader {
 };  // then the lines, the bitmaps of the lines with too many stretches, pw bits per piece, w bits per entry
 constexpr u32 RT_LR = 384, RT_LW = RT_LR / 64, RT_K = 47;
 struct RtLine {
+    // Temporary builder markers. All three serialize as eight-byte handles without a k field.
+    static constexpr u8 OWN = 252, PIECE = 253, ALIAS = 254;
     u8 e[5], p[5], low, k;
     u8 at[RT_K - 1], own[6];
 };  // k stretches, or 255: at starts with the number of its bitmaps. Stretch 0 starts at row 0, stretch i at at[i - 1],
@@ -32,6 +36,21 @@ struct RtBits {
 };  // which rows have own entries, where pieces start
 static_assert(sizeof(RtLine) == 64 && sizeof(RtHeader) == 128);
 struct RowTab {
+    // All accesses below span at most one page in length. Ask or verify both
+    // endpoint pages only when the range straddles a page boundary.
+    static void check_ends(const void* a, const void* b) {
+        if (__builtin_expect(g_on_disk, 0)) {
+            also_read(a);
+            if ((u64)a / Disk::PAGE != (u64)b / Disk::PAGE)
+                also_read(b);
+        }
+    }
+    static void hint_ends(const void* a, const void* b) {
+        hint(a);
+        __builtin_prefetch(b);
+        if (__builtin_expect(g_on_disk, 0) && (u64)a / Disk::PAGE != (u64)b / Disk::PAGE)
+            g_disk.page(b);
+    }
     static constexpr u32 LR = RT_LR;
     static constexpr u64 M40 = (1ULL << 40) - 1;
     Region r;
@@ -46,6 +65,8 @@ struct RowTab {
     static u32 line_size(const RtLine& x) {
         if (!x.k)
             return 0;
+        if (x.k >= RtLine::OWN && x.k <= RtLine::ALIAS)
+            return 8;
         if (x.k == 255)
             return 24;
         return (11 + x.k + ((x.k + 7) >> 3) + 7) & ~7u;
@@ -60,9 +81,42 @@ struct RowTab {
     const RtLine* line(u64 i) const {
         const u64 t = positions[i >> 3];
         const u32 shift = (i & 7) * 4;
-        if (!((t >> (32 + shift)) & 15))
+        const u32 units = (t >> (32 + shift)) & 15;
+        if (!units)
             return nullptr;
-        return (const RtLine*)(packed + prefix(t, shift));
+        const u64 off = prefix(t, shift);
+        if (units > 8 || off + 8 * units > h->packed_size)
+            throw std::runtime_error("invalid packed row offset");
+        return (const RtLine*)(packed + off);
+    }
+    // A raw ordinal fits in 36 bits and an inline address has bit 39 set. The unused
+    // pattern 01 in bits 39:38 identifies a short record before looking at any later bytes.
+    // A direct handle stores a 36-bit raw event ordinal. Inline lines retain their usual layout.
+    // An alias stores the initial row, 11 bits of extra span and either a BWT byte or
+    // BREAK + length of the first run. Contiguous aliases need only the initial row.
+    static constexpr u64 ROW_MASK = (1ull << 36) - 1, TAG = 1ull << 38, DIRECT = 1ull << 63;
+    static constexpr u32 MAX_SPAN = 2048, BREAK = 512;
+    static_assert(MAX_SPAN - LR < (1u << 11) && LR < BREAK);
+    static bool tagged(const RtLine& x) { return (x.e[4] & 0xc0) == 0x40; }
+    static u64 handle(const RtLine& x) {
+        u64 v;
+        memcpy(&v, &x, 8);
+        return v;
+    }
+    static u64 direct_handle(u64 base) { return DIRECT | TAG | base; }
+    static u64 alias_handle(u64 row, u64 gap = 0, u64 info = 0) { return TAG | row | (gap << 40) | (info << 51); }
+    static u32 gap(u64 v) { return (v >> 40) & 2047; }
+    struct Alias {
+        u64 row;
+        u32 gap, info;
+    };
+    Alias alias(u64 v) const {
+        const u64 row = v & ROW_MASK;
+        const u32 extra = gap(v), info = v >> 51;
+        if ((v & (3ull << 36)) || extra > MAX_SPAN - LR || row + LR + extra > h->n ||
+            (!extra ? info != 0 : info >= 0xFA && (info <= BREAK || info >= BREAK + LR)))
+            throw std::runtime_error("invalid row alias");
+        return {row, extra, info};
     }
     static inline u64 piece_start(const RtLine* x) { return get5(x->p); }
 
@@ -76,8 +130,21 @@ struct RowTab {
     Array<u64> first_piece;
     Array<u64> first_pieces() const {
         std::vector<u64> v;
-        for (u64 i = 0; i < h->lines; i += PER)
-            v.push_back(offset(i) == h->packed_size ? h->np : piece_start((const RtLine*)(packed + offset(i))));
+        // Short records never consume a piece. Find the next ordinary record once
+        // even if an entire group consists of omitted lines and short records.
+        u64 j = 0;
+        for (u64 i = 0; i < h->lines; i += PER) {
+            j = std::max(i, j);
+            for (; j < h->lines; j++)
+                if (const auto* x = line(j)) {
+                    also_read(x);
+                    if (!tagged(*x)) {
+                        also_read((const u8*)x + 12);
+                        break;
+                    }
+                }
+            v.push_back(j == h->lines ? h->np : piece_start(line(j)));
+        }
         v.push_back(h->np);
         return Array<u64>(std::move(v));
     }
@@ -182,7 +249,7 @@ struct RowTab {
             const u64 x = palette[e >> 6], y = palette[(e + n - 1) >> 6];
             a = E + (x & M40) + 2 * (u8)(x >> 56) + ((e & 63) * (u8)(x >> 40) >> 3);
             z = E + (y & M40) + 2 * (u8)(y >> 56) + (((1 + ((e + n - 1) & 63)) * (u8)(y >> 40)) >> 3);
-            hint(E + (x & M40));
+            __builtin_prefetch(E + (x & M40));
             if (g_on_disk)
                 a = E + (x & M40);
         } else {
@@ -295,14 +362,16 @@ struct RowTab {
         const RtHeader* x = (const RtHeader*)r.p;
         if (r.n < sizeof(RtHeader) || x->magic != RT_MAGIC || x->n != n || x->ndocs != ndocs || r.n < bytes(*x))
             throw std::runtime_error(Region::unfit(f));
-        if (x->ne > n || x->w != bits(ndocs) || x->dict_slots > (1ull << 22) || x->raw_ids > x->ne ||
+        if (n > ROW_MASK || x->lines != (n + LR - 1) / LR || x->np > n || x->over > x->lines || (x->packed_size & 7) ||
+            x->packed_size > 64 * x->lines || x->ne > n || x->w != bits(ndocs) || x->dict_slots > (1ull << 22) ||
+            x->raw_ids > x->ne ||
             (x->dict_slots && (x->w > 30 || x->event_bytes >= COLD || x->palette_bytes > (x->raw_ids * x->w + 7) / 8 ||
                                x->event_bytes < data_at(*x) + raw_bytes(*x))))
             throw std::runtime_error(Region::unfit(f));
         set(r.p);
         h = (const RtHeader*)r.held(0, sizeof(RtHeader));
         if (h->dict_slots)
-            set_slots(r.held(at_e(*h), data_at(*h)));
+            set_slots(r.held(at_e(*h), data_at(*h)));  // palette and dictionary stay resident
         positions = (const u64*)r.held(sizeof(RtHeader), (h->lines / 8 + 1) * 8);
     }
     explicit operator bool() const { return h; }
@@ -317,8 +386,8 @@ struct RowTab {
         if (g_on_disk)
             hint_pages(a, z - a + 64);  // copy reads whole vectors
         for (; a < z; a += 64)
-            hint(a);
-        hint(z);
+            __builtin_prefetch(a);
+        __builtin_prefetch(z);
     }
     // Sixteen 1..31-bit IDs fit in a 64-byte load even at bit 7.
     // Widths over 25 may need a fifth byte for an unaligned ID.
@@ -378,9 +447,151 @@ struct RowTab {
         u64 at;
         u32 n, own;
     };
-    // stretches of rows [a, b) of a line: own entries, or parts of pieces (at: number of the piece, then + rows skipped
-    // << 40)
+    size_t direct_handle_segs(u64 v, u32 a, u32 b, Seg* s) const {
+        const u64 base = v & ROW_MASK;
+        if (v != direct_handle(base) || base + b > (h->dict_slots ? h->raw_ids : h->ne))
+            throw std::runtime_error("invalid direct row handle");
+        s[0] = {base + a, b - a, 1};
+        return 1;
+    }
+    // Alias targets cannot be omitted and cannot be aliases, even across line boundaries.
+    size_t terminal_segs(u64 i, u32 a, u32 b, Seg* s) const {
+        const auto* x = line(i);
+        if (!x)
+            throw std::runtime_error("missing row alias target");
+        check_ends(x, (const u8*)x + 63);
+        if (tagged(*x))
+            return direct_handle_segs(handle(*x), a, b, s);
+        if (x->k == 255) {
+            const u64 j = get5(x->at);
+            if (j >= h->over)
+                throw std::runtime_error("invalid row alias bitmap");
+            check_ends(O + j, (const u8*)(O + j + 1) - 1);
+        } else if (!x->k || x->k > RT_K)
+            throw std::runtime_error("invalid row alias target");
+        return direct_segs(*x, a, b, s);
+    }
+    size_t mapped_segs(u64 y, u64 end, Seg* s) const {
+        size_t n = 0;
+        while (y < end) {
+            const u64 i = y / LR, z = std::min(end, (i + 1) * LR);
+            n += terminal_segs(i, y - i * LR, z - i * LR, s + n);
+            y = z;
+        }
+        return n;
+    }
+
+    // Select occurrences [a,b) of byte c in the successor interval. Split every
+    // selected run at line boundaries. At most b-a nonempty pieces can result.
+    [[gnu::noinline]] size_t gapped_segs(u64 p, u64 end, u8 c, u32 a, u32 b, Seg* s) const {
+        if (!bw.supers)
+            throw std::runtime_error("missing BWT for row alias");
+        struct Run {
+            uint16_t a, b;
+        };
+        Run runs[LR];
+        u32 total = 0;
+        u64 rank = 0;
+        const auto emit = [&](u64 y, u64 z) {
+            const u64 lo = std::max<u64>(a, rank), hi = std::min<u64>(b, rank + (z - y));
+            for (u64 x = y + (lo - rank); x < y + (hi - rank);) {
+                const u64 next = std::min(y + (hi - rank), (x / LR + 1) * LR);
+                runs[total++] = {(uint16_t)(x - p), (uint16_t)(next - p)};
+                x = next;
+            }
+            rank += z - y;
+        };
+        const u64 block = bw.block_rows;
+        for (u64 base = p & ~(block - 1); base < end && rank < b; base += block) {
+            const u64 first = std::max(base, p), last = std::min(end, base + block);
+            const u8* data = bw.block_runs(base);
+            const u32 num = RunLengthBwt::runs_of(data);
+            const u8* head = data + 4 + 2 * ((const uint16_t*)data)[1];
+            if (num == 0xffff) {
+                for (u64 y = first; y < last && rank < b;) {
+                    if (head[y - base] != c) {
+                        y++;
+                        continue;
+                    }
+                    const u64 start = y++;
+                    while (y < last && head[y - base] == c)
+                        y++;
+                    emit(start, y);
+                }
+            } else {
+                RunLengthBwt::Lengths tmp;
+                const u8* len = tmp.get(data, head, num);
+                u32 off = 0;
+                u32 j = RunLengthBwt::find_run(len, num, (u32)(first - base), off);
+                for (u64 y = base + off; y < last && j < num && rank < b; j++) {
+                    const u64 z = std::min(last, y + len[j] + 1);
+                    if (head[j] == c)
+                        emit(std::max(y, first), z);
+                    y = z;
+                }
+            }
+        }
+        if (rank < b)
+            throw std::runtime_error("short row alias range");
+
+        // Decode each touched line once, then intersect its event segments with the
+        // selected runs. A piece stores its within-piece offset in the upper bits.
+        Seg row[LR];
+        size_t n = 0;
+        for (u32 j = 0; j < total;) {
+            const u64 first = p + runs[j].a, k = first / LR;
+            u32 last = j + 1;
+            while (last < total && p + runs[last].a < (k + 1) * LR)
+                last++;
+            const u64 stop = p + runs[last - 1].b;
+            if (last == j + 1) {
+                n += terminal_segs(k, first - k * LR, stop - k * LR, s + n);
+                j = last;
+                continue;
+            }
+            const size_t m = terminal_segs(k, first - k * LR, stop - k * LR, row);
+            u64 off = first;
+            for (size_t i = 0; i < m; i++) {
+                const Seg t = row[i];
+                const u64 next = off + t.n;
+                while (j < last && p + runs[j].a < next) {
+                    const u64 lo = std::max(off, p + runs[j].a), hi = std::min(next, p + runs[j].b);
+                    const u64 address = t.at + ((lo - off) << (t.own ? 0 : 40));
+                    s[n++] = {address, (u32)(hi - lo), t.own};
+                    if (p + runs[j].b > next)
+                        break;
+                    j++;
+                }
+                off = next;
+            }
+            if (j != last)
+                throw std::runtime_error("incomplete row alias");
+        }
+        return n;
+    }
+    // Stretches of rows [a,b) of a line. A segment refers either to consecutive
+    // own entries or to a piece (piece number plus the within-piece offset << 40).
     size_t segs(const RtLine& x, u32 a, u32 b, Seg* s) const {
+        if (!tagged(x))
+            return direct_segs(x, a, b, s);
+        const u64 v = handle(x);
+        if (v & DIRECT)
+            return direct_handle_segs(v, a, b, s);
+        const Alias ref = alias(v);
+        if (!ref.gap)
+            return mapped_segs(ref.row + a, ref.row + b, s);
+        if (ref.info < BREAK)
+            return gapped_segs(ref.row, ref.row + LR + ref.gap, (u8)ref.info, a, b, s);
+        const u32 split = ref.info - BREAK;
+        const u64 p = ref.row, q = p + ref.gap;
+        size_t n = 0;
+        if (a < split)
+            n = mapped_segs(p + a, p + std::min(b, split), s);
+        if (b > split)
+            n += mapped_segs(q + std::max(a, split), q + b, s + n);
+        return n;
+    }
+    size_t direct_segs(const RtLine& x, u32 a, u32 b, Seg* s) const {
         if (x.k == 255)
             return segs(O[get5(x.at)], start(get5(x.e)), get5(x.p), a, b, s);
         size_t n = 0;
@@ -555,8 +766,7 @@ struct RowTab {
         const auto ahead = [&](u32 k) {
             while (k-- && i2 < n) {
                 if (const auto* x = line(a2 / LR)) {
-                    hint(x);
-                    hint((const u8*)x + 63);
+                    hint_ends(x, (const u8*)x + 63);
                 }
                 a2 = (a2 / LR + 1) * LR;
                 if (a2 >= v[i2].second) {
@@ -583,13 +793,26 @@ struct RowTab {
                 size_t j = i;
                 for (u32 g = 0; g < G && j < n; g++) {
                     if (const RtLine* p = line(y / LR)) {
-                        also_read(p);
-                        also_read((const u8*)p + 63);
-                        if (p->k == 255) {
+                        check_ends(p, (const u8*)p + 63);
+                        if (tagged(*p)) {
+                            const u64 v = handle(*p);
+                            if (!(v & DIRECT)) {
+                                const Alias ref = alias(v);
+                                const u64 end = ref.row + LR + ref.gap - 1;
+                                if (ref.gap && ref.info < BREAK && bw.supers) {
+                                    bw.fetch_block(ref.row);
+                                    if ((ref.row >> bw.block_shift) != (end >> bw.block_shift))
+                                        bw.fetch_block(end);
+                                }
+                                for (u64 a = ref.row / LR; a <= end / LR; a++)
+                                    if (const auto* src = line(a)) {
+                                        hint_ends(src, (const u8*)src + 63);
+                                    }
+                            }
+                        } else if (p->k == 255) {
                             const RtBits* o = O + get5(p->at);
-                            hint(o);
-                            hint((const u8*)o + 64);
-                            hint((const u8*)(o + 1) - 1);
+                            hint_ends(o, (const u8*)(o + 1) - 1);
+                            __builtin_prefetch((const u8*)o + 64);
                         }
                     }
                     y = (y / LR + 1) * LR;
@@ -601,10 +824,9 @@ struct RowTab {
                 const u64 l = a / LR, z = std::min(v[i].second, (l + 1) * LR);
                 if (a < z) {
                     const RtLine* x = line(l);
-                    if (G > 16 && x && x->k == 255) {
+                    if (G > 16 && x && !tagged(*x) && x->k == 255) {
                         const RtBits* o = O + get5(x->at);
-                        also_read(o);
-                        also_read((const u8*)(o + 1) - 1);
+                        check_ends(o, (const u8*)(o + 1) - 1);
                     }
                     const size_t k0 = k;
                     if (!x) {
@@ -619,7 +841,7 @@ struct RowTab {
                             continue;
                         else if (s[y].own) {
                             if (palette && !(s[y].at & INLINE))
-                                hint(palette + (s[y].at >> 6));
+                                __builtin_prefetch(palette + (s[y].at >> 6));
                             else
                                 pf(s[y].at, s[y].n);
                         }
@@ -635,11 +857,11 @@ struct RowTab {
             all_asked();
             for (size_t y = 0; y < k; y++)
                 if (!s[y].own) {
-                    also_read(P + ((s[y].at & M40) * pw >> 3));
-                    also_read(P + ((s[y].at & M40) * pw >> 3) + 7);
+                    const u8* ptr = P + ((s[y].at & M40) * pw >> 3);
+                    check_ends(ptr, ptr + 7);
                     s[y].at = piece(s[y].at & M40) + (s[y].at >> 40);
                     if (palette)
-                        hint(palette + (s[y].at >> 6));
+                        __builtin_prefetch(palette + (s[y].at >> 6));
                     else
                         pf(s[y].at, s[y].n);
                 }
@@ -661,8 +883,8 @@ struct RowTab {
                     const u32 bytes = 2 * (u8)(x.at >> 56) + ((pos + x.n) * (u8)(x.at >> 40) >> 3);
                     if (g_on_disk)
                         hint_pages(p, bytes + 64);
-                    hint(p);
-                    hint(p + bytes);
+                    __builtin_prefetch(p);
+                    __builtin_prefetch(p + bytes);
                 }
             all_asked();
             for (size_t y = 0; y < k; y++) {
@@ -676,8 +898,7 @@ struct RowTab {
                     const u64 ref = s[y].at;
                     if (G > 16) {
                         const u8* const p = E + (ref & M40);
-                        also_read(p);
-                        also_read(p + 2 * (u8)(ref >> 56) + ((pos + s[y].n) * (u8)(ref >> 40) >> 3));
+                        check_ends(p, p + 2 * (u8)(ref >> 56) + ((pos + s[y].n) * (u8)(ref >> 40) >> 3));
                     }
                     packet_copy(ref, pos, s[y].n, out);
                     out += s[y].n;
@@ -686,8 +907,7 @@ struct RowTab {
                 if (G > 16 && s[y].n) {  // the numbers of events that are not there would be used as places
                     const u8 *a, *z;
                     event_range(s[y].at, s[y].n, a, z);
-                    also_read(a);
-                    also_read(z);
+                    check_ends(a, z);
                 }
                 copy(s[y].at, s[y].n, out);
                 out += s[y].n;

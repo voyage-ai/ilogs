@@ -313,6 +313,12 @@ struct GramsBuilder {
                     if (b)
                         Grams::set(p, b, m);
                 }
+                if (g.alias && !want[k].empty()) {
+                    u64 phys[GW];
+                    memcpy(phys, m, sizeof m);
+                    memset(m, 255, sizeof m);
+                    g.logical(z, phys, m);
+                }
                 u64 c = 0;
                 for (u64 x : m)
                     c += __builtin_popcountll(x);
@@ -331,7 +337,72 @@ struct GramsBuilder {
     // lists and encode immediately. No pass over a list of (key, part) pairs.
     // The score order tends to have longer events, so scanning all words
     // there is cheaper than tracking a separate bitmap of occupied keys.
+    // For each zone, intern events with equal bytes. Sorting representatives
+    // by length clusters large records, which tend to contain many more keys.
+    // The original zone cuts stay fixed. A query only restores logical order
+    // after intersecting all of a literal's posting masks.
+    std::vector<GrAlias> alias;
+    void intern(u64 z, Reader& r, std::vector<u32>& order, u16* weight) {
+        const u32 start = first[z], n = first[z + 1] - start;
+        u16 found[8192] = {}, owner[GZ], parts[GZ], physical[GZ];
+        u64 len[GZ];
+        std::string a, b;
+        const auto data = [&](u32 d, u64 n, std::string& own) -> const u8* {
+            const u64 pos = s.doc_start[d] + 1;
+            if (!s.text.z && pos + n <= s.text.base[s.text.part_of(pos) + 1])
+                return s.text.addr(pos);
+            own.clear();
+            s.text.copy(pos, n, own);
+            return (const u8*)own.data();
+        };
+        order.clear();
+        for (u32 i = 0; i < n; ++i) {
+            const u32 d = start + i;
+            const u64 l = len[i] = r.len(d);
+            u32 k;
+            u64 step;
+            gparts(l, PART, k, step);
+            parts[i] = k;
+            const u8* p = data(d, l, a);
+            const u32 edge = std::min<u64>(l, 32);
+            const u64 h = ht_mix(l, ht_hash(p, edge) ^ (ht_hash(p + l - edge, edge) << 1));
+            auto& hit = found[h & 8191];
+            if (hit && len[hit - 1] == l && (!l || !memcmp(p, data(start + hit - 1, l, b), l))) {
+                owner[i] = hit - 1;
+                continue;
+            }
+            hit = i + 1;
+            owner[i] = i;
+            order.push_back(d);
+        }
+        std::sort(order.begin(), order.end(), [&](u32 a, u32 b) {
+            auto la = len[a - start], lb = len[b - start];
+            return la == lb ? a < b : la < lb;
+        });
+        u32 next = 0;
+        for (u32 d : order) {
+            physical[d - start] = next;
+            next += parts[d - start];
+        }
+        alias[z].head.parts = next;
+        // Each physical posting contributes its logical multiplicity to
+        // df so the planner sees exactly the same counts as before.
+        std::fill(weight, weight + next, 0);
+        u32 logical = 0;
+        for (u32 i = 0; i < n; i++) {
+            const u32 begin = physical[owner[i]];
+            for (u32 j = 0; j < parts[i]; j++) {
+                alias[z].set(logical++, begin + j);
+                weight[begin + j]++;
+            }
+        }
+    }
     void read_zones() {
+        if (nz >= GrRanks::FLAG)
+            throw std::runtime_error("grams: too many zones");
+        const bool fold = !best && !few_keys;
+        if (fold)
+            alias.resize(nz);
         constexpr u32 W = 1024;
         static_assert(GW == 64 && W * GW <= 65536 && GKEYS % W == 0, "bin offsets must fit in u16");
 
@@ -367,6 +438,8 @@ struct GramsBuilder {
             auto& my = df[omp_get_thread_num()];
             my.assign(GKEYS, Total{});
             std::vector<u64> current(GKEYS);
+            std::vector<u32> order;
+            u16 weight[GZ];
             alignas(64) u64 active[GKEYS / 64] = {};
             Hist hist;
             std::vector<u8> bytes;
@@ -412,7 +485,11 @@ struct GramsBuilder {
                         memset(active, 0, sizeof(active));
                     }
                 };
-                for (u64 d = first[z]; d < first[z + 1]; d++) {
+                if (fold)
+                    intern(z, r, order, weight);
+                const u32 nd = fold ? order.size() : first[z + 1] - first[z];
+                for (u32 t = 0; t < nd; ++t) {
+                    const u64 d = fold ? order[t] : first[z] + t;
                     if (ranked && slot[d] < base)
                         continue;
                     r.of<true>(d, [&](u32 i, const u32* keys, u32 m) {
@@ -463,12 +540,22 @@ struct GramsBuilder {
                                         docs[at++] = j * 64 + __builtin_ctzll(y);
                                 }
                             }
-                            my[k].parts += count;
+                            if (fold) {
+                                u32 logical = 0;
+                                for (u64 x = touched_words[i]; x; x &= x - 1) {
+                                    const u32 j = __builtin_ctzll(x);
+                                    for (u64 y = tile(i)[j]; y; y &= y - 1)
+                                        logical += weight[j * 64 + __builtin_ctzll(y)];
+                                }
+                                my[k].parts += logical;
+                            } else
+                                my[k].parts += count;
                             my[k].zones++;
                             o.key.push_back(k);
                             const u32 at = bytes.size() / 2;
                             o.off.push_back(at | (u32)put_list(docs, count, bytes, tile(i)) << ZoneLists::FORM);
-                            my[k].bytes += bytes.size() - 2 * at;
+                            if (best || few_keys || count != 1)
+                                my[k].bytes += bytes.size() - 2 * at;
                             for (u64 x = touched_words[i]; x; x &= x - 1)
                                 tile(i)[__builtin_ctzll(x)] = 0;
                         }
@@ -485,9 +572,12 @@ struct GramsBuilder {
     // bytes of the directory of key k: the places of its lists in all zones (a key in most zones), or in those that
     // have one, with their numbers
     u64 dir_bytes(u32 k) const {
-        return K[k].zones == DENSE ? sizeof(GrPlaces) * GrPlaces::lines(nz)
-                                   : sizeof(GrPlaces) * GrPlaces::lines(K[k].zones) +
-                                         Grams::Numbers::bytes(K[k].zones, Grams::wide(nz));
+        const u32 z = K[k].zones;
+        if (z == DENSE)
+            return sizeof(GrPlaces) * GrPlaces::lines(nz);
+        const u32 n = z & ~GrRanks::FLAG;
+        return sizeof(GrPlaces) * GrPlaces::lines(n) +
+               ((z & GrRanks::FLAG) ? GrRanks::bytes(nz) : Grams::Numbers::bytes(n, Grams::wide(nz)));
     }
 
     // where every key and every other part of the file starts
@@ -532,13 +622,21 @@ struct GramsBuilder {
             u32 c = occ[k];
             const bool dense = (u64)nzk[k] * 3 > nz * 2;
             K[k] = {at, c, dense ? DENSE : nzk[k]};
+            if (!best && !few_keys && c) {
+                const u64 compact = sizeof(GrPlaces) * GrPlaces::lines(nzk[k]) + GrRanks::bytes(nz);
+                if (compact < dir_bytes(k))
+                    K[k].zones = nzk[k] | GrRanks::FLAG;
+            }
             if (by[k] / 2 >> 32)
                 throw std::runtime_error("grams: too many zones");
             if (!c)
                 continue;
             at += dir_bytes(k) + (by[k] + 3) / 4 * 4;
         }
+        if (!alias.empty())
+            at = (at + 63) & ~63ULL;
         at_of = at;
+        at += alias.size() * sizeof(GrAlias);
         at += best ? 16 + of.size() * sizeof(BestOf) : 0;
         at += slot.size() * sizeof(u16);
         bytes = at + 64;  // Grams::spread may read past the last list
@@ -552,12 +650,14 @@ struct GramsBuilder {
             return;
         std::vector<u32> n(b - a, 0),
             pos(b - a, 0);  // per key: its zones so far (dense: all zones), where their lists end
-        const auto list = [&](u32 k, u32 units, u32 form) {  // of the next zone; form: 0 if it has none
+        // The next zone. A missing list has zero units and form zero.
+        const auto list = [&](u32 k, u32 units, u32 form, u32 singleton = 0) {
             GrPlaces& l = ((GrPlaces*)&o[K[k].at - base])[n[k - a] / GrPlaces::PER];
             const u32 i = n[k - a]++ % GrPlaces::PER;
             if (!i)
                 l.base = pos[k - a];
-            l.at[i] = (u16)(pos[k - a] - l.base) | (u16)(form << GrPlaces::FORM);
+            const u32 field = form == Grams::INLINE ? singleton : pos[k - a] - l.base;
+            l.at[i] = (u16)field | (u16)(form << GrPlaces::FORM);
             pos[k - a] += units;
             l.at[i + 1] = (u16)(pos[k - a] - l.base);
         };
@@ -572,14 +672,23 @@ struct GramsBuilder {
                     while (n[j] < z)
                         list(k, 0, 0);
                 } else {
-                    u8* const numbers = q + sizeof(GrPlaces) * GrPlaces::lines(K[k].zones);
-                    if (Grams::wide(nz))
+                    u8* const numbers = q + sizeof(GrPlaces) * GrPlaces::lines(K[k].zones & ~GrRanks::FLAG);
+                    if (K[k].zones & GrRanks::FLAG)
+                        ((GrRanks*)numbers)[z / GrRanks::PER].set((u32)z, n[j]);
+                    else if (Grams::wide(nz))
                         ((u32*)numbers)[n[j]] = (u32)z;
                     else
                         ((u16*)numbers)[n[j]] = (u16)z;
                 }
-                memcpy(q + dir_bytes(k) + 2 * (u64)pos[j], &x.d[2 * (u64)from], 2 * units);
-                list(k, units, x.off[i] >> ZoneLists::FORM);
+                const u32 form = x.off[i] >> ZoneLists::FORM;
+                if (!best && !few_keys && form == Grams::FEW && units == 1) {
+                    u16 one;
+                    memcpy(&one, &x.d[2 * (u64)from], 2);
+                    list(k, 0, Grams::INLINE, one & 4095);
+                } else {
+                    memcpy(q + dir_bytes(k) + 2 * (u64)pos[j], &x.d[2 * (u64)from], 2 * units);
+                    list(k, units, form);
+                }
             }
         }
         for (u32 k = a; k < b; k++)
@@ -592,14 +701,16 @@ struct GramsBuilder {
         const auto put = [&](const void* p, u64 n, u64 o) {
             file.put(p, n, o);
         };
-        const GrHeader h{ranked ? GR_RANKED : few_keys ? GR_FEW_KEYS : GR_MAGIC,
+        const GrHeader h{ranked     ? GR_RANKED
+                         : few_keys ? GR_FEW_KEYS
+                                    : GR_MAGIC,
                          N,
                          nz,
                          bytes,
                          PART,
                          at_first,
                          at_start,
-                         best ? at_of : 0};
+                         best || !alias.empty() ? at_of : 0};
         if (best) {
             const u64 x[2] = {s.h.ndocs, of.size()};
             put(x, 16, at_of);
@@ -607,6 +718,8 @@ struct GramsBuilder {
             if (ranked)
                 put(slot.data(), slot.size() * sizeof(u16), at_of + 16 + of.size() * sizeof(BestOf));
         }
+        if (!alias.empty())
+            put(alias.data(), alias.size() * sizeof(GrAlias), at_of);
         put(first.data(), first.size() * 4, at_first);
         put(starts.data(), starts.size() * 8, at_start);
         put(&h, sizeof h, 0);

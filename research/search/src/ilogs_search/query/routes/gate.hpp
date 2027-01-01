@@ -171,6 +171,10 @@ struct Gate {
                 _mm512_store_si512(over + i, _mm512_or_si512(_mm512_load_si512(over + i), x));
             }
         }
+        if (G->alias) {
+            memcpy(fm.data(), lim, sizeof fm);
+            return G->logical(z, over, fm.data());
+        }
         u64 any = 0;
         for (u32 i = 0; i < GW; i++)
             any |= fm[i] = over[i] & lim[i];
@@ -195,14 +199,18 @@ struct Gate {
         return n;
     }
     // the parts of zone z, among those in m, that hold all keys of s
-    static bool one(Str& s, u64 z, u64* m) {
+    bool one(Str& s, u64 z, u64* out) const {
+        Map phys;
+        if (G->alias)
+            phys.fill(~0ULL);
+        u64* m = G->alias ? phys.data() : out;
         for (auto& c : s.c) {
             u32 b;
             const u8* p = Grams::at(c, z, b);
             if (!b || !Grams::cut(p, b, m))
                 return false;
         }
-        return true;
+        return !G->alias || G->logical(z, m, out);
     }
     // on a disk: what zone(z) reads, in two rounds
     void ask(u64 z) const {
@@ -258,7 +266,7 @@ struct Gate {
             for (auto& c : s.c) {
                 u32 b;
                 const u8* p = Grams::at(c, z, b);
-                if (!b || !(x &= Grams::some(p, b, u, n))) {
+                if (!b || !(x &= G->event_some(p, b, z, u, n))) {
                     x = 0;
                     break;
                 }
@@ -292,7 +300,7 @@ struct Gate {
                             u32 b;
                             const u8* p = Grams::at(c, z, b);
                             if (b)
-                                o |= Grams::some(p, b, u, n);
+                                o |= G->event_some(p, b, z, u, n);
                         }
                         if (!(x &= o))
                             break;
@@ -392,9 +400,20 @@ struct Gate {
                 x.on = false;
                 bool all = true;
                 for (size_t i = 0; i < x.g.size() && all; i++) {
-                    if (!RxGate::parts(x.g[i], z, lim)) {
+                    Map all_bits;
+                    if (G->alias)
+                        all_bits.fill(~0ULL);
+                    if (!RxGate::parts(x.g[i], z, G->alias ? all_bits : lim)) {
                         all = false;
                         break;
+                    }
+                    if (G->alias) {
+                        auto bits = x.g[i].m;
+                        x.g[i].m = lim;
+                        if (!G->logical(z, bits.data(), x.g[i].m.data())) {
+                            all = false;
+                            break;
+                        }
                     }
                     to_events(x.g[i].m.data(), e.data());
                     if (!i)

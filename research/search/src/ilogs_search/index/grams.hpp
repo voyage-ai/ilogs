@@ -7,9 +7,13 @@
 //   words of the bitmap there are, then 7 bits per part as in WordPlaces | BYTES: the bitmap without its empty bytes:
 //   512 bits, which bytes there are, but those too without their empty bytes, after 64 bits, which of them there are;
 //   then the bytes of the bitmap | PLACES: 64 and 512 bits as before, then 4 bits per part as in BytePlaces | ALL: the
-//   bitmap, 512 bytes. All sizes are even
+//   bitmap, 512 bytes. All sizes are even. INLINE: a singleton in a directory entry, decoded as FEW.
+// Ordinary large segments (h.x != 0 in grams.bin): a GrAlias per zone at h.x maps logical part numbers to
+// physical positions. A list and its directory use physical positions. The df counts logical occurrences,
+// including multiple copies of the same part. best.bin keeps its own rank layout and never uses this map.
 // A key's zones: dense: all nz; else those with a list, whose numbers follow the places (u16, padded to 4 bytes; u32 if
-// the segment has more than 2^16 zones). The places of the lists: 64 bytes for PER zones (GrPlaces). They count 2 bytes
+// the segment has more than 2^16 zones). With GrRanks::FLAG in the count this array is a rank dictionary instead.
+// The places of the lists: 64 bytes for PER zones (GrPlaces). They count 2 bytes
 // from the end of this directory.
 #pragma once
 #include "index/places.hpp"
@@ -26,7 +30,7 @@ constexpr u64 GR_MID_RANKS = 32768, GR_MID_BYTES = 16384;
 inline u64 ranked_part(u64 rank, u64 tail) {
     return rank < GR_FINE_RANKS ? GR_FINE_BYTES : rank < GR_MID_RANKS ? GR_MID_BYTES : tail;
 }
-constexpr u64 GR_MAGIC = 0x346d617267736c69ULL;     // "ilsgram4"
+constexpr u64 GR_MAGIC = 0x396d617267736c69ULL;     // "ilsgram9"
 constexpr u64 GR_FEW_KEYS = 0x73346d617267736cULL;  // "lsgram4s": of a small segment, only the keys that occur
 constexpr u32 GKEYS = 1u << 18, GZ = 4096, GW = GZ / 64;
 struct GrHeader {
@@ -108,20 +112,175 @@ inline constexpr GrMap GMAP;
 static inline u32 gkey(const u8* p) {
     return (u32)GMAP.c[p[0]] << 12 | (u32)GMAP.c[p[1]] << 6 | GMAP.c[p[2]];
 }
+// One descriptor covers 192 consecutive zones. The high byte of jump
+// marks a descriptor touched by the builder. The remaining three bytes
+// count entries from base to each of the three 64-zone words.
+struct GrRanks {
+    static constexpr u32 FLAG = 1u << 31, PER = 192;
+    u32 base, jump, words[6];
+    static u64 bytes(u64 n) { return ((n + PER - 1) / PER) * sizeof(GrRanks); }
+    u64 word(u32 i) const {
+        u64 x;
+        memcpy(&x, words + 2 * i, 8);
+        return x;
+    }
+    void set(u32 z, u32 i) {
+        if (!jump) {
+            jump = 1u << 24;
+            base = i;
+        }
+        const u32 w = (z / 64) % 3;
+        if (!word(w))
+            jump |= (i - base) << (8 * w);
+        words[(z / 32) % 6] |= 1u << (z & 31);
+    }
+    bool find(u32 z, u32& i) const {
+        const u32 w = (z / 64) % 3;
+        const u64 bits = word(w);
+        const u64 bit = 1ull << (z & 63);
+        if (!(bits & bit))
+            return false;
+        const u64 at = (u64)base + ((jump >> (8 * w)) & 255) + __builtin_popcountll(bits & (bit - 1));
+        if (at >= FLAG)
+            throw std::runtime_error("bad gram rank");
+        i = (u32)at;
+        return true;
+    }
+};
+static_assert(sizeof(GrRanks) == 32 && alignof(GrRanks) == 4);
+// A row of 64 logical parts is restored by selecting the byte of each
+// physical part, then testing its own bit within this byte. Four pairs
+// of registers suffice for 4096 physical parts. Most zones use one pair.
+struct GrAlias {
+    struct Block {
+        u8 byte[64], bit[64];
+    };
+    struct Header {
+        u32 parts;
+        u32 reserved[15];
+    };
+    Header head;
+    u64 high[64];
+    Block b[64];
+    void set(u32 i, u32 x) {
+        b[i >> 6].byte[i & 63] = (u8)(x >> 3);
+        b[i >> 6].bit[i & 63] = (u8)(1u << (x & 7));
+        high[i >> 6] |= (u64)(x >= 2048) << (i & 63);
+    }
+    u32 get(u32 i) const {
+        const u32 bit = b[i >> 6].bit[i & 63];
+        if (!bit)
+            return GZ;
+        const u32 x = 2048 * ((high[i >> 6] >> (i & 63)) & 1) + 8 * b[i >> 6].byte[i & 63] + __builtin_ctz(bit);
+        if ((bit & (bit - 1)) || x >= head.parts)
+            throw std::runtime_error("bad gram part");
+        return x;
+    }
+    template <unsigned K> bool restore(const u64* bits, u64* lim) const {
+        const auto a0 = _mm512_loadu_si512(bits), a1 = _mm512_loadu_si512(bits + 8);
+        __m512i b0, b1, c0, c1, d0, d1;
+        if constexpr (K >= 2) {
+            b0 = _mm512_loadu_si512(bits + 16);
+            b1 = _mm512_loadu_si512(bits + 24);
+        }
+        if constexpr (K >= 3) {
+            c0 = _mm512_loadu_si512(bits + 32);
+            c1 = _mm512_loadu_si512(bits + 40);
+            d0 = _mm512_loadu_si512(bits + 48);
+            d1 = _mm512_loadu_si512(bits + 56);
+        }
+        u64 any = 0;
+        for (u32 i = 0; i < GW; ++i) {
+            if (!lim[i])
+                continue;
+            const auto x = _mm512_loadu_si512(b[i].byte);
+            const auto m = _mm512_loadu_si512(b[i].bit);
+            auto y = _mm512_permutex2var_epi8(a0, x, a1);
+            if constexpr (K >= 2) {
+                const auto hi = _mm512_permutex2var_epi8(b0, x, b1);
+                y = _mm512_mask_blend_epi8(_mm512_movepi8_mask(x), y, hi);
+            }
+            if constexpr (K >= 3) {
+                const auto lo = _mm512_permutex2var_epi8(c0, x, c1);
+                const auto hi = _mm512_permutex2var_epi8(d0, x, d1);
+                y = _mm512_mask_blend_epi8(high[i], y, _mm512_mask_blend_epi8(_mm512_movepi8_mask(x), lo, hi));
+            }
+            any |= lim[i] &= _mm512_test_epi8_mask(y, m);
+        }
+        return any;
+    }
+    bool run(const u64* bits, u64* lim) const {
+        if (head.parts <= 1024)
+            return restore<1>(bits, lim);
+        return head.parts <= 2048 ? restore<2>(bits, lim) : restore<4>(bits, lim);
+    }
+};
+static_assert(sizeof(GrAlias) == 64 + 512 + 8192);
 struct Grams {
     Region r;
     const GrHeader* h = nullptr;
     GrKeys k;
     const u32* first = nullptr;
     const u64* starts = nullptr;
+    // Physical part ids are private to one zone. A shared id denotes
+    // byte-identical parts. Restore the original logical ordinals before
+    // evaluating any filter, phrase boundary, exclusion or score.
+    const GrAlias* alias = nullptr;
+    // Mapped indexes keep the alias table in the file. Ask for and
+    // verify every page of a zone before reading any selected slot.
+    const GrAlias& mapping(u64 z) const {
+        if (z >= h->nz)
+            throw std::runtime_error("bad gram zone");
+        const auto* a = alias + z;
+        if (__builtin_expect(r.on_disk, 0)) {
+            hint_pages(a, sizeof *a);
+            const u8* p = (const u8*)a;
+            for (u32 i = 0; i < sizeof *a; i += 4096)
+                also_read(p + i);
+            if (((uintptr_t)a & 4095) > 4096 - sizeof(*a) % 4096)
+                also_read(p + sizeof(*a) - 1);
+        }
+        if (!a->head.parts || a->head.parts > GZ)
+            throw std::runtime_error("bad gram alias width");
+        return *a;
+    }
+    u32 physical(u64 z, u32 u) const { return alias ? mapping(z).get(u) : u; }
+    bool logical(u64 z, const u64* bits, u64* lim) const { return mapping(z).run(bits, lim); }
+    u64 event_some(const u8* p, u32 b, u64 z, u32 u, u32 n) const {
+        if (!alias)
+            return some(p, b, u, n);
+        // end() for the last event of a zone may include unoccupied
+        // logical slots. They have no corresponding physical part.
+        const auto& map = mapping(z);
+        while (n && map.get(u + n - 1) == GZ)
+            --n;
+        if (!n)
+            return 0;
+        const u32 first = map.get(u);
+        if (first + n > map.head.parts)
+            throw std::runtime_error("bad gram event range");
+        return some(p, b, first, n);
+    }
     void open(const std::string& dir, bool ram, u64 ndocs, const char* name = "/grams.bin") {
         if (access((dir + name).c_str(), F_OK))
             return;
         r.open_file(dir + name, ram);
+        if (r.n < sizeof(GrHeader))
+            throw std::runtime_error(Region::unfit(dir + name));
         h = (const GrHeader*)r.held(0, sizeof(GrHeader));
         const bool ranked = h->magic == GR_RANKED && h->x && !strcmp(name, "/best.bin") && h->part >= GR_FINE_BYTES;
         if ((h->magic != GR_MAGIC && h->magic != GR_FEW_KEYS && !ranked) || h->ndocs != ndocs)
             throw std::runtime_error(Region::unfit(dir + name));
+        if (h->magic == GR_MAGIC && !strcmp(name, "/grams.bin")) {
+            // The ordinary large layout ends in exactly one alias map per
+            // zone and 64 bytes of padding. Bound nz before multiplication.
+            if (!h->part || h->bytes != r.n || h->nz >= GrRanks::FLAG || h->nz > ndocs ||
+                h->first != sizeof(GrHeader) + GKEYS * sizeof(GrKey) ||
+                h->start != h->first + (((h->nz + 1) * 4 + 63) & ~63ULL) || h->x < h->start + h->nz * GW * 8 ||
+                (h->x & 63) || h->x > r.n || r.n - h->x != h->nz * sizeof(GrAlias) + 64)
+                throw std::runtime_error(Region::unfit(dir + name));
+            alias = (const GrAlias*)(r.p + h->x);
+        }
         u64 at = sizeof(GrHeader), n = GKEYS;
         if (h->magic == GR_FEW_KEYS) {
             constexpr u32 LINES = GrKeys::Line::LINES;
@@ -138,11 +297,13 @@ struct Grams {
     u64 zone_of(u64 d) const { return std::upper_bound(first, first + h->nz + 1, (u32)d) - first - 1; }
     struct Numbers {  // of zones
         const u8* p;
-        bool wide;
+        bool wide, ranked = false;
         explicit operator bool() const { return p; }
         static u64 bytes(u64 n, bool wide) { return wide ? 4 * n : (n + 1) / 2 * 4; }
         u32 operator[](u32 i) const { return wide ? ((const u32*)p)[i] : ((const u16*)p)[i]; }
-        const void* at(u64 i) const { return p + (i << (1 + wide)); }
+        const void* at(u64 i) const {
+            return ranked ? (const void*)((const GrRanks*)p + i / GrRanks::PER) : (const void*)(p + (i << (1 + wide)));
+        }
         // the first of the numbers [0, n) above z
         u32 after(u32 n, u64 z) const {
             return (u32)(wide ? std::upper_bound((const u32*)p, (const u32*)p + n, (u32)z) - (const u32*)p
@@ -154,11 +315,24 @@ struct Grams {
         const GrPlaces* o;
         Numbers z;
         const u8* d;
-        u32 n, i, df;
+        u32 n, i, df, units = ~0u;
     };  // one key, read from the last zone to the first: i zones are left (sparse)
     Cur cur(u32 key) const {
         const GrKey x = k[key];
         Cur c;
+        if (alias) {
+            const u64 next = key + 1 < GKEYS ? k[key + 1].at : h->x;
+            const bool dense = x.zones == DENSE;
+            const u32 count = dense ? (u32)h->nz : x.zones & ~GrRanks::FLAG;
+            const u64 ids = dense                       ? 0
+                            : (x.zones & GrRanks::FLAG) ? GrRanks::bytes(h->nz)
+                                                        : Numbers::bytes(count, wide(h->nz));
+            const u64 prefix = GrPlaces::lines(count) * sizeof(GrPlaces) + ids;
+            if (count > h->nz || x.at < h->start + h->nz * GW * 8 || (x.at & 3) || x.at > next || next > h->x ||
+                prefix > next - x.at)
+                throw std::runtime_error("bad gram directory");
+            c.units = (u32)std::min<u64>((next - x.at - prefix) / 2, ~0u);
+        }
         c.o = (const GrPlaces*)(r.p + x.at);
         c.df = x.df;
         if (x.zones == DENSE) {
@@ -166,22 +340,38 @@ struct Grams {
             c.n = c.i = 0;
             c.d = (const u8*)(c.o + GrPlaces::lines(h->nz));
         } else {
-            c.n = c.i = x.zones;
-            c.z = {(const u8*)(c.o + GrPlaces::lines(c.n)), wide(h->nz)};
-            c.d = c.z.p + Numbers::bytes(c.n, c.z.wide);
+            c.n = c.i = x.zones & ~GrRanks::FLAG;
+            c.z = {(const u8*)(c.o + GrPlaces::lines(c.n)), wide(h->nz), bool(x.zones & GrRanks::FLAG)};
+            c.d = c.z.p + (c.z.ranked ? GrRanks::bytes(h->nz) : Numbers::bytes(c.n, c.z.wide));
         }
         return c;
     }
-    enum Form { FEW, WORDS, BYTES, PLACES, ALL };
+    enum Form { FEW, WORDS, BYTES, PLACES, ALL, INLINE };
     static Form form(u32 b) { return (Form)(b >> 16); }
     static u32 size(u32 b) { return b & 0xFFFF; }
+    template <class T> static void directory(const T* p) {
+        if (__builtin_expect(g_on_disk, 0)) {
+            also_read(p);
+            if (((uintptr_t)p & 4095) > 4096 - sizeof(T))
+                also_read((const u8*)p + sizeof(T) - 1);
+        }
+    }
     // the container of zone z; bytes: its size and, from bit 16 on, its form; 0: there is none. Sparse keys: any order
     // works, descending is fast
     static const u8* at(Cur& c, u64 z, u32& bytes) {
         u32 i;
         if (!c.z)
             i = (u32)z;
-        else {
+        else if (c.z.ranked) {
+            const auto* r = (const GrRanks*)c.z.at(z);
+            directory(r);
+            if (!r->find((u32)z, i)) {
+                bytes = 0;
+                return nullptr;
+            }
+            if (i >= c.n)
+                throw std::runtime_error("bad gram rank");
+        } else {
             if (c.i < c.n && c.z[c.i] <= z)
                 c.i = c.n;
             u32 t = 0;
@@ -201,13 +391,28 @@ struct Grams {
             i = c.i - 1;
         }
         const GrPlaces& l = c.o[i / GrPlaces::PER];
+        directory(&l);
         const u16* const a = &l.at[i % GrPlaces::PER];
-        const u32 at = a[0] & GrPlaces::AT, n = (a[1] & GrPlaces::AT) - at;
-        bytes = n ? n * 2 | (u32)(a[0] >> GrPlaces::FORM) << 16 : 0;
+        // One part fits directly in the directory entry. The FEW decoder
+        // reads only the low 12 bits, so it can use the entry in place.
+        if ((a[0] >> GrPlaces::FORM) == INLINE) {
+            if ((a[0] & GrPlaces::AT) >= GZ)
+                throw std::runtime_error("bad gram singleton");
+            bytes = 2;
+            return (const u8*)a;
+        }
+        const u16* end = a + 1;
+        while (end < l.at + GrPlaces::PER && (*end >> GrPlaces::FORM) == INLINE)
+            ++end;
+        const u32 at = a[0] & GrPlaces::AT, n = (*end & GrPlaces::AT) - at;
+        const u32 kind = a[0] >> GrPlaces::FORM;
+        if (n > 256 || (u64)l.base + at + n > c.units || kind > ALL || (kind == ALL && n != 256) ||
+            (kind == FEW && n > 12) || (*end >> GrPlaces::FORM) == INLINE)
+            throw std::runtime_error("bad gram container");
+        bytes = n ? n * 2 | kind << 16 : 0;
         const u8* const p = c.d + 2 * ((u64)l.base + at);
         if (__builtin_expect(g_on_disk, 0)) {
-            also_read(&l);
-            if (c.z)
+            if (c.z && !c.z.ranked)
                 also_read(c.z.at(i));
             hint(p);  // (the caller asks for more before it reads them)
             hint(p + 2 * n - (n > 0));
@@ -219,7 +424,7 @@ struct Grams {
         const u64 i = c.z ? z * c.n / h->nz : z;
         hint(c.o + i / GrPlaces::PER);
         if (c.z)
-            hint(c.z.at(i));
+            hint(c.z.at(c.z.ranked ? z : i));
     }
     // then the container that `at` gives (c: a copy, as `at` moves it)
     static void ask_data(Cur c, u64 z) {
@@ -232,7 +437,7 @@ struct Grams {
         const u64 i = c.z ? z * c.n / h->nz : z;
         r.add(c.o + i / GrPlaces::PER, sizeof *c.o);
         if (c.z)
-            r.add(c.z.at(i), 1);
+            r.add(c.z.at(c.z.ranked ? z : i), c.z.ranked ? sizeof(GrRanks) : 1);
     }
     static void ask_data(Cur c, u64 z, Round& r) {
         u32 b;
@@ -242,6 +447,8 @@ struct Grams {
     static void ahead(const Cur& c, u64 z) {
         if (!c.z) {
             const GrPlaces& l = c.o[z / GrPlaces::PER];
+            if ((l.at[z % GrPlaces::PER] >> GrPlaces::FORM) == INLINE)
+                return;
             const u8* p = c.d + 2 * ((u64)l.base + (l.at[z % GrPlaces::PER] & GrPlaces::AT));
             hint(p);
             hint(p + 64);
@@ -299,9 +506,11 @@ struct Grams {
             for (u32 i = 0; i < n; i++)
                 m[v[i] >> 6] |= 1ULL << (v[i] & 63);
         } else if (form(b) == ALL) {
-            const u64* v = (const u64*)p;
-            for (u32 i = 0; i < GW; i++)
-                m[i] |= v[i];
+            // A container starts on a two-byte boundary, including ALL.
+            for (u32 i = 0; i < GW; i += 8) {
+                const auto x = _mm512_loadu_si512(p + 8 * i);
+                _mm512_storeu_si512(m + i, _mm512_or_si512(x, _mm512_loadu_si512(m + i)));
+            }
         } else {
             spread(p, b, [&](u32 i, __m512i x) {
                 _mm512_storeu_si512(m + 8 * i, _mm512_or_si512(x, _mm512_loadu_si512(m + 8 * i)));
@@ -312,11 +521,15 @@ struct Grams {
     static u64 some(const u8* p, u32 b, u32 u, u32 n) {
         const u64 all = n >= 64 ? ~0ULL : (1ULL << n) - 1;
         if (form(b) == ALL) {
-            const u64* v = (const u64*)p;
-            const u32 k = u & 63;
-            u64 x = v[u >> 6] >> k;
-            if (k && (u >> 6) + 1 < GW)
-                x |= v[(u >> 6) + 1] << (64 - k);
+            const u32 k = u & 63, i = u >> 6;
+            u64 x;
+            memcpy(&x, p + 8 * i, 8);
+            x >>= k;
+            if (k && i + 1 < GW) {
+                u64 y;
+                memcpy(&y, p + 8 * (i + 1), 8);
+                x |= y << (64 - k);
+            }
             return x & all;
         }
         u64 r = 0;
@@ -352,11 +565,13 @@ struct Grams {
     }
     static bool cut(const u8* p, u32 b, u64* m) {  // keeps in m only the parts in a container; false: none left
         if (form(b) == ALL) {
-            u64 any = 0;
-            const u64* v = (const u64*)p;
-            for (u32 i = 0; i < GW; i++)
-                any |= m[i] &= v[i];
-            return any;
+            auto any = _mm512_setzero_si512();
+            for (u32 i = 0; i < GW; i += 8) {
+                const auto x = _mm512_and_si512(_mm512_loadu_si512(p + 8 * i), _mm512_loadu_si512(m + i));
+                _mm512_storeu_si512(m + i, x);
+                any = _mm512_or_si512(any, x);
+            }
+            return _mm512_test_epi64_mask(any, any);
         }
         if (form(b) == FEW) {  // each part of m is looked up, if they are not many
             u32 n = 0;
@@ -425,7 +640,7 @@ struct Grams {
         u32 b[5];
         for (u32 i = 0; i < k; i++) {
             c[i] = G.cur(v[i].second);
-            hint(c[i].z ? c[i].z.at(c[i].n / 2) : (const void*)(c[i].o + zone / GrPlaces::PER));
+            hint(c[i].z ? c[i].z.at(c[i].z.ranked ? zone : c[i].n / 2) : (const void*)(c[i].o + zone / GrPlaces::PER));
         }
         for (u32 i = 0; i < k; i++) {
             p[i] = at(c[i], zone, b[i]);
@@ -435,6 +650,9 @@ struct Grams {
             hint(p[i] + 64);
             hint(p[i] + 128);
         }
+        u = G.physical(zone, u);
+        if (u + n > GZ)
+            throw std::runtime_error("bad gram event width");
         for (u32 s = 0; s < n; s += 64) {
             const u32 y = std::min(64u, n - s);
             u64 x = y == 64 ? ~0ULL : (1ULL << y) - 1;

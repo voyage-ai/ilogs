@@ -29,6 +29,7 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
     const BestOf* x = C.tops ? C.tops->find(q.rank) : nullptr;
     if (!x)
         return false;
+    std::unique_ptr<Gate> fine;
     const Grams& B = C.tops->g;
     const u32* ev = C.best.at(q.rank).data();
     const u64 listed = x->o1 - x->o0, last = useful(c, ev, listed);  // events from `last` on are below q.least
@@ -115,7 +116,44 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
             return top.size() < q.k;
         };
         if (at == &once) {
-            check(g, v, -1, false, at->t, 1e300, take);
+            // A coarse zone can take longer to verify than the alternative
+            // row plan. Honour that budget while checking the candidates.
+            // Only a private, single-pass BestAt may be discarded here.
+            const bool bounded = !switches().plan_forced && !q.re && !q.fz && drv == 0 && c.w == 1 && q.k <= 64 &&
+                                 q.all.size() == 1 && q.none.empty() && q.f.k == Filt::ALL && !q.f.dead;
+            // Check long candidates of a coarse rank zone against the finer
+            // text index. Its postings localize a match to a small part.
+            if (G && G->h && !v.empty() && !q.re && !q.fz && q.all.size() == 1 && q.all.front().size() == 1 &&
+                q.none.empty() && q.all.front().front().size() >= 6 && g.rank_width >= 32768) {
+                for (size_t i = 0; i < v.size(); ++i) {
+                    if (i + 16 < v.size())
+                        hint(s.doc_start + v[i + 16].d);
+                    if (bounded && i % 8 == 7 && now() > end) {
+                        at->over = false;
+                        return false;
+                    }
+                    const auto d = v[i].d;
+                    const u64 length = (d + 1 < n ? s.doc_start[d + 1] : s.h.n) - s.doc_start[d];
+                    bool yes;
+                    if (length >= 32768) {
+                        if (!fine)
+                            fine.reset(new Gate(lists(G)));
+                        const u64 z2 = G->zone_of(d);
+                        const u32 u = Gate::start(G->starts + z2 * GW, d - G->first[z2]);
+                        yes = fine->on ? fine->event(z2, u) && gate_ok(*fine, {d, u}, -1, false, at->t)
+                                       : gate_ok(g, v[i], -1, false, at->t);
+                    } else
+                        yes = gate_ok(g, v[i], -1, false, at->t);
+                    if (yes && !take(d))
+                        break;
+                }
+                continue;
+            }
+            const size_t used = check(g, v, -1, false, at->t, bounded ? end : 1e300, take);
+            if (used < v.size() && top.size() < q.k) {
+                at->over = false;
+                return false;
+            }
             continue;
         }
         // a few at a time: an event that is too long for this turn waits for a later one
@@ -374,6 +412,42 @@ inline bool Runner::scored_rows(Out& o, const Col& c, double most) const {
             s.docs_of(y.first, y.second, x, U);
             p.insert(p.end(), x.begin(), x.end());
         }
+    // For a single positive clause the rows prove the text match. Keep
+    // the top k distinct (score, event) pairs as we go. Once evicted, a
+    // pair can never beat the rising threshold, even if another row has it.
+    if (C.tops && p.size() >= 1024 && drv == 0 && c.w == 1 && q.k && q.k <= 64 && q.all.size() == 1 && q.none.empty() &&
+        !q.re && !q.fz && q.f.k == Filt::ALL && !q.f.dead) {
+        std::array<u64, 65> winners;
+        u64 bar = 0;
+        size_t have = 0;
+        const u64 lo = q.f.d0, hi = std::min<u64>(q.f.d1, n);
+        u32 prev = ~0U;
+        for (size_t j = 0; j < p.size(); ++j) {
+            if (j + 48 < p.size() && p[j + 48] < n)
+                hint(c.p + p[j + 48]);
+            const u32 d = p[j];
+            if (d == prev || d < lo || d >= hi)
+                continue;
+            prev = d;
+            const u64 score = c.p[d], value = (score << 32) | d;
+            if (score < q.least || (have == q.k && value <= bar))
+                continue;
+            const auto end = winners.begin() + have;
+            const auto pos = std::lower_bound(winners.begin(), end, value, std::greater<u64>());
+            if (pos != end && *pos == value)
+                continue;
+            std::copy_backward(pos, end, end + 1);
+            *pos = value;
+            if (have < q.k)
+                ++have;
+            bar = winners[have - 1];
+        }
+        for (size_t i = 0; i < have; ++i) {
+            o.top.push_back((u32)winners[i]);
+            o.score.push_back(winners[i] >> 32);
+        }
+        return true;
+    }
     size_t m = 0;
     u32 last = ~0u;
     const u32 a = (u32)q.f.d0, b = (u32)std::min<u64>(q.f.d1, ~0u);

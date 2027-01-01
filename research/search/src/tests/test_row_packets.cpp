@@ -9,17 +9,66 @@
 #endif
 using namespace ilogs_search;
 using Range = std::pair<u64, u64>;
+
+static void reject_malformed() {
+    RtHeader h;
+    h.n = h.ne = 2 * RT_LR;
+    h.lines = 2;
+    h.packed_size = 16;
+    // Two eight-byte handles followed by padding for vector reads.
+    u64 positions = 0x11ull << 32, packed[16] = {};
+    RowTab r;
+    r.h = &h;
+    r.positions = &positions;
+    r.packed = (const u8*)packed;
+    RowTab::Seg seg[RT_LR];
+    const auto rejected = [&](u64 code) {
+        RtLine x = {};
+        memcpy(&x, &code, 8);
+        try {
+            r.segs(x, 0, RT_LR, seg);
+        } catch (const std::runtime_error&) {
+            return;
+        }
+        assert(false && "accepted malformed row handle");
+    };
+    rejected(RowTab::direct_handle(h.ne - RT_LR + 1));
+    rejected(RowTab::direct_handle(0) | (1ull << 36));
+    rejected(RowTab::direct_handle(0) | (1ull << 60));
+    rejected(RowTab::alias_handle(h.n - RT_LR + 1));
+    rejected(RowTab::alias_handle(0, 0, 1));
+    rejected(RowTab::alias_handle(0, 1, 250));
+    rejected(RowTab::alias_handle(0, 1, RowTab::BREAK));
+    rejected(RowTab::alias_handle(0, 1, RowTab::BREAK + RT_LR));
+    rejected(RowTab::alias_handle(0, 1, 'a'));  // BWT absent
+    packed[0] = RowTab::alias_handle(0);
+    rejected(RowTab::alias_handle(0));  // chain
+    packed[0] = RowTab::direct_handle(0);
+    packed[1] = RowTab::alias_handle(0);
+    rejected(RowTab::alias_handle(1));  // invalid second line
+    positions = 1ull << 32;
+    rejected(RowTab::alias_handle(1));  // missing second line
+    positions = (1ull << 32) | 2;
+    rejected(RowTab::alias_handle(0));  // offset outside the packed region
+    positions = 15ull << 32;
+    rejected(RowTab::alias_handle(0));  // invalid length
+}
+
 int main() {
+    reject_malformed();
     omp_set_num_threads(4);
     // Fix the builder options that decide whether a line needs a packet.
     setenv("ROWS_SHORT", "10", 1);
     setenv("ROWS_EVERY", "32", 1);
     u32 tested = 0;
+    u64 direct = 0, exact = 0, gap = 0, split = 0, sliced = 0;
     std::mt19937_64 rng(231);
     u64 palette_ids = 0, total = 0, pack = 0, skipped = 0, plain = 0, over = 0, piece = 0, discard = 0, checked = 0;
 
     for (u32 width : {14, 15, 16, 24, 25, 26, 27, 30, 31, 32})
-        for (u32 pattern = 0; pattern < 3; pattern++) {
+        for (u32 pattern = 0; pattern < 4; pattern++) {
+            if (pattern == 3 && width != 24)
+                continue;
             const u64 n = 3 * RowsBuilder::ROWS + (width % 2 ? (pattern ? 383 : 1) : (pattern ? 0 : 1024));
             const u64 ndocs = (1ull << width) - (pattern == 1 ? 37 : (1ull << (width - 3)));
             std::vector<u8> data(n + 8), buf(n + 128);
@@ -39,6 +88,27 @@ int main() {
                                               : (doc % 9 == 0 ? rng() % ndocs : (doc % 8 == 0 ? ndocs - 1 : 0));
                 data[x] = 255;
                 event[x++] = id;
+                // Most documents share a prefix. A rare interruption gives
+                // a range with a single gap and an explicit split point.
+                if (pattern == 3) {
+                    char digits[16];
+                    snprintf(digits, sizeof digits, "%07u", doc);
+                    const auto add = [&](u8 c) {
+                        if (x + 1 < n) {
+                            data[x] = c;
+                            event[x++] = id;
+                        }
+                    };
+                    add(doc % 409 == 0 ? '3' : '2');
+                    for (u8 c : {'2', '4'}) {
+                        add(c);
+                        add('a');
+                        for (u32 j = 0; j < 7; j++)
+                            add(digits[j]);
+                        add('|');
+                    }
+                    continue;
+                }
                 const u32 length = pattern == 0 ? 2 + rng() % 28 : pattern == 1 ? 19 + rng() % 350 : 1 + rng() % 58;
                 for (u32 k = 0; k < length && x + 1 < n; k++) {
                     if (force)
@@ -126,7 +196,29 @@ int main() {
                 const auto* line = R.line(l);
                 if (!line)
                     omit++;
-                else if (R.get5(line->e) & RowTab::COLD)
+                else if (RowTab::tagged(*line)) {
+                    const u64 code = RowTab::handle(*line);
+                    if (code & RowTab::DIRECT) {
+                        direct++;
+                        continue;
+                    }
+                    const auto ref = R.alias(code);
+                    if (!ref.gap)
+                        exact++;
+                    else if (ref.info >= RowTab::BREAK)
+                        split++;
+                    else
+                        gap++;
+                    // Probe each endpoint and a strict interior slice of every alias.
+                    for (auto [a, z] : {Range{0, 1}, Range{181, 381}, Range{RT_LR - 1, RT_LR}}) {
+                        const u64 row = l * RT_LR;
+                        assert(row + z <= n);
+                        u32 q[208];
+                        R.docs(row + a, row + z, q);
+                        assert(std::equal(q, q + z - a, ids.begin() + row + a));
+                        sliced += z - a;
+                    }
+                } else if (R.get5(line->e) & RowTab::COLD)
                     inline_n++;
             }
             std::vector<u32> answer(n + 8);
@@ -137,14 +229,12 @@ int main() {
                 bool found = false;
                 for (u64 i = 0; i + 1 < w.h.lines; i++) {
                     const RtLine* line = R.line(i);
-                    if (!line || line->k != 1)
-                        continue;
-                    const u64 base = R.get5(line->e);
-                    if (base & RowTab::COLD)
+                    if (!line)
                         continue;
                     RowTab::Seg seg[RT_LR];
-                    if (R.segs(*line, 0, RT_LR, seg) != 1 || !seg[0].own)
+                    if (R.segs(*line, 0, RT_LR, seg) != 1 || !seg[0].own || (seg[0].at & RowTab::INLINE))
                         continue;
+                    const u64 base = seg[0].at;
                     const u64 pad = (-base) & 63;
                     const u64 descriptor = R.palette[(base + pad) >> 6];
                     if (!(descriptor >> 56))
@@ -192,6 +282,10 @@ int main() {
         }
     assert(tested == 9 && palette_ids > 0);
     assert(pack && skipped && plain && over && piece && discard);
+    assert(direct && exact && gap && split && sliced);
+    printf("PASS: %llu direct handles, %llu contiguous aliases, %llu gapped, %llu split, %llu clipped IDs.\n",
+           (unsigned long long)direct, (unsigned long long)exact, (unsigned long long)gap, (unsigned long long)split,
+           (unsigned long long)sliced);
     printf("PASS: %u required palette cases, %llu raw IDs on paletted shards, %llu rows, %llu sliced or bagged IDs.\n",
            tested, (unsigned long long)palette_ids, (unsigned long long)total, (unsigned long long)checked);
 }

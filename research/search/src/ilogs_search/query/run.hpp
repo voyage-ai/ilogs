@@ -257,11 +257,50 @@ inline void Runner::stored_newest(Plan& p, Out& o, u32 few) {
     if (horizon >= n)
         return;
     newest_first(d);
-    size_t asked = 0;
+    size_t prefix = 0;
+    // Both sides have a complete suffix of event IDs in their records.
+    // Certify that overlap first and read text only for unresolved IDs.
+    const auto literal = [](const std::string& x) {
+        return !x.empty() && x.find(char(0xFF)) == std::string::npos && x.find(char(0xFA)) == std::string::npos;
+    };
+    if (!q.none.empty() && q.none.size() <= 4 && q.all.size() == 1 && !p.all && !p.force && !q.re && !q.fz &&
+        !q.every && !q.probe && !few && !d.empty() && s.tree.record_of && s.listed && !switches().plan_forced &&
+        !exact_only() && !exact_never() && std::all_of(D().begin(), D().end(), literal) &&
+        std::all_of(q.none.begin(), q.none.end(), [&](const auto& x) { return x.size() >= 3 && literal(x); })) {
+        u64 floor = horizon;
+        alignas(64) u32 excluded[48];
+        u32 n = 0;
+        for (const auto& word : q.none) {
+            EvRec local;
+            u64 occurrences;
+            const auto* r = s.ht_events((const u8*)word.data(), word.size(), occurrences, local);
+            if (!r)
+                break;
+            floor = std::max<u64>(floor, r->docs > 10 ? r->top[9] : 0);
+            memcpy(excluded + n, r->top, sizeof r->top);
+            n += 10;
+        }
+        if (n == 10 * q.none.size()) {
+            for (; prefix < d.size() && d[prefix] >= floor; prefix++) {
+                const u64 x = d[prefix];
+                if (x < q.f.d0 || x >= q.f.d1 || !passes(x, sure))
+                    continue;
+                if (std::find(excluded, excluded + n, x) != excluded + n)
+                    continue;
+                o.top.push_back(x);
+                if (o.top.size() >= q.k) {
+                    p.from = std::min(p.from, x);
+                    o.plan = "stored complement";
+                    return;
+                }
+            }
+        }
+    }
+    size_t asked = prefix;
     u32 tries = 0;
     const bool other_conditions = q.all.size() > 1 || !q.none.empty();
     const u64 long_text = q.all.size() < 2 ? cost::STORED_LONG_TEXT : cost::STORED_LONG_TEXT_CLAUSES;
-    for (size_t i = 0; i < d.size(); i++) {
+    for (size_t i = prefix; i < d.size(); i++) {
         const u64 x = d[i];
         if (x < horizon || o.top.size() >= q.k)
             break;
@@ -770,7 +809,22 @@ inline void Runner::run_ranked(Out& o) {
     if (!q.k)
         return;
     pick();
-    if (drv >= 0 && !total) {
+    // Case expansion can produce many spellings. Spend at most 1,024
+    // substring tests proving that the exclusions rule out a whole clause.
+    const auto excluded = [&] {
+        if (q.none.empty() || q.re || q.fz)
+            return false;
+        size_t left = 1024 / q.none.size();
+        if (q.all.size() > left)
+            return false;
+        for (const auto& clause : q.all) {
+            if (clause.size() > left)
+                return false;
+            left -= clause.size();
+        }
+        return excluded_by_none();
+    };
+    if ((drv >= 0 && !total) || excluded()) {
         o.docs = 0;
         return;
     }

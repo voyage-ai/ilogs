@@ -34,7 +34,7 @@ for n in range(ROUNDS):
         os.environ["GRAMS_ALL_KEYS"] = str(least)
         build([W + "/a.jsonl"], f"{W}/{form}", 4, 0, (), several=True)
         head = open(f"{W}/{form}/grams.bin", "rb").read(8)
-        assert head == (b"ilsgram4" if form == "all" else b"lsgram4s"), (form, head)
+        assert head == (b"ilsgram9" if form == "all" else b"lsgram4s"), (form, head)
         subprocess.run([BIN, f"{W}/{form}", "4", "check"], check=True, stdout=subprocess.DEVNULL)
         size[form] = os.path.getsize(f"{W}/{form}/grams.bin")
         S[form] = Search(f"{W}/{form}", threads=2, ram=r.random() < 0.5)
