@@ -160,11 +160,6 @@ struct ShapeBuilder {
     const u64 n;    // events
     Memory memory;  // the records
     std::vector<Own> own;
-    // the events are read in blocks: which thread read each, and where its records end per part. Taken in this order,
-    // the records of a shape are in the order of the events without sorting
-    u64 block = 512;
-    std::vector<int> reader;
-    std::vector<u32> ends;
     std::atomic<bool> bad{false};           // two shapes with the same hash
     std::vector<std::vector<Item>> out;     // per part, then per group of `rest`
     std::vector<std::vector<Listed>> rest;  // per part: shapes of one word whose word itself has to become another
@@ -175,10 +170,6 @@ struct ShapeBuilder {
 
     // every event once: a record per different shape in it (a few twice)
     void read_events() {
-        block = std::max<u64>(64, std::min<u64>(block, n / (16 * (u64)P)));
-        const u64 blocks = (n + block - 1) / block;
-        reader.resize(blocks);
-        ends.resize(blocks * PARTS);
 #pragma omp parallel num_threads(P)
         {
             Own& o = own[omp_get_thread_num()];
@@ -198,61 +189,72 @@ struct ShapeBuilder {
             };
             std::vector<Other> others;  // the shapes of an event that are not in `last`: looked up when all are fetched
             std::string names;
-#pragma omp for schedule(static)
-            for (u64 b = 0; b < blocks; b++) {
-                for (u64 d = b * block; d < std::min(n, (b + 1) * block); d++) {
-                    const u64 a = s.doc_start[d] + 1, e = (d + 1 < n ? s.doc_start[d + 1] : s.h.n - 1);
-                    const u64 len = e > a ? e - a : 0;
-                    const u8* ptr = nullptr;
-                    if (!s.text.z && e >= a) {
-                        const auto& v = s.text.base;
-                        const auto y = std::upper_bound(v.begin(), v.end(), a);
-                        if (y != v.end() && e + 64 <= *y)
-                            ptr = s.text.addr(a);
-                    }
-                    if (!ptr) {
-                        t.clear();
-                        if (len)
-                            s.text.copy(a, len, t);
-                        t.append(64, '\0');
-                        ptr = (const u8*)t.data();
-                    }
-                    Shape::each(ptr, len, cut, [&](u64 g, u64 first, auto shape) {
-                        Last& was = last[g >> 47];
-                        if (was.g == g && was.d == d)
-                            return;
-                        const u32 part = first % PARTS;
-                        if (was.g == g && was.d != ~0u) {
-                            was.d = (u32)d;
-                            o.r[part].push({was.shape, (u32)d}, mine);
-                            return;
-                        }
-                        shape(sh);
-                        names += sh;
-                        known.fetch(g);
-                        others.push_back({g, part, (u32)hash_of(sh.data(), sh.size()) ^ part, names.size()});
-                    });
-                    size_t from = 0;
-                    for (const Other& x : others) {
-                        bool is_new;
-                        Known::Slot& k = known.of(x.g, is_new);
-                        if (is_new) {
-                            k.shape = (u32)o.name[x.part].size();
-                            k.check = x.check;
-                            o.hash[x.part].push_back(x.g);
-                            o.name[x.part].add({names.data() + from, x.name - from});
-                        } else if (k.check != x.check)
-                            bad = true;
-                        from = x.name;
-                        last[x.g >> 47] = {x.g, (u32)d, k.shape};
-                        o.r[x.part].push({k.shape, (u32)d}, mine);
-                    }
-                    others.clear();
-                    names.clear();
+            const u64 tid = omp_get_thread_num(), nt = omp_get_num_threads();
+            const auto split = [&](u64 i) {
+                if (!i || i == nt)
+                    return i ? n : 0;
+                // Boundaries by cumulative text and fixed work per event.
+                constexpr u64 per = 128;
+                const u64 goal = (s.h.n + n * per) * i / nt;
+                u64 lo = 0, hi = n;
+                while (lo < hi) {
+                    const u64 m = (lo + hi) / 2;
+                    if (s.doc_start[m] + per * m < goal)
+                        lo = m + 1;
+                    else
+                        hi = m;
                 }
-                reader[b] = omp_get_thread_num();
-                for (u32 k = 0; k < PARTS; k++)
-                    ends[b * PARTS + k] = (u32)o.r[k].n;
+                return lo;
+            };
+            for (u64 d = split(tid), stop = split(tid + 1); d < stop; d++) {
+                const u64 a = s.doc_start[d] + 1, e = (d + 1 < n ? s.doc_start[d + 1] : s.h.n - 1);
+                const u64 len = e > a ? e - a : 0;
+                const u8* ptr = nullptr;
+                if (!s.text.z && e >= a) {
+                    const auto& v = s.text.base;
+                    const auto y = std::upper_bound(v.begin(), v.end(), a);
+                    if (y != v.end() && e + 64 <= *y)
+                        ptr = s.text.addr(a);
+                }
+                if (!ptr) {
+                    t.clear();
+                    if (len)
+                        s.text.copy(a, len, t);
+                    t.append(64, '\0');
+                    ptr = (const u8*)t.data();
+                }
+                Shape::each(ptr, len, cut, [&](u64 g, u64 first, auto shape) {
+                    Last& was = last[g >> 47];
+                    if (was.g == g && was.d == d)
+                        return;
+                    const u32 part = first % PARTS;
+                    if (was.g == g && was.d != ~0u) {
+                        was.d = (u32)d;
+                        o.r[part].push({was.shape, (u32)d}, mine);
+                        return;
+                    }
+                    shape(sh);
+                    names += sh;
+                    known.fetch(g);
+                    others.push_back({g, part, (u32)hash_of(sh.data(), sh.size()) ^ part, names.size()});
+                });
+                size_t from = 0;
+                for (const Other& x : others) {
+                    bool is_new;
+                    Known::Slot& k = known.of(x.g, is_new);
+                    if (is_new) {
+                        k.shape = (u32)o.name[x.part].size();
+                        k.check = x.check;
+                        o.hash[x.part].push_back(x.g);
+                        o.name[x.part].add({names.data() + from, x.name - from});
+                    } else if (k.check != x.check)
+                        bad = true;
+                    from = x.name;
+                    last[x.g >> 47] = {x.g, (u32)d, k.shape};
+                    o.r[x.part].push({k.shape, (u32)d}, mine);
+                }
+                others.clear();
+                names.clear();
             }
         }
     }
@@ -343,14 +345,13 @@ struct ShapeBuilder {
         for (auto& o : own)
             all += o.r[k].n;
         num.reserve(all);
+        // Each worker read one contiguous range, ordered by its thread number.
         const auto each = [&](auto f) {
-            std::vector<u32> from(own.size(), 0);
-            for (size_t b = 0; b < reader.size(); b++) {
-                const int t = reader[b];
-                const auto& r = own[t].r[k];
-                for (u32 &i = from[t], e = ends[b * PARTS + k]; i < e; i++)
-                    f(in_all[t][r[i].shape], r[i].d);
-            }
+            for (size_t t = 0; t < own.size(); t++)
+                own[t].r[k].each([&](const Rec* r, u64 size) {
+                    for (u64 i = 0; i < size; i++)
+                        f(in_all[t][r[i].shape], r[i].d);
+                });
         };
         each([&](u32 x, u32 d) {
             const bool again = last[x] == d;

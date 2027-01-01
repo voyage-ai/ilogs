@@ -78,7 +78,7 @@ static void add_samples_between(const Shard& s, u64 S, std::vector<Sample>& v) {
             for (u64 x = 0; x < e - a; x++)
                 if (v[a + x].pos) {
                     c[x] = s.bwt.sym_in(r[x], in[x]);
-                    __builtin_prefetch(s.bwt.supers + (r[x] / RSB) * 256 + c[x]);
+                    s.bwt.ask_prefix(r[x], c[x]);
                 }
             for (u64 x = 0; x < e - a; x++)
                 if (v[a + x].pos)
@@ -107,7 +107,7 @@ static void add_samples_between(const Shard& s, u64 S, std::vector<Sample>& v) {
 
 // wt.bin again with the marks of samples v before the runs of every block; returns it, its size in bytes
 static u8* blocks_with_marks(const Shard& s, const std::vector<Sample>& v, u64& bytes) {
-    const u64 n = s.h.n, R = s.bwt.block_rows, nb = rl_blocks(n, R), hs = rl_supers(n) * 256 * 8;
+    const u64 n = s.h.n, R = s.bwt.block_rows, nb = rl_blocks(n, R), hs = rl_super_bytes(n);
     std::vector<u64> f(nb + 1);  // first sample of every block
 #pragma omp parallel for schedule(static)
     for (u64 b = 0; b <= nb; b++)
@@ -122,7 +122,7 @@ static u8* blocks_with_marks(const Shard& s, const std::vector<Sample>& v, u64& 
         return 4 + 2 * ns + RunLengthBwt::run_bytes(nr, std::min(R, n - b * R), p + 4 + 2 * ns);
     };
     auto mlen = [&](u64 b) -> u64 {
-        return 12 + ((f[b + 1] - f[b] + 1) & ~1ULL);
+        return RunLengthBwt::Marks::bytes((uint32_t)(f[b + 1] - f[b]));
     };
     std::vector<uint32_t> bp(nb);  // where every block starts, in units of 16 bytes
     u64 tot = 0;
@@ -146,16 +146,16 @@ static u8* blocks_with_marks(const Shard& s, const std::vector<Sample>& v, u64& 
 #pragma omp parallel for schedule(static)
     for (u64 b = 0; b < nb; b++) {
         u8* q = p + o2 + (u64)bp[b] * 16;
-        RunLengthBwt::Marks* k = (RunLengthBwt::Marks*)q;
-        k->base = (uint32_t)f[b];
+        uint16_t quarters[4];
         uint32_t c = 0;
         for (int x = 0; x < 4; x++) {  // the low byte of every sampled row, by quarter of the block
             while (f[b] + c < f[b + 1] && ((v[f[b] + c].row & (R - 1)) >> 8) == (u64)x) {
-                k->lo[c] = (u8)v[f[b] + c].row;
+                q[6 + c] = (u8)v[f[b] + c].row;
                 c++;
             }
-            k->q[x] = (uint16_t)c;
+            quarters[x] = (uint16_t)c;
         }
+        RunLengthBwt::Marks::seal(q, (uint32_t)f[b], quarters);
         memcpy(q + mlen(b), old(b), olen(b));
     }
     return p;

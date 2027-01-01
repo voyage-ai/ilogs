@@ -43,7 +43,7 @@ template <class F> static inline void bytes_before(const Shard& s, u64 lo, u64 h
     const u8 *h, *l;
     const u8* b = R.block_runs(lo);
     const u32 nr = runs(b, h, l, tmp0), o = (u32)(lo & m);
-    const u64* S = R.supers + (lo / RSB) * 256;
+    const auto S = R.all_prefixes(lo);
     if (lo >> R.block_shift == (hi - 1) >> R.block_shift) {  // in one block: only the bytes that are there
         const u32 e = o + (u32)(hi - lo);
         BSet seen;
@@ -104,7 +104,7 @@ template <class F> static inline void bytes_before(const Shard& s, u64 lo, u64 h
     const u8* b2 = R.block_runs(hi);
     const u8 *h2, *l2;
     const u32 nr2 = runs(b2, h2, l2, tmp1);
-    const u64* S2 = R.supers + (hi / RSB) * 256;
+    const auto S2 = R.all_prefixes(hi);
     count(h, l, nr, o, A);
     count(h2, l2, nr2, (u32)(hi & m), B);
     for (int i = 0; i < 4; i++)
@@ -340,8 +340,8 @@ struct RxCover {
                     for (size_t i = a; i < e; i++) {
                         hint(R.pointer_of(z[i].lo));
                         hint(R.pointer_of(z[i].hi));
-                        hint_pages(R.supers + (z[i].lo / RSB) * 256, 2048);
-                        hint_pages(R.supers + (z[i].hi / RSB) * 256, 2048);
+                        R.ask_prefixes(z[i].lo);
+                        R.ask_prefixes(z[i].hi);
                         if (g_on_disk) {
                             R.fetch_block(z[i].lo);
                             R.fetch_block(z[i].hi);
@@ -448,7 +448,7 @@ struct RxCover {
                         return;
                     }
                     ch.push_back({g.row + f, part, rank(), g.at + f, x & ~RxDfa::FAST, g.k + 1, c});
-                    hint(R.supers + ((g.row + f) / RSB) * 256 + c);
+                    R.ask_prefix(g.row + f, c);
                 };
                 if (nr == 0xFFFF)
                     while (g.mask) {

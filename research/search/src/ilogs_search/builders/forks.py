@@ -255,21 +255,28 @@ def main():
         if wrong:
             raise SystemExit("nothing was changed, as the segment is damaged: " + "; ".join(wrong[:3]))
     cols = json.load(open(a.index + "/cols.json"))["cols"]
-    column = lambda k: np.memmap(  # noqa: E731
-        a.index + "/cols.bin", cols[k]["type"], "r", cols[k]["offset"], (cols[k]["n"],)
-    )
+    from archived import column_data
+
+    data = column_data(a.index)
+
+    def column(k):
+        return np.frombuffer(data, cols[k]["type"], cols[k]["n"], offset=cols[k]["offset"])
+
     seconds, session, tasks, at = np.array(column("time")), np.array(column("session")), [], 0
+    from archived import raw_input
+
     if os.path.exists(a.index + "/parts.txt"):
         for line in open(a.index + "/parts.txt"):
             prefix = line.split(None, 2)[2].strip()
             n = os.path.getsize(prefix + ".doff") // 8
             tasks.append((prefix + ".text", prefix + ".doff", 0, seconds[at : at + n]))
             at += n
-    else:  # a finished segment has the texts itself
-        for at in range(0, len(session), STRETCH):
-            tasks.append((a.index + "/text.bin", a.index + "/doff.bin", at, seconds[at : at + STRETCH]))
-    with processes.Pool(max(1, min(a.procs, len(tasks)))) as pool:
-        got = pool.map(_part, tasks)
+    with raw_input(a.index) as src:
+        if not tasks:  # a finished segment has the texts itself
+            for at in range(0, len(session), STRETCH):
+                tasks.append((src + "/text.bin", src + "/doff.bin", at, seconds[at : at + STRETCH]))
+        with processes.Pool(max(1, min(a.procs, len(tasks)))) as pool:
+            got = pool.map(_part, tasks)
     base = np.cumsum([0] + [g[3] for g in got])[:-1]
     event = np.concatenate([g[0] + b for g, b in zip(got, base)])
     names = len(json.load(open(a.index + "/sessions.json")))

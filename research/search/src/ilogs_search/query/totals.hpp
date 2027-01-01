@@ -66,7 +66,7 @@ struct Totals {
             return r.p + h->at_rec + h->root;
         u64 at, pos;
         const u8* t = r.p + h->at_text;
-        const HtSlot* z = tree.find((const u8*)q.data(), q.size(), at, pos, [&](u64 p) {
+        const auto z = tree.find((const u8*)q.data(), q.size(), at, pos, [&](u64 p) {
             return h->at_text + p + q.size() <= h->at_rec && !memcmp(t + p, q.data(), q.size());
         });
         return z ? r.p + h->at_rec + at : nullptr;

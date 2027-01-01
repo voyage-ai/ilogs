@@ -494,7 +494,7 @@ struct Index {
     std::vector<std::pair<u64, std::string>> contents() const {
         std::vector<std::pair<u64, std::string>> v;
         for (auto* s : shards) {
-            const SumsFile* const f = s->sums ? s->sums->find("text.bin") : nullptr;
+            const SumsFile* const f = s->text_id();
             v.push_back({s->h.ndocs, f ? std::to_string(f->all) : ""});
         }
         return v;
@@ -506,7 +506,7 @@ struct Index {
         for (auto* s : shards) {
             v.emplace_back();
             for (const char* x : {"text.bin", "doff.bin", "moff.bin", "meta.zst"})
-                if (const SumsFile* const f = s->sums ? s->sums->find(x) : nullptr)
+                if (const SumsFile* const f = s->identity(x))
                     v.back() += std::to_string(f->size) + "." + std::to_string(f->all) + " ";
         }
         return v;
@@ -524,7 +524,10 @@ struct Index {
         if (!access((dir + "/unfinished").c_str(), F_OK) && access((dir + "/sums.bin").c_str(), F_OK))
             throw std::runtime_error(dir + " is not finished: its build still runs or was ended. Build it again");
         auto s = std::make_shared<Shard>();
-        s->open(dir, ram);
+        // Offline tools that need one contiguous text address retain the
+        // default even if a serving process starts them with its environment.
+        const char* packed = std::getenv("ILOGS_MAPPED_EVENTS");
+        s->open(dir, ram, switches().text_only, ram && packed && !strcmp(packed, "1"));
         took("s");
         // the two that read most, at the same time; a small file is not worth the threads
         auto w = std::make_shared<Words>();

@@ -7,11 +7,13 @@
 #pragma once
 #include "core/files.hpp"
 #include "zstd.h"
+#include "event.hpp"
 
 namespace ilogs_search {
 
 struct ZBlocks {
     Region data, idx;
+    std::unique_ptr<ArchivedEvents> events;
     u64 B = 0, n = 0, nb = 0;
     const u64* off = nullptr;
     ZSTD_DDict* dd = nullptr;
@@ -66,6 +68,8 @@ struct ZBlocks {
         return e.buf;
     }
     void copy(u64 pos, u64 len, std::string& out) const {
+        if (events)
+            return events->copy(pos, len, out);
         u64 e = std::min(n, pos + len);
         while (pos < e) {
             const std::string& blk = block(pos / B);
@@ -120,6 +124,43 @@ struct TextStore {
         z->open(name, ram);
         paths = z->paths;
     }
+    u64 add_events(const std::string& name, bool ram, const u64* docs, u64 count, u64 bytes, bool packed) {
+        z = new ZBlocks();
+        z->events = std::make_unique<ArchivedEvents>();
+        auto& x = *z->events;
+        x.open(name, ram, docs, count, bytes, packed);
+        z->n = bytes;
+        const u64 sum = x.h->raw_sum;
+        paths = {name + ".eix", name + ".ev"};
+        // In packed mode open_file has already read and verified both physical
+        // files. Retain the shared mappings and resolve template edits on use.
+        if (ram && !packed) {
+            auto r = std::make_unique<Region>();
+            r->n = bytes;
+            r->p = big_alloc(bytes);
+            std::atomic<bool> failed{false};
+#pragma omp parallel for num_threads(24) schedule(dynamic, 256)
+            for (u64 d = 0; d < count; d++)
+                try {
+                    x.expand(d, r->p + docs[d], x.place(d));
+                } catch (...) {
+                    failed = true;
+                }
+            if (failed)
+                throw std::runtime_error("bad event text archive");
+            std::vector<u32> crc(Sums::pages(bytes));
+#pragma omp parallel for num_threads(24)
+            for (u64 i = 0; i < crc.size(); ++i)
+                crc[i] = page_sum(r->p + i * SUM_PAGE, std::min(SUM_PAGE, bytes - i * SUM_PAGE));
+            if (Sums::of_many(crc.data(), crc.size() * 4) != sum)
+                throw std::runtime_error("wrong decoded event text checksum");
+            base = {0, bytes};
+            parts.push_back(r.release());
+            delete z;
+            z = nullptr;
+        }
+        return sum;
+    }
     ~TextStore() {
         for (auto* r : parts)
             delete r;
@@ -159,8 +200,11 @@ struct TextStore {
     }
     // on a disk: asks for the pages of [pos, pos + len) in the part that has pos
     void ask(u64 pos, u64 len) const {
-        if (z)
+        if (z) {
+            if (z->events)
+                z->events->ask(pos, len);
             return;
+        }
         const size_t j = part_of(pos);
         hint_pages(parts[j]->p + (pos - base[j]), std::min(len, base[j + 1] - pos));
     }
@@ -168,6 +212,8 @@ struct TextStore {
         if (pos + k > end())
             return false;
         if (z) {
+            if (z->events)
+                return z->events->eq(pos, q, k);
             std::string t;
             z->copy(pos, k, t);
             return memcmp(t.data(), q, k) == 0;

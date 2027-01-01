@@ -172,11 +172,12 @@ inline u64 Runner::stored_events(const Plan& p, Out& o, std::vector<u64>& d, std
     std::vector<Shard::Span> rows_of;  // the rare strings, whose rows are read together, as the waits then overlap
     for (auto& x : got)
         if (x.common())
-            hint_pages(x.record(s), sizeof(EvRec));  // on a disk: all at once
+            s.tree.ask_record(x.number);  // on a disk: all at once
     for (size_t i = 0; i < D().size(); i++) {
         if (!occ[i])
             continue;
-        const EvRec* r = got[i].record(s);
+        EvRec local;
+        const EvRec* r = got[i].record(s, local);
         if (p.plain && r && !q.f.dead)
             o.docs = r->docs;
         // (from memory the fields of the events are read faster than the rest of the record is decoded, about 5 us)
@@ -452,7 +453,7 @@ inline bool Runner::regex_first(Plan& p, Out& o) {
 inline bool Runner::counts_and_newest(const Plan& p, Out& o) {
     // (q.every: the newest few are no shortcut to all events; the sets give them at once)
     if (!(p.sets && !p.force && q.k && p.alone && !p.plain && !q.every && D().size() == 1 && C.counts &&
-          C.counts->list(got[0].record(s))))
+          C.counts->list(got[0].full_record(s))))
         return false;
     ByClass k;
     if (!by_class(p.group, k))
@@ -475,7 +476,7 @@ inline bool Runner::counts_and_newest(const Plan& p, Out& o) {
 // segment as in a large one, while the numbers take a few microseconds.
 inline bool Runner::nothing_passes(const Plan& p) const {
     if (!(q.probe && !p.all && !p.force && E->h && q.k && p.alone && !p.plain && !q.every && q.rank.empty() &&
-          D().size() == 1 && C.counts && C.counts->list(got[0].record(s))))
+          D().size() == 1 && C.counts && C.counts->list(got[0].full_record(s))))
         return false;
     ByClass k;
     if (!by_class(nullptr, k))
@@ -847,7 +848,7 @@ inline void Runner::run(Out& o) {
         return;
     }
     if (p.plain && !p.group)
-        if (const EvRec* r = got[0].record(s)) {  // the number of events is stored too
+        if (EvRec local; const EvRec* r = got[0].record(s, local)) {  // the number of events is stored too
             o.docs = r->docs - (all ? dead_with(D()[0]) : 0);
             if (!all && q.f.dead)
                 o.docs = -1;

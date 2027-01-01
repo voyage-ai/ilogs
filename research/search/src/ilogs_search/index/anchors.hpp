@@ -1,32 +1,57 @@
-// Anchor table (an.bin, ilogs_anchor): select a position by content in each K + W - 1 byte window.
-// The table is keyed by the hash of all K bytes at that position. A long pattern holds an anchor wherever it
-// occurs, so its occurrences are among the positions of its rarest anchor, and are found by comparing the text there.
-// Layout: header; directory of 2^b buckets (how many strings with several positions and with one come before each);
-// the buckets, each in one piece; the lists. A bucket of S strings with several positions and O with one:
-//   the first 8 bits of the fingerprints (the 12 hash bits below the bucket) of the S, then of the O, each sorted
-//   S times 10 bytes: the first position (36 bits), the last 4 bits of the fingerprint; 36 bits more, 4 bits for the
-//                     number of positions (count_of)
-//   O times 5 bytes: the position, the last 4 bits of the fingerprint
-// so a string with several takes 11 bytes, one with one 6, and a bucket starts at 11 and 6 times the directory's
-// numbers. Repeated text makes most strings occur several times, and the positions of many of them differ by the same
-// amounts, so these are stored once for all strings that share them. The 36 bits more are the place of this list, or
-// the second position minus the first for a string with two. A list: the number of positions (u16) if the 4 bits do not
-// tell it | per position after the first 2 bits, how many bytes less 2 its distance to the one before takes | these
-// distances.
+// Anchor table (an.bin, ilogs_anchor). Each K + W - 1 byte window
+// selects a K-byte key. A search verifies candidates against the text.
+// Sorting and merging equal (bucket, tag) pairs retains every candidate.
+// Too many candidates mark the key for the exact suffix search.
+//
+// Header, directory, buckets, then lists of position differences.
+// In each bucket, near pairs first, other multis second, singletons last:
+//   one byte per tag, one upper nibble per first position (pad to a byte),
+//   one low u32 per first position, three bytes per near pair's step,
+//   five bytes per other multi: high four give the count code, low
+//   36 give either a step for a pair or a byte offset into the lists.
+// All positions remain exact through bit 35. Lists with identical
+// differences share bytes. A list contains an optional u16 count,
+// a two-bit byte length minus two per gap, then each gap in 2-5 bytes.
 #pragma once
 #include <unistd.h>
 #include "core/files.hpp"
 
 namespace ilogs_search {
 
-constexpr u64 AN_MAGIC = 0x3772686e61787366ULL;            // "fsxanhr7"
+constexpr u64 AN_MAGIC = 0x5272686e61787366ULL;            // "fsxanhrR"
 constexpr u64 AN_M36 = (1ULL << 36) - 1, AN_MOST = 65534;  // AN_MOST: the highest limit of positions per string
+constexpr u64 AN_MAGIC_WIDE = 0x5372686e61787366ULL;
+struct AnWide {
+    u64 offset;
+    u16 multi, single, pairs, unused;
+};
+// One base address per eight buckets. In each pair of bytes,
+// the low 5 and 6 bits count multis and singles. The remaining 5
+// count near pairs, a subset of multis. The builder selects AnWide
+// whenever an individual field or group sum would overflow. Each
+// wide count is at most 256, since fingerprints have eight bits.
+struct AnGroup {
+    static constexpr u32 COUNT = 8;
+    u64 base, multi, single;
+    static constexpr u64 M = 0x1f1f1f1f1f1f1f1fULL, S = 0x3f3f3f3f3f3f3f3fULL;
+    static u64 brief(u64 a, u64 b) { return ((a & ~M) >> 5) | ((b & ~S) >> 3); }
+    // The high byte of this product sums all bytes when their sum
+    // fits a byte. For each bucket with an odd population, charge one
+    // extra nibble so that the next bucket starts on a byte boundary.
+    static u32 sum(u64 x) { return (x * 0x0101010101010101ULL) >> 56; }
+    u64 offset(u32 shift) const {
+        const u64 a = _bzhi_u64(multi, shift), b = _bzhi_u64(single, shift);
+        const u32 m = sum(a & M), s = sum(b & S), p = sum(brief(a, b));
+        const u32 pad = __builtin_popcountll((a ^ b) & 0x0101010101010101ULL);
+        return base + 10 * m + 5 * s + (m + s + pad) / 2 - 2 * p;
+    }
+};
 struct AnHeader {
     // nent: positions of all strings (at most lim + 1 each); units: bytes of the lists
     u64 magic = AN_MAGIC, k = 0, w = 0, b = 0, nent = 0, lim = 0, all = 0, multi = 0, single = 0, units = 0;
 };
 struct AnBucket {
-    u32 multi, single;  // strings before this bucket
+    u32 multi, single, pairs;  // strings before this bucket
 };
 static inline u64 an_hash(const u8* p, u32 K) {  // order of the strings
     u64 a, b;
@@ -218,21 +243,32 @@ template <class F> static inline void an_each(const u8* p, u64 n, u32 K, u32 W, 
         }
     }
 }
-static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>& out, bool legacy = false) {
+static inline void an_select(const u8* p, u64 n, u32 K, u32 W, std::vector<u32>& out) {
     out.clear();
+    if (n == 47 && K == 26 && W == 22) {
+        const auto lane = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+        const auto block = [&](u32 i) {
+            const auto hash = an_short16(p + i, n - i);
+            const auto index = _mm512_add_epi32(lane, _mm512_set1_epi32(i));
+            return _mm512_or_si512(_mm512_and_si512(hash, _mm512_set1_epi32(~2047)), index);
+        };
+        const auto best = _mm512_min_epu32(block(0), block(16));
+        const auto total = _mm512_mask_min_epu32(best, 0xfff, best, block(32));
+        const u32 winner = _mm512_reduce_min_epu32(total) & 2047;
+        out.push_back(winner >= 22 ? winner - 22 : winner);
+        return;
+    }
     auto emit = [&](u64 at, u64) {
         out.push_back((u32)at);
     };
-    if (legacy)
-        an_original(p, n, K, W, emit);
-    else
-        an_each(p, n, K, W, emit);
+    an_each(p, n, K, W, emit);
 }
 
 struct Anchors {
     Region file;
     const AnHeader* header = nullptr;
-    const AnBucket* buckets = nullptr;
+    const AnGroup* groups = nullptr;
+    const AnWide* wide = nullptr;
     const u8 *strings = nullptr, *lists = nullptr;
 
     void open(const std::string& dir, bool ram) {
@@ -240,11 +276,26 @@ struct Anchors {
             return;
         file.open_file(dir + "/an.bin", ram);
         header = (const AnHeader*)file.held(0, sizeof(AnHeader));
-        if (header->magic != AN_MAGIC && header->magic != 0x3372686e61787366ULL)
+        if (header->magic != AN_MAGIC && header->magic != AN_MAGIC_WIDE)
             throw std::runtime_error("an.bin of an older layout (build it again with ilogs_anchor): " + dir);
-        buckets = (const AnBucket*)(file.p + sizeof(AnHeader));
-        strings = (const u8*)(buckets + (1ULL << header->b) + 1);
-        lists = strings + table_bytes(header->multi, header->single);
+        if (header->b < 8 || header->b > 31 || header->units > file.n - sizeof(AnHeader))
+            throw std::runtime_error("invalid anchor directory: " + dir);
+        const u8* data = file.p + sizeof(AnHeader);
+        groups = nullptr;
+        wide = nullptr;
+        const u64 count = 1ULL << header->b;
+        const u64 directory =
+            header->magic == AN_MAGIC_WIDE ? count * sizeof(AnWide) : count / AnGroup::COUNT * sizeof(AnGroup);
+        if (file.n - header->units < sizeof(AnHeader) + directory + 8)
+            throw std::runtime_error("truncated anchor directory: " + dir);
+        if (header->magic == AN_MAGIC_WIDE) {
+            wide = (const AnWide*)data;
+            strings = data + count * sizeof(AnWide);
+        } else {
+            groups = (const AnGroup*)data;
+            strings = data + count / AnGroup::COUNT * sizeof(AnGroup);
+        }
+        lists = file.p + file.n - 8 - header->units;
     }
     explicit operator bool() const { return header; }
     // the shortest pattern that surely holds an anchor
@@ -254,10 +305,11 @@ struct Anchors {
         memcpy(&v, p, 5);
         return v;
     }
-    static constexpr u32 MULTI = 11, SINGLE = 6, FP_BITS = 12;  // bytes per string
-    // the buckets before a place with so many strings before it, and all of them
-    static u64 place(u64 multi, u64 single) { return MULTI * multi + SINGLE * single; }
-    static u64 table_bytes(u64 multi, u64 single) { return (place(multi, single) + 7) / 8 * 8; }
+    static constexpr u32 MULTI = 10, SINGLE = 5, FP_BITS = 8;  // bytes per string
+    // The byte size of one bucket.
+    static u64 place(u64 multi, u64 single, u64 pairs) {
+        return MULTI * multi + SINGLE * single + (multi + single + 1) / 2 - 2 * pairs;
+    }
     // The number of positions in 4 bits: itself up to 12, or the first of 64, 256 and AN_MOST that is not less (the
     // list starts with the number then); 0: more than the limit
     static u32 count_code(u64 n) { return n <= 12 ? (u32)n : n <= 64 ? 13 : n <= 256 ? 14 : 15; }
@@ -335,7 +387,7 @@ struct Anchors {
         const size_t A = std::min<size_t>(
             m, std::max<size_t>(g_params.anchor_bytes,
                                 K + header->w - 1));  // the first bytes give enough anchors for most patterns
-        an_select(q, A, K, (u32)header->w, sel, header->magic != AN_MAGIC);
+        an_select(q, A, K, (u32)header->w, sel);
         r1 = Run();
         r2 = Run();
         r1.n = r2.n = ~0u;
@@ -351,7 +403,7 @@ struct Anchors {
                 done = 0;
                 round = 0;
                 const size_t from = A - (K + header->w - 2), len = std::min<size_t>(m - from, 512);
-                an_select(q + from, len, K, (u32)header->w, sel, header->magic != AN_MAGIC);
+                an_select(q + from, len, K, (u32)header->w, sel);
                 na = (u32)sel.size();
                 for (u32& x : sel)
                     x += (u32)from;
@@ -359,7 +411,7 @@ struct Anchors {
             struct {
                 u64 x;
                 const u8* at;
-                u32 fp, off, nm, ns;
+                u32 fp, off, nm, ns, pairs;
             } p[G];
             u32 np = 0;
             const u32 st = std::max<u32>(1, na / G);
@@ -368,17 +420,33 @@ struct Anchors {
                 p[np].x = h >> (64 - b);
                 p[np].fp = (u32)(h >> (64 - FP_BITS - b)) & ((1u << FP_BITS) - 1);
                 p[np].off = sel[x];
-                hint(buckets + p[np].x);
+                if (groups)
+                    hint(groups + p[np].x / AnGroup::COUNT);
+                else
+                    hint(wide + p[np].x);
                 np++;
             }
             done += np;
             for (u32 i = 0; i < np; i++) {  // the whole bucket: about 120 bytes
-                const AnBucket a = buckets[p[i].x], e = buckets[p[i].x + 1];
-                p[i].nm = e.multi - a.multi;
-                p[i].ns = e.single - a.single;
-                p[i].at = strings + place(a.multi, a.single);
-                also_read(&buckets[p[i].x + 1]);
-                const u32 len = (u32)place(p[i].nm, p[i].ns);
+                const u64 index = p[i].x;
+                if (groups) {
+                    const auto* a = groups + index / AnGroup::COUNT;
+                    also_read(a);
+                    also_read((const u8*)(a + 1) - 1);
+                    const u32 shift = (index % AnGroup::COUNT) * 8;
+                    p[i].nm = (a->multi >> shift) & 31;
+                    p[i].ns = (a->single >> shift) & 63;
+                    p[i].pairs = (AnGroup::brief(a->multi, a->single) >> shift) & 31;
+                    p[i].at = strings + a->offset(shift);
+                } else {
+                    const auto* a = wide + index;
+                    also_read(a);
+                    p[i].nm = a->multi;
+                    p[i].ns = a->single;
+                    p[i].pairs = a->pairs;
+                    p[i].at = strings + a->offset;
+                }
+                const u32 len = (u32)place(p[i].nm, p[i].ns, p[i].pairs);
                 if (len) {
                     hint_pages(p[i].at, len);
                     hint(p[i].at);
@@ -392,18 +460,23 @@ struct Anchors {
             for (u32 i = 0; i < np; i++) {
                 Run& r = found[i];
                 r.off = p[i].off;
-                const u32 nm = p[i].nm, nb = nm + p[i].ns, last = p[i].fp & 15;
-                const u8* const z = p[i].at + nb;
+                const u32 nm = p[i].nm, nb = nm + p[i].ns;
+                const u8* const upper = p[i].at + nb;
+                const u8* const z = upper + (nb + 1) / 2;
                 for (u32 a = 0; a < nb && !r.n; a += 64)
-                    for (u64 eq = like(p[i].at, a, nb, (u8)(p[i].fp >> 4)); eq; eq &= eq - 1) {
+                    for (u64 eq = like(p[i].at, a, nb, (u8)p[i].fp); eq; eq &= eq - 1) {
                         const u32 y = a + (u32)__builtin_ctzll(eq);
-                        const u64 v = unit(y < nm ? z + 10 * y : z + 10 * nm + 5 * (y - nm));
-                        if (v >> 36 != last)
-                            continue;
-                        r.first = v & AN_M36;
+                        u32 low;
+                        memcpy(&low, z + 4ULL * y, 4);
+                        const u32 hi = (upper[y / 2] >> (4 * (y & 1))) & 15;
+                        r.first = low | ((u64)hi << 32);
                         r.n = 1;
-                        if (y < nm) {
-                            const u64 w = unit(z + 10 * y + 5);
+                        const u8* payload = z + 4 * nb;
+                        if (y < p[i].pairs) {
+                            r.n = 2;
+                            memcpy(&r.step, payload + 3 * y, 3);
+                        } else if (y < nm) {
+                            const u64 w = unit(payload + 5 * y - 2 * p[i].pairs);
                             const u32 c = (u32)(w >> 36);
                             r.n = c ? count_of(c, lim - 1) : lim;  // 0: too common
                             r.counted = c > 12;

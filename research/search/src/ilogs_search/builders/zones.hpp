@@ -133,6 +133,26 @@ struct ZoneSet {
         u32 n = 0;  // events, if raw
     };
     std::vector<Zone> z;
+    // A prefix can have events in only a few sessions. Walk the occupied
+    // zones in event order without rescanning all of its empty zones.
+    std::vector<u64> active;
+    size_t occupied = 0;
+    void note(u64 i) {
+        if (active.empty())
+            active.resize((z.size() + 63) / 64);
+        active[i >> 6] |= 1ULL << (i & 63);
+        ++occupied;
+    }
+    template <class F> void each(F f) {
+        for (u64 j = 0; j < active.size(); j++)
+            for (u64 b = active[j]; b; b &= b - 1)
+                f(j * 64 + __builtin_ctzll(b));
+    }
+    void reset_bits() {
+        std::fill(active.begin(), active.end(), 0);
+        occupied = 0;
+        all.reset();
+    }
     RawSet all;  // the whole set as it was last written, if nothing changed since
     void add(const u32* d, size_t n, ZonePool& pool) {  // memory is asked for ahead: first the zone, then its word
         if (n)
@@ -143,28 +163,40 @@ struct ZoneSet {
             if (i + 16 < n)
                 __builtin_prefetch(z[d[i + 16] >> 12].w + (d[i + 16] >> 6 & 63), 1);
             Zone& x = z[d[i] >> 12];
-            if (!x.w)
+            if (!x.w) {
+                note(d[i] >> 12);
                 x.w = pool.get();
+            }
             x.w[d[i] >> 6 & 63] |= 1ULL << (d[i] & 63);
             x.raw = nullptr;
         }
     }
     // all of it to `to`; it is empty then
     void move_to(ZoneSet& to, ZonePool& pool) {
-        bool same = all != nullptr;  // `to` becomes this set
-        for (size_t i = 0; i < z.size(); i++) {
+        // Merge the smaller set into the larger one. When the smaller
+        // set was a subset, its parent already has the right packed copy.
+        if (occupied > to.occupied && to.occupied)
+            std::swap(*this, to);
+        if (!to.occupied) {
+            std::swap(z, to.z);
+            std::swap(active, to.active);
+            std::swap(occupied, to.occupied);
+            to.all = std::move(all);
+            return;
+        }
+        bool same = all != nullptr, same_parent = to.all != nullptr;
+        each([&](u64 i) {
             Zone &a = z[i], &b = to.z[i];
-            if (!a.w) {
-                same &= !b.w;
-                continue;
-            }
             if (!b.w) {
+                same_parent = false;
+                to.note(i);
                 b = a;
                 a = Zone();
-                continue;
+                return;
             }
             const u32 in_b = missing(b.w, a.w), in_a = missing(a.w, b.w);
             if (in_b) {
+                same_parent = false;
                 if (!in_a && a.raw)
                     std::swap(a, b);
                 else {
@@ -176,37 +208,36 @@ struct ZoneSet {
             same &= !in_a;
             pool.put(a.w);
             a = Zone();
-        }
-        to.all = same ? all : nullptr;
-        all.reset();
+        });
+        // If the union has any extra zone it cannot be identical to this set.
+        if (!same_parent)
+            to.all = same && to.occupied == occupied ? all : nullptr;
+        reset_bits();
     }
     void clear(ZonePool& pool) {
-        for (Zone& a : z)
-            if (a.w) {
-                pool.put(a.w);
-                a = Zone();
-            }
-        all.reset();
+        each([&](u64 i) {
+            pool.put(z[i].w);
+            z[i] = Zone();
+        });
+        reset_bits();
     }
     RawSet packed(u64 events, Memory::Part& part, KnownSets& known) {
         if (all)
             return all;
         const auto o = std::make_shared<Raw>();
         u64 bytes = 0;
-        for (u64 i = 0; i < z.size(); i++)
-            if (Zone& x = z[i]; x.w) {
-                if (!x.raw)
-                    x.n = ones(x.w);
-                o->docs += x.n;
-                bytes += Sets::raw_bytes(x.n, events_of(i, events));
-            }
+        each([&](u64 i) {
+            Zone& x = z[i];
+            if (!x.raw)
+                x.n = ones(x.w);
+            o->docs += x.n;
+            bytes += Sets::raw_bytes(x.n, events_of(i, events));
+        });
         const u64 counts = (z.size() * 2 + 64 + 63) / 64 * 64;
         u8* const place = part.get(counts + (bytes + 64 + 63) / 64 * 64);
         uint16_t* const c = (uint16_t*)place;
         memset(place, 0, counts);
-        for (u64 i = 0; i < z.size(); i++)
-            if (z[i].w)
-                c[i] = (uint16_t)z[i].n;
+
         u8* at = place + counts;
         o->c = c;
         o->d = at;
@@ -217,26 +248,41 @@ struct ZoneSet {
             from = to = nullptr;
         };
         u64 h = o->docs;
-        for (u64 i = 0; i < z.size(); i++)
-            if (Zone& x = z[i]; x.w) {
-                const u32 of = events_of(i, events), k = Sets::raw_bytes(x.n, of);
-                if (x.raw != to || !to) {
-                    if (to)
-                        copy();
-                    from = to = x.raw;
-                }
-                if (x.raw)
-                    to += k;
-                else
-                    put_raw(x.w, x.n, of, at);
-                x.raw = at;
-                at += k;
-                h = ht_mix(h, i << 16 | x.n);
+        each([&](u64 i) {
+            Zone& x = z[i];
+            c[i] = (uint16_t)x.n;
+            const u32 of = events_of(i, events), k = Sets::raw_bytes(x.n, of);
+            if (x.raw != to || !to) {
+                if (to)
+                    copy();
+                from = to = x.raw;
             }
+            if (x.raw)
+                to += k;
+            else
+                put_raw(x.w, x.n, of, at);
+            x.raw = at;
+            at += k;
+            h = ht_mix(h, i << 16 | x.n);
+        });
         if (to)
             copy();
         memset(at, 0, 64);
-        for (u64 j = 0; j < bytes; j += 8) {
+        // The hash only selects candidates. Equal counts and payload
+        // bytes are still checked before a set can be reused.
+        u64 j = 0;
+        if (bytes >= 32) {
+            u64 x[4] = {1, 3, 5, 7};
+            for (; j + 32 <= bytes; j += 32) {
+                u64 w[4];
+                memcpy(w, o->d + j, sizeof(w));
+                for (int i = 0; i < 4; i++)
+                    x[i] = ht_mix(x[i], w[i]);
+            }
+            for (u64 v : x)
+                h = ht_mix(h, v);
+        }
+        for (; j < bytes; j += 8) {
             u64 x;
             memcpy(&x, &o->d[j], 8);
             h = ht_mix(h, x);
@@ -244,9 +290,7 @@ struct ZoneSet {
         o->hash = h;
         all = known.first(o, z.size());
         if (all != o) {
-            for (Zone& x : z)
-                if (x.w)
-                    x.raw = all->d + (x.raw - o->d);
+            each([&](u64 i) { z[i].raw = all->d + (z[i].raw - o->d); });
             part.give_back(place);
         }
         return all;
@@ -261,8 +305,10 @@ struct ZoneSet {
                 memcpy(t, &r.d[at], b);
                 Sets::raw(t, c, of, x);
                 at += b;
-                if (!z[i].w)
+                if (!z[i].w) {
+                    note(i);
                     z[i].w = pool.get();
+                }
                 z[i].raw = nullptr;
                 for (int k = 0; k < 64; k++)
                     z[i].w[k] |= x[k];

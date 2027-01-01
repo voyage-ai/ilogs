@@ -13,6 +13,7 @@
 #include <atomic>
 #include <functional>
 #include <future>
+#include <numeric>
 #include <parallel/algorithm>
 
 namespace ilogs_search {
@@ -183,8 +184,8 @@ static inline void write_paths(const std::string& dir, const Shard& s, const Nod
     printf("[stat] %zu roots, %zu pages, %zu stored of %lu path nodes\n", roots, pages.size(), pool.size(), used);
 }
 
-static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& listed, HtSlot* HS, u64 ns,
-                      std::vector<uint32_t>& node_of, int threads) {
+static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& listed, HtSlim* HS, u64 ns,
+                      std::vector<HtSlot>& overflow, std::vector<uint32_t>& node_of, int threads) {
     const bool compress_paths = deep_paths(s, v);
     const bool events = !node_of.empty();
     u64 bad = 0;
@@ -217,7 +218,7 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
             s.text.copy(x.pos, std::max(f1, f2), tmp);
             for (int k = 0; k < (f1 == f2 ? 1 : 2); k++) {
                 const u64 h = ht_hash((const u8*)tmp.data(), k ? f2 : f1), y = reduce(h, ns);
-                keys[nk++] = {h, y, deep[i]};
+                keys[nk++] = {(u64)HtSlim::tag(h) | ((u64)(!k) << 16), y, deep[i]};
                 __builtin_prefetch(HS + y, 1);
                 if (events)
                     __builtin_prefetch(&node_of[y], 1);
@@ -227,19 +228,47 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
             const u32 node = keys[k].node;
             const N& x = v[node];
             const u64 h = keys[k].h, cnt = x.hi - x.lo;
-            const HtSlot z{((h & ((1ULL << 30) - 1)) << 34) | ((u64)x.d << 21) | ((u64)above(x, listed[node]) << 8) |
-                               (cnt >> 28),
-                           ((cnt & ((1ULL << 28) - 1)) << 36) | x.pos};
+            const u32 pd = above(x, listed[node]);
+            // The assigned slot cannot have ctrl=0. Depth one always
+            // has only the shorter key and sets bit 12.
+            const u32 word = ((u32)(h & 65535) << 16) | ((u32)(h >> 16) << 12) | (x.d - 1);
+            u64 body = 0;
+            if (cnt < 65536) {
+                body = x.pos | (cnt << 36) | ((u64)pd << 52);
+            } else {
+                const HtSlot extra{((h & 65535) << 34) | ((u64)x.d << 21) | ((u64)pd << 8) | (cnt >> 28),
+                                   (cnt << 36) | x.pos};
+#pragma omp critical(ht_overflow)
+                {
+                    body = overflow.size();
+                    overflow.push_back(extra);
+                }
+            }
             u64 tried = 0;
             for (u64 y = keys[k].slot;; y = y + 1 == ns ? 0 : y + 1) {
-                u64 zero = 0;
+                u32 zero = 0;
                 if (tried++ == ns) {  // never with a table of zeros that has a slot per key
                     fprintf(stderr, "ilogs_heavy: no free slot among %llu\n", (unsigned long long)ns);
                     abort();
                 }
-                if (!HS[y].a &&
-                    __atomic_compare_exchange_n(&HS[y].a, &zero, z.a, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                    HS[y].b = z.b;
+                const u32 entry = word | ((u32)(tried == 1) << 13);
+                if (!__atomic_load_n(&HS[y].ctrl, __ATOMIC_RELAXED) &&
+                    __atomic_compare_exchange_n(&HS[y].ctrl, &zero, entry, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                    if (tried > 1) {
+                        // Home must already be occupied. Keys with that
+                        // home only raise its reach, never change its payload.
+                        u32* home = &HS[keys[k].slot].ctrl;
+                        const u32 code = HtSlim::distance(tried - 1);
+                        u32 was = __atomic_load_n(home, __ATOMIC_RELAXED);
+                        while (HtSlim::reach(was) < code) {
+                            const u32 next = (was & ~(7u << 13)) | (code << 13);
+                            if (__atomic_compare_exchange_n(home, &was, next, false, __ATOMIC_RELAXED,
+                                                            __ATOMIC_RELAXED))
+                                break;
+                        }
+                    }
+                    HS[y].lo = (u32)body;
+                    HS[y].hi = (u32)(body >> 32);
                     if (events)
                         node_of[y] = node;
                     break;
@@ -250,9 +279,12 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
     return bad;
 }
 
-static bool write_tree(const std::string& fn, const HtHeader& hd, const HtSlot* HS) {
+static bool write_tree(const std::string& fn, const HtHeader& hd, const HtSlim* HS,
+                       const std::vector<HtSlot>& overflow) {
     FILE* g = fopen((fn + ".tmp").c_str(), "wb");
-    bool ok = g && fwrite(&hd, sizeof(hd), 1, g) == 1 && fwrite(HS, sizeof(HtSlot), hd.nslots, g) == hd.nslots;
+    bool ok = g && fwrite(&hd, sizeof(hd), 1, g) == 1 && fwrite(HS, sizeof(HtSlim), hd.nslots, g) == hd.nslots;
+    if (!overflow.empty())
+        ok = ok && fwrite(overflow.data(), sizeof(HtSlot), overflow.size(), g) == overflow.size();
     ok = g && fclose(g) == 0 && ok;
     return ok && !rename((fn + ".tmp").c_str(), fn.c_str());
 }
@@ -360,6 +392,72 @@ struct TreeCalls {
     std::function<void(u64, u32*, u64)> inspect;
 };
 
+// If every row of a string has the same preceding ordinary byte,
+// moving left by one byte is a bijection to the extended string's
+// rows, preserving their order and events. Keep one membership set.
+struct ReusedSets {
+    Frequent keep;
+    std::vector<u32> number;
+    ReusedSets(const Shard& s, const Nodes& v, const Frequent& original, int threads) {
+        const u64 n = original.size();
+        const auto get = [&](u32 i) -> const N& {
+            return v[original.node[i]];
+        };
+        std::vector<u32> longer(n, NONE);
+#pragma omp parallel for schedule(dynamic, 256) num_threads(threads)
+        for (u64 i = 0; i < n; i++) {
+            const N& x = get(i);
+            u64 a = x.lo, b = x.hi;
+            if (a >= b || b > s.h.C[0xFA])
+                continue;
+            const u8 c = s.bwt.sym(a);
+            if (c >= 0xFA)
+                continue;
+            s.bstep(c, a, b);
+            if (b - a != x.hi - x.lo)
+                continue;
+            const auto it = std::lower_bound(original.node.begin(), original.node.end(), a, [&](u32 j, u64 start) {
+                return v[j].lo < start || (v[j].lo == start && v[j].hi > b);
+            });
+            if (it == original.node.end())
+                continue;
+            const N& y = v[*it];
+            if (y.lo == a && y.hi == b && x.d < y.d)
+                longer[i] = (u32)(it - original.node.begin());
+        }
+        // Always point to a strictly shorter suffix. Its rows have
+        // equal multiplicity and it cannot point back to this node.
+        std::vector<u32> owner(n);
+        std::iota(owner.begin(), owner.end(), 0u);
+        for (u64 i = 0; i < n; i++)
+            if (longer[i] != NONE)
+                owner[longer[i]] = (u32)i;
+        number.resize(n);
+        for (u64 i = 0; i < n; i++)
+            if (owner[i] == i) {
+                number[i] = (u32)keep.size();
+                keep.node.push_back(original.node[i]);
+            }
+        for (u64 i = 0; i < n; i++) {
+            u32 j = owner[i];
+            while (owner[j] != j)
+                j = owner[j];
+            owner[i] = j;
+            number[i] = number[j];
+        }
+    }
+    void restore(std::vector<RawSet>& values) const {
+        // The writer still receives the original set for every node,
+        // in the original order, including all skipped longer strings.
+        if (values.size() == number.size())
+            return;
+        std::vector<RawSet> all(number.size());
+        for (u64 i = 0; i < number.size(); i++)
+            all[i] = values[number[i]];
+        values.swap(all);
+    }
+};
+
 // What the pass over the rows gives: ev.bin (the events of every node, equal records once), counts.bin, sets.bin and
 // near.bin, and from the nodes and `few`, the strings of fewer rows, listed.bin and starts.bin. node_of: the node of
 // every slot of the table; in_tree: how many nodes it has
@@ -388,9 +486,11 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
         fflush(stdout);
     }
     const double t0 = now();
-    RowPass<Nodes> pass(s, v, par, facts, counted, with_set, opt.full_docs, threads);
+    const ReusedSets reuse(s, v, with_set, threads);
+    RowPass<Nodes> pass(s, v, par, facts, counted, reuse.keep, opt.full_docs, threads);
     pass.inspect = call.inspect;
     pass.run(threads);
+    reuse.restore(pass.sets);
     call.passed();
     const double t1 = now();
     printf("{\"kinds\": %zu, \"classes\": %u, \"groups\": %lu, \"rows_s\": %.1f}\n", facts.kinds.size(), facts.classes,
@@ -419,6 +519,15 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     }
     std::vector<u32> number;  // of the record of every node
     unique_records(pass.rec, full, number, threads);
+    // Remap every reference before emitting the tree, list or path
+    // directories. The trailing sentinel in number has no record.
+    EvPool pool(pass.rec, threads);
+    decltype(pass.rec)(0).swap(pass.rec);
+#pragma omp parallel for schedule(static) num_threads(threads)
+    for (u64 i = 0; i < before; i++)
+        if (!(number[i] & HeavyTree::FULL))
+            number[i] = pool.at[number[i]];
+    std::vector<u32>().swap(pool.at);
     write_paths(dir, s, v, par, number);
     std::vector<u32>().swap(full);
 #pragma omp parallel for schedule(static) num_threads(threads)
@@ -428,14 +537,14 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     about.full_at = counts.at_data;
     about.full_shift = counts.shift;
     about.full_bytes = counts.bytes;
-    std::future<bool> events = std::async(
-        std::launch::async, [&] { return write_events(dir + "/ev.bin", in_tree, pass.rec, node_of, about); });
+    std::future<bool> events =
+        std::async(std::launch::async, [&] { return write_events(dir + "/ev.bin", in_tree, pool, node_of, about); });
     const double t2 = now();
     const auto events_of = [&](u32 x) {
         return x & HeavyTree::FULL ? ((const EvRec*)&packed.data[(u64)(x & ~HeavyTree::FULL) << packed.shift])->docs
-                                   : pass.rec[x].docs;
+                                   : pool.docs(x);
     };
-    write_listed(dir + "/listed.bin", dir + "/starts.bin", s, v, par, number, events_of, pass.rec.size(), few, threads);
+    write_listed(dir + "/listed.bin", dir + "/starts.bin", s, v, par, number, events_of, pool.units, few, threads);
     const double t3 = now();
     call.rows_read();
     sets.get();
@@ -443,12 +552,12 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     if (!events.get())
         throw std::runtime_error("write ev.bin failed");
     call.written();
-    printf("{\"records\": %lu, \"different\": %lu, \"counts_events_s\": %.1f, \"listed_s\": %.1f, ", before,
-           pass.rec.size(), t2 - t1, t3 - t2);
+    printf("{\"records\": %lu, \"different\": %lu, \"counts_events_s\": %.1f, \"listed_s\": %.1f, ", before, pool.count,
+           t2 - t1, t3 - t2);
     printf("\"then_waited_s\": %.1f}\n", now() - t3);
 }
 
-// slots of the table: a node has one or two keys, and three of four slots are used. nodes: how many it has
+// slots of the table: a node has one or two keys, and six of seven slots are used. nodes: how many it has
 static u64 slots_for(const Nodes& v, const std::vector<u8>& listed, u64& nodes, int threads, bool paths) {
     u64 keys = 0, n = 0;
 #pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : keys, n)
@@ -459,7 +568,7 @@ static u64 slots_for(const Nodes& v, const std::vector<u8>& listed, u64& nodes, 
             n++;
         }
     nodes = n;
-    return std::max<u64>(1024, keys + keys / 3);
+    return std::max<u64>(1024, keys + keys / 6);
 }
 
 // ht.bin and, with opt.events, the files of write_events_of_rows, from the nodes v (in any order). s is as after
@@ -487,14 +596,16 @@ static void write_tree_files(const std::string& dir, Shard& s, Nodes v, Items<Sm
     hd.maxd = MD;
     hd.any_size = 1;
     hd.above = Listing::LONG;
-    BigArray<HtSlot> table(ns);
-    HtSlot* const HS = &table[0];
-    std::vector<uint32_t> node_of(opt.events ? ns : 0, 0);
+    BigArray<HtSlim> table(ns);
+    std::vector<HtSlot> overflow;
+    std::vector<u32> node_of(opt.events ? ns : 0, 0);
     unlink((dir + "/ev.bin").c_str());
-    const u64 bad = fill_slots(s, v, listed, HS, ns, node_of, threads);
+    const u64 bad = fill_slots(s, v, listed, &table[0], ns, overflow, node_of, threads);
+    hd.pad = overflow.size();
     std::vector<u8>().swap(listed);
     const double t3 = now();
-    std::future<bool> tree = std::async(std::launch::async, [&] { return write_tree(dir + "/ht.bin", hd, HS); });
+    std::future<bool> tree =
+        std::async(std::launch::async, [&] { return write_tree(dir + "/ht.bin", hd, &table[0], overflow); });
     double t4 = t3;
     if (opt.events) {
         const auto have = fields.get();
@@ -513,8 +624,8 @@ static void write_tree_files(const std::string& dir, Shard& s, Nodes v, Items<Sm
     printf("{\"ht_nodes\": %llu, \"slots\": %llu, \"bytes\": %llu, \"left_out\": %llu, \"sort_parents_s\": %.1f, "
            "\"locate_hash_s\": %.1f, \"waited_s\": %.1f, \"write_s\": %.1f, \"seconds\": %.1f}\n",
            (unsigned long long)hd.nnodes, (unsigned long long)ns,
-           (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlot)), (unsigned long long)bad, t2 - t1, t3 - t2, t4 - t3,
-           now() - t4, now() - t1);
+           (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlim) + overflow.size() * sizeof(HtSlot)),
+           (unsigned long long)bad, t2 - t1, t3 - t2, t4 - t3, now() - t4, now() - t1);
 }
 
 }  // namespace ilogs_search

@@ -25,7 +25,7 @@ static inline u32 ones(const u64* m) {
         c = _mm512_add_epi64(c, _mm512_popcnt_epi64(_mm512_loadu_si512(m + i)));
     return (u32)_mm512_reduce_add_epi64(c);
 }
-constexpr u64 ST_MAGIC = 0x34737465736c69ULL;  // "ilsets4"
+constexpr u64 ST_MAGIC = 0x37737465736c69ULL;  // "ilsets7"
 struct StHeader {
     u64 magic, n, ndocs, ntop, nsets, at_sets, at_dir, at_data, bytes;
 };  // then ntop x StTop; places in the file
@@ -279,9 +279,24 @@ struct Sets {
         dir = r.p + h->at_dir;
         d = r.p + h->at_data;
         nz = (h->ndocs + 4095) / 4096;
+        if (h->at_data > r.n || h->at_dir > h->at_data)
+            throw std::runtime_error("invalid set directory range");
+        decoded.reset(new Slot[h->nsets]);
+        // Anonymous pages are committed only on first use and returned
+        // with the segment. Cap them even after sweeping every set.
+        cache.n = std::min<u64>(64ULL << 20, r.n / 16);
+        cache.p = big_alloc(cache.n);
+        if (cache.n)
+            madvise(cache.p, cache.n, MADV_NOHUGEPAGE);
     }
     static u64 most_entries(u64 zones) { return (zones + PER - 1) / PER; }  // of a set, if it had all of them
     static u64 some_bytes(u64 zones) { return (most_entries(zones) + 127) / 128 * 2 * sizeof(StSome); }
+    // pad is zero for a flat directory. Otherwise it specifies the
+    // packed byte length before alignment. The packed layout contains
+    // occupancy bits, {mask, data offset delta} for each line present,
+    // and either 1 or 2 bytes per occupied zone on that line.
+    static u64 mask_bytes(u64 zones) { return (most_entries(zones) + 63) / 64 * 8; }
+    static u64 dir_bytes(u32 n, u32 pad) { return pad ? ((u64)pad + 31) / 32 * 32 : n * sizeof(StDir); }
     const StTop* stored(u64 lo, u64 hi) const {
         if (!h)
             return nullptr;
@@ -299,6 +314,8 @@ struct Sets {
     }
     static u32 bytes(u32 e, u32 f, u32 events) {
         const u32 c = e & 8191, p = f & 8191;
+        if (e & 32768)
+            return 4;
         switch (e >> 13) {
         case RAW:
             return raw_bytes(c, events);
@@ -331,7 +348,8 @@ struct Sets {
         l = _mm256_maskz_mov_epi16(_mm256_testn_epi16_mask(t, t), l);
         l = _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(LESS)),
                                   up(times3(_mm256_sub_epi16(p, c)), 1, 1));
-        return _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(BITS)), up(p, 7, 3));
+        l = _mm256_mask_mov_epi16(l, _mm256_cmpeq_epi16_mask(t, _mm256_set1_epi16(BITS)), up(p, 7, 3));
+        return _mm256_mask_mov_epi16(l, _mm256_movepi16_mask(e), _mm256_set1_epi16(4));
     }
     static void raw(const u8* p, u32 c, u32 all, u64* m) {  // c of a zone's events
         const u32 k = std::min(c, all - c);
@@ -348,12 +366,115 @@ struct Sets {
                 m[i] = all >= 64 * i + 64 ? ~m[i] : all <= 64 * i ? 0 : ~m[i] & ~0ULL >> (64 - (all & 63));
         }
     }
+    // Hot directories are installed once in a bounded, segment-owned
+    // region. A full cache never invalidates a live view. The view and its
+    // copies then own any further decoded directories they need.
+    struct Slot {
+        std::atomic<const u8*> p{nullptr};
+    };
+    struct Transient {
+        std::unique_ptr<u8[]> p[DEPTH + 1];
+    };
+    std::unique_ptr<Slot[]> decoded;
+    Region cache;
+    mutable Lock install;
+    mutable u64 used = 0;
+    const u8* directory(u32 set, std::shared_ptr<Transient>& transient, int depth) const {
+        const StSet& x = st[set];
+        if (!x.pad)
+            return dir + x.dir;
+        auto& slot = decoded[set].p;
+        if (const u8* ready = slot.load(std::memory_order_acquire))
+            return ready;
+        const u64 bytes = some_bytes(nz);
+        const u64 len = x.pad, bitmap = mask_bytes(nz);
+        if (x.dir > h->at_data - h->at_dir || len > h->at_data - h->at_dir - x.dir || x.ndir > most_entries(nz) ||
+            len < bitmap + 4ULL * x.ndir)
+            throw std::runtime_error("invalid set directory");
+        const u8* input = dir + x.dir;
+        if (__builtin_expect(g_on_disk, 0)) {
+            hint_pages(input, len);
+            for (u64 p = 0; p < len; p += 4096)
+                also_read(input + p);
+            also_read(input + len - 1);
+        }
+        const u64 size = bytes + x.ndir * sizeof(StDir);
+        std::unique_ptr<u8[]> tmp(new u8[size]);
+        auto* some = (StSome*)tmp.get();
+        auto* out = (StDir*)(tmp.get() + bytes);
+        u32 nlines = 0;
+        for (u64 i = 0; i < bitmap / 8; i++) {
+            const u64 mask = ((const u64*)input)[i];
+            if (i * 64 + 64 > most_entries(nz) && mask >> (most_entries(nz) % 64))
+                throw std::runtime_error("long set directory");
+            some[i] = {mask, nlines, 0};
+            nlines += __builtin_popcountll(mask);
+        }
+        if (nlines != x.ndir)
+            throw std::runtime_error("wrong set directory line count");
+        const u16* line = (const u16*)(input + bitmap);
+        const u8* p = input + bitmap + 4ULL * x.ndir;
+        u32 at = 0;
+        for (u32 i = 0; i < nlines; i++) {
+            const u32 code = *line++, delta = *line++;
+            const u16 mask = code & 16383;
+            const bool tiny = code & 16384;
+            const u32 n = __builtin_popcount(mask) * (tiny ? 1 : 2);
+            if (!mask || code >> 15 || (u64)(p - input) + n > len || delta > 512 * PER || at > UINT32_MAX - delta)
+                throw std::runtime_error("bad set directory entry");
+            at += delta;
+            out[i].at = at;
+            __m256i v;
+            if (tiny) {
+                const auto a = _mm256_cvtepu8_epi16(_mm_maskz_expandloadu_epi8(mask, p));
+                v = _mm256_or_si256(_mm256_and_si256(a, _mm256_set1_epi16(31)),
+                                    _mm256_slli_epi16(_mm256_and_si256(a, _mm256_set1_epi16(224)), 8));
+            } else
+                v = _mm256_maskz_expandloadu_epi16(mask, p);
+            _mm256_mask_storeu_epi16(out[i].e, (1u << PER) - 1, v);
+            p += n;
+        }
+        if (p != input + len)
+            throw std::runtime_error("wrong set directory size");
+        {
+            const std::lock_guard<Lock> guard(install);
+            if (const u8* ready = slot.load(std::memory_order_relaxed))
+                return ready;
+            if (size <= cache.n - used) {
+                u8* p = cache.p + used;
+                used += size;
+                memcpy(p, tmp.get(), size);
+                slot.store(p, std::memory_order_release);
+                return p;
+            }
+        }
+        if (!transient)
+            transient = std::make_shared<Transient>();
+        transient->p[depth] = std::move(tmp);
+        return transient->p[depth].get();
+    }
     // the set of one string, zone by zone
     struct View {
+        std::shared_ptr<Transient> transient;
+        const u8* base = nullptr;
+        // Shared residuals are a single backward step to literal bytes. Their
+        // meaning is local to the current set and its original parent.
+        const u8* resolve(const u8* p) const {
+            u32 delta;
+            if (__builtin_expect(g_on_disk, 0))
+                hint_pages(p, 4);
+            memcpy(&delta, p, 4);
+            if (!delta || delta > (u64)(p - base))
+                throw std::runtime_error("invalid sets.bin block");
+            return p - delta;
+        }
         const StSome* some[DEPTH + 1];
         const StDir* g[DEPTH + 1];
         const u8* d[DEPTH + 1];
         u32 ndir[DEPTH + 1];
+        // A private expanded directory has already been checked in full.
+        // Only file-backed directories need per-page validation here.
+        bool stored[DEPTH + 1];
         int n = 0;
         u32 docs = 0;
         u64 nz = 0;
@@ -363,11 +484,13 @@ struct Sets {
             static constexpr StDir NONE = {};
             const StSome& x = some[k][q / 64];
             const u64 bit = 1ULL << (q & 63);
-            also_read(&x);
+            if (__builtin_expect(g_on_disk, 0) && stored[k])
+                g_disk.sure(&x);
             if (!(x.has & bit))
                 return NONE;
             const StDir& y = g[k][x.at + __builtin_popcountll(x.has & (bit - 1))];
-            also_read(&y);
+            if (__builtin_expect(g_on_disk, 0) && stored[k])
+                g_disk.sure(&y);
             return y;
         }
         u32 count(u64 z) const { return entry(0, z / PER).e[z % PER] & 8191; }
@@ -377,7 +500,8 @@ struct Sets {
             const u64 q0 = a / PER, q1 = (e + PER - 1) / PER;
             for (u64 i = q0 / 64; i * 64 < q1; i++) {
                 const StSome& x = some[0][i];
-                also_read(&x);
+                if (__builtin_expect(g_on_disk, 0) && stored[0])
+                    g_disk.sure(&x);
                 u64 w = x.has;
                 if (i == q0 / 64)
                     w &= ~0ULL << q0 % 64;
@@ -385,7 +509,8 @@ struct Sets {
                 if (!w)
                     continue;
                 const StDir* y = g[0] + x.at + __builtin_popcountll(x.has & ((w & -w) - 1));
-                hint_pages(y, __builtin_popcountll(w) * sizeof(StDir));
+                if (__builtin_expect(g_on_disk, 0) && stored[0])
+                    hint_pages(y, __builtin_popcountll(w) * sizeof(StDir));
                 for (; w; w &= w - 1, y++)
                     f((i * 64 + __builtin_ctzll(w)) * PER,
                       _mm256_test_epi16_mask(_mm256_maskz_loadu_epi16((1 << PER) - 1, y->e), counts));
@@ -417,7 +542,7 @@ struct Sets {
             __m256i e = load(*y);
             for (int k = 0; k < n; k++) {
                 const StDir& g = *y;
-                const u32 x = g.e[j];
+                const u32 x = g.e[j] & 32767;
                 if (!(x & 8191))
                     return;
                 if (k + 1 < n)
@@ -429,6 +554,8 @@ struct Sets {
                 const u32 at = g.at + (u32)_mm_cvtsi128_si32(_mm_add_epi32(v, _mm_shuffle_epi32(v, 0xB1)));
                 if (x >> 13 != SAME) {
                     const u8* b = d[k] + at;
+                    if (g.e[j] & 32768)
+                        b = resolve(b);
                     a.p[a.n] = b;
                     a.e[a.n++] = x;
                     if (__builtin_expect(g_on_disk, 0))
@@ -446,7 +573,8 @@ struct Sets {
         // the stretches of the zones [a, e) with a zone for which want(z)
         void ask_counts() const {
             for (int k = 0; k < n && g_on_disk; k++)
-                hint_pages(some[k], (const u8*)(g[k] + ndir[k]) - (const u8*)some[k]);
+                if (stored[k])
+                    hint_pages(some[k], (const u8*)(g[k] + ndir[k]) - (const u8*)some[k]);
         }
         template <class F> void ask(u64 a, u64 e, F want) const {
             if (!g_on_disk)
@@ -514,14 +642,21 @@ struct Sets {
     };
     View view(u32 set) const {
         View v;
+        v.base = d;
+        if (set >= h->nsets)
+            throw std::runtime_error("bad set number");
         v.docs = st[set].docs;
         v.nz = nz;
         v.last = (u32)(h->ndocs - (nz - 1) * 4096);
         for (; set != NOREF; set = st[set].ref) {
+            if (v.n > (int)DEPTH || set >= h->nsets)
+                throw std::runtime_error("bad set reference");
             const StSet& x = st[set];
-            v.some[v.n] = (const StSome*)(dir + x.dir);
-            v.g[v.n] = (const StDir*)(dir + x.dir + some_bytes(nz));
+            const u8* entries = directory(set, v.transient, v.n);
+            v.some[v.n] = (const StSome*)entries;
+            v.g[v.n] = (const StDir*)(entries + some_bytes(nz));
             v.ndir[v.n] = x.ndir;
+            v.stored[v.n] = !x.pad;
             v.d[v.n++] = d + x.at;
         }
         return v;

@@ -72,6 +72,7 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
             at->over = false;
             return false;
         }
+        g.rank_width = B.h->magic == GR_RANKED ? ranked_part(B.first[z] - x->o0, B.h->part) : 0;
         Gate::Map m;
         const u64* S = B.starts + z * GW;
         memcpy(m.data(), S, sizeof m);
@@ -79,18 +80,34 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
             continue;
         v.clear();
         u64 a = B.first[z] - x->o0;
-        for (u32 w = 0; w < GW; w++) {
-            for (u64 y = m[w]; y; y &= y - 1) {
-                const int i = __builtin_ctzll(y);
-                const u64 y0 = a + __builtin_popcountll(S[w] & ((1ULL << i) - 1));
-                if (y0 >= last)
-                    break;
-                const u64 d = ev[y0];
-                if (any || (d >= q.f.d0 && d < q.f.d1 && q.f.test(d)))
-                    v.push_back({d, (u32)(64 * w + i)});
+        if (C.tops->slot && B.first[z] - x->o0 >= GR_FINE_RANKS) {
+            const u64 end = std::min<u64>(B.first[z + 1] - x->o0, last);
+            const u16* const slots = C.tops->slot + x->o0;
+            const auto ones = _mm512_set1_epi32(1), low = _mm512_set1_epi32(31);
+            for (; a < end; a += 16) {
+                const __mmask16 valid = (1u << std::min<u64>(16, end - a)) - 1;
+                const auto positions = _mm512_cvtepu16_epi32(_mm256_maskz_loadu_epi16(valid, slots + a));
+                const auto bit = _mm512_sllv_epi32(ones, _mm512_and_si512(positions, low));
+                const auto words = _mm512_i32gather_epi32(_mm512_srli_epi32(positions, 5), m.data(), 4);
+                for (u32 mask = valid & _mm512_test_epi32_mask(bit, words); mask; mask &= mask - 1) {
+                    const u64 y = a + __builtin_ctz(mask), d = ev[y];
+                    if (any || (d >= q.f.d0 && d < q.f.d1 && q.f.test(d)))
+                        v.push_back({d, slots[y]});
+                }
             }
-            a += __builtin_popcountll(S[w]);
-        }
+        } else
+            for (u32 w = 0; w < GW; w++) {
+                for (u64 y = m[w]; y; y &= y - 1) {
+                    const int i = __builtin_ctzll(y);
+                    const u64 y0 = a + __builtin_popcountll(S[w] & ((1ULL << i) - 1));
+                    if (y0 >= last)
+                        break;
+                    const u64 d = ev[y0];
+                    if (any || (d >= q.f.d0 && d < q.f.d1 && q.f.test(d)))
+                        v.push_back({d, (u32)(64 * w + i)});
+                }
+                a += __builtin_popcountll(S[w]);
+            }
         v.erase(v.begin(), v.begin() + at->read);
         const auto take = [&](u64 d) {
             top.push_back(d);

@@ -206,7 +206,9 @@ class Calls:
         came = np.searchsorted(results, mine | np.uint64(NONE), "right") - np.searchsorted(results, mine, "right")
         wait = rank[out] - begin - came
         wait[~last | (self.ident[out] != 0) | (wait < 0)] = NONE
-        known = Places(_within(self.session[self.ident != 0], self.ident[self.ident != 0], limit), self.event[self.ident != 0])
+        known = Places(
+            _within(self.session[self.ident != 0], self.ident[self.ident != 0], limit), self.event[self.ident != 0]
+        )
         late = known.find(_within(session[event], ident, limit), event.astype(np.int64) + 1, after=False) < 0
         head = np.searchsorted(calls, place(session[event], event), "left")  # the first call that is not before it
         none = (head == 0) | (calls[np.maximum(head, 1) - 1] >> np.uint64(32) != session[event]) if len(calls) else True
@@ -629,7 +631,13 @@ def main():
     a = p.parse_args()
     t0 = time.time()
     cols = json.load(open(a.index + "/cols.json"))["cols"]
-    column = lambda k: np.memmap(a.index + "/cols.bin", cols[k]["type"], "r", cols[k]["offset"], (cols[k]["n"],))  # noqa: E731
+    from archived import column_data
+
+    data = column_data(a.index)
+
+    def column(k):
+        return np.frombuffer(data, cols[k]["type"], cols[k]["n"], offset=cols[k]["offset"])
+
     prefixes = [line.split(None, 2)[2].strip() for line in open(a.index + "/parts.txt")]
     out = a.out or a.index
     os.makedirs(out, exist_ok=True)

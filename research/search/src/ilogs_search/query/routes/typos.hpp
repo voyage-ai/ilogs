@@ -256,14 +256,18 @@ inline void run_typos(const Shard& s, const Cols& C, Query q, const Grams* G, co
         u64 hor = 0, rare = 0;
         std::vector<u64> d;
         std::vector<const EvRec*> rec(c.size(), nullptr);
+        std::vector<u32> numbers(c.size(), Listing::NO_RECORD);
+        std::vector<EvRec> decoded(c.size());
         s.records_of(
             c.size(), [&](size_t i) { return std::make_pair(&c[i], R[i].second - R[i].first); },
             [&](size_t i, u32 number) {
-                rec[i] = s.tree.at(number);
-                hint(rec[i]);
+                numbers[i] = number;
+                s.tree.ask_record(number);
             });
         for (size_t i = 0; i < c.size(); i++) {
-            if (rec[i]) {
+            if (numbers[i] != Listing::NO_RECORD)
+                rec[i] = s.tree.at(numbers[i], decoded[i]);
+            if (rec[i] && rec[i] != &decoded[i]) {
                 also_read(rec[i]);
                 also_read((const u8*)(rec[i] + 1) - 1);
             }

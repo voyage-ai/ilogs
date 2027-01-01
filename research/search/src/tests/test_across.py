@@ -285,7 +285,9 @@ def scores_of(index):
     for line in open(index + "/scores.txt"):
         name, kind, at, n, _ = line.split()
         if name == SCORE:
-            return np.fromfile(index + "/scores.bin", kind, int(n), offset=int(at)).astype(np.int64)
+            from archived import column_data
+
+            return np.frombuffer(column_data(index, "scores"), kind, int(n), offset=int(at)).astype(np.int64)
 
 
 def right(q):

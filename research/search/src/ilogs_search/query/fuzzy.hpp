@@ -320,7 +320,7 @@ struct Variants {
                 at = e;
             }
         };
-        const u64 *H = V.supers + (lo / RSB) * 256, *H2 = V.supers + (hi / RSB) * 256;
+        const auto H = V.all_prefixes(lo), H2 = V.all_prefixes(hi);
         const u8 *b = V.block_runs(lo), *b2 = V.block_runs(hi);
         u32 x[256] = {}, y[256] = {};
         runs(b, (u32)(lo & (V.block_rows - 1)), x);
@@ -608,11 +608,10 @@ struct Variants {
             cr[i].second = (u32)cs.size();
             if (!rl)
                 continue;
-            const u64 *H = V.supers + q.a.lo / RSB * 256, *H2 = V.supers + q.a.hi / RSB * 256;
             for (u32 x = cr[i].first; x < cr[i].second; x++) {
-                hint(H + cs[x]);
-                if (H2 != H)
-                    hint(H2 + cs[x]);
+                V.ask_prefix(q.a.lo, cs[x]);
+                if (q.a.lo / RSB != q.a.hi / RSB)
+                    V.ask_prefix(q.a.hi, cs[x]);
             }
         }
     }
@@ -710,8 +709,7 @@ struct Variants {
                 for (const TyNext* x = q.e0; x < q.e1; x++) {
                     const u8 c = (u8)(x->hi >> 24);
                     if (q.any ? in(q.ok, c) : (B[c] & q.at) != 0)
-                        put_kid(b, I, q, len, c, (u64)(x->hi >> 12 & 4095) << 32 | x->lo,
-                                (u64)(x->hi & 4095) << 32 | x->n);
+                        put_kid(b, I, q, len, c, t->lo(*x), t->rows(*x));
                 }
                 continue;
             }
@@ -785,7 +783,7 @@ struct Variants {
                 y.n = count(q, y.c, y.lo);
                 if (!y.n)
                     continue;
-                hint(V.supers + (q.a.lo / RSB) * 256 + y.c);
+                V.ask_prefix(q.a.lo, y.c);
             }
             kid[n++] = y;
         }

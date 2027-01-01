@@ -81,8 +81,11 @@ struct SetBuilder {
     // per zone the bytes of set i on its own
     void bytes_alone(int i, std::vector<uint16_t>& own) const {
         own.resize(nz);
-        for (u64 z = 0; z < nz; z++)
-            own[z] = (uint16_t)Sets::raw_bytes(raw[i]->c[z], 4096);
+        for (u64 z = 0; z < nz; z += 16) {
+            const u32 mask = (1u << std::min<u64>(16, nz - z)) - 1;
+            const auto c = _mm256_maskz_loadu_epi16(mask, raw[i]->c + z);
+            _mm256_mask_storeu_epi16(own.data() + z, mask, Sets::sizes(c, _mm256_setzero_si256()));
+        }
     }
 
     // bytes of set i if it is stored against set t; own: from bytes_alone(i)
@@ -90,7 +93,7 @@ struct SetBuilder {
         const auto all = [](int x) {
             return _mm512_set1_epi16((short)x);
         };
-        u64 b = 0;
+        auto acc = _mm512_setzero_si512();
         for (u64 z = 0; z < nz; z += 32) {
             const __mmask32 in = nz - z < 32 ? (1U << (nz - z)) - 1 : ~0U;
             const __m512i c = _mm512_maskz_loadu_epi16(in, raw[i]->c + z),
@@ -100,9 +103,9 @@ struct SetBuilder {
                           l = _mm512_srli_epi16(_mm512_add_epi16(go3, all(1)), 1),
                           x = _mm512_srli_epi16(_mm512_add_epi16(P, all(7)), 3);
             const __m512i e = _mm512_maskz_min_epu16(_mm512_test_epi16_mask(c, c), r, _mm512_min_epu16(l, x));
-            b += _mm512_reduce_add_epi32(_mm512_madd_epi16(e, all(1)));
+            acc = _mm512_add_epi32(acc, _mm512_madd_epi16(e, all(1)));
         }
-        return (double)b;
+        return (double)(u32)_mm512_reduce_add_epi32(acc);
     }
 
     // The sets that set i may refer to, to o: those of the shorter strings inside its string, the nearest first, that
@@ -130,57 +133,149 @@ struct SetBuilder {
                 }
     }
 
-    // Which set to refer to: the shorter strings inside it, a few steps away; a step has to save 40% to 65% of the
-    // bytes, as it takes about 0.1 us per zone. A set can only refer to one that is not DEPTH steps deep itself, which
-    // is known when the sets with more events are done: so the sets are taken in turn. What takes the time, the bytes
-    // against each set that it may refer to, is counted before, for all sets at once and without that rule; the few
-    // pairs that the rule adds are counted in the turn of the set.
+    // A stored set may refer only to a superset, and the height of a
+    // chain is at most DEPTH. Greedy selection uses cheap parents until
+    // the budget is gone, leaving many children with expensive choices.
+    // Assign a level to each set and only allow edges to lower levels.
+    // For fixed levels the cheapest edges can be chosen independently.
+    // Moving one level changes only the set's own edges and the edges
+    // of its possible users. Price these from the two cheapest choices.
     void choose_references() {
-        ref.assign(m, -1);
-        deep.assign(m, 0);
-        std::vector<std::vector<std::pair<int, double>>> counted(m);
+        static_assert(Sets::DEPTH == 3);
+        constexpr u32 NONE = UINT32_MAX, MAX = 28;
+        struct Edge {
+            u32 set, bytes;
+        };
+        struct Node {
+            u32 own, n = 0, level = 0;
+            Edge e[MAX + 1];  // nearest_sets may finish with two candidates
+        };
+        struct Choice {
+            u32 target, bytes, next;
+        };
+        const u32 k = (u32)ord.size();
+        std::vector<Node> nodes(k);
 #pragma omp parallel
         {
-            std::vector<int> seen(m, -1), q, o;
-            std::vector<uint16_t> own;
+            std::vector<int> seen(m, -1), q, candidates;
+            std::vector<u16> own;
 #pragma omp for schedule(dynamic, 64)
-            for (size_t j = 0; j < ord.size(); j++) {
+            for (u32 j = 0; j < k; j++) {
                 const int i = ord[j];
-                nearest_sets(i, 32, [](int) { return true; }, seen, q, o);
-                if (o.size())
+                auto& x = nodes[j];
+                x.own = (u32)raw[i]->size;
+                nearest_sets(i, MAX, [](int) { return true; }, seen, q, candidates);
+                if (!candidates.empty())
                     bytes_alone(i, own);
-                for (int t : o)
-                    counted[i].push_back({t, bytes_against(i, t, own)});
-            }
-        }
-        std::vector<int> seen(m, -1), q, o;  // o: the sets that may be referred to
-        std::vector<uint16_t> own;
-        for (int i : ord) {
-            nearest_sets(i, 24, [&](int t) { return deep[t] < (int)Sets::DEPTH; }, seen, q, o);
-            double best = (double)raw[i]->size;
-            own.clear();
-            for (size_t k = 0; k < o.size(); k++) {
-                const auto c = std::find_if(counted[i].begin(), counted[i].end(),
-                                            [&](const std::pair<int, double>& x) { return x.first == o[k]; });
-                if (c == counted[i].end() && own.empty())
-                    bytes_alone(i, own);
-                const double b = c != counted[i].end() ? c->second : bytes_against(i, o[k], own);  // bytes against o[k]
-                if (const double x = b * (1.7 + 0.6 * deep[o[k]]); x < best) {
-                    best = x;
-                    ref[i] = o[k];
+                for (int t : candidates) {
+                    const u32 b = (u32)bytes_against(i, t, own);
+                    if (b < x.own)
+                        x.e[x.n++] = {num[t], b};
                 }
             }
-            if (ref[i] >= 0)
-                deep[i] = deep[ref[i]] + 1;
-            std::vector<std::pair<int, double>>().swap(counted[i]);
         }
+        // Start at the existing greedy depth. A reference to a larger
+        // set always points backwards in this order.
+        std::vector<u64> begin(k + 1, 0);
+        for (u32 j = 0; j < k; j++) {
+            auto& x = nodes[j];
+            u64 initial = 10ULL * x.own;
+            for (u32 r = 0; r < x.n; r++) {
+                const auto a = x.e[r];
+                if (a.set >= j)
+                    throw std::runtime_error("non-decreasing set reference");
+                begin[a.set + 1]++;
+                const u32 d = nodes[a.set].level;
+                const u64 cost = (u64)a.bytes * (17 + 6 * d);
+                if (d < Sets::DEPTH && cost < initial) {
+                    initial = cost;
+                    x.level = d + 1;
+                }
+            }
+        }
+        for (u32 j = 0; j < k; j++)
+            begin[j + 1] += begin[j];
+        std::vector<Edge> users(begin[k]);
+        std::vector<u64> cursor = begin;
+        std::vector<Choice> best(k);
+        const auto refresh = [&](u32 j) {
+            const auto& x = nodes[j];
+            Choice b{NONE, x.own, x.own};
+            for (u32 r = 0; r < x.n; r++) {
+                const auto a = x.e[r];
+                if (nodes[a.set].level >= x.level)
+                    continue;
+                if (a.bytes < b.bytes)
+                    b = {a.set, a.bytes, b.bytes};
+                else
+                    b.next = std::min(b.next, a.bytes);
+            }
+            best[j] = b;
+        };
+        for (u32 j = 0; j < k; j++) {
+            const auto& x = nodes[j];
+            for (u32 r = 0; r < x.n; r++) {
+                const auto a = x.e[r];
+                users[cursor[a.set]++] = {j, a.bytes};
+            }
+            refresh(j);
+        }
+        // Charge a fraction of standalone bytes for extra decoding work.
+        // First visit smaller sets, then propagate improvements back down.
+        constexpr int price[4] = {0, 8, 11, 13};
+        for (int pass = 0; pass < 2; pass++)
+            for (u32 i = 0; i < k; i++) {
+                const u32 j = pass ? i : k - 1 - i;
+                auto& x = nodes[j];
+                u32 own[4] = {x.own, x.own, x.own, x.own};
+                for (u32 r = 0; r < x.n; r++) {
+                    const auto a = x.e[r];
+                    const u32 d = nodes[a.set].level + 1;
+                    if (d <= Sets::DEPTH)
+                        own[d] = std::min(own[d], a.bytes);
+                }
+                int64_t cost[4];
+                for (u32 d = 0; d <= Sets::DEPTH; d++) {
+                    if (d)
+                        own[d] = std::min(own[d], own[d - 1]);
+                    cost[d] = 100LL * own[d] + (int64_t)price[d] * x.own;
+                }
+                for (u64 t = begin[j]; t < begin[j + 1]; t++) {
+                    const auto u = users[t];
+                    const Choice b = best[u.set];
+                    const u32 alternative = b.target == j ? b.next : b.bytes;
+                    if (u.bytes < alternative)
+                        for (u32 d = 0; d < nodes[u.set].level; d++)
+                            cost[d] -= 100LL * (alternative - u.bytes);
+                }
+                const u32 before = x.level;
+                x.level = (u32)(std::min_element(cost, cost + 4) - cost);
+                if (x.level == before)
+                    continue;
+                refresh(j);
+                for (u64 t = begin[j]; t < begin[j + 1]; t++) {
+                    const u32 y = users[t].set;
+                    if ((x.level < nodes[y].level) != (before < nodes[y].level))
+                        refresh(y);
+                }
+            }
+        ref.assign(m, -1);
+        deep.assign(m, 0);
+        for (u32 j = 0; j < k; j++)
+            if (const u32 t = best[j].target; t != NONE) {
+                const int i = ord[j];
+                ref[i] = ord[t];
+                deep[i] = deep[ref[i]] + 1;
+                if (deep[i] > (int)nodes[j].level)
+                    throw std::runtime_error("too many set references");
+            }
     }
 
     // zone z of q, whose bytes start at `at`, as bits w
     void zone_bits(const Raw& q, u64 at, u64 z, u64* w) const {
-        u8 t[600] = {};
-        memcpy(t, &q.d[at], Sets::raw_bytes(q.c[z], events_of(z, N)));
-        Sets::raw(t, q.c[z], events_of(z, N), w);
+        // Raw payloads are immutable with 64 bytes of extra space, more
+        // than the largest speculative vector load in Sets::raw.
+        Sets::raw(q.d + at, q.c[z], events_of(z, N), w);
     }
 
     // The events mx of a zone to b, stored as `kind` (LESS or BITS) in `size` bytes; my: the same zone of the set
@@ -218,12 +313,47 @@ struct SetBuilder {
     // the zones of entry q of set i have events
     bool any(int i, u64 q) const {
         const uint16_t* c = raw[i]->c;
-        return std::any_of(c + q * Sets::PER, c + std::min(nz, (q + 1) * Sets::PER), [](u32 x) { return x > 0; });
+        const auto active = _mm256_maskz_loadu_epi16((1u << Sets::PER) - 1, c + q * Sets::PER);
+        return _mm256_test_epi16_mask(active, active);
     }
 
     // the set of string i as it is stored: its bytes to b, its directory to d (empty); every zone in its smallest form.
     // Returns the number of faults.
-    u64 encode(int i, std::vector<u8>& b, u8* d) const {
+    struct Blocks {
+        struct Slot {
+            u32 at;
+            uint16_t bytes, batch;
+        };
+        std::vector<Slot> slots;
+        uint16_t batch = 0;
+        void start() {
+            if (!++batch) {
+                slots.clear();
+                ++batch;
+            }
+        }
+        void offer(std::vector<u8>& b, u32 len, uint16_t& code) {
+            if (len < 12 || b.size() > UINT32_MAX)
+                return;
+            const u32 at = (u32)b.size() - len;
+            if (slots.empty())
+                slots.resize(1 << 18);
+            u64 a, z;
+            memcpy(&a, &b[at], 8);
+            memcpy(&z, &b[at + len - 8], 8);
+            const u64 h = _mm_crc32_u64(_mm_crc32_u64(len, a), z);
+            Slot& s = slots[h & (slots.size() - 1)];
+            if (s.batch == batch && s.bytes == len && !memcmp(&b[s.at], &b[at], len)) {
+                const u32 back = at - s.at;
+                memcpy(&b[at], &back, 4);
+                code |= 32768;
+                b.resize(at + 4);
+            } else {
+                s = {at, (uint16_t)len, batch};
+            }
+        }
+    };
+    u64 encode(int i, std::vector<u8>& b, u8* d, Blocks& blocks) const {
         StSome* const some = (StSome*)d;
         StDir *g = nullptr, *next = (StDir*)(d + Sets::some_bytes(nz));
         const int r = ref[i];
@@ -238,6 +368,18 @@ struct SetBuilder {
                     some[q / 64].has |= 1ULL << (q % 64);
                     g = next++;
                     g->at = (u32)(b.size() - b0);
+                } else if (z + Sets::PER < nz) {
+                    // Empty directory line. Account for the parent with one vector.
+                    if (y) {
+                        const auto v = _mm256_maskz_loadu_epi16((1u << Sets::PER) - 1, y->c + z);
+                        if (_mm256_test_epi16_mask(v, v)) {
+                            const auto bytes = Sets::sizes(v, _mm256_setzero_si256());
+                            const auto pairs = _mm256_madd_epi16(bytes, _mm256_set1_epi16(1));
+                            ay += _mm512_reduce_add_epi32(_mm512_zextsi256_si512(pairs));
+                        }
+                    }
+                    z += Sets::PER - 1;
+                    continue;
                 }
             }
             const u32 all = events_of(z, N), c = x.c[z], P = y ? y->c[z] : 0;
@@ -266,11 +408,62 @@ struct SetBuilder {
             }
             zone_bits(x, px, z, mx);
             zone_bits(*y, py, z, my);
+            const size_t before = b.size();
             bad += put_zone(kind, size, mx, my, all, b);
+            if (b.size() == before + size)
+                blocks.offer(b, size, g->e[z % Sets::PER]);
         }
         if ((b.size() - b0) >> 32)
             bad++;
         return bad;
+    }
+
+    // The number of entries, their masks and the count widths are
+    // known before encoding the residuals.
+    void layout(const u16* c, StSet& s) const {
+        u64 len = Sets::mask_bytes(nz);
+        for (u64 z = 0; z < nz; z += Sets::PER) {
+            const u32 valid = (1u << std::min<u64>(nz - z, Sets::PER)) - 1;
+            const auto v = _mm256_maskz_loadu_epi16(valid, c + z);
+            const u32 n = __builtin_popcount(_mm256_test_epi16_mask(v, v));
+            const bool tiny = !_mm256_cmpgt_epu16_mask(v, _mm256_set1_epi16(31));
+            s.ndir += n != 0;
+            len += n ? 4 + n * (tiny ? 1 : 2) : 0;
+        }
+        if (len <= UINT32_MAX && Sets::dir_bytes(s.ndir, (u32)len) <= 24ULL * s.ndir)
+            s.pad = (u32)len;
+    }
+    u64 pack_directory(const u8* src, u8* dest, const StSet& s) const {
+        const u64 bytes = Sets::mask_bytes(nz);
+        const StSome* some = (const StSome*)src;
+        const StDir* in = (const StDir*)(src + Sets::some_bytes(nz));
+        u64* bitmap = (u64*)dest;
+        for (u64 i = 0; i < bytes / 8; i++)
+            bitmap[i] = some[i].has;
+        auto* line = (u16*)(dest + bytes);
+        u8* o = dest + bytes + 4ULL * s.ndir;
+        u32 prev = 0;
+        for (u32 i = 0; i < s.ndir; i++) {
+            const auto v = _mm256_maskz_loadu_epi16((1u << Sets::PER) - 1, in[i].e);
+            const auto count = _mm256_and_si256(v, _mm256_set1_epi16(8191));
+            const u16 mask = _mm256_test_epi16_mask(v, v);
+            const u32 n = __builtin_popcount(mask);
+            const bool tiny = !_mm256_cmpgt_epu16_mask(count, _mm256_set1_epi16(31));
+            if (!mask || in[i].at - prev > 512 * Sets::PER)
+                return 1;
+            *line++ = mask | (tiny ? 16384 : 0);
+            *line++ = (u16)(in[i].at - prev);
+            prev = in[i].at;
+            if (tiny) {
+                const auto cell = _mm256_or_si256(count, _mm256_srli_epi16(v, 8));
+                _mm_mask_compressstoreu_epi8(o, mask, _mm256_cvtepi16_epi8(cell));
+                o += n;
+            } else {
+                _mm256_mask_compressstoreu_epi16(o, mask, v);
+                o += 2 * n;
+            }
+        }
+        return o != dest + s.pad;
     }
 
     // sets.bin: header, strings, sets, their directories, their bytes. Returns the size of the file.
@@ -287,26 +480,74 @@ struct SetBuilder {
         std::vector<StSet> st(K, StSet{});
 #pragma omp parallel for schedule(dynamic, 64)
         for (size_t j = 0; j < K; j++)
-            for (u64 q = 0; q < Sets::most_entries(nz); q++)
-                st[j].ndir += any(ord[j], q);
+            layout(raw[ord[j]]->c, st[j]);
         u64 dirs = 0;
         for (auto& x : st) {
             x.dir = dirs;
-            dirs += Sets::some_bytes(nz) + x.ndir * sizeof(StDir);
+            dirs += (x.pad ? 0 : Sets::some_bytes(nz)) + Sets::dir_bytes(x.ndir, x.pad);
         }
         h.at_data = line(h.at_dir + dirs);
         for (size_t i = 0; i < m; i++)
             top[i] = {v[i].lo, v[i].hi, num[to[i]], raw[i]->docs};
         u64 e = 0, bad = 0;
         constexpr size_t SOME = 64;  // sets that are encoded and written together
-#pragma omp parallel reduction(+ : bad)
+        // A bounded ring lets workers advance past large batches. The
+        // writer keeps offsets, record order and reuse groups identical.
+        struct Batch {
+            sem_t ready;
+            std::vector<u8> data, directory;
+            Batch() {
+                if (sem_init(&ready, 0, 0))
+                    throw std::runtime_error("set batch setup");
+            }
+            ~Batch() { sem_destroy(&ready); }
+        };
+        const size_t batches = (K + SOME - 1) / SOME;
+        const size_t window = std::max(threads, std::min(2 * threads, 64));
+        const size_t slots = std::max<size_t>(1, std::min(batches, window));
+        std::vector<Batch> ring(slots);
+        sem_t room;
+        if (sem_init(&room, 0, slots))
+            throw std::runtime_error("set batches");
+        const auto wait = [](sem_t& x) {
+            while (sem_wait(&x))
+                if (errno != EINTR)
+                    throw std::runtime_error("waiting for set batch");
+        };
+        auto writer = std::async(std::launch::async, [&] {
+            for (size_t k = 0; k < batches; k++) {
+                auto& job = ring[k % slots];
+                wait(job.ready);
+                const size_t a = k * SOME;
+                for (size_t j = a; j < std::min(K, a + SOME); j++)
+                    st[j].at += e;
+                to_file.put(job.directory.data(), job.directory.size(), h.at_dir + st[a].dir);
+                to_file.put(job.data.data(), job.data.size(), h.at_data + e);
+                e += job.data.size();
+                sem_post(&room);
+            }
+        });
+        std::atomic<size_t> next{0};
+#pragma omp parallel reduction(+ : bad) num_threads(std::max(1, threads - 1))
         {
-            std::vector<u8> o;
-            std::vector<u8> dr;
-#pragma omp for ordered schedule(dynamic, 1)
-            for (size_t a = 0; a < K; a += SOME) {
+            std::vector<u8> temp;
+            Blocks blocks;
+            for (;;) {
+                // Reserve before assigning the next index. Thus the writer
+                // can always drain the oldest job, even with a full ring.
+                wait(room);
+                const size_t k = next.fetch_add(1, std::memory_order_relaxed);
+                if (k >= batches) {
+                    sem_post(&room);
+                    break;
+                }
+                auto& job = ring[k % slots];
+                auto& o = job.data;
+                auto& dr = job.directory;
+                const size_t a = k * SOME;
                 const size_t b = std::min(K, a + SOME);
                 o.clear();
+                blocks.start();
                 const u64 d0 = st[a].dir;
                 dr.assign((b < K ? st[b].dir : dirs) - d0, 0);
                 for (size_t j = a; j < b; j++) {
@@ -314,20 +555,19 @@ struct SetBuilder {
                     st[j].at = o.size();
                     st[j].ref = ref[i] < 0 ? Sets::NOREF : num[ref[i]];
                     st[j].docs = raw[i]->docs;
-                    bad += encode(i, o, &dr[st[j].dir - d0]);
+                    u8* dest = &dr[st[j].dir - d0];
+                    if (st[j].pad) {
+                        temp.assign(Sets::some_bytes(nz) + st[j].ndir * sizeof(StDir), 0);
+                        bad += encode(i, o, temp.data(), blocks);
+                        bad += pack_directory(temp.data(), dest, st[j]);
+                    } else
+                        bad += encode(i, o, dest, blocks);
                 }
-                u64 at;
-#pragma omp ordered
-                {
-                    at = e;
-                    e += o.size();
-                }
-                for (size_t j = a; j < b; j++)
-                    st[j].at += at;
-                to_file.put(dr.data(), dr.size(), h.at_dir + d0);
-                to_file.put(o.data(), o.size(), h.at_data + at);
+                sem_post(&job.ready);
             }
         }
+        writer.get();
+        sem_destroy(&room);
         for (int i : ord)
             depth[deep[i]]++;
         if (bad)

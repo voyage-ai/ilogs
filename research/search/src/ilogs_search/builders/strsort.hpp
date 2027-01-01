@@ -83,7 +83,26 @@ struct Tagged48 {
             const u64 pivot = _mm_cvtsi128_si64(_mm512_extracti64x2_epi64(sort8(sample), 2)) & ~LOW;
             const V P = _mm512_set1_epi64(pivot), Q = _mm512_set1_epi64(pivot | LOW);
             u64 a = 0, b = 0, e = n + 8;
-            for (u64 i = 0; i < n; i += 8) {
+            // A full vector store into the lower partition can reach
+            // only the current input vector, which is already in a register.
+            // Keep the partial store for the final short input.
+            u64 i = 0;
+            for (; i + 8 <= n; i += 8) {
+                const auto x0 = _mm512_loadu_si512(k + i + 0);
+                const __mmask8 l0 = _mm512_cmplt_epu64_mask(x0, P), g0 = _mm512_cmpgt_epu64_mask(x0, Q);
+                const __mmask8 m0 = ~(l0 | g0);
+                const auto lower0 = _mm512_maskz_compress_epi64(l0, x0);
+                const auto upper0 = _mm512_maskz_compress_epi64(g0, x0);
+                _mm512_storeu_si512(k + a, lower0);
+                _mm512_storeu_si512(scratch + b, upper0);
+                a += __builtin_popcount(l0);
+                b += __builtin_popcount(g0);
+                if (m0) {
+                    e -= __builtin_popcount(m0);
+                    _mm512_mask_compressstoreu_epi64(scratch + e, m0, x0);
+                }
+            }
+            for (; i < n; i += 8) {
                 const __mmask8 valid = n - i >= 8 ? 255 : tail(n - i);
                 const V x = _mm512_maskz_loadu_epi64(valid, k + i);
                 const __mmask8 lt = _mm512_mask_cmplt_epu64_mask(valid, x, P);
@@ -121,7 +140,7 @@ struct Tagged48 {
         const u64 top = k[0] & PREFIX;
         u64 change = 0;
         for (u64 j = 0; j < n; ++j)
-            change |= k[j] ^ top;
+            change |= k[j] ^ k[0];
         if (change & PREFIX)
             return false;
         if (!change)
@@ -255,7 +274,9 @@ template <class S> struct StringSort {
         if (n < 2)
             return;
         Room& b = room();
-        u64 *const k = b.k.data(), *const w = b.w.data();  // w: place << BITS | number
+        // The caller needs the leading keys in sorted order. Sort them
+        // in their destination and use private scratch for deeper keys.
+        u64 *k = known ? known : b.k.data(), *const w = b.w.data();  // w: place << BITS | number
         for (u64 i = 0; i < n; i++) {
             w[i] = i;
             if (known)  // most of these places are never asked for
@@ -291,9 +312,7 @@ template <class S> struct StringSort {
         };
         bool first = known, second = false;
         b.g.assign(1, {0, (u32)n, depth});
-        if (known)
-            memcpy(k, known, n * 8);
-        else
+        if (!known)
             keys(b.g[0]);
         while (!b.g.empty()) {
             b.h.clear();
@@ -308,6 +327,42 @@ template <class S> struct StringSort {
                     }
                 } else
                     PairSort::sort(kk, ww, x.n, b.tk.data(), b.tw.data());
+                // Boundaries are the number of equal leading bytes in
+                // adjacent keys. Each contiguous run of equal pairs needs
+                // another comparison. Join the run crossing a 64-pair
+                // boundary to the preceding group.
+                if constexpr (S::SHARED) {
+                    if (x.n >= 32) {
+                        const auto base = _mm512_set1_epi64(x.depth);
+                        const auto cap = _mm512_set1_epi64(255);
+                        for (u32 i = 1; i < x.n; i += 64) {
+                            const u32 m = std::min(64u, x.n - i);
+                            u64 same = 0;
+                            for (u32 j = 0; j < m; j += 8) {
+                                const __mmask8 active = m - j >= 8 ? 255 : (1u << (m - j)) - 1;
+                                const auto curr = _mm512_maskz_loadu_epi64(active, kk + i + j);
+                                const auto prev = _mm512_maskz_loadu_epi64(active, kk + i + j - 1);
+                                const auto diff = _mm512_xor_si512(curr, prev);
+                                const auto off = _mm512_srli_epi64(_mm512_lzcnt_epi64(diff), 3);
+                                const auto lcp = _mm512_min_epu64(_mm512_add_epi64(off, base), cap);
+                                _mm512_mask_cvtepi64_storeu_epi8(share + (a - all) + x.at + i + j, active, lcp);
+                                same |= u64(active & _mm512_cmpeq_epi64_mask(curr, prev)) << j;
+                            }
+                            while (same) {
+                                const u32 bit = __builtin_ctzll(same);
+                                const u64 q = same >> bit;
+                                const u32 len = q == ~0ull ? 64 : __builtin_ctzll(~q);
+                                const u32 pos = x.at + i + bit;
+                                if (!b.h.empty() && b.h.back().at + b.h.back().n == pos)
+                                    b.h.back().n += len;
+                                else
+                                    b.h.push_back({pos - 1, len + 1, x.depth + 8});
+                                same &= ~(_bzhi_u64(~0ull, len) << bit);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 for (u32 i = 0; i < x.n;) {
                     u32 j = i + 1;
                     while (j < x.n && kk[j] == kk[i])
@@ -320,7 +375,7 @@ template <class S> struct StringSort {
                 }
             }
             if (first) {
-                memcpy(known, k, n * 8);
+                k = b.k.data();
                 first = false;
                 if (then) {
                     for (const Group& x : b.h)

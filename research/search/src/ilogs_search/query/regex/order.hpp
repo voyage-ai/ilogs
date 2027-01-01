@@ -219,7 +219,8 @@ inline void Runner::ask_events(const std::vector<u32>& d, size_t a, size_t e) co
 template <class F>
 inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, u64* m, u32 sure, F out) const {
     const u64* st = G->starts + z * GW;
-    const bool raw = !s.text.z;
+    const auto* archive = s.text.z ? s.text.z->events.get() : nullptr;
+    const bool raw = !s.text.z || archive;
     auto& o = W.own[who];
     o.open(segs, W);
     for (auto& g : o.g) {
@@ -261,11 +262,16 @@ inline void Runner::walk(const std::vector<Seg>& segs, Work& W, int who, u64 z, 
         if (d + 1 >= n)
             return;
         x.len = s.doc_start[d + 1] - a;
-        if (a < B[b] || a >= B[b + 1])
-            b = s.text.part_of(a);
-        if (a + x.len > B[b + 1])
-            return;
-        x.p = s.text.addr(a);
+        if (archive) {
+            static thread_local std::string storage[RxWalk::AHEAD];
+            x.p = archive->ahead(d, storage[i % RxWalk::AHEAD]);
+        } else {
+            if (a < B[b] || a >= B[b + 1])
+                b = s.text.part_of(a);
+            if (a + x.len > B[b + 1])
+                return;
+            x.p = s.text.addr(a);
+        }
         const bool back = f.back();
         x.one = pair && o.g[0].end(c[i].u) == c[i].u + 1;
         u64 p = 0, z = x.len;
@@ -597,7 +603,8 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
         W.own.resize(T);
     const Runner& R = *W.R;
     const Rx& X = *R.q.rx;
-    if (!G || !G->h || !X.fw || X.one || X.any || X.never || s.text.z) {
+    const auto* archive = s.text.z ? s.text.z->events.get() : nullptr;
+    if (!G || !G->h || !X.fw || X.one || X.any || X.never || (s.text.z && !archive)) {
         for (u32 x : holds(list(a), W))
             out.add(x);
         return;
@@ -649,11 +656,16 @@ inline void Runner::holds(const EvSet& a, Work& W, EvSet& out) const {
             if (d + 1 >= n)
                 return;
             x.len = s.doc_start[d + 1] - e;
-            if (e < B[b] || e >= B[b + 1])
-                b = s.text.part_of(e);
-            if (e + x.len > B[b + 1])
-                return;
-            x.p = s.text.addr(e);
+            if (archive) {
+                static thread_local std::string storage[8];
+                x.p = archive->ahead(d, storage[i % 8]);
+            } else {
+                if (e < B[b] || e >= B[b + 1])
+                    b = s.text.part_of(e);
+                if (e + x.len > B[b + 1])
+                    return;
+                x.p = s.text.addr(e);
+            }
             if (g.on)
                 g.rx.spans(d, c[i].u, g.end(c[i].u), x.len, G->h->part, x.p, x.at, &x.to);
             else {

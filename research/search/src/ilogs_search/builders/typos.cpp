@@ -68,8 +68,39 @@ static Items<u64> text_filter(const Shard& s, const TyHeader& h, int threads) {
 
 // The strings of 1, 2 and 3 bytes and the bytes before each, in the order of their numbers (the number of c + x is
 // that of c + S * the number of x): entries, and first[i] = the first entry of string i
+// One BWT block decode supplies all preceding bytes, even when a
+// transition does not exist. The last endpoint uses the preceding row
+// as its anchor to keep the final prefix inside the text's last block.
+struct Endpoint {
+    RunLengthBwt::PrefixPage super;
+    const u8* block;
+    uint32_t count[256] = {};
+    void set(const Shard& s, u64 point, u64 anchor) {
+        super = s.bwt.all_prefixes(anchor);
+        block = s.bwt.block_runs(anchor);
+        const u64 q = point - (anchor / s.bwt.block_rows) * s.bwt.block_rows;
+        const auto nr = RunLengthBwt::runs_of(block);
+        const u8* h = block + 4 + 2 * ((const uint16_t*)block)[1];
+        if (nr == 0xffff) {
+            for (u64 i = 0; i < q; i++)
+                count[h[i]]++;
+        } else {
+            RunLengthBwt::Lengths tmp;
+            const u8* l = tmp.get(block, h, nr);
+            for (u64 i = 0, x = 0; x < q; i++) {
+                const u64 n = std::min<u64>(l[i] + 1, q - x);
+                count[h[i]] += (uint32_t)n;
+                x += n;
+            }
+        }
+    }
+    u64 rank(u8 c) const {
+        const u64 e = super[c];
+        return (e >> 24) + ((e & 255) == 255 ? 0 : RunLengthBwt::local(block, e) + count[c]);
+    }
+};
 static void short_strings(const Shard& s, const Bytes& bytes, int threads, std::vector<uint32_t>& first,
-                          std::vector<TyNext>& entries) {
+                          std::vector<TyNext>& entries, std::vector<TyWide>& wide) {
     const u64 S = bytes.byte.size();
     first.assign(1, 0);
     std::vector<std::pair<u64, u64>> level, next;  // rows of all strings of len bytes, those that do not occur too
@@ -78,70 +109,123 @@ static void short_strings(const Shard& s, const Bytes& bytes, int threads, std::
     for (int len = 1; len <= 3; len++) {
         next.assign(len < 3 ? S * level.size() : 0, {0, 0});
         std::vector<std::vector<TyNext>> found(256);
+        std::vector<std::vector<TyWide>> huge(256);
         std::vector<std::vector<uint32_t>> counts(256);
         const u64 K = level.size();
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
         for (int p = 0; p < 256; p++)
             for (u64 x = K * p / 256; x < K * (p + 1) / 256; x++) {
                 uint32_t k = 0;
-                if (level[x].first < level[x].second)
+                if (level[x].first < level[x].second) {
+                    Endpoint left, right;
+                    left.set(s, level[x].first, level[x].first);
+                    right.set(s, level[x].second, level[x].second - 1);
                     for (u64 c = 0; c < S; c++) {
-                        u64 lo = level[x].first, hi = level[x].second;
-                        s.bstep(bytes.byte[c], lo, hi);
+                        const u8 b = bytes.byte[c];
+                        const u64 lo = s.h.C[b] + left.rank(b), hi = s.h.C[b] + right.rank(b);
                         if (lo >= hi)
                             continue;
                         k++;
                         const u64 m = hi - lo;
-                        found[p].push_back(
-                            {(uint32_t)lo, (uint32_t)m,
-                             (uint32_t)bytes.byte[c] << 24 | (uint32_t)(lo >> 32) << 12 | (uint32_t)(m >> 32)});
+                        const auto byte = (uint32_t)bytes.byte[c] << 24;
+                        if (lo < (1ull << 36) && m < (1ull << 20)) {
+                            found[p].push_back({(uint32_t)lo, byte | ((uint32_t)m << 4) | (uint32_t)(lo >> 32)});
+                        } else {
+                            found[p].push_back({(uint32_t)huge[p].size(), byte});
+                            huge[p].push_back({lo, m});
+                        }
                         if (len < 3)
                             next[x * S + c] = {lo, hi};
                     }
+                }
                 counts[p].push_back(k);
             }
+        // Each worker left its own consecutive ranges and local escape indices.
+        // Prefix sums give them disjoint destinations in one final allocation.
+        u64 base[257], esc[257], start[257];
+        base[0] = entries.size();
+        esc[0] = wide.size();
+        start[0] = first.size();
         for (int p = 0; p < 256; p++) {
-            entries.insert(entries.end(), found[p].begin(), found[p].end());
-            for (uint32_t k : counts[p])
-                first.push_back(first.back() + k);
+            base[p + 1] = base[p] + found[p].size();
+            esc[p + 1] = esc[p] + huge[p].size();
+            start[p + 1] = start[p] + counts[p].size();
+        }
+        if (base[256] >> 32)
+            throw std::runtime_error("typos: too many strings");
+        entries.resize(base[256]);
+        wide.resize(esc[256]);
+        first.resize(start[256]);
+#pragma omp parallel for num_threads(threads) schedule(dynamic, 1)
+        for (int p = 0; p < 256; p++) {
+            if (!huge[p].empty()) {
+                for (auto& e : found[p])
+                    if (!(e.hi & 0xFFFFF0))
+                        e.lo += (uint32_t)esc[p];
+                std::copy(huge[p].begin(), huge[p].end(), wide.begin() + esc[p]);
+            }
+            std::copy(found[p].begin(), found[p].end(), entries.begin() + base[p]);
+            uint32_t sum = (uint32_t)base[p];
+            auto dst = first.begin() + start[p];
+            for (auto n : counts[p])
+                *dst++ = (sum += n);
         }
         level.swap(next);
     }
 }
 
 // a sample of places of the text is looked up in the finished table; returns how many are missing or wrong
-static u64 missing(const Shard& s, const Typos& table, const Bytes& bytes) {
+static u64 missing(const Shard& s, const Typos& table, const Bytes& bytes, int threads) {
     const u64 n = s.h.n;
     u64 bad = 0;
     std::mt19937_64 rnd(7);
-    std::string y;
-    for (int i = 0; i < 1000000 && n > 20; i++) {
-        const u64 p = rnd() % (n - 9);
-        y.clear();
-        s.text.copy(p, 8, y);
-        u64 v;
-        u32 x;
-        memcpy(&v, y.data(), 8);
-        const u64 q = table.place(v, x);
-        bad += !table.has(q, x, (u8)y[4]);
-        const int l = 1 + i % 3;
-        bool ok = true;
-        for (int j = 0; j <= l; j++)
-            ok &= bytes.num[(u8)y[j]] != 255;
-        if (!ok || i >= 30000)
-            continue;
-        u64 lo = 0, hi = n;
-        for (int j = l; j >= 0; j--)
-            s.bstep((u8)y[j], lo, hi);
-        const u64 z = table.id(v >> 8, l);
-        bool got = false;
-        for (u64 e = table.at[z]; e < table.at[z + 1]; e++) {
-            const TyNext& t = table.e[e];
-            if (t.hi >> 24 == (u8)y[0])
-                got = ((u64)(t.hi >> 12 & 4095) << 32 | t.lo) == lo && ((u64)(t.hi & 4095) << 32 | t.n) == hi - lo;
-        }
-        bad += !got;
+    if (n <= 20)
+        return 0;
+    // Keep the same generator and every sample. Only the independent
+    // lookups run in parallel.
+    std::vector<u64> positions(1000000);
+    for (u64& p : positions)
+        p = rnd() % (n - 9);
+    std::exception_ptr problem;
+#pragma omp parallel num_threads(threads) reduction(+ : bad)
+    {
+        std::string y;
+#pragma omp for schedule(dynamic, 2048)
+        for (int i = 0; i < (int)positions.size(); i++)
+            try {
+                const u64 p = positions[i];
+                y.clear();
+                s.text.copy(p, 8, y);
+                u64 v;
+                u32 x;
+                memcpy(&v, y.data(), 8);
+                const u64 q = table.place(v, x);
+                bad += !table.has(q, x, (u8)y[4]);
+                const int l = 1 + i % 3;
+                bool ok = true;
+                for (int j = 0; j <= l; j++)
+                    ok &= bytes.num[(u8)y[j]] != 255;
+                if (!ok || i >= 30000)
+                    continue;
+                u64 lo = 0, hi = n;
+                for (int j = l; j >= 0; j--)
+                    s.bstep((u8)y[j], lo, hi);
+                const u64 z = table.id(v >> 8, l);
+                bool got = false;
+                for (u64 e = table.at[z]; e < table.at[z + 1]; e++) {
+                    const TyNext& t = table.e[e];
+                    if (t.hi >> 24 == (u8)y[0])
+                        got = table.lo(t) == lo && table.rows(t) == hi - lo;
+                }
+                bad += !got;
+            } catch (...) {
+#pragma omp critical
+                if (!problem)
+                    problem = std::current_exception();
+            }
     }
+    if (problem)
+        std::rethrow_exception(problem);
     return bad;
 }
 
@@ -171,7 +255,9 @@ int main(int argc, char** argv) {
 
     std::vector<uint32_t> first;
     std::vector<TyNext> entries;
-    short_strings(s, bytes, threads, first, entries);
+    std::vector<TyWide> wide;
+    short_strings(s, bytes, threads, first, entries, wide);
+    h.wide = wide.size();
     h.ent = entries.size();
     if (first.size() != Typos::firsts(h.syms) || entries.size() >> 32)
         throw std::runtime_error("typos: too many strings");
@@ -191,11 +277,13 @@ int main(int argc, char** argv) {
     add(bytes.num.data(), 256);
     add(first.data(), 4 * first.size());
     add(entries.data(), entries.size() * sizeof(TyNext));
+    if (!wide.empty())
+        add(wide.data(), wide.size() * sizeof(TyWide));
     if (w != file + size)
         throw std::runtime_error("typos: size");
     Typos table;
     table.set(file);
-    if (missing(s, table, bytes))
+    if (missing(s, table, bytes, threads))
         throw std::runtime_error("typos: entries missing");
 
     const std::string f = out + "/typos.bin";

@@ -229,7 +229,12 @@ struct One {
     Shard::Hits H;                    // not set when only the tree answered
     long long docs = -1;              // its events, if they are known
     u32 number = Listing::NO_RECORD;  // of the record of a common string
-    const EvRec* record(const Shard& s) const { return number == Listing::NO_RECORD ? nullptr : s.tree.at(number); }
+    const EvRec* record(const Shard& s, EvRec& local) const {
+        return number == Listing::NO_RECORD ? nullptr : s.tree.at(number, local);
+    }
+    const EvRec* full_record(const Shard& s) const {
+        return number == Listing::NO_RECORD ? nullptr : s.tree.direct(number);
+    }
     bool common() const { return number != Listing::NO_RECORD; }
 };
 static inline void find_one(const Shard& s, const u8* q, size_t m, One& o) {

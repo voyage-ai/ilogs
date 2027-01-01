@@ -98,7 +98,38 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
     fflush(stdout);
 }
 
+#include "archive.hpp"
+
 int main(int argc, char** argv) {
+    if (argc == 4 && !strcmp(argv[1], "unpack")) {
+        const std::string dir = argv[2];
+        if (access((dir + "/text.eix").c_str(), F_OK) || !access(argv[3], F_OK))
+            throw std::runtime_error("expected an archive and a new output file");
+        Shard s;
+        s.dir = dir;
+        s.read_header(dir);
+        s.read_docs(true);
+        s.open_text(true);
+        if (s.text.parts.size() != 1 || s.text.end() != s.h.n - 1)
+            throw std::runtime_error("missing event text");
+        const int fd = open(argv[3], O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (fd < 0)
+            throw std::runtime_error("cannot create event text output");
+        for (u64 done = 0; done < s.text.end();) {
+            const ssize_t wrote = write(fd, s.text.addr(done), std::min<u64>(64 << 20, s.text.end() - done));
+            if (wrote <= 0) {
+                close(fd);
+                unlink(argv[3]);
+                throw std::runtime_error("failed event text write");
+            }
+            done += wrote;
+        }
+        if (close(fd)) {
+            unlink(argv[3]);
+            throw std::runtime_error("failed event text close");
+        }
+        return 0;
+    }
     if (argc < 6) {
         fprintf(stderr, "usage: ilogs_ztext INDEX LEVEL BLOCK DICT_KB THREADS [text|meta|both]\n");
         return 1;
@@ -117,6 +148,10 @@ int main(int argc, char** argv) {
         closedir(d);
         std::sort(dirs.begin(), dirs.end());
     }
+    if (what != "meta")
+        for (const auto& dir : dirs)
+            if (!access((dir + "/text.eix").c_str(), F_OK) || !access((dir + "/text.ev").c_str(), F_OK))
+                throw std::runtime_error("there is already an event archive in " + dir);
     // shards in parallel (reading and writing a shard is serial), blocks of a shard over the remaining threads
     const int outer = std::max(1, std::min<int>(threads, (int)dirs.size())), inner = std::max(1, threads / outer);
     omp_set_max_active_levels(2);
@@ -131,7 +166,9 @@ int main(int argc, char** argv) {
         }
         Shard s;
         s.open(dir, false);
-        if (what == "both" || what == "text")
+        if (what == "archive")
+            archive_events(dir, s, inner);
+        else if (what == "both" || what == "text")
             store(dir, "text", s.text, level, B, dict_kb, inner);
         if (what == "both" || what == "meta")
             store(dir, "meta", s.meta, level, B, dict_kb, inner);

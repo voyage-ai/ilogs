@@ -29,9 +29,15 @@ template <class T> struct Large {
 // its anchors in the order of the parts; a part then takes its anchors from all chunks, and has them in the order of
 // the text without sorting. Of a string that comes more than limit + 1 times in a chunk, only the first ones are taken
 struct Parts {
-    struct __attribute__((packed)) Record {
-        u64 key;
-        u32 at;  // from the start of the chunk
+    // At most 31 bucket and 8 fingerprint bits can enter the table.
+    // The remaining 25 bits cover a 2^24-byte input chunk, including
+    // the extra leading window and the K+W-2 trailing bytes.
+    struct Record {
+        u64 v;
+        static constexpr u64 MASK = (1ULL << 25) - 1;
+        static Record of(u64 key, u32 at) { return {(key & ~MASK) | at}; }
+        u64 key() const { return v & ~MASK; }
+        u32 at() const { return v & MASK; }
     };
     u64 chunk = 1 << 24, chunks;
     int bits = 0;  // 2^bits parts
@@ -86,7 +92,7 @@ struct Parts {
                 bool skip = a > 0;
                 an_each(ptr, len, K, W, [&](u64 x, u64 hash) {
                     const u64 key = an_key(hash), g = part(key) >> more;
-                    found[g * chunk + n[g]] = {key, (u32)x};
+                    found[g * chunk + n[g]] = Record::of(key, (u32)x);
                     n[g] += !skip;
                     skip = false;
                 });
@@ -101,14 +107,14 @@ struct Parts {
                     Record* const r = found + g * chunk;
                     u32 at[(1 << 8) + 1] = {};  // first: where each part starts, one place further
                     for (u32 i = 0; i < n[g]; i++)
-                        at[(part(r[i].key) & mask) + 1]++;
+                        at[(part(r[i].key()) & mask) + 1]++;
                     if (*std::max_element(at, at + mask + 2) > limit + 1) {
                         times.clear();
                         u32 had[(1 << 8) + 1], k = 0;
                         std::copy(at, at + mask + 2, had);
                         for (u32 i = 0; i < n[g]; i++) {
-                            const u64 p = (part(r[i].key) & mask) + 1;
-                            if (had[p] > limit + 1 && ++times[r[i].key] > limit + 1)
+                            const u64 p = (part(r[i].key()) & mask) + 1;
+                            if (had[p] > limit + 1 && ++times[r[i].key()] > limit + 1)
                                 at[p]--;
                             else
                                 r[k++] = r[i];
@@ -120,7 +126,7 @@ struct Parts {
                         start[(g << more) + p] = before + at[p];
                     }
                     for (u32 i = 0; i < n[g]; i++)
-                        o[at[part(r[i].key) & mask]++] = r[i];
+                        o[at[part(r[i].key()) & mask]++] = r[i];
                     o += n[g];
                     before += n[g];
                 }
@@ -150,7 +156,7 @@ struct Parts {
             const u64 a0 = c ? c * chunk - 1 : 0;
             const Record* const r = records[c];
             for (u32 i = starts(c)[p], e = starts(c)[p + 1]; i < e; i++)
-                f(r[i].key, a0 + r[i].at);
+                f(r[i].key(), a0 + r[i].at());
         }
     }
 };
@@ -219,6 +225,67 @@ struct Kept {
         strings = (String*)memory.get(n * sizeof(String));
         std::copy(o.begin(), o.end(), strings);
     }
+    // Tally final (bucket, fingerprint) directly. Each part has its own
+    // contiguous range of final keys, normally about half a million.
+    // Enumerating occupied bits emits keys in the same order as sorting.
+    // The second pass keeps text order, including fingerprint collisions.
+    void direct(const Parts& parts, u64 p, u64 limit, u64* to, Memory::Part& memory, u32 b) {
+        // parts.bits <= 16, while b + FP_BITS >= 16. Even the
+        // smallest forced directory keeps every key in just one part.
+        const u32 use = b + Anchors::FP_BITS - parts.bits;
+        const u64 len = parts.before[p + 1] - parts.before[p];
+        if (use > 21 || len >= 0x7fffffffULL) {
+            take(parts, p, limit, to, memory);
+            join(64 - b - Anchors::FP_BITS, limit);
+            entries = 0;
+            for (u64 i = 0; i < n; i++)
+                entries += strings[i].n;
+            return;
+        }
+        const u32 cap = 1u << use, mask = cap - 1;
+        const u32 drop = 64 - b - Anchors::FP_BITS;
+        static thread_local std::vector<u32> cursors;
+        static thread_local std::vector<u16> present;
+        cursors.resize(std::max<u32>(16, cap), 0);
+        present.resize((cap + 15) / 16);
+        parts.each(p, [&](u64 key, u64) {
+            const u32 x = (key >> drop) & mask;
+            cursors[x]++;
+        });
+        for (u32 i = 0; i < cap; i += 16) {
+            const u32 mask = _mm512_cmpneq_epu32_mask(_mm512_loadu_si512(&cursors[i]), _mm512_setzero_si512());
+            present[i / 16] = mask;
+            n += __builtin_popcount(mask);
+        }
+        strings = (String*)memory.get(n * sizeof(String));
+        pos = to;
+        // For a capped key retain just its first position. This high
+        // bit marks its cursor until the first visit, then ~0 skips it.
+        static constexpr u32 LARGE = 1U << 31;
+        u32 length = 0;
+        u64 next = 0;
+        for (u64 j = 0; j < present.size(); j++) {
+            for (u64 v = present[j]; v; v &= v - 1) {
+                const u32 x = 16 * j + __builtin_ctzll(v);
+                const u32 m = std::min<u64>(cursors[x], limit + 1);
+                strings[next++] = {(p << use) | x, m};
+                entries += m;
+                cursors[x] = length | (m > limit ? LARGE : 0);
+                length += stored(m, limit);
+            }
+        }
+        parts.each(p, [&](u64 key, u64 at) {
+            u32& k = cursors[(key >> drop) & mask];
+            if (k < LARGE)
+                to[k++] = at;
+            else if (k != ~0u) {
+                to[k & ~LARGE] = at;
+                k = ~0u;
+            }
+        });
+        for (u64 i = 0; i < n; i++)
+            cursors[strings[i].key & mask] = 0;
+    }
     // keys that agree above the lowest `cut` bits become one string, whose positions are sorted again; key: without
     // those bits
     void join(int cut, u64 limit) {
@@ -271,6 +338,25 @@ int main(int argc, char** argv) {
     std::unique_ptr<Parts> parts(new Parts(s, K, W, limit, threads));
     const double t1 = now();
     const u64 P = parts->count(), all = parts->all;
+    // Only the bucket count depends on the number of distinct
+    // keys before merging tags. Estimate it on a fixed subset of hash partitions. Every
+    // position still participates in direct() or its fallback.
+    const u64 sample = std::min<u64>(16, P);
+    u64 distinct = 0;
+#pragma omp parallel for schedule(dynamic, 1) reduction(+ : distinct)
+    for (u64 i = 0; i < sample; i++) {
+        const u64 p = i * P / sample + (P / sample) / 2;
+        std::vector<u64> keys;
+        keys.reserve(parts->before[p + 1] - parts->before[p]);
+        parts->each(p, [&](u64 key, u64) { keys.push_back(key); });
+        std::sort(keys.begin(), keys.end());
+        distinct += std::unique(keys.begin(), keys.end()) - keys.begin();
+    }
+    uint32_t b = 8;
+    while ((1ULL << b) * 16 < distinct * (P / sample) && b < 31)
+        b++;
+    b = (u32)std::min<u64>(31, std::max<u64>(8, option("ILOGS_AN_BITS", b)));
+    constexpr int FP = Anchors::FP_BITS;
     std::vector<Kept> kept(P);
     Memory memory;
     Large<u64> pos(parts->before[P]);  // those of a part from as many as all parts before it have
@@ -280,7 +366,7 @@ int main(int argc, char** argv) {
         Memory::Part mine(memory);
 #pragma omp for schedule(dynamic, 1)
         for (u64 p = 0; p < P; p++) {
-            kept[p].take(*parts, p, limit, &pos[parts->before[p]], mine);
+            kept[p].direct(*parts, p, limit, &pos[parts->before[p]], mine, b);
             m += kept[p].entries;
             keys += kept[p].n;
         }
@@ -293,31 +379,30 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // buckets by the highest b bits of the key (about 8 to 16 strings each); the next 12 bits are stored as the
-    // fingerprint. A string is all anchors with the same bucket and fingerprint
-    uint32_t b = 8;
-    while ((1ULL << b) * 16 < keys && b < 31)
-        b++;
-    b = (uint32_t)std::min<u64>(31, std::max<u64>(8, option("ILOGS_AN_BITS", b)));
-    constexpr int FP = Anchors::FP_BITS;
     // per part of the table: its first string with several positions, string with one, and list
     struct First {
-        u64 multi = 0, single = 0, list = 0;
+        u64 multi = 0, single = 0, list = 0, pairs = 0;
+    };
+    // Pairs with a step below 2^24 need no count or list reference.
+    const auto brief = [&](const u64* p, u64 n) {
+        return n == 2 && limit >= 2 && p[1] - p[0] < (1ULL << 24);
     };
     std::vector<First> first(P + 1);
 #pragma omp parallel for schedule(dynamic, 1)
     for (u64 t = 0; t < P; t++) {
-        kept[t].join(64 - FP - b, limit);
         First& f = first[t + 1];
+        const u64* at = kept[t].pos;
         for (u64 i = 0; i < kept[t].n; i++) {
             const u32 n = kept[t].strings[i].n;
             (n > 1 ? f.multi : f.single)++;
             f.list += n > 2 && n <= limit;
+            f.pairs += brief(at, n);
+            at += Kept::stored(n, limit);
         }
     }
     for (u64 t = 0; t < P; t++) {
         First &f = first[t + 1], &e = first[t];
-        f = {f.multi + e.multi, f.single + e.single, f.list + e.list};
+        f = {f.multi + e.multi, f.single + e.single, f.list + e.list, f.pairs + e.pairs};
     }
     AnHeader h;
     h.multi = first[P].multi;
@@ -339,8 +424,9 @@ int main(int argc, char** argv) {
         for (u64 i = 0; i < kept[t].n; i++) {
             const Kept::String k = kept[t].strings[i];
             for (; x <= k.key >> FP; x++)
-                buckets[x] = {(u32)f.multi, (u32)f.single};
+                buckets[x] = {(u32)f.multi, (u32)f.single, (u32)f.pairs};
             (k.n > 1 ? f.multi : f.single)++;
+            f.pairs += brief(p, k.n);
             if (k.n > 2 && k.n <= limit) {
                 u64 hh = k.n * 0x9E3779B97F4A7C15ULL;
                 for (u64 j = 1; j < k.n; j++) {
@@ -354,7 +440,7 @@ int main(int argc, char** argv) {
         }
     }
     for (u64 x = from[P]; x <= 1ULL << b; x++)
-        buckets[x] = {(u32)h.multi, (u32)h.single};
+        buckets[x] = {(u32)h.multi, (u32)h.single, (u32)first[P].pairs};
     const u64 nl = lists.n;
     const auto same = [&](const List& g, const List& f) {  // the positions of two strings differ by the same amounts
         if (g.n != f.n)
@@ -409,11 +495,73 @@ int main(int argc, char** argv) {
     h.nent = m;
     h.lim = limit;
     h.all = all;
-    const u64 table_at = sizeof h + buckets.n * sizeof(AnBucket),
-              pool_at = table_at + Anchors::table_bytes(h.multi, h.single), bytes = pool_at + h.units + 8;
+    // Prefix-scan independent ranges of buckets. A grouped directory
+    // uses eight counts in each word. A wide directory covers any
+    // deliberately underprovisioned table as well.
+    constexpr u64 G = AnGroup::COUNT;
+    const u64 bound = 1ULL << b, ng = bound / G;
+    const u64 blocks = std::min<u64>(ng, threads * 16);
+    Large<AnGroup> group(ng);
+    std::vector<u64> prefix(blocks + 1, 0);
+    bool narrow = true;
+#pragma omp parallel for schedule(static) reduction(&& : narrow)
+    for (u64 j = 0; j < blocks; j++) {
+        u64 pos = 0;
+        for (u64 i = ng * j / blocks; i < ng * (j + 1) / blocks; i++) {
+            const AnBucket* base = &buckets[G * i];
+            AnGroup out{pos, 0, 0};
+            narrow &= (base[G].multi - base[0].multi <= 255 && base[G].single - base[0].single <= 255);
+            for (u32 l = 0; l < G; l++) {
+                const u32 nm = base[l + 1].multi - base[l].multi;
+                const u32 ns = base[l + 1].single - base[l].single;
+                const u32 np = base[l + 1].pairs - base[l].pairs;
+                narrow &= nm <= 31 && ns <= 63;
+                pos += Anchors::place(nm, ns, np);
+                out.multi |= (u64)(nm | ((np & 7) << 5)) << (8 * l);
+                out.single |= (u64)(ns | ((np & 24) << 3)) << (8 * l);
+            }
+            group[i] = out;
+        }
+        prefix[j + 1] = pos;
+    }
+    for (u64 j = 0; j < blocks; j++)
+        prefix[j + 1] += prefix[j];
+    std::vector<AnWide> wide;
+    if (!narrow) {
+        h.magic = AN_MAGIC_WIDE;
+        wide.resize(bound);
+    }
+#pragma omp parallel for schedule(static)
+    for (u64 j = 0; j < blocks; j++) {
+        u64 pos = prefix[j];
+        for (u64 i = ng * j / blocks; i < ng * (j + 1) / blocks; i++) {
+            if (narrow) {
+                group[i].base += prefix[j];
+                continue;
+            }
+            for (u64 x = G * i; x < G * (i + 1); x++) {
+                const u32 nm = buckets[x + 1].multi - buckets[x].multi, ns = buckets[x + 1].single - buckets[x].single;
+                const u32 np = buckets[x + 1].pairs - buckets[x].pairs;
+                wide[x] = {pos, (u16)nm, (u16)ns, (u16)np, 0};
+                pos += Anchors::place(nm, ns, np);
+            }
+        }
+    }
+    const auto start = [&](u64 i) {
+        if (i == bound)
+            return prefix.back();
+        return narrow ? group[i / G].offset((i % G) * 8) : wide[i].offset;
+    };
+    const u64 indexed = prefix.back();
+    const u64 directory = narrow ? ng * sizeof(AnGroup) : bound * sizeof(AnWide);
+    const u64 table_at = sizeof h + directory, pool_at = table_at + ((indexed + 7) & ~7ULL),
+              bytes = pool_at + h.units + 8;
     const FilePieces file(dir + "/an.bin", bytes);
     file.put(&h, sizeof h, 0);
-    file.put(buckets.p, buckets.n * sizeof(AnBucket), sizeof h);
+    if (narrow)
+        file.put(group.p, directory, sizeof h);
+    else
+        file.put(wide.data(), directory, sizeof h);
 #pragma omp parallel
     {
         std::string o;
@@ -432,37 +580,38 @@ int main(int argc, char** argv) {
         const u64 run = std::min(P, std::max<u64>(16, 1ULL << std::max(0, part_bits - (int)b)));
 #pragma omp for schedule(dynamic, 1)
         for (u64 r = 0; r < P; r += run) {
-            const auto at = [](const auto& x) {
-                return Anchors::place(x.multi, x.single);
-            };
-            o.assign(at(first[r + run]) - at(first[r]), '\0');
+            const u64 first_byte = start(from[r]);
+            o.assign(start(from[r + run]) - first_byte, 0);
             for (u64 t = r; t < r + run; t++) {
-                u64 multi = first[t].multi, single = first[t].single;
+                u64 multi = first[t].multi - first[t].pairs, single = first[t].single, pairs = first[t].pairs;
                 const u64* p = kept[t].pos;
                 for (u64 i = 0; i < kept[t].n; i++) {
-                    const u64 n = kept[t].strings[i].n, key = kept[t].strings[i].key, bucket = key >> FP,
-                              p0 = *p | (key & 15) << 36;
+                    const u64 n = kept[t].strings[i].n, key = kept[t].strings[i].key, bucket = key >> FP, p0 = *p;
                     const AnBucket a = buckets[bucket], e = buckets[bucket + 1];
                     const u64 nm = e.multi - a.multi, nb = nm + e.single - a.single;
-                    const u64 y = n == 1 ? single++ - a.single : multi++ - a.multi;
-                    char* q = &o[at(a) - at(first[r])];
-                    const char f = (char)(key >> 4);
-                    if (n == 1) {
-                        q[nm + y] = f;
-                        memcpy(q + nb + 10 * nm + 5 * y, &p0, 5);
-                    } else {
-                        q[y] = f;
-                        const u64 w = (n == 2      ? p[1] - p[0]
-                                       : n > limit ? 0
-                                                   : p[1]) |
-                                      (u64)(n > limit ? 0 : Anchors::count_code(n)) << 36;
-                        memcpy(q + nb + 10 * y, &p0, 5);
-                        memcpy(q + nb + 10 * y + 5, &w, 5);
+                    const u64 np = e.pairs - a.pairs;
+                    const bool short_step = brief(p, n);
+                    const u64 slot = n == 1       ? nm + single++ - a.single
+                                     : short_step ? pairs++ - a.pairs
+                                                  : np + multi++ - a.multi + a.pairs;
+                    char* q = &o[start(bucket) - first_byte];
+                    q[slot] = (char)key;
+                    q[nb + slot / 2] |= (char)((p0 >> 32) << (4 * (slot % 2)));
+                    char* data = q + nb + (nb + 1) / 2;
+                    memcpy(data + 4 * slot, &p0, 4);
+                    char* payload = data + 4 * nb;
+                    if (short_step) {
+                        const u64 gap = p[1] - p[0];
+                        memcpy(payload + 3 * slot, &gap, 3);
+                    } else if (n != 1) {
+                        const u64 w =
+                            n > limit ? 0 : ((n == 2 ? p[1] - p[0] : p[1]) | ((u64)Anchors::count_code(n) << 36));
+                        memcpy(payload + 5 * slot - 2 * np, &w, 5);
                     }
                     p += Kept::stored(n, limit);
                 }
             }
-            file.put(o.data(), o.size(), table_at + at(first[r]));
+            file.put(o.data(), o.size(), table_at + first_byte);
         }
     }
     file.close();

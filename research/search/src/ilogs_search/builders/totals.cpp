@@ -163,8 +163,8 @@ struct Segment {
                     rows = v.hit.hi - v.hit.lo;
                     e = Listing::string(v.page, v.at, room);
                 }
-            } else if (const HtSlot* z = s.ht_find(w, m + 1, rows, pos)) {
-                record = s.tree.record_of[z - s.tree.slots];
+            } else if (const auto z = s.ht_find(w, m + 1, rows, pos)) {
+                record = s.tree.record_of[z.index];
                 x = s.text.addr(pos);
                 e = (u32)(z->a >> 21) & 8191;
             }
@@ -204,7 +204,8 @@ struct Segment {
     void count(const u8* w, u32 m, const Step& x, const Walk& o, List& classes, List& days) const {
         static thread_local std::vector<u32> d;
         d.clear();
-        const u8* l = x.record != Listing::NO_RECORD ? C->counts->list(s.tree.at(x.record)) : nullptr;
+        EvRec local;
+        const u8* l = x.record != Listing::NO_RECORD ? C->counts->list(s.tree.direct(x.record)) : nullptr;
         if (l) {
             Counts::each(l, [&](u32 c, u64 e) { classes.push_back({of_list[c], e}); });
             if (!one_day) {
@@ -237,7 +238,7 @@ struct Segment {
             }
         }
         if (one_day)
-            days.push_back({(u32)day, x.record != Listing::NO_RECORD ? s.tree.at(x.record)->docs : d.size()});
+            days.push_back({(u32)day, x.record != Listing::NO_RECORD ? s.tree.at(x.record, local)->docs : d.size()});
     }
     // are there events of the first day of 1970? 0 stands for no time
     bool early() const {
@@ -371,7 +372,9 @@ struct Builder {
         std::string error;
 #pragma omp parallel for schedule(dynamic, 1024) num_threads(threads)
         for (u64 i = 0; i < t.header->nslots; i++) {
-            const HtSlot& z = t.slots[i];
+            if (t.slim && !(t.slim[i].ctrl & 4096))
+                continue;
+            const HtSlot z = t.slim ? t.get(i).node : t.slots[i];
             if (!z.a)
                 continue;
             const u32 pd = (z.a >> 8) & 8191;
@@ -380,7 +383,7 @@ struct Builder {
             if (pd >= d || pos + d > bytes)
                 continue;
             const u8* w = text + pos;
-            if (z.a >> 34 != t.fingerprint(ht_hash(w, pd + 1)))
+            if (!t.slim && z.a >> 34 != t.fingerprint(ht_hash(w, pd + 1)))
                 continue;
             for (u32 k = 0; k < d; k++)
                 if (w[k] == 0xFF || w[k] == 0xFA)

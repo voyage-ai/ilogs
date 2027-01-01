@@ -1106,7 +1106,7 @@ inline bool Index::text(const std::string& q, size_t k, bool count, long long& d
         if (!left && o.docs >= 0) {
             docs += o.docs;
             how = "stored";
-        } else if (const EvRec* r = o.record(s)) {
+        } else if (EvRec local; const EvRec* r = o.record(s, local)) {
             if (left > 10 && r->docs > 10)
                 return false;
             for (size_t j = 0; j < std::min<size_t>(left, 10) && r->top[j] != ~0u; j++)

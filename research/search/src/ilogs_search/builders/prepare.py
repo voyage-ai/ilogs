@@ -12,7 +12,7 @@ refused.
 Usage: python ilogs_search/builders/prepare.py --data_dir DIR --out OUT [--procs N] [--chunk_bytes B]
 """
 
-import argparse, glob, json, os, resource, socket, sys, threading, time
+import argparse, glob, json, os, resource, shutil, socket, sys, threading, time
 import multiprocessing as mp
 import numpy as np
 import orjson
@@ -20,7 +20,9 @@ import orjson
 import processes
 from add import others_can_open
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.environ.get("ILOGS_BIN", "build")))
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.environ.get("ILOGS_BIN", "build"))
+)
 import ilogs_logs  # noqa: E402
 
 PIECE = 1 << 23  # bytes of a jsonl file that one process reads at a time
@@ -105,7 +107,9 @@ class Hold:
 
     here = []  # what this process holds
 
-    def __init__(self):
+    def __init__(self, budget=0):
+        # Forked workers reserve the pages for all four files in a batch together.
+        self.left = mp.get_context("fork").Value("q", budget) if budget else None
         self.get, self.give = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.fds = {}
         self.thread = threading.Thread(target=self.take, daemon=True)
@@ -116,19 +120,28 @@ class Hold:
             while (got := socket.recv_fds(self.get, 100, 1))[0]:
                 self.fds[got[0].decode()] = got[1][0]
 
+    def reserve(self, amount):
+        with self.left.get_lock():
+            if amount > self.left.value:
+                return False
+            self.left.value -= amount
+            return True
+
     def file(self, link):
         """in any process: a new file; `link` names it until links()"""
         fd = os.open("/dev/shm", os.O_RDWR | os.O_TMPFILE, 0o600)
         name = f"{os.getpid()}.{os.fstat(fd).st_ino}"
         socket.send_fds(self.give, [name.encode()], [fd])
         os.symlink(name, link)
-        return os.fdopen(fd, "wb")
+        return os.fdopen(fd, "w+b")
 
     def links(self, folder):
         """when all is written: the links of the parts to what is held here"""
         self.give.close()
         self.thread.join()  # no process of the pool is there any more
-        for f in glob.glob(glob.escape(folder) + "/*.text"):
+        for f in glob.glob(glob.escape(folder) + "/*"):
+            if not os.path.islink(f) or not f.endswith(Writer.EXT):
+                continue
             fd = self.fds.pop(os.readlink(f))
             self.here.append(fd)
             os.remove(f)
@@ -162,11 +175,37 @@ class Writer:
     def __init__(self, base):
         self.base = base
         files = [base + ext + ".tmp" for ext in self.EXT]
-        self.files = [self.hold.file(f) if self.hold and f == files[0] else open(f, "wb") for f in files]
+        self.staged = self.hold is not None and self.hold.left is not None
+        self.files = [
+            self.hold.file(f) if self.hold and (self.staged or f == files[0]) else open(f, "wb") for f in files
+        ]
         self.t = self.m = 0
+
+    def spill(self):
+        """Drop the in-memory copy after moving this unfinished part to disk."""
+        for i, ext in enumerate(self.EXT):
+            name = self.base + ext + ".tmp"
+            os.unlink(name)  # the temporary symlink, not its target
+            old = self.files[i]
+            old.seek(0)
+            with old:
+                dst = self.files[i] = open(name, "xb")
+                shutil.copyfileobj(old, dst, length=1 << 20)
+                old.truncate(0)  # the holder still owns a descriptor
+        self.staged = False
 
     def add(self, b, r, starts, meta_starts):
         """events: their texts and records, and where each of them starts there"""
+        if self.staged:
+            page = os.sysconf("SC_PAGE_SIZE")
+
+            def extra(f, n):
+                at = f.tell() + page - 1
+                return ((at + n) // page - at // page) * page
+
+            sizes = (len(b), len(r), 8 * len(starts), 8 * len(meta_starts))
+            if not self.hold.reserve(sum(extra(f, n) for f, n in zip(self.files, sizes))):
+                self.spill()
         for f, x in zip(self.files, (b, r, starts + np.uint64(self.t), meta_starts + np.uint64(self.m))):
             f.write(x)
         self.t += len(b)
@@ -322,6 +361,9 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=0, help="only the first N input files (sorted)")
     ap.add_argument("--split_key", default="", help="metadata field (e.g. int_score): separate parts per value")
     ap.add_argument("--hold", action="store_true", help="the texts only in memory: held by this process while it runs")
+    ap.add_argument(
+        "--hold_bytes", type=int, default=0, help="cap on temporary text, metadata and offset files in memory"
+    )
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     paths = sorted(
@@ -344,7 +386,8 @@ def main(argv=None):
     tasks = len(whole) + sum(os.path.getsize(x) // size + 1 for x in large)
     # (at most so many parts)
     parts = tasks + sum(map(os.path.getsize, paths)) // a.chunk_bytes
-    Writer.hold = hold = Hold() if a.hold and not a.split_key and can_hold(parts + 200) else None
+    descriptors = (4 if a.hold_bytes else 1) * parts
+    Writer.hold = hold = Hold(a.hold_bytes) if a.hold and not a.split_key and can_hold(descriptors + 200) else None
     if len(paths) == 1 and not large:
         read = [one(*whole[0])]
     else:

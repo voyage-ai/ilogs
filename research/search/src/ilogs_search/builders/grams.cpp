@@ -38,20 +38,24 @@ static void all_keys(const u8* p, u64 n, u8* cls, u32* k) {
 struct Reader {
     const Shard& s;
     const std::vector<u32>& ev;
-    const u64 part;
+    const u64 part, each;  // each: events per classifier of GR_RANKED, 0 for uniform parts
+    bool split(u64 d) const { return each && (d % each == GR_FINE_RANKS || d % each == GR_MID_RANKS); }
+    u64 width(u64 d) const { return each ? ranked_part(d % each, part) : part; }
     std::string own, cls;
     std::vector<u8> seen;  // per key the last part that had it, as a number from 1 to 255
     std::vector<u32> all, keys;
     u8 turn = 0;
-    Reader(const Shard& s, const std::vector<u32>& ev, u64 part) : s(s), ev(ev), part(part), seen(GKEYS) {}
+    Reader(const Shard& s, const std::vector<u32>& ev, u64 part, u64 each = 0)
+        : s(s), ev(ev), part(part), each(each), seen(GKEYS) {}
     u64 len(u64 d) const { return (d + 1 < s.h.ndocs ? s.doc_start[d + 1] : s.h.n - 1) - s.doc_start[d] - 1; }
     template <bool raw = false, class F> void of(u64 d, F f) {
+        const u64 w = width(d);
         if (!ev.empty())
             d = ev[d];
         const u64 L = len(d);
         u32 n;
         u64 step;
-        gparts(L, part, n, step);
+        gparts(L, w, n, step);
         const u64 pos = s.doc_start[d] + 1;
         const u8* src = nullptr;
         if (!s.text.z && pos + L <= s.text.base[s.text.part_of(pos) + 1])
@@ -171,7 +175,8 @@ static Grams::Form put_list(const u16* q, u32 n, std::vector<u8>& d, const u64* 
 struct GramsBuilder {
     const Shard& s;
     const int T;
-    const u64 PART;
+    u64 PART;
+    bool ranked = false;
     const bool best, few_keys;
     std::vector<u32> ev;      // best: the events in the order of the file, else empty (all events in their order)
     std::vector<BestOf> of;   // best: the classifiers with their ranges of events and zones
@@ -192,9 +197,47 @@ struct GramsBuilder {
     GramsBuilder(const Shard& s, int threads, const Options& opt, bool best)
         : s(s), T(threads), PART(opt.part), best(best), few_keys(s.h.n < opt.all_keys) {}
 
+    // The score order may interleave many copies of one event. Equal
+    // bytes and equal part width imply equal lists at every part offset.
+    // A proposal is accepted only after comparing the entire text.
+    std::vector<u16> slot;
+    std::vector<u32> aliases() {
+        if (!ranked)
+            return {};
+        slot.resize(N);
+        std::vector<u32> prev(N, 0);
+#pragma omp parallel for schedule(dynamic, 1) num_threads(T)
+        for (u64 c = 0; c < of.size(); c++) {
+            Reader r(s, ev, PART, N / of.size());
+            std::string a, b;
+            const auto data = [&](u32 d, u64 n, std::string& own) -> const u8* {
+                const u64 pos = s.doc_start[d] + 1;
+                if (!s.text.z && pos + n <= s.text.base[s.text.part_of(pos) + 1])
+                    return s.text.addr(pos);
+                own.clear();
+                s.text.copy(pos, n, own);
+                return (const u8*)own.data();
+            };
+            std::vector<u32> seen(1 << 16, 0);
+            for (u64 d = of[c].o0 + GR_FINE_RANKS; d < of[c].o1; d++) {
+                const u64 n = r.len(ev[d]);
+                const u8* p = data(ev[d], n, a);
+                const u32 k = (u32)std::min<u64>(n, 48);
+                const u64 h = ht_mix(n, ht_hash(p, k) ^ (ht_hash(p + n - k, k) << 1));
+                u32& i = seen[h & 65535];
+                if (i && r.width(d) == r.width(i - 1) && r.len(ev[i - 1]) == n &&
+                    (!n || !memcmp(p, data(ev[i - 1], n, b), n)))
+                    prev[d] = i;
+                i = (u32)d + 1;
+            }
+        }
+        return prev;
+    }
+
     // zones: events in order, as many as have GZ parts together; a classifier starts a new zone
     void cut_zones() {
-        Reader r(s, ev, PART);
+        const auto prev = aliases();
+        Reader r(s, ev, PART, ranked ? N / of.size() : 0);
         u32 at = GZ;
         size_t c = 0;
         // the parts of the next events are looked up by all threads, as their places in memory lie far apart (best)
@@ -205,7 +248,7 @@ struct GramsBuilder {
                 const u64 m = std::min(SOME, N - d);
 #pragma omp parallel for schedule(static)
                 for (u64 i = 0; i < m; i++)
-                    gparts(r.len(best ? ev[d + i] : d + i), PART, parts[i].first, parts[i].second);
+                    gparts(r.len(best ? ev[d + i] : d + i), r.width(d + i), parts[i].first, parts[i].second);
             }
             const auto [n, st] = parts[d % SOME];
             const bool turn = c < of.size() && of[c].o0 == d;
@@ -215,12 +258,18 @@ struct GramsBuilder {
                     of[c - 1].z1 = first.size();
                 c++;
             }
-            if (at + n > GZ || turn) {
+            if (ranked && prev[d] && !turn && !r.split(d) && !first.empty() && prev[d] > first.back()) {
+                slot[d] = slot[prev[d] - 1];
+                continue;
+            }
+            if (at + n > GZ || turn || r.split(d)) {
                 first.push_back((u32)d);
                 starts.resize(starts.size() + GW, 0);
                 at = 0;
             }
             starts[starts.size() - GW + (at >> 6)] |= 1ULL << (at & 63);
+            if (ranked)
+                slot[d] = (u16)at;
             at += n;
         }
         nz = first.size();
@@ -233,21 +282,28 @@ struct GramsBuilder {
     u64 check(const std::string& dir, const char* name) const {
         Grams g;
         g.open(dir, false, N, name);
+        if (g.h->nz != nz || (ranked && memcmp(slot.data(), g.r.p + g.h->x + 16 + of.size() * sizeof(BestOf),
+                                               slot.size() * sizeof(u16))))
+            throw std::runtime_error("bad zone map");
         u64 bad = 0, n = 0;
         const int S = (int)std::min<u64>(nz, 128);
 #pragma omp parallel for schedule(dynamic, 1) reduction(+ : bad, n)
         for (int i = 0; i < S; i++) {
             const u64 z = i == S - 1 ? nz - 1 : nz * i / S;
-            Reader r(s, ev, g.h->part);
+            Reader r(s, ev, g.h->part, ranked ? N / of.size() : 0);
             std::vector<std::vector<u32>> want(GKEYS);
             bad += g.h->part == PART && (first[z] != g.first[z] || memcmp(&starts[z * GW], g.starts + z * GW, GW * 8));
             u32 at = 0, last = 0;
-            for (u64 d = first[z]; d < first[z + 1]; d++, at += last + 1)
+            for (u64 d = first[z]; d < first[z + 1]; d++) {
+                if (ranked && slot[d] < at)
+                    continue;
                 r.of(d, [&](u32 i, const u32* keys, u32 m) {
                     last = i;
                     for (u32 j = 0; j < m; j++)
                         want[keys[j]].push_back(at + i);
                 });
+                at += last + 1;
+            }
             for (u32 k = 0; k < GKEYS; k++) {
                 u64 m[GW] = {};
                 if (g.k[k].df) {
@@ -307,7 +363,7 @@ struct GramsBuilder {
         df.resize(T);
 #pragma omp parallel num_threads(T)
         {
-            Reader r(s, ev, PART);
+            Reader r(s, ev, PART, ranked ? N / of.size() : 0);
             auto& my = df[omp_get_thread_num()];
             my.assign(GKEYS, Total{});
             std::vector<u64> current(GKEYS);
@@ -356,7 +412,9 @@ struct GramsBuilder {
                         memset(active, 0, sizeof(active));
                     }
                 };
-                for (u64 d = first[z]; d < first[z + 1]; d++, base += last + 1)
+                for (u64 d = first[z]; d < first[z + 1]; d++) {
+                    if (ranked && slot[d] < base)
+                        continue;
                     r.of<true>(d, [&](u32 i, const u32* keys, u32 m) {
                         last = i;
                         if ((base + i) / 64 != block) {
@@ -375,6 +433,8 @@ struct GramsBuilder {
                             }
                         }
                     });
+                    base += last + 1;
+                }
                 flush();
                 ZoneLists& o = zs[z];
                 bytes.clear();
@@ -480,6 +540,7 @@ struct GramsBuilder {
         }
         at_of = at;
         at += best ? 16 + of.size() * sizeof(BestOf) : 0;
+        at += slot.size() * sizeof(u16);
         bytes = at + 64;  // Grams::spread may read past the last list
     }
 
@@ -531,11 +592,20 @@ struct GramsBuilder {
         const auto put = [&](const void* p, u64 n, u64 o) {
             file.put(p, n, o);
         };
-        const GrHeader h{few_keys ? GR_FEW_KEYS : GR_MAGIC, N, nz, bytes, PART, at_first, at_start, best ? at_of : 0};
+        const GrHeader h{ranked ? GR_RANKED : few_keys ? GR_FEW_KEYS : GR_MAGIC,
+                         N,
+                         nz,
+                         bytes,
+                         PART,
+                         at_first,
+                         at_start,
+                         best ? at_of : 0};
         if (best) {
             const u64 x[2] = {s.h.ndocs, of.size()};
             put(x, 16, at_of);
             put(of.data(), of.size() * sizeof(BestOf), at_of + 16);
+            if (ranked)
+                put(slot.data(), slot.size() * sizeof(u16), at_of + 16 + of.size() * sizeof(BestOf));
         }
         put(first.data(), first.size() * 4, at_first);
         put(starts.data(), starts.size() * 8, at_start);
@@ -588,7 +658,7 @@ int main(int argc, char** argv) {
     GramsBuilder b(s, T, opt, best);
     if (best) {
         Cols c;
-        c.open(dir, false, s.h.ndocs);
+        c.open(dir, false, s.h.ndocs, true);
         b.ev = Best::events(c, b.of);
         if (b.ev.empty()) {
             printf("no scores\n");
@@ -597,6 +667,17 @@ int main(int argc, char** argv) {
     }
     b.N = best ? b.ev.size() : s.h.ndocs;
     const char* name = best ? "/best.bin" : "/grams.bin";
+    if (check) {
+        Grams prior;
+        prior.open(dir, false, b.N, name);
+        if (!prior.h)
+            return 1;
+        b.PART = prior.h->part;
+        b.ranked = prior.h->magic == GR_RANKED;
+    } else if (best && !b.few_keys && opt.part == GR_FINE_BYTES && b.N / b.of.size() > GR_FINE_RANKS) {
+        b.ranked = true;
+        b.PART = 131072;
+    }
     const double t0 = now();
     b.cut_zones();
     if (check)
@@ -605,6 +686,6 @@ int main(int argc, char** argv) {
     const double t1 = now();
     b.lay_out();
     b.write(dir + name);
-    printf("parts of %lu bytes, %lu zones, ", opt.part, b.nz);
+    printf("parts of %lu bytes, %lu zones, ", b.PART, b.nz);
     printf("grams %.2f GB, %.3fx, %.1f s (read %.1f)\n", b.bytes / 1e9, (double)b.bytes / s.h.n, now() - t0, t1 - t0);
 }

@@ -10,6 +10,7 @@
 #include <parallel/algorithm>
 #include "core/crew.hpp"
 #include "index/names.hpp"
+#include "index/column_file.hpp"
 #include "index/near.hpp"
 #include "index/shelf.hpp"
 #include "index/strings.hpp"
@@ -158,8 +159,8 @@ struct Cols {
             *v[i].second = std::move(o);
         }
     }
-    void open(const std::string& dir, bool ram, u64 ndocs) {
-        read(dir, ram, ndocs);
+    void open(const std::string& dir, bool ram, u64 ndocs, bool columns_only = false) {
+        read(dir, ram, ndocs, columns_only);
         if (shelf)
             return;
         const double t = now();
@@ -202,19 +203,19 @@ struct Cols {
             c.emplace(name, std::move(k));
         }
     }
-    void read(const std::string& dir, bool ram, u64 ndocs) {
+    void read(const std::string& dir, bool ram, u64 ndocs, bool columns_only = false) {
         double took_t = now();
 #define ILOGS_TOOK(what)                                                                                               \
     if (getenv("ILOGS_OPEN_TIMES"))                                                                                    \
         fprintf(stderr, "  fields %s: %.3f s\n", what, now() - took_t);                                                \
     took_t = now();
-        shelf.open(dir, ram, Shelf::FIELDS, files());
+        shelf.open(dir, ram, Shelf::FIELDS, files(dir));
         {
             std::ifstream f(dir + "/scores.txt");
             std::string nm, ty;
             u64 off, cnt, nv;
             if (f)
-                r2.open_whole(dir + "/scores.bin", ram);  // classifier scores (scores.py)
+                ColumnFile::read(dir + "/scores", r2, ram);  // classifier scores (scores.py)
             if (!shelf)
                 hint_pages(r2.p, r2.n);  // read whole when an index is opened without open.bin
             while (f >> nm >> ty >> off >> cnt >> nv) {
@@ -233,7 +234,7 @@ struct Cols {
         if (!f && !n)
             return;  // name type offset n nvalues
         if (f)
-            r.open_whole(dir + "/cols.bin", ram);
+            ColumnFile::read(dir + "/cols", r, ram);
         if (!shelf)
             hint_pages(r.p, r.n);
         n = ndocs;
@@ -271,16 +272,30 @@ struct Cols {
         for (u64 i = 0; i < nx; i++)
             extra[xt[i]] = std::vector<u32>(xd + xo[i], xd + xo[i + 1]);
         ILOGS_TOOK("swarm");
+        // The route and best-list builders need the columns and extra tool
+        // values but none of the query-time sort orders, bitmaps or zone bounds.
+        // Existing shelves carry value names and ranked events as well.
         if (shelf)
             made(shelf);
+        else if (columns_only)
+            return;
         else
             make();
-        read_near(dir, ram);
+        if (!columns_only)
+            read_near(dir, ram);
     }
     // the files that open.bin has the arrays of
-    static std::vector<const char*> files() {
-        return {"/hdr.bin",   "/doff.bin",  "/cols.txt",   "/cols.vals",  "/cols.bin",
-                "/swarm.txt", "/swarm.bin", "/swarm.vals", "/scores.txt", "/scores.bin"};
+    static std::vector<const char*> files(const std::string& dir) {
+        return {"/hdr.bin",
+                "/doff.bin",
+                "/cols.txt",
+                "/cols.vals",
+                ColumnFile::packed(dir + "/cols") ? "/cols.zcol" : "/cols.bin",
+                "/swarm.txt",
+                "/swarm.bin",
+                "/swarm.vals",
+                "/scores.txt",
+                ColumnFile::packed(dir + "/scores") ? "/scores.zcol" : "/scores.bin"};
     }
     // reads from open.bin (index/shelf.hpp) or writes to it what make() and find_best() make
     template <class S> void made(S& s) {

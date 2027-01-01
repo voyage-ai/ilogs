@@ -495,7 +495,7 @@ struct Shown {
 static void show(std::vector<Shown>& v, Find* F, size_t width) {
     for (auto& x : v) {
         hint(x.s->doc_start + x.d);
-        hint(x.s->meta_start + x.d);
+        hint(x.s->meta_start.address(x.d));
     }
     for (auto& x : v) {
         x.s->meta_of(x.d);

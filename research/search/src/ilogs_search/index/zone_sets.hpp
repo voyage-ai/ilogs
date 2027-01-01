@@ -122,13 +122,15 @@ struct ZoneAt {
             read_line(q);
         a.n = 0;
         for (int k = 0; k < v.n; k++) {
-            const u32 x = entry[k]->e[j];
+            const u32 x = entry[k]->e[j] & 32767;
             if (!(x & 8191))
                 return;
             const u32 t = x >> 13;
             if (t == Sets::SAME)
                 continue;
             const u8* b = v.d[k] + entry[k]->at + at[k][j];
+            if (entry[k]->e[j] & 32768)
+                b = v.resolve(b);
             a.p[a.n] = b;
             a.e[a.n++] = x;
             hint(b);

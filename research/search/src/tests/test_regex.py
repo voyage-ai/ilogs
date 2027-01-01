@@ -3,6 +3,8 @@
 import json, os, random, re, sys
 
 import common
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ilogs_search", "builders"))
 from search import Search, literals, readable, typed_regex
 
 S = Search(sys.argv[1])
@@ -72,9 +74,12 @@ for s in range(ix.num_shards):
         else sys.argv[1]
     )
     if os.path.exists(p + "/scores.txt"):
+        from archived import column_data
+
+        scores = column_data(p, "scores")
         for l in open(p + "/scores.txt"):
             nm, ty, off, c, _ = l.split()
-            SC.setdefault(nm, []).extend(np.fromfile(p + "/scores.bin", ty, int(c), offset=int(off)).tolist())
+            SC.setdefault(nm, []).extend(np.frombuffer(scores, ty, int(c), offset=int(off)).tolist())
 RANK = list(SC)
 # random expressions made of pieces of the events, also ignoring case, as typed, with a filter, a string or an excluded
 # string next to them; ILOGS_RX=1, 2, 3 forces the other routes
@@ -219,7 +224,7 @@ for n in range(int(os.environ.get("RND", sys.argv[3] if len(sys.argv) > 3 else 3
         a = S.raw(regex=p, ignore_case=ic, typed=ty, limit=k, count=True, threads=r.choice([1, 4]), **kw)
         b = S.raw(regex=p, ignore_case=ic, typed=ty, limit=k, threads=r.choice([1, 4]), **kw)
         m = expect(R, docs)
-    except (re.error, RuntimeError, TimeoutError, ValueError) as e:
+    except (re.error, RuntimeError, TimeoutError, ValueError):
         skip += 1
         continue
     if kw:

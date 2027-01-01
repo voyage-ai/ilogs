@@ -120,11 +120,17 @@ template <class X> static Items<X> take_list(const std::string& f, u64 n, u64 le
 // text(a, m, room): the bytes [a, a + m) of the text
 template <class F> static std::vector<u64> typo_splits(u64 n, int threads, F text) {
     constexpr u64 SAMPLE = 256, CHUNK = 1 << 24;
-    std::vector<std::vector<u64>> found(256);
+    std::vector<std::array<std::vector<u64>, 256>> by(threads);
 #pragma omp parallel num_threads(threads)
     {
         std::string room;
-        std::vector<u64> own;
+        auto& part = by[omp_get_thread_num()];
+        // Suppress only exact repeated values in this small cache. Every
+        // collision just contributes another value for the global unique.
+        std::vector<u64> recent(65536);
+        bool saw_zero = false;
+        std::array<size_t, 256> cap;
+        cap.fill(4096);
 #pragma omp for schedule(dynamic, 1) nowait
         for (u64 a = 0; a < n; a += CHUNK) {
             const u64 m = std::min(CHUNK + 7, n - a);
@@ -145,23 +151,40 @@ template <class F> static std::vector<u64> typo_splits(u64 n, int threads, F tex
                     continue;
                 alignas(64) u64 v[8];
                 _mm512_store_si512(v, w);
-                for (; k; k &= k - 1)
-                    own.push_back(v[__builtin_ctz(k)]);
+                for (; k; k &= k - 1) {
+                    const u64 item = v[__builtin_ctz(k)];
+                    u64& slot = recent[_mm_crc32_u64(0, item) & 65535];
+                    if (item == slot && (item || saw_zero))
+                        continue;
+                    saw_zero |= item == 0;
+                    slot = item;
+                    const auto bucket = Typos::group(item) >> 56;
+                    auto& dst = part[bucket];
+                    dst.push_back(item);
+                    // Bound the temporary space even for a repeated pair
+                    // of strings colliding in the cache. Re-sort only after
+                    // the number of keys has doubled.
+                    if (dst.size() >= cap[bucket]) {
+                        std::sort(dst.begin(), dst.end());
+                        dst.erase(std::unique(dst.begin(), dst.end()), dst.end());
+                        cap[bucket] = std::max<size_t>(4096, 2 * dst.size());
+                    }
+                }
             }
-            std::sort(own.begin(), own.end());
-            own.erase(std::unique(own.begin(), own.end()), own.end());
         }
-        std::vector<std::vector<u64>> part(256);
-        for (u64 w : own)
-            part[Typos::group(w) >> 56].push_back(w);
-#pragma omp critical
-        for (size_t i = 0; i < 256; i++)
-            found[i].insert(found[i].end(), part[i].begin(), part[i].end());
     }
     std::vector<u64> split(Typos::SPLIT, 0);
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
     for (size_t i = 0; i < 256; i++) {  // (each has its own words of split)
-        auto& v = found[i];
+        size_t size = 0;
+        for (auto& t : by)
+            size += t[i].size();
+        std::vector<u64> v;
+        v.reserve(size);
+        for (auto& t : by) {
+            v.insert(v.end(), t[i].begin(), t[i].end());
+            std::vector<u64>().swap(t[i]);
+        }
         for (u64& w : v)
             w = w << 32 | w >> 32;  // those with the same first bytes follow each other
         std::sort(v.begin(), v.end());
@@ -323,6 +346,66 @@ struct Prefixes {
         if (v < least)
             low.push_back({row, at, v});
     }
+
+    // An LCP event that has a strictly shallower event on both sides
+    // inside a 31-row window cannot delimit any node of >=32 rows.
+    // Keep the strict record minima from each end. Collapsing a run
+    // between two retained values passes along the leftmost possible
+    // start to the next opened range.
+    struct SparseStack {
+        static constexpr u32 N = 32;
+        static_assert(CAP < 65535 && Listing::FEW >= N);
+        alignas(64) uint16_t depth[N];
+        u64 row[N], place[N];
+        u32 held = 0;
+        u64 last = 0;
+        template <int step> static inline __m512i shift(__m512i x) {
+            const __m512i i = _mm512_set_epi16(31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14,
+                                               13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+            const __m512i j = _mm512_add_epi16(i, _mm512_set1_epi16(step));
+            if constexpr (step < 0)
+                return _mm512_permutexvar_epi16(_mm512_max_epi16(j, _mm512_setzero_si512()), x);
+            else
+                return _mm512_permutexvar_epi16(_mm512_min_epi16(j, _mm512_set1_epi16(31)), x);
+        }
+        template <int step> static inline void scan(__m512i& left, __m512i& right) {
+            left = _mm512_min_epu16(left, shift<-step>(left));
+            right = _mm512_min_epu16(right, shift<step>(right));
+        }
+        inline void flush(Block& b, Prefixes& p, int thread) {
+            if (!held)
+                return;
+            const u32 all = ~0u >> (N - held);
+            u32 keep = all;
+            if (held >= 12) {
+                __m512i x = _mm512_mask_loadu_epi16(_mm512_set1_epi16(-1), all, depth);
+                __m512i y = x;
+                scan<1>(x, y);
+                scan<2>(x, y);
+                scan<4>(x, y);
+                scan<8>(x, y);
+                scan<16>(x, y);
+                keep = (1u | 1u << (held - 1) | _mm512_cmplt_epu16_mask(x, shift<-1>(x)) |
+                        _mm512_cmplt_epu16_mask(y, shift<1>(y))) &
+                       all;
+            }
+            for (u32 from = 0; keep; keep &= keep - 1) {
+                const u32 i = __builtin_ctz(keep);
+                p.range(b.low, b.open, row[from] - 1, row[i], place[from], depth[i], thread);
+                from = i + 1;
+            }
+            held = 0;
+        }
+        inline void range(Block& b, Prefixes& p, u64 r, u64 at, u32 v, int thread) {
+            if (r >= last) {
+                flush(b, p, thread);
+                last = r + N;
+            }
+            row[held] = r;
+            place[held] = at;
+            depth[held++] = (uint16_t)v;
+        }
+    };
 
     // what crosses borders; then the lists are complete
     void join(int threads) {

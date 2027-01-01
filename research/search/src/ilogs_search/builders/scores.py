@@ -193,8 +193,11 @@ def main(argv=None):
     if a.keep:
         s = scores([l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")], names, a.procs)
     else:
-        s = all_at_once([a.index], names, a.procs)
-        s = one_by_one([a.index], names, a.procs) if s is None else s
+        from archived import raw_input
+
+        with raw_input(a.index) as src:
+            s = all_at_once([src], names, a.procs)
+            s = one_by_one([src], names, a.procs) if s is None else s
     at = 0
     with open(a.index + "/scores.bin.tmp", "wb") as f, open(a.index + "/scores.txt.tmp", "w") as g:
         for k, nm in enumerate(names_):
@@ -207,6 +210,9 @@ def main(argv=None):
     for x in ("best.bin", "peaks.bin"):  # of other scores
         if os.path.exists(f"{a.index}/{x}"):
             os.remove(f"{a.index}/{x}")
+    packed = os.path.join(a.index, "scores.zcol")
+    if os.path.isfile(packed):
+        os.remove(packed)
     for x in ("scores.bin", "scores.txt"):
         os.replace(f"{a.index}/{x}.tmp", f"{a.index}/{x}")
     print(

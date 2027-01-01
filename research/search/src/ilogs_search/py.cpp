@@ -239,7 +239,8 @@ static void bind_helpers(py::module_& m) {
         const Listing::Hit h = s.listed.find((const u8*)b.data(), b.size());
         py::object top = py::none();
         if (h.record != Listing::NO_RECORD) {
-            const EvRec& r = *s.tree.at(h.record);
+            EvRec local;
+            const EvRec& r = *s.tree.at(h.record, local);
             top = py::cast(std::vector<u32>(r.top, std::find(r.top, r.top + 10, ~0u)));
         }
         return py::make_tuple(h.found, h.lo, h.hi, h.docs, top);

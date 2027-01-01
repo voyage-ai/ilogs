@@ -4,16 +4,21 @@
 #include "index/shard.hpp"
 #include <fstream>
 namespace ilogs_search {
-constexpr u64 TY_MAGIC = 0x32736f7079746c69ULL;  // "iltypos2"
+constexpr u64 TY_MAGIC = 0x33736f7079746c69ULL;  // "iltypos3"
 // "iltypos1": ignored, as if there were no file, until ilogs_typos has run
 constexpr u64 TY_OLD = 0x31736f7079746c69ULL;
 struct TyHeader {
-    u64 magic = TY_MAGIC, n = 0, words = 0, syms = 0, ent = 0, pad[3] = {};
+    u64 magic = TY_MAGIC, n = 0, words = 0, syms = 0, ent = 0, wide = 0, pad[2] = {};
 };  // then from byte 4096 on u64 filter[words], u64 split[SPLIT], u8 number of each byte (256; 255: not in the text),
     // u32 first entry of each string (firsts), the entries
+// hi is byte:8 | count:20 | high four bits of lo. A zero count
+// denotes an index into the escape table following the entries.
 struct TyNext {
-    uint32_t lo, n, hi;
-};  // byte c before a string: the rows of both together. hi: c 8 | lo >> 32 (12) | n >> 32 (12)
+    uint32_t lo, hi;
+};
+struct TyWide {
+    u64 lo, n;
+};
 struct Typos {
     Region r;
     const TyHeader* h = nullptr;
@@ -21,6 +26,7 @@ struct Typos {
     const u8* num = nullptr;
     const uint32_t* at = nullptr;
     const TyNext* e = nullptr;
+    const TyWide* wide = nullptr;
     static u64 firsts(u64 S) { return S + S * S + S * S * S + 1; }
     void open(const std::string& dir, bool ram, u64 n) {
         const std::string f = dir + "/typos.bin";
@@ -34,14 +40,17 @@ struct Typos {
         if (r.n < PAGE)
             throw std::runtime_error(Region::unfit(f));
         set(r.p);
-        if (h->magic != TY_MAGIC || h->n != n || r.n < bytes(*h))
+        if (h->magic != TY_MAGIC || h->n != n || h->wide > h->ent || h->ent >> 32 || h->syms > 250 || r.n < bytes(*h))
             throw std::runtime_error(Region::unfit(f));
         h = (const TyHeader*)r.held(0, sizeof(TyHeader));
         num = r.held(num - r.p, 256);
+        if (h->wide)
+            wide = (const TyWide*)r.held((const u8*)wide - r.p, h->wide * sizeof(TyWide));
         split = (const u64*)r.held((const u8*)split - r.p, SPLIT * 8);
     }
     static u64 bytes(const TyHeader& h) {
-        return PAGE + 8 * (h.words + SPLIT) + 256 + (firsts(h.syms) + 1) / 2 * 8 + h.ent * sizeof(TyNext);
+        return PAGE + 8 * (h.words + SPLIT) + 256 + (firsts(h.syms) + 1) / 2 * 8 + h.ent * sizeof(TyNext) +
+               h.wide * sizeof(TyWide);
     }
     void set(const u8* p) {
         h = (const TyHeader*)p;
@@ -50,6 +59,7 @@ struct Typos {
         num = (const u8*)(split + SPLIT);
         at = (const uint32_t*)(num + 256);
         e = (const TyNext*)(at + (firsts(h->syms) + 1) / 2 * 2);
+        wide = (const TyWide*)(e + h->ent);
     }
     explicit operator bool() const { return h; }
     // The filter is cut into pages, as a search looks up hundreds of strings that share their first 4 bytes: the page
@@ -135,7 +145,15 @@ struct Typos {
         const TyNext* x = std::lower_bound(a, b, c, [](const TyNext& t, u8 c) { return (u8)(t.hi >> 24) < c; });
         return x < b && x->hi >> 24 == c ? x : nullptr;
     }
-    static u64 lo(const TyNext& t) { return (u64)(t.hi >> 12 & 4095) << 32 | t.lo; }
-    static u64 rows(const TyNext& t) { return (u64)(t.hi & 4095) << 32 | t.n; }
+    const TyWide& escape(const TyNext& t) const {
+        if (t.lo >= h->wide)
+            throw std::runtime_error("invalid typos.bin escape");
+        return wide[t.lo];
+    }
+    u64 lo(const TyNext& t) const { return (t.hi & 0xFFFFF0) ? (u64)(t.hi & 15) << 32 | t.lo : escape(t).lo; }
+    u64 rows(const TyNext& t) const {
+        const auto n = (t.hi & 0xFFFFF0) >> 4;
+        return n ? n : escape(t).n;
+    }
 };
 }  // namespace ilogs_search

@@ -569,6 +569,69 @@ static void read_fields(const Cols& c, u64 nd, Facts& f, std::string& names, std
             keys.push_back(Key::day(x * 3600ULL));
         }
     }
+    // Visit each event's classifier tuple once per group of fields. Each
+    // thread reduces up to 16 byte scores at a time and publishes only the
+    // tuple of maxima per value. A group uses at most one MiB per worker.
+    struct Target {
+        const std::string* name;
+        const Col* field;
+        size_t start;
+    };
+    struct alignas(16) Tuple {
+        __m128i x;
+    };
+    static_assert(CatalogHeader::SCORES == 16);
+    std::vector<const u8*> scores;
+    for (const auto& nm : c.scored)
+        scores.push_back(c.c.at(nm).p);
+    std::vector<Target> targets;
+    size_t nr = 0;
+    const auto emit = [&] {
+        if (!nr)
+            return;
+        std::vector<Tuple> top(nr);
+#pragma omp parallel
+        {
+            std::vector<Tuple> local(nr);
+            alignas(16) u8 rows[512][16] = {};
+#pragma omp for schedule(static)
+            for (u64 d = 0; d < nd; d += 512) {
+                const size_t m = std::min<u64>(512, nd - d);
+                for (size_t j = 0; j < scores.size(); j++)
+                    for (size_t i = 0; i < m; i++)
+                        rows[i][j] = scores[j][d + i];
+                for (const Target& item : targets) {
+                    const Col& col = *item.field;
+                    Tuple* const a = local.data() + item.start;
+                    for (size_t i = 0; i < m; i++) {
+                        auto& v = a[col.at(d + i)].x;
+                        v = _mm_max_epu8(v, _mm_load_si128((const __m128i*)rows[i]));
+                    }
+                }
+            }
+#pragma omp critical
+            for (size_t i = 0; i < nr; i++)
+                top[i].x = _mm_max_epu8(top[i].x, local[i].x);
+        }
+        for (const auto& item : targets) {
+            const std::string& name = *item.name;
+            const Col& col = *item.field;
+            u8* const t = (u8*)(top.data() + item.start);
+            if (name == "tool")
+                for (auto& [code, events] : c.extra)
+                    for (u32 d : events)
+                        for (size_t j = 0; j < scores.size(); j++)
+                            t[16 * code + j] = std::max(t[16 * code + j], scores[j][d]);
+            for (size_t v = 0; v < col.values.size(); v++) {
+                const u64 key = Key::value(name, col.values[v]);
+                for (size_t j = 0; j < scores.size(); j++)
+                    for (int l = 0; l < Key::LEVELS && t[16 * v + j] >= Key::level(l); l++)
+                        keys.push_back(Key::scored(key, c.scored[j], l));
+            }
+        }
+        targets.clear();
+        nr = 0;
+    };
     for (auto& [name, col] : c.c) {
         const size_t n = col.values.size();
         for (const std::string_view v : col.values)
@@ -576,25 +639,14 @@ static void read_fields(const Cols& c, u64 nd, Facts& f, std::string& names, std
         if (!n || n > 65536 || name == "session")
             continue;
         keys.push_back(Key::levels(name));
-        std::vector<std::vector<u8>> top(c.scored.size(), std::vector<u8>(n));
-        std::vector<u8> used(n);
-#pragma omp parallel for schedule(dynamic, 1)
-        for (size_t j = 0; j < c.scored.size(); j++) {
-            const Col& s = c.c.at(c.scored[j]);
-            for (u64 d = 0; d < nd; d++) {
-                u8& t = top[j][col.at(d)];
-                t = std::max(t, (u8)s.at(d));
-            }
-            if (name == "tool")
-                for (auto& [code, events] : c.extra)
-                    for (u32 d : events)
-                        top[j][code] = std::max(top[j][code], (u8)s.at(d));
-        }
-        for (size_t j = 0; j < c.scored.size(); j++)
-            for (size_t v = 0; v < n; v++)
-                for (int l = 0; l < Key::LEVELS && top[j][v] >= Key::level(l); l++)
-                    keys.push_back(Key::scored(Key::value(name, col.values[v]), c.scored[j], l));
+        if (scores.empty())
+            continue;
+        if (nr + n > 65536)
+            emit();
+        targets.push_back({&name, &col, nr});
+        nr += n;
     }
+    emit();
 }
 
 static void segment(const std::string& dir, int T) {
@@ -609,7 +661,7 @@ static void segment(const std::string& dir, int T) {
     std::string names;
     std::vector<u64> keys;
     Cols c;
-    c.read(dir, false, nd);
+    c.read(dir, false, nd, true);
     if (c.scored.size() > CatalogHeader::SCORES)
         c.scored.resize(CatalogHeader::SCORES);
     read_fields(c, nd, f, names, keys);

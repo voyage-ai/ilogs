@@ -119,7 +119,7 @@ struct Top {
 struct Direct {
     const RowTab& E;
     const Filt& f;
-    const u32* X1;
+    MxValues X1;
     const u32* X2;
     struct Mem {
         std::vector<u32> buf;
@@ -134,7 +134,7 @@ struct Direct {
     std::vector<u32>& buf;
     std::vector<std::pair<u32, u64>>& todo;
     u64 rows = 0, blocks = 0, from = 0;
-    Direct(const RowTab& E, const Filt& f, const u32* X1, const u32* X2, const Ranges& R, int T)
+    Direct(const RowTab& E, const Filt& f, MxValues X1, const u32* X2, const Ranges& R, int T)
         : E(E), f(f), X1(X1), X2(X2), buf(mem().buf), todo(mem().todo), T(T) {
         easy(f);
         for (auto& r : R) {
@@ -184,14 +184,17 @@ struct Direct {
         if (g_on_disk)
             for (auto& r : mid) {
                 for (left = r.first + left * 16; left + 16 <= r.second; left += 16 * st)
-                    hint_pages(X1 + left, 64);
+                    hint_pages(X1 + left, 16 * sizeof(MxCode));
                 left = (left - r.second) / 16 % st;
             }
         left = 0;
         for (auto& r : mid) {
             u64 a = r.first + left * 16;
-            for (; a + 16 <= r.second; a += 16 * st)
-                some.insert(some.end(), X1 + a, X1 + a + 16);
+            for (; a + 16 <= r.second; a += 16 * st) {
+                const size_t i = some.size();
+                some.resize(i + 16);
+                _mm512_storeu_si512(some.data() + i, X1.get(a));
+            }
             left = (a - r.second) / 16 % st;
             if (some.size() > 8192)
                 break;
@@ -322,40 +325,60 @@ struct Direct {
         const u64 r = i >= some.size() ? d0 : std::max<u64>(d0, nth(i) + 1);
         return std::min(std::min(r, marked), upto);  // what is marked costs nothing more
     }
-    void blocks_from(u64 cut, u64 below = ~0ULL) {  // todo: the 64 rows whose newest event is in [cut, below)
+    // Filter encoded blocks in one comparison and decode only survivors.
+    void blocks_from(u64 cut, u64 below = ~0ull) {
         todo.clear();
-        alignas(64) u32 y[16];
-        const __m512i C = _mm512_set1_epi32((int)cut);
-        const bool all = below > 0xFFFFFFFFULL;
-        const __m512i Bl = _mm512_set1_epi32((int)(u32)(all ? 0 : below));
+        constexpr u32 width = sizeof(MxCode);
+        if (cut > X1.last || below <= cut)
+            return;
+        const u32 end = X1.code((u32)cut);
+        const u32 begin = below > X1.last ? 0u : X1.code((u32)below) + 1;
+        if (end < begin)
+            return;
+        const auto top = width == 1 ? _mm512_set1_epi8((u8)end) : _mm512_set1_epi16((uint16_t)end);
+        const auto bottom = width == 1 ? _mm512_set1_epi8((u8)begin) : _mm512_set1_epi16((uint16_t)begin);
         if (g_on_disk)
             for (auto& r : mid)
                 for (u64 b = r.first / 64; b * 64 < r.second; b++)
                     if (X2[b] >= cut)
-                        hint_pages(X1 + b * 64, 256);
-        for (auto& r : mid)
+                        hint_pages(X1 + b * 64, width * 64);
+        constexpr u64 pack = 64 / width;
+
+        alignas(64) MxCode tmp[pack];
+        for (auto& r : mid) {
             for (u64 a = r.first, e = r.second; a < e;) {
                 if (a % 64 == 0 && a + 64 <= e && X2[a / 64] < cut) {
                     a += 64;
                     continue;
                 }
                 const u64 z = std::min(e, a + 64 - a % 64);
-                for (; a < z; a += 16) {
-                    const __mmask16 in = z - a >= 16 ? 0xFFFF : (1u << (z - a)) - 1;
-                    const __m512i x = _mm512_maskz_loadu_epi32(in, X1 + a);
-                    __mmask16 m = _mm512_mask_cmpge_epu32_mask(in, x, C);
-                    if (!all)
-                        m = _mm512_mask_cmplt_epu32_mask(m, x, Bl);
-                    if (!m)
+                for (; a < z; a += pack) {
+                    const u64 valid = _bzhi_u64(~0ull, z - a);
+                    const auto p = X1 + a;
+                    __m512i x;
+                    u64 matches;
+                    if constexpr (width == 1) {
+                        x = _mm512_maskz_loadu_epi8(valid, p);
+                        matches = _mm512_mask_cmple_epu8_mask(valid, x, top);
+                        if (begin)
+                            matches = _mm512_mask_cmpge_epu8_mask(matches, x, bottom);
+                    } else {
+                        x = _mm512_maskz_loadu_epi16(valid, p);
+                        matches = _mm512_mask_cmple_epu16_mask(valid, x, top);
+                        if (begin)
+                            matches = _mm512_mask_cmpge_epu16_mask(matches, x, bottom);
+                    }
+                    if (!matches)
                         continue;
-                    _mm512_store_si512(y, x);
-                    for (; m; m &= m - 1) {
-                        const int i = __builtin_ctz(m);
-                        todo.push_back({y[i], a + i});
+                    _mm512_store_si512(tmp, x);
+                    for (; matches; matches &= matches - 1) {
+                        const u32 i = __builtin_ctzll(matches);
+                        todo.push_back({X1.bound(tmp[i]), a + i});
                     }
                 }
                 a = z;
             }
+        }
     }
     // m gets the events of [cut, upto). A later call, with a lower cut and no higher upto, only reads the 64 rows
     // whose newest event is below the last cut: the older events of the rows read so far wait in `older`
@@ -428,9 +451,13 @@ struct Direct {
         take(t, gone, few.data(), few.size());
         blocks_from(t.lo);
         buf.resize(std::max<size_t>(buf.size(), todo.size()));
-        for (size_t i = 0; i < todo.size(); i++)
-            buf[i] = todo[i].first;
-        take(t, gone, buf.data(), todo.size());
+        // Below this point the bound might name an event outside the block.
+        const u32 certain = X1.certain_begin();
+        size_t valid = 0;
+        for (const auto& item : todo)
+            if (item.first >= certain)
+                buf[valid++] = item.first;
+        take(t, gone, buf.data(), valid);
         if (t.v.size() >= k) {
             todo.erase(std::remove_if(todo.begin(), todo.end(), [&](auto& x) { return x.first < t.lo; }), todo.end());
             if (todo.size() < 4096)
@@ -676,7 +703,7 @@ struct Direct {
             }
         };
         for (auto& r : loose)
-            hint_pages(X1 + r.first / 64, ((r.second - 1) / 64 - r.first / 64 + 1) * 4);
+            hint_pages(X1 + r.first / 64, ((r.second - 1) / 64 - r.first / 64 + 1) * sizeof(MxCode));
         for (const auto& r : loose) {
             for (const auto& c : N) {
                 if (r.first < r.second) {

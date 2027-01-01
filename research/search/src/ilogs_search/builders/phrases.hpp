@@ -963,8 +963,8 @@ struct Phrases {
         return (u32)(p - shelf_key.data());
     }
 
-    // The suffixes per shelf, as threads list them: every thread has a chain of pieces for each shelf. Two suffixes go
-    // to memory at a time, past the caches: with pages of 4 KB, every write to one of many places far apart may wait
+    // The suffixes per shelf, as threads list them: every thread has a chain of pieces for each shelf. Eight suffixes
+    // go to memory at a time, past the caches: with pages of 4 KB, every write to one of many places far apart may wait
     // for the page table
     struct Listed {
         u64 k1, k2;
@@ -972,8 +972,10 @@ struct Phrases {
     };
     static_assert(sizeof(Listed) == 32);
     struct Lists {
-        static constexpr u64 PIECE = 1 << 14, TAKE = 1 << 24;  // bytes; the first line of a piece: where the one before
-        static constexpr u64 LINE = 64;                        // ends
+        static constexpr u64 PIECE = 1 << 14, TAKE = 1 << 24;  // bytes
+        static constexpr u64 WIDTH = 8, LINE = WIDTH * sizeof(Listed);
+        // The first batch of a piece stores the end pointer of its predecessor.
+        static_assert(LINE % 64 == 0 && PIECE % LINE == 0 && !(WIDTH & (WIDTH - 1)));
         std::mutex mu;
         std::vector<u8*> all;
         size_t used = 0;
@@ -986,9 +988,9 @@ struct Phrases {
             };
             std::vector<List> of;  // per shelf
             struct alignas(64) Line {
-                Listed x[2];
+                Listed x[WIDTH];
             };
-            std::vector<Line> line;  // per shelf: the next two
+            std::vector<Line> line;  // per shelf: one pending batch
             explicit Thread(Lists& to) : to(to) {}
             void start(size_t shelves) {
                 at = end = nullptr;
@@ -998,9 +1000,9 @@ struct Phrases {
             void put(u32 s, const Listed& x, u64 k) {
                 List& o = of[s];
                 Line& l = line[s];
-                l.x[o.n++ & 1] = x;
+                l.x[o.n++ & (WIDTH - 1)] = x;
                 o.rows += k;
-                if (o.n & 1)
+                if (o.n & (WIDTH - 1))
                     return;
                 if (((u64)o.last & (PIECE - 1)) == 0) {  // none yet, or the piece is full
                     if (at == end) {
@@ -1013,15 +1015,16 @@ struct Phrases {
                     memcpy(q, &o.last, 8);
                     o.last = q + LINE;
                 }
-                _mm512_stream_si512((__m512i*)o.last, _mm512_load_si512(&l));
+                for (u64 j = 0; j < WIDTH; j += 2)
+                    _mm512_stream_si512((__m512i*)(o.last + sizeof(Listed) * j), _mm512_load_si512(&l.x[j]));
                 o.last += LINE;
             }
             // f(items, how many) for the pieces of shelf s, the last one first
             template <class F> void each(u32 s, F f) const {
                 if (of.empty())
                     return;
-                if (of[s].n & 1)
-                    f((const Listed*)&line[s], (u64)1);
+                if (const u64 pending = of[s].n & (WIDTH - 1))
+                    f(line[s].x, pending);
                 for (const u8* e = of[s].last; e;) {
                     const u8* const p = (const u8*)(((u64)e - 1) & ~(PIECE - 1));
                     f((const Listed*)(p + LINE), (u64)(e - p - LINE) / sizeof(Listed));
@@ -1599,25 +1602,75 @@ struct Phrases {
         const int thread = omp_get_thread_num();
         u64 row = v.row, before = 0;  // before: the place of the last row
         Prefixes::Bits late;
+        Prefixes::SparseStack sparse;
+        constexpr u64 PREF = 64;
+        u64 second = 0;
         if (strings)
             B->clear();
         for (u64 i = 0; i < v.n; i++) {
-            if (i + 32 < v.n) {
-                const Ref r{v.a[i + 32], v.b[i + 32]};
-                if (r.kind() == Ref::MERGED)
-                    __builtin_prefetch(merged + r.number());
-                else if (r.kind() == Ref::SOME)
-                    __builtin_prefetch(occ + r.number());
-                else if (r.kind() > Ref::SOME)
-                    __builtin_prefetch(phrase + r.number());
-                if (r.kind() == Ref::MIXED)
-                    __builtin_prefetch(common + r.number() + 1);
+            // Kinds ONE and TWO have all fields in the reference. Collect
+            // the other lanes in one mask, then chase just those offsets.
+            static_assert(Ref::ONE == 0 && Ref::TWO == 1 && Ref::SOME >= 2 && Ref::MERGED <= 7);
+            if (!(i & (PREF - 1))) {
+                // Second dependent loads from the preceding batch of requests.
+                for (u64 mask = second; mask; mask &= mask - 1) {
+                    const u64 j = i + __builtin_ctzll(mask);
+                    const auto off = (u32)(v.b[j] & 0x7fffffff);
+                    __builtin_prefetch(first(off));
+                }
+                second = 0;
+                if (i + 2 * PREF <= v.n) {
+                    const auto test = _mm512_set1_epi64(6ull << 48);
+                    u64 mask = 0;
+                    for (u64 j = 0; j < PREF; j += 8) {
+                        const auto kind = _mm512_loadu_si512(v.a + i + PREF + j);
+                        mask |= (u64)_mm512_test_epi64_mask(kind, test) << j;
+                    }
+                    while (mask) {
+                        const u64 at = __builtin_ctzll(mask), j = i + PREF + at;
+                        mask &= mask - 1;
+                        const Ref x{v.a[j], v.b[j]};
+                        if (x.kind() == Ref::SOME)
+                            __builtin_prefetch(occ + x.number());
+                        else if (x.kind() == Ref::MERGED)
+                            __builtin_prefetch(merged + x.number());
+                        else {
+                            __builtin_prefetch(phrase + x.number());
+                            if (x.kind() == Ref::MIXED)
+                                __builtin_prefetch(common + x.number() + 1);
+                            second |= 1ull << at;
+                        }
+                    }
+                }
             }
-            if (i + 16 < v.n)
-                if (const Ref r{v.a[i + 16], v.b[i + 16]}; r.kind() > Ref::SOME && r.kind() != Ref::MERGED)
-                    __builtin_prefetch(first(r.number()));
             const Ref r{v.a[i], v.b[i]};
             const u64 text = v.key[i];
+            const auto begin = [&](u64 p) {
+                u32 s = i ? v.share[i] : 0;
+                if (s == 255)
+                    s = equal(before, p, 0, CAP);
+                if (s < 8 && p + 8 < n)  // not those with the end of the text
+                    strings->put_bytes(__builtin_bswap64(text), late);
+                if (!i)
+                    B->begin(row, p);
+                else {
+                    if (s < 32)
+                        strings->start(*B, row, p, thread);
+                    sparse.range(*B, *strings, row, before, s, thread);
+                }
+                before = p;
+            };
+            // Most references contribute one row. Keep this count constant
+            // across the callback so it can omit the general list loops.
+            if (r.kind() == Ref::ONE) {
+                const Occurrence item{r.place(), r.event(), 0};
+                const int prior = r.before() == Ref::WHOLE ? item.before() : r.before();
+                rows(row, std::integral_constant<u64, 1>{}, &item, prior, 0, text);
+                if (strings)
+                    begin(r.place());
+                row++;
+                continue;
+            }
             const bool one = r.kind() != Ref::MIXED;  // one ready list of occurrences
             // (the second one is at another place, which nobody asks for: source_of)
             const Occurrence few[2] = {{r.place(), r.event(), 0}, {r.place() | 1, r.second(), 0}};
@@ -1641,22 +1694,8 @@ struct Phrases {
                 rows(row + at, h, o, one && r.before() != Ref::WHOLE ? r.before() : -1, l, text);
                 if (!strings)
                     continue;
-                if (!at) {
-                    const u64 p = o->end() - l;
-                    u32 s = i ? v.share[i] : 0;
-                    if (s == 255)
-                        s = equal(before, p, 0, CAP);
-                    if (s < 8 && p + 8 < n)  // not those with the end of the text
-                        strings->put_bytes(__builtin_bswap64(text), late);
-                    if (!i)
-                        B->begin(row, p);
-                    else {
-                        if (s < 32)
-                            strings->start(*B, row, p, thread);
-                        strings->range(*B, row, before, s, thread);
-                    }
-                    before = p;
-                }
+                if (!at)
+                    begin(o->end() - l);
                 // what the rows share beyond the suffix matters only if a string or a node can be within them
                 if (k >= NODE_ROWS || (l < Listing::SHORT && k >= Listing::FEW)) {
                     if (!one && k < often) {
@@ -1671,11 +1710,11 @@ struct Phrases {
                         same = s;
                         if (s < 32)
                             strings->start(*B, row + at + j, o[j].end() - l, thread);
-                        strings->range(*B, row + at + j, j ? o[j - 1].end() - l : before, s, thread);
+                        sparse.range(*B, *strings, row + at + j, j ? o[j - 1].end() - l : before, s, thread);
                     }
                 } else if (k > 1) {
                     const u32 length = r.kind() == Ref::TWO ? r.length_of_two() : l;
-                    strings->range(*B, row + 1, before, std::min(CAP, length), thread);
+                    sparse.range(*B, *strings, row + 1, before, std::min(CAP, length), thread);
                 }
                 if (r.kind() != Ref::TWO)
                     before = o[h - 1].end() - l;
@@ -1684,6 +1723,7 @@ struct Phrases {
         }
         if (strings) {
             B->last = before;
+            sparse.flush(*B, *strings, thread);
             strings->finish(late);
         }
         return row;

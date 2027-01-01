@@ -26,10 +26,14 @@ T = time.perf_counter
 r = random.Random(7)
 out = {}
 sess = lambda d: json.loads(ix.meta_line(d))["metadata"]["session"]
+sys.path.insert(0, H + "/../ilogs_search/builders")
+from archived import column_data
+
+scores = column_data(sys.argv[1], "scores")
 F = {}  # category -> one byte per event: 0 .. 255 for a logit of -8 .. 8
 for l in open(sys.argv[1] + "/scores.txt"):
     c, ty, off, n = l.split()[:4]
-    F[c] = np.memmap(sys.argv[1] + "/scores.bin", np.uint8, "r", int(off), (int(n),))
+    F[c] = np.frombuffer(scores, np.uint8, int(n), offset=int(off))
 right = lambda c, ds: {d for d in ds if F[c][d] > 128}
 
 

@@ -165,8 +165,7 @@ struct Before {
         }
     }
     static u64 rank(const Shard& s, u64 row, u8 c, u32 n) {
-        also_read(&s.bwt.supers[row / RSB * 256 + c]);
-        const u64 e = s.bwt.supers[row / RSB * 256 + c];
+        const u64 e = s.bwt.descriptor(row, c);
         return s.h.C[c] + (e >> 24) + ((e & 255) == 255 ? 0 : RunLengthBwt::local(s.bwt.block_runs(row), e) + n);
     }
 };

@@ -211,6 +211,11 @@ static void check_bwt() {
                 assert(local + reader.head(c, i) == counts[c]);
                 assert(reader.rank(c, i) == counts[c]);
                 ++trials;
+                for (u64 sym : {u64(c), (i * 1911 + 117) % 256}) {
+                    u64 a = i - std::min(i, (i * 47) % 1024), b = i, keep = a;
+                    reader.rank_pair((u8)sym, a, b);
+                    assert(a == reader.rank((u8)sym, keep) && b == counts[sym]);
+                }
                 ++counts[c];
             }
             for (int c = 0; c < 256; c++)
@@ -222,7 +227,40 @@ static void check_bwt() {
            (unsigned long long)trials, (unsigned long long)cases);
 }
 
+static void check_upper_bounds() {
+    std::mt19937_64 rng(78322);
+    for (u32 last : {0u, 5u, 17u, 4096u, 67890u, 13423144u, 39137751u, 0xfffffffeu}) {
+        constexpr u64 n = 16384;
+        std::vector<MxCode> values(n);
+        MxValues v{values.data(), last};
+        u32 previous = 0;
+        for (u32 x = 0; x <= v.code(0); x++) {
+            const u32 upper = v.bound((MxCode)x);
+            assert(upper <= last);
+            if (x)
+                assert(upper < previous);
+            assert(v.code(upper) == x);
+            previous = upper;
+        }
+        for (u64 i = 0; i < n; i++) {
+            const u32 id = i < n / 2 && i <= last ? last - i : rng() % (1ull + last);
+            values[i] = v.code(id);
+            assert(v[i] >= id && v[i] <= last);
+            if (v[i] >= v.certain_begin())
+                assert(id == v[i]);
+        }
+        for (u64 i = 0; i < n; i += 16) {
+            u32 x[16];
+            _mm512_storeu_si512(x, v.get(i));
+            for (u32 j = 0; j < 16; j++)
+                assert(x[j] == v[i + j]);
+        }
+    }
+    puts("PASS: upper bounds, monotonicity, exact tail, scalar and vector retrieval.");
+}
+
 static void check_packing() {
+    check_upper_bounds();
     std::mt19937_64 rng(321);
     for (u64 w = 1; w <= 32; ++w) {
         KeptEvents keep(65536, 1ULL << w);
@@ -267,7 +305,224 @@ static void check_packing() {
     puts("PASS: 32 entry widths, 19 lengths, 4 selection modes, packed slices and insertions.");
 }
 
+// Verify every partial vector width, both types of escaped byte and the
+// switch from raw to packed runs on high-entropy blocks. Check the two
+// rank endpoints against independently accumulated counts.
+static void check_joint_runs() {
+    RunLengths r(65536);
+    RunLengths::Room room(r);
+    u64 tails = 0, packed = 0, dense = 0, raw = 0, sparse = 0, checks = 0;
+    u64 palette_tails = 0, palette_blocks = 0, literals = 0;
+    for (u32 m = 1; m <= 1024; m++)
+        for (u32 mode = 0; mode < 7; mode++) {
+            u8 bytes[1152] = {};
+            u8* text = bytes + 64;
+            u32 at = 0;
+            for (u32 j = 0; at < m; j++) {
+                u32 n = 1;
+                u8 c = 'a' + j % 24;
+                switch (mode) {
+                case 0:
+                    c = j % 241;
+                    break;
+                case 1:
+                    n = 1 + (j % 2);
+                    break;
+                case 2:
+                    n = 1 + ((j * 11 + m) % 5);
+                    if (j % 9 == 1)
+                        c = 0;
+                    if (j % 11 == 3)
+                        c = 128 + (j + m) % 128;
+                    break;
+                case 3:
+                    c = (j % 2) ? 'Z' : 1;
+                    n = 31;
+                    break;
+                case 5:
+                    c = '0' + j % 10;
+                    n = j % 11 ? 1 : 2;
+                    break;
+                case 6:
+                    c = 'a' + j % 4;
+                    if (j % 13 == 0)
+                        c = 128 + (j + m) % 128;
+                    if (j % 17 == 1)
+                        c = 0;
+                    n = j % 31 == 3 ? 14 : 1 + j % 2;
+                    break;
+                case 4:
+                    n = j % 47 == 13 ? 255 : 1 + (j % 3 == 0);
+                    if (j % 8 == 1)
+                        c = 'Q';
+                    if (j % 11 == 4)
+                        c = 255;
+                    break;
+                }
+                const u32 end = std::min(m, at + n);
+                memset(text + at, c, end - at);
+                at = end;
+            }
+            Line marks[(1024 + LB - 1) / LB] = {};
+            u64 few[RSB / 64] = {};
+            r.block(0, text, m, marks, 3, few, room);
+            const u8* block = room.o.data() + RunLengthBwt::Marks::bytes(0);
+            const u32 field = ((const uint16_t*)block)[0], nr = RunLengthBwt::runs_of(block);
+            const u8* p = block + 4 + 2 * ((const uint16_t*)block)[1];
+            const u32 physical = RunLengthBwt::run_bytes(field, m, p);
+            assert(physical <= m);
+            const bool encoded = field != 0xffff && (field & 0x8000);
+            if (encoded) {
+                packed++;
+                if (p[3] & 128) {
+                    palette_tails |= 1ULL << (nr % 64);
+                    palette_blocks++;
+                    const u32 ns = p[4] + 256u * p[5], nl = p[2] + 256u * (p[3] & 127);
+                    u32 literal = 22 + (nr + 1) / 2, sym = ns, len = nl, at = 0;
+                    assert(22 < physical && literal <= ns && ns <= nl && nl <= physical);
+                    for (u32 j = 0; j < nr; j++) {
+                        const u8 idx = p[22 + j / 2] >> (4 * (j % 2)) & 15;
+                        if (idx == 15) {
+                            assert(literal < ns);
+                            literals++;
+                        }
+                        const u8 code = idx == 15 ? p[literal++] : p[6 + idx];
+                        u8 c;
+                        if (code == 97 || code == 195) {
+                            assert(sym < nl);
+                            c = p[sym++];
+                        } else
+                            c = RunLengthBwt::alphabet[code];
+                        u32 n = 1;
+                        if (code >= 196)
+                            n = 2;
+                        else if (code >= 98) {
+                            assert(len < physical);
+                            n += p[len++];
+                        }
+                        for (u32 x = 0; x < n; x++)
+                            assert(at < m && text[at++] == c);
+                    }
+                    assert(at == m && literal == ns && sym == nl && len == physical);
+                }
+                tails |= 1ULL << (nr % 64);
+                dense += 2 * nr >= m;
+            } else if (field == 0xffff)
+                raw++;
+            else
+                sparse++;
+            RunLengthBwt::Lengths temp;
+            const u8* h = p;
+            const u8* lens = temp.get(block, h, nr);
+            u32 n = 0;
+            if (nr == 0xffff) {
+                assert(!lens && !memcmp(text, h, m));
+            } else {
+                for (u32 j = 0; j < nr; j++)
+                    for (u32 k = 0; k <= lens[j]; k++)
+                        assert(n < m && text[n++] == h[j]);
+                assert(n == m);
+            }
+            u32 counts[256] = {};
+            for (u32 i = 0; i <= m; i++) {
+                const u8 c = i == m ? text[m - 1] : text[i];
+                assert(RunLengthBwt::scan(block, i, c) == counts[c]);
+                if (encoded) {
+                    const u32 left = i > 13 ? i - 13 : 0;
+                    u32 first = 0;
+                    assert(RunLengthBwt::coupled<true>(p, nr, i, c, left, first) == counts[c]);
+                    u32 actual = first;
+                    for (u32 k = left; k < i; k++)
+                        actual += text[k] == c;
+                    assert(actual == counts[c]);
+                }
+                if (i < m)
+                    counts[c]++;
+                ++checks;
+            }
+        }
+    assert(packed && dense && raw && sparse && tails == ~0ULL);
+    printf("Palettes %lu, cases with escape %lu, tail widths %u\n", (unsigned long)palette_blocks,
+           (unsigned long)literals, __builtin_popcountll(palette_tails));
+    assert(palette_tails == ~0ULL && literals);
+    printf("PASS: %llu joint rank cases in %llu coded blocks including %llu dense, all 64 tail widths.\n",
+           (unsigned long long)checks, (unsigned long long)packed, (unsigned long long)dense);
+}
+
+static void check_markbits() {
+    u64 trials = 0;
+    for (unsigned n = 0; n <= 1024; n++)
+        for (unsigned shift = 0; shift < 1024; shift += 19) {
+            alignas(16) u8 p[1088];
+            memset(p, 0xa5, sizeof(p));
+            uint16_t q[4];
+            unsigned used = 0;
+            for (unsigned i = 0; i < 1024; i++) {
+                if (((i - shift) & 1023) < n)
+                    p[6 + used++] = (u8)i;
+                if ((i & 255) == 255)
+                    q[i >> 8] = (uint16_t)used;
+            }
+            const uint32_t origin = 0xfffffffeu - 1024;
+            const uint32_t bytes = RunLengthBwt::Marks::seal(p, origin, q);
+            auto* h = (const RunLengthBwt::Marks*)p;
+            assert(used == n && bytes == RunLengthBwt::Marks::bytes(n));
+            assert(bytes == h->size() && !(bytes & 1) && p[bytes] == 0xa5);
+            for (unsigned j = 0, before = 0; j < 4; ++j) {
+                uint32_t at, k;
+                const u8* lo = h->find(j, at, k);
+                assert(at == origin + before);
+                unsigned c = 0;
+                for (unsigned a = 0; a < 256; a++)
+                    if ((((j * 256 + a) - shift) & 1023) < n)
+                        assert(c < k && lo[c++] == a);
+                assert(c == k);
+                before += c;
+            }
+            trials++;
+        }
+    printf("PASS: %llu sample headers and quartiles.\n", (unsigned long long)trials);
+}
+
+static void check_carries() {
+    u64 checks = 0;
+    for (unsigned blocks : {1, 2, 15, 31, 32, 33, 63, 64, 65, 127, 128, 129}) {
+        const u64 n = (u64)blocks * RSB - 1;
+        RunLengths r(n);
+        for (unsigned c = 0; c < 256; c++) {
+            u64 x = (1ULL << 39) - 100 * c;
+            for (unsigned k = 0; k < blocks; k++) {
+                const bool absent = (c + k) % 37 == 1;
+                const u32 width = (c + k) % 16;
+                const u32 offset = (c * 13 + k * 11) % 2304;
+                const u32 tag = absent ? 255 : ((offset << 12) | (width << 8) | (c % 255));
+                r.st[k * 256 + c] = (x << 24) | tag;
+                x += absent ? 0 : c % 7 == 0 ? RSB : c % 11 == 0 ? 0 : (37 * c * 89 + 73 * k + 5331) % 65536;
+            }
+        }
+        std::vector<u8> p(rl_super_bytes(n) + rl_blocks(n, 1024) * 4 + 128, 0x5a);
+        r.pack_supers(p.data(), 4);
+        RunLengthBwt v;
+        v.init(p.data(), n, 1024);
+        assert((const u8*)v.pointers == p.data() + rl_super_bytes(n));
+        assert(*v.pointers == 0x5a5a5a5a);
+        for (unsigned k = 0; k < blocks; k++) {
+            auto page = v.all_prefixes(k * RSB);
+            for (unsigned c = 0; c < 256; c++) {
+                const u64 raw = r.st[k * 256 + c];
+                const u64 expected = (raw & 255) == 255 ? raw : raw & ~255ULL;
+                assert(expected == page[c]);
+                assert(expected == v.descriptor(k * RSB + 23, c));
+                checks++;
+            }
+        }
+    }
+    printf("PASS: %llu carry transitions with 40-bit prefixes.\n", (unsigned long long)checks);
+}
 int main() {
+    check_carries();
+    check_markbits();
+    check_joint_runs();
     check_packing();
     omp_set_num_threads(4);
     check_bwt();

@@ -218,8 +218,8 @@ struct OneTypo {
     void ranks() {
         for (const Way& x : ways)
             if (x.y != ALL) {
-                hint(s.bwt.supers + x.lo / RSB * 256 + x.byte);
-                hint(s.bwt.supers + x.hi / RSB * 256 + x.byte);
+                s.bwt.ask_prefix(x.lo, x.byte);
+                s.bwt.ask_prefix(x.hi, x.byte);
             }
         size_t n = 0;
         for (Way& x : ways) {

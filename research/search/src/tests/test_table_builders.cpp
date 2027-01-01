@@ -54,7 +54,14 @@ static void an_verify_tags() {
                 const u32 D = W + H;
                 if (H > W) {
                     std::vector<u32> legacy;
-                    an_select(text.data(), text.size(), K, W, legacy, true);
+                    for (u32 i = 0; i + K + W - 1 <= text.size(); i++) {
+                        u32 best = i;
+                        for (u32 j = i + 1; j < i + W; j++)
+                            if (an_hash(text.data() + j, K) < an_hash(text.data() + best, K))
+                                best = j;
+                        if (legacy.empty() || legacy.back() != best)
+                            legacy.push_back(best);
+                    }
                     if (winners != legacy)
                         throw std::runtime_error("unexpected legacy fallback");
                     continue;
@@ -77,6 +84,12 @@ static void an_verify_tags() {
                         if (tag(j) < tag(low))
                             low = j;
                     const u32 at = low >= i + D / 2 ? low - H : low;
+                    if (K == 26 && W == 22) {
+                        std::vector<u32> single;
+                        an_select(text.data() + i, 47, K, W, single);
+                        if (single.size() != 1 || single[0] != at - i)
+                            throw std::runtime_error("single-window anchor differs");
+                    }
                     if (at < i || at >= i + W || (!want.empty() && at < want.back()))
                         throw std::runtime_error("not a monotone sampler");
                     if (want.empty() || want.back() != at)

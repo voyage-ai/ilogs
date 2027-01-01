@@ -17,6 +17,15 @@
 namespace ilogs_search {
 typedef uint32_t u32;
 typedef uint16_t u16;
+// best.bin only. The first GR_FINE_RANKS events per classifier use GR_FINE_BYTES
+// parts. The next ranks use GR_MID_BYTES, then the header supplies the
+// width. Only whole events of equal bytes and width can share a slot.
+constexpr u64 GR_RANKED = 0x38726d617267736cULL;  // "lsgramr8"
+constexpr u64 GR_FINE_RANKS = 8192, GR_FINE_BYTES = 4096;
+constexpr u64 GR_MID_RANKS = 32768, GR_MID_BYTES = 16384;
+inline u64 ranked_part(u64 rank, u64 tail) {
+    return rank < GR_FINE_RANKS ? GR_FINE_BYTES : rank < GR_MID_RANKS ? GR_MID_BYTES : tail;
+}
 constexpr u64 GR_MAGIC = 0x346d617267736c69ULL;     // "ilsgram4"
 constexpr u64 GR_FEW_KEYS = 0x73346d617267736cULL;  // "lsgram4s": of a small segment, only the keys that occur
 constexpr u32 GKEYS = 1u << 18, GZ = 4096, GW = GZ / 64;
@@ -110,7 +119,8 @@ struct Grams {
             return;
         r.open_file(dir + name, ram);
         h = (const GrHeader*)r.held(0, sizeof(GrHeader));
-        if ((h->magic != GR_MAGIC && h->magic != GR_FEW_KEYS) || h->ndocs != ndocs)
+        const bool ranked = h->magic == GR_RANKED && h->x && !strcmp(name, "/best.bin") && h->part >= GR_FINE_BYTES;
+        if ((h->magic != GR_MAGIC && h->magic != GR_FEW_KEYS && !ranked) || h->ndocs != ndocs)
             throw std::runtime_error(Region::unfit(dir + name));
         u64 at = sizeof(GrHeader), n = GKEYS;
         if (h->magic == GR_FEW_KEYS) {

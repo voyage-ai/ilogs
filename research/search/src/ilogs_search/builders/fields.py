@@ -339,6 +339,9 @@ def main(argv=None):
                 g.write(len(b).to_bytes(4, "little") + b)
     json.dump({"docs": N, "cols": spec}, open(a.index + "/cols.json.tmp", "w"))
     json.dump(names, open(a.index + "/sessions.json", "w"))
+    packed = os.path.join(a.index, "cols.zcol")
+    if os.path.isfile(packed):
+        os.remove(packed)
     for f in ("cols.bin", "cols.json", "cols.txt"):
         os.replace(f"{a.index}/{f}.tmp", f"{a.index}/{f}")
     done = sessions.write(

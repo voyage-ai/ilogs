@@ -353,6 +353,59 @@ template <class X> struct Zeros {
 // RSB rows, which come in any order from many threads. Codes are set so that a backward-search step is two "levels"
 // (Shard::level)
 struct RunLengths {
+    // Store a local 15-code palette only if it more than pays for itself.
+    static u32 palette(u8* dest, const u8* code, const u8* lengths, u32 n, u32 ex, u32 el, u32 original) {
+        if (n < 80)
+            return 0;
+        uint16_t freq[256] = {};
+        for (u32 i = 0; i < n; i++)
+            ++freq[code[i]];
+        u32 ranked[256], size = 0;
+        for (u32 v = 0; v < 256; v++)
+            if (freq[v])
+                ranked[size++] = ((u32)freq[v] << 8) | v;
+        if (size > 15)
+            std::nth_element(ranked, ranked + 15, ranked + size, std::greater<u32>());
+        size = std::min(size, 15u);
+        u32 omitted = n;
+        for (u32 j = 0; j < size; j++)
+            omitted -= ranked[j] >> 8;
+        const u32 symbols = 22 + (n + 1) / 2 + omitted;
+        const u32 bytes = symbols + ex + el;
+        if (bytes + 16 > original)
+            return 0;
+        std::sort(ranked, ranked + size, std::greater<u32>());
+        const uint16_t header[] = {(uint16_t)bytes, (uint16_t)(0x8000 | (symbols + ex)), (uint16_t)symbols};
+        memcpy(dest, header, 6);
+        memset(dest + 6, 0, 16);
+        u8 map[256];
+        memset(map, 15, 256);
+        for (u32 i = 0; i < size; i++) {
+            const u8 c = (u8)ranked[i];
+            map[c] = i;
+            dest[6 + i] = c;
+        }
+        u8* literal = dest + 22 + (n + 1) / 2;
+        const __m512i t0 = _mm512_loadu_si512(map), t1 = _mm512_loadu_si512(map + 64),
+                      t2 = _mm512_loadu_si512(map + 128), t3 = _mm512_loadu_si512(map + 192);
+        for (u32 j = 0; j < n; j += 64) {
+            u32 count = std::min(n - j, 64u);
+            const u64 on = _bzhi_u64(~0ULL, count);
+            const __m512i codes = _mm512_maskz_loadu_epi8(on, code + j);
+            const __m512i hi = _mm512_permutex2var_epi8(t2, codes, t3);
+            const __m512i lo = _mm512_permutex2var_epi8(t0, codes, t1);
+            const __m512i digits = _mm512_mask_blend_epi8(_mm512_movepi8_mask(codes), lo, hi);
+            const u64 escapes = _mm512_mask_cmpeq_epi8_mask(on, digits, _mm512_set1_epi8(15));
+            _mm512_mask_compressstoreu_epi8(literal, escapes, codes);
+            literal += __builtin_popcountll(escapes);
+            const __m512i pairs = _mm512_or_si512(digits, _mm512_srli_epi16(digits, 4));
+            _mm512_mask_cvtepi16_storeu_epi8(dest + 22 + j / 2, (__mmask32)_bzhi_u64(~0ULL, (count + 1) / 2), pairs);
+        }
+        memcpy(dest + symbols, code + n, ex);
+        memcpy(dest + symbols + ex, lengths, el);
+        return bytes;
+    }
+
     static constexpr u64 RBL = 1024;  // the marks of a block have four quarters of 256 rows
     const u64 n, ns, nb;
     std::vector<u64> st;       // the super table
@@ -396,7 +449,7 @@ struct RunLengths {
         early_at += some.size() / 16;
         some.clear();
     }
-    u64 tables() const { return ns * 256 * 8 + (nb * 4 + 15) / 16 * 16; }
+    u64 tables() const { return rl_super_bytes(n) + (nb * 4 + 15) / 16 * 16; }
     // the marks of super k, which lies at p, from the start of the text on: `before` are in the ones before it
     void count_marks(u64 k, u8* p, u32 before) const {
         for (u64 b = k * (RSB / RBL); b < std::min(nb, (k + 1) * (RSB / RBL)); p += (u64)sz[b++] * 16)
@@ -517,8 +570,7 @@ struct RunLengths {
             const bool raw = 2 * nr >= rows && rows;
             // the marks first: samples before the block (here: in these RSB rows), up to the end of each quarter, the
             // low byte of every row
-            RunLengthBwt::Marks k0{};
-            k0.base = marks;
+            uint16_t quarters[4];
             u32 c = 0;
             for (u64 q = 0; q < 4; q++) {
                 for (u64 i = k * RSB + x + 256 * q, e = std::min(k * RSB + y, i + 256); i < e;) {
@@ -528,15 +580,14 @@ struct RunLengths {
                     if (z - i < 64)
                         w &= (1ULL << (z - i)) - 1;
                     for (; w; w &= w - 1)
-                        o[12 + c++] = (u8)(i + __builtin_ctzll(w));
+                        o[6 + c++] = (u8)(i + __builtin_ctzll(w));
                     i = z;
                 }
-                k0.q[q] = (uint16_t)c;
+                quarters[q] = (uint16_t)c;
             }
+            o += RunLengthBwt::Marks::seal(o, marks, quarters);
             marks += c;
-            o[12 + c] = 0;
-            memcpy(o, &k0, 12);
-            o += 12 + ((c + 1) & ~1u);
+            u8* const fmt = o;
             const uint16_t field = raw ? 0xffff : (uint16_t)nr;
             const uint16_t w[2] = {field, (uint16_t)words16};
             memcpy(o, w, 4);
@@ -557,13 +608,62 @@ struct RunLengths {
             if (((nbits + 7) >> 3) & 1)
                 o[words16 * 2 - 1] = 0;
             o += 2 * words16;
-            if (raw) {
-                memcpy(o, B + x, rows);
-                o += rows;
-            } else {
-                memcpy(o, hd, nr);
-                memcpy(o + nr, ln, nr);
-                o += 2 * nr;
+            static_assert(RBL == 1024);
+            bool packed = false;
+            if (nr >= 16 && nr + 4 < rows) {
+                // Only ASCII has a direct code. The first half of the lookup
+                // maps single bytes, the second maps pairs of identical bytes.
+                const auto* inverse = RunLengthBwt::idx.data();
+                const __m512i left = _mm512_loadu_si512(inverse), right = _mm512_loadu_si512(inverse + 64);
+                const __m512i L = _mm512_loadu_si512(inverse + 256), R = _mm512_loadu_si512(inverse + 320);
+                u32 ex = 0, el = 0;
+                u8 extra[1024], candidate[2052];
+                for (u32 i = 0; i < nr; i += 64) {
+                    const u64 on = nr - i >= 64 ? ~0ULL : _bzhi_u64(~0ULL, nr - i);
+                    const __m512i x = _mm512_maskz_loadu_epi8(on, hd + i);
+                    const __m512i y = _mm512_maskz_loadu_epi8(on, ln + i);
+                    const __m512i id = _mm512_mask_mov_epi8(_mm512_permutex2var_epi8(left, x, right),
+                                                            _mm512_movepi8_mask(x), _mm512_set1_epi8(97));
+                    const __m512i doubled = _mm512_permutex2var_epi8(L, x, R);
+                    const u64 pair = _mm512_mask_cmpneq_epi8_mask(_mm512_cmpeq_epi8_mask(y, _mm512_set1_epi8(1)) &
+                                                                      ~_mm512_movepi8_mask(x),
+                                                                  doubled, _mm512_setzero_si512());
+                    const u64 mh = on & _mm512_cmpeq_epi8_mask(id, _mm512_set1_epi8(97));
+                    const u64 ml = ~pair & _mm512_cmpneq_epi8_mask(y, _mm512_setzero_si512());
+                    const __m512i adjusted = _mm512_mask_add_epi8(id, ml, id, _mm512_set1_epi8(98));
+                    const __m512i code = _mm512_mask_mov_epi8(adjusted, pair, doubled);
+                    _mm512_mask_storeu_epi8(candidate + 4 + i, on, code);
+                    _mm512_mask_compressstoreu_epi8(candidate + 4 + nr + ex, mh, x);
+                    _mm512_mask_compressstoreu_epi8(extra + el, ml, y);
+                    ex += __builtin_popcountll(mh);
+                    el += __builtin_popcountll(ml);
+                }
+                const u32 previous = std::min(4 + nr + ex + el, (u32)(raw ? rows : 2 * nr));
+                if (u32 bytes = palette(o, candidate + 4, extra, nr, ex, el, previous)) {
+                    const uint16_t code = (uint16_t)(0x8000 | nr);
+                    memcpy(fmt, &code, 2);
+                    o += bytes;
+                    packed = true;
+                } else if (4 + nr + ex + el < (raw ? rows : 2 * nr)) {
+                    const uint16_t offsets[] = {(uint16_t)(4 + nr + ex + el), (uint16_t)(4 + nr + ex)};
+                    const uint16_t code = (uint16_t)(0x8000 | nr);
+                    memcpy(fmt, &code, 2);
+                    memcpy(candidate, offsets, 4);
+                    memcpy(o, candidate, offsets[1]);
+                    memcpy(o + offsets[1], extra, el);
+                    o += offsets[0];
+                    packed = true;
+                }
+            }
+            if (!packed) {
+                if (raw) {
+                    memcpy(o, B + x, rows);
+                    o += rows;
+                } else {
+                    memcpy(o, hd, nr);
+                    memcpy(o + nr, ln, nr);
+                    o += 2 * nr;
+                }
             }
             for (u32 i = 0; i < nr; i++)
                 cnt[loc[hd[i]]] += ln[i] + 1;
@@ -578,6 +678,31 @@ struct RunLengths {
         __atomic_store_n(&out[k].p, to, __ATOMIC_RELEASE);
     }
 
+    void pack_supers(u8* p, int threads) const {
+        auto* words = (uint32_t*)p;
+        auto* high = (u64*)(words + ns * 256);
+        static_assert(RSB == 65536);
+#pragma omp parallel for schedule(static) num_threads(threads)
+        for (u64 start = 0; start < ns; start += 32) {
+            u64* major = high + 256 * (start / 32);
+            const u64 limit = std::min(ns, start + 32);
+            for (u64 k = start; k < limit; k++) {
+                for (u32 c = 0; c < 256; c++) {
+                    const u64 pos = 256 * k + c;
+                    const u64 e = st[pos];
+                    // Positive widths fit below the FFFF marker. At most 255
+                    // counters share 65,536 occurrences, so the sum of
+                    // bit widths is below 2,310 by concavity of log2.
+                    const u32 tag = (e & 255) == 255 ? 65535 : (e >> 8) & 65535;
+                    words[pos] = ((uint32_t)(e >> 24) << 16) | tag;
+                    if (k == start)
+                        major[c] = (e >> 40) << 32;
+                    else
+                        major[c] |= ((e >> 40) != (st[pos - 256] >> 40)) ? 1ULL << (k - start) : 0;
+                }
+            }
+        }
+    }
     // all of them: bytes = size of wt.bin, and what of the header follows from the text
     u8* join(Header& h, int threads, u64& bytes) {
         all_there = true;
@@ -612,10 +737,10 @@ struct RunLengths {
         }
         for (u64 k = 1; k < ns; k++)
             base[k] = base[k - 1] + out[k - 1].marks;
-        const u64 o1 = ns * 256 * 8, o2 = tables();
+        const u64 o1 = rl_super_bytes(n), o2 = tables();
         bytes = o2 + tot * 16 + 512;  // readers may load a little past the last block
         u8* p = (u8*)all_pages(big_alloc(bytes), bytes);
-        memcpy(p, st.data(), o1);
+        pack_supers(p, threads);
         memcpy(p + o1, bp.data(), nb * 4);
 #pragma omp parallel for schedule(dynamic, 16) num_threads(threads)
         for (u64 k = 0; k < ns; k++) {
@@ -627,6 +752,11 @@ struct RunLengths {
                 count_marks(k, to, base[k]);
         }
         memory.clear();
+        // The packed BWT now owns every count, pointer and mark. write()
+        // only needs the table sizes and the extent already written.
+        std::vector<u64>().swap(st);
+        std::vector<uint32_t>().swap(sz);
+        std::vector<Super>().swap(out);
         h.nlines = RBL;
         return p;
     }

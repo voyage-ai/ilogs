@@ -586,7 +586,8 @@ inline Runner::Op Runner::op(bool no, const Strs& x) const {
     }
     if (o.x.size() == 1 && C.counts && C.counts->h) {
         u64 c;
-        o.list = C.counts->list(s.ht_events((const u8*)o.x[0].data(), o.x[0].size(), c));
+        const u32 number = s.record_of((const u8*)o.x[0].data(), o.x[0].size(), c);
+        o.list = number == Listing::NO_RECORD ? nullptr : C.counts->list(s.tree.direct(number));
     }
     return o;
 }

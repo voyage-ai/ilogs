@@ -177,7 +177,7 @@ struct RecordWriter {
         for (u32 i = 0; full && i < 10; i++) {
             num(facts.cls(r.top[i]));
             const long long x = facts.time[r.top[i]], d = x - t;
-            num((u64)(d << 1 ^ d >> 63));
+            num(((u64)d << 1) ^ (u64) - (d < 0));
             t = x;
         }
         if (full) {
@@ -226,7 +226,9 @@ struct RecordWriter {
             h = ht_mix(h, w);
             h2 = ht_mix(h2 ^ 0x9E3779B97F4A7C15ULL, w);
         }
-        u8* const at = to.get(b.size());
+        // The next allocation may hold u32 near values or u16 zone
+        // counts. The temporary record itself starts with an EvRec.
+        u8* const at = to.get((b.size() + 7) & ~size_t(7));
         memcpy(at, b.data(), b.size());
         recs.push_back({h, h2, at, string, (u32)b.size()});
     }
@@ -380,7 +382,8 @@ private:
     bool many(u32 x) const { return v[x].hi - v[x].lo >= full_docs; }  // may its record be full?
     // The nodes that hold the current row, numbered from 1, the outermost; 0 stands for none. Those with a record in
     // counts.bin are the first `ncounted` of them, those that collect for a full one the first `nfull` of these, those
-    // with a set the first `nset`
+    // with an explicitly materialized set may lie anywhere on this path. set_depth gives the
+    // corresponding depth for each level of their separate stack.
     struct Open {
         struct One {
             u64 hi, again[2];
@@ -392,6 +395,7 @@ private:
         std::vector<ClassCounts> classes{1};
         std::vector<ForRecord> full{1};
         std::vector<ZoneSet> set{1};
+        std::vector<u32> set_depth{0};
         u32 depth = 0, ncounted = 0, nfull = 0, nset = 0;
         // how many of the nodes hold row x (as in docs; 0: no row) too
         u32 holding(u32 x) const {
@@ -464,7 +468,11 @@ private:
                 if (++open.nset == open.set.size()) {
                     open.set.emplace_back();
                     open.set.back().z.resize(zones);
+                    open.set_depth.push_back(0);
                 }
+                // A skipped set inherits its membership from a suffix.
+                // Row updates still flow to the nearest selected ancestor.
+                open.set_depth[open.nset] = open.depth;
             }
         };
         const auto close = [&] {
@@ -512,17 +520,18 @@ private:
                 }
                 open.ncounted--;
             }
-            if (open.nset == k) {
+            if (open.set_depth[open.nset] == k) {
                 add_fresh();
-                RawSet r = open.set[k].packed(N, mem, known);
+                const u32 j = open.nset;
+                RawSet r = open.set[j].packed(N, mem, known);
                 if (whole)
                     sets[with_set.at(x)] = std::move(r);
                 else
                     p->set = std::move(r);
-                if (k > 1)
-                    open.set[k].move_to(open.set[k - 1], pool);
+                if (j > 1)
+                    open.set[j].move_to(open.set[j - 1], pool);
                 else
-                    open.set[k].clear(pool);
+                    open.set[j].clear(pool);
                 open.nset--;
             }
             if (k > 1) {
@@ -610,7 +619,7 @@ private:
                 const u64 block = r / Near::BL;
                 auto& top = open.one[open.depth];
                 const u32 inner = open.depth ? open.lo[open.depth - 1] : 0, nc = open.ncounted, nf = open.nfull,
-                          ns = open.nset;
+                          ns = open.set_depth[open.nset];
                 u32 oldest = top.top.v[9];
                 u64 again = 0, again2 = 0;
                 for (; r < stop; r++) {

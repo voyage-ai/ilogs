@@ -47,9 +47,12 @@ for s in range(ix.num_shards):
         else sys.argv[1]
     )
     if os.path.exists(p + "/scores.txt"):
+        from archived import column_data
+
+        scores = column_data(p, "scores")
         for l in open(p + "/scores.txt"):
             nm, ty, off, c, _ = l.split()
-            SC.setdefault(nm, []).extend(np.fromfile(p + "/scores.bin", ty, int(c), offset=int(off)).tolist())
+            SC.setdefault(nm, []).extend(np.frombuffer(scores, ty, int(c), offset=int(off)).tolist())
 RANK = list(SC)
 vals = {k: collections.Counter(f[k] for f in F) for k in ("source", "session", "role", "tool", "error", "model")}
 

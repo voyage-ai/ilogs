@@ -261,9 +261,9 @@ class Steps:
             raise self.failed[0]
 
 
-def prepare(files, out, prep, held, threads, python):
+def prepare(files, out, prep, held, threads, python, budget=0):
     """jsonl files to the text, offsets and metadata of the segment (prepare.py), in the folder prep; held (InMemory):
-    the text only in memory. Returns them, and of the lines that are no JSON their number, the file and number of the
+    the text or complete parts in memory. Returns them, and of the lines that are no JSON their number, the file and number of the
     first one"""
     src = out + ".in"
     shutil.rmtree(src, ignore_errors=True)
@@ -274,7 +274,8 @@ def prepare(files, out, prep, held, threads, python):
     odd, name = {}, lambda x: files[int(x.split(".")[0])]
     try:
         python("prepare", sys.executable, "prepare", "--data_dir", src, "--out", prep, "--procs", threads,
-             "--chunk_bytes", 250000000, *["--hold"] * bool(held), held=held)  # fmt: skip
+             "--chunk_bytes", 250000000, *["--hold"] * bool(held),
+             *(["--hold_bytes", budget] if budget else []), held=held)  # fmt: skip
     finally:
         shutil.rmtree(src)
         if os.path.exists(prep + "/not_json.json"):
@@ -488,8 +489,8 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=(), aga
     """Returns the prepared parts of the segment and the seconds of each step.
 
     again: the prepared parts will be read again (by a merge), so they stay, in OUT.prep, and those made of jsonl files
-    get their checksums. Else the texts of a large segment are only in memory (InMemory), as a disk would be as busy
-    with them as with a fifth of the segment, and all parts are removed as soon as text.bin and the columns are there.
+    get their checksums. For a temporary build we can instead hold text in memory. If a large input would have
+    gone straight to disk, reserve space for whole parts within a budget. Spill to disk before sorting when needed.
 
     mean: bytes per event of the index that the segment is added to, for the scores of words; scores: its classifiers.
     Without the ilogs package or its classifiers (ILOGS_PYTHON: a Python that has them) the new events get no such
@@ -533,6 +534,24 @@ def within(files, folder):
     return any(os.path.dirname(os.path.realpath(f)) == os.path.realpath(folder) for f in files)
 
 
+def stage_budget(size):
+    """Budget for temporary prepared parts. The real sort size is known only after preparing."""
+    free = shutil.disk_usage("/dev/shm").free
+    cap = min(memory() // 5, free // 3, 2 * size)
+    return cap if cap >= size else 0
+
+
+def release_parts(folder, held, room):
+    """Move temporary parts to ordinary files if the sort needs the reserved memory."""
+    staged = [p for p in glob.glob(glob.escape(folder) + "/*") if os.path.islink(p)]
+    if sum(os.stat(p).st_blocks * 512 for p in staged) <= room:
+        return
+    for p in staged:
+        shutil.copyfile(p, p + ".disk")
+        os.replace(p + ".disk", p)
+    held.forget_texts()
+
+
 def _build(files, out, threads, mean, scores, several, gone, again, last, begun, held):
     X = os.path.join(H, BIN)
     t0 = time.time()
@@ -564,9 +583,9 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     prep = out + ".prep"
     if prep_new := files[0].endswith(".jsonl"):
         roomy = shutil.disk_usage("/dev/shm").free > 3 * size and memory() > 2 * PER_BYTE * size
-        passing = not again and not small and roomy
-        # (the metadata of short events may be as large as their text: it goes to the disk, which has time at first)
-        parts, odd = prepare(files, out, prep, held if passing else None, threads, python)
+        budget = stage_budget(size) if not (again or small or roomy) else 0
+        passing = not again and not small and (budget > 0 or roomy)
+        parts, odd = prepare(files, out, prep, held if passing else None, threads, python, budget)
     else:
         passing = False
         parts = leave_out(files, gone, out + ".prep")
@@ -588,6 +607,8 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
                 f"and here are {there / 1e9:.0f} GB: split the logs, or build on a larger machine"
             )
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
+    if passing and budget:
+        release_parts(prep, held, int(0.9 * there - need))
     # On short events per-worker lists compete with the event tables. Limit the team
     # after preparation, only where the estimated table cost exceeds the text cost.
     if PER_EVENT * events > PER_BYTE_LATER * size:
@@ -597,6 +618,12 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
 
     LISTS = dict(ILOGS_LISTS=held.list("filter"))  # that ilogs_build2 leaves for ilogs_typos
 
+    # Whole-event aliases and optional template edits. Keep the raw path for
+    # every builder, publish the archive only at the normal checksum barrier.
+    # A directory is at least 8 bytes per event. Keep raw text where
+    # even a perfect archive could not fit or there is little headroom.
+    extra = 40 * events + min(300 << 20, 2 * size)
+    archive = os.getenv("ILOGS_EVENT_ARCHIVE") == "1" and size > 40 + 8 * events and there >= need + extra
     # 1. The text index. ilogs_build2 says "[early]" when the events of the segment can be read, "[index]" when the text
     # index is written, with a stored place for every 1024th byte of the text, and "[rows]" when the event of every row
     # (rows.bin) is, and "[done]" when all its files are: giving back its memory takes seconds more
@@ -618,6 +645,7 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     # would hold it when the text index needs the most
     kept = ["--keep", int(not passing)]
     LAST, LATER = (dict(low=0), dict(low=0)) if small else (dict(low=19), dict(low=5))
+
     # 2. What reads only the events (text, metadata), meanwhile. Those that hold much memory while they read the text do
     # so one after the other, whatever each of them takes: a builder that has read it goes on with much less
     def reader(needs, name, *a, **env):
@@ -659,7 +687,33 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
         step("peaks", X + "/ilogs_peaks", out, threads, **LAST, **TEXT)  # the best events per value of a field
 
     if scores:
-        steps.after("text", "scores", score)  # best.bin reads the columns
+        steps.after("text", "scores", score)
+    if archive:
+        after("text", "archive", X + "/ilogs_ztext", out, 1, 1024, 0, min(threads, 16), "archive", **LAST, **TEXT)
+
+    def publish_events():
+        # All readers of text.bin have finished. This directory remains
+        # unfinished until the checksums cover both final files.
+        for name in ("doff", "moff"):
+            packed = out + "/" + name + ".packed"
+            if os.path.isfile(packed):
+                os.replace(packed, out + "/" + name + ".bin")
+        for name in ("cols", "scores"):
+            base = os.path.join(out, name)
+            if os.path.isfile(base + ".cstage"):
+                os.replace(base + ".cstage", base + ".zcol")
+                os.unlink(base + ".bin")
+        if not archive:
+            return
+        raw = out + "/text.bin"
+        if os.path.getsize(out + "/packed.ev") + os.path.getsize(out + "/packed.eix") >= os.path.getsize(raw):
+            os.unlink(out + "/packed.ev")
+            os.unlink(out + "/packed.eix")
+        else:
+            os.replace(out + "/packed.ev", out + "/text.ev")
+            os.replace(out + "/packed.eix", out + "/text.eix")
+            os.unlink(raw)
+
     if several:  # what its text and fields have: which segments a search can skip
         # The router needs the text, fields and scores. Once suffix sorting is done it can
         # use spare cores while row IDs are being written.
@@ -675,8 +729,18 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
         after("index", "tables", X + "/ilogs_qtab", out, threads)
     else:
         steps.after("index", "tables", lambda: None)
-    # when all others are
-    after("tables files" + (" scores" if scores else ""), "open", X + "/ilogs_open", out, threads)
+    # The shelf needs row IDs, raw offsets and columns. Overlap it with
+    # the independent index writers only when memory allows it.
+    early = not small and need + 96 * events + 4e9 <= 0.9 * there
+    waits = "tables rows fields metadata text" if early else "tables files"
+    after(
+        waits + (" scores" if scores else ""),
+        "open",
+        X + "/ilogs_open",
+        out,
+        threads,
+        "early" if early else "pack-offsets",
+    )
     if not small:
         after("tables rows", "typos", X + "/ilogs_typos", out, threads, **LISTS)  # what search with typos needs
 
@@ -707,6 +771,7 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
             for event in ready:
                 event.wait()
             if not steps.failed:
+                publish_events()
                 os.remove(out + "/parts.txt")
                 step("sums", X + "/ilogs_check", "stage", out, min(8, threads))
 
@@ -734,6 +799,7 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
         os.remove(out + "/unfinished")
         sync_folder(out)
     else:
+        publish_events()
         os.remove(out + "/parts.txt")
         if last:
             t = time.time()

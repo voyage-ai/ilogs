@@ -6,8 +6,8 @@
 // A row is a suffix of T in sorted order; the rows of a string are those of the suffixes that start with it.
 // Files of a segment that this header reads (each has its own header for the layout):
 //   hdr.bin   Header                                   wt.bin    the BWT in runs (bwt.hpp)
-//   samp.bin  text positions of the sampled rows       doff.bin  u64 start in T of every event
-//   text and metadata (text.hpp), moff.bin: u64 start of every event's metadata line
+//   samp.bin  text positions of the sampled rows       doff.bin  start in T of every event (offsets.hpp)
+//   text and metadata (text.hpp), moff.bin: start of every event's metadata line
 //   optional: q3.bin, q8.bin (tables.hpp), listed.bin (listed.hpp), starts.bin (starts.hpp), ht.bin, ev.bin, mx.bin
 //   (tree.hpp), an.bin (anchors.hpp), rows.bin (rows.hpp)
 #pragma once
@@ -19,6 +19,7 @@
 #include "index/header.hpp"
 #include "index/listed.hpp"
 #include "index/marks.hpp"
+#include "index/offsets.hpp"
 #include "index/rows.hpp"
 #include "index/shelf.hpp"
 #include "index/starts.hpp"
@@ -40,8 +41,14 @@ struct Shard {
     Shelf shelf;
     RunLengthBwt bwt;  // over wt.bin
     TextStore text, meta;
+    SumsFile logical{};
+    const SumsFile* text_id() const {
+        if (!sums)
+            return nullptr;
+        return logical.size ? &logical : sums->find("text.bin");
+    }
     const u64* doc_start = nullptr;   // doff.bin: where each event starts in the text (its 0xFF byte)
-    const u64* meta_start = nullptr;  // moff.bin: ndocs + 1 offsets into the metadata
+    OffsetView meta_start;            // moff.bin: ndocs + 1 offsets into the metadata
     Array<uint32_t> doc_hint;  // [b] = first event that starts after byte b << 20 (made when the index is opened)
     // Which rows have their text position in samp.bin. A finished index keeps this inside the blocks of the BWT
     // (bwt.marks). While an index is built it is in mk8.bin (ilogs_compact) or, before that, in marks.bin
@@ -67,26 +74,44 @@ struct Shard {
     bool (*eights_occur)(const Typos&, const u8* q, size_t m) = nullptr;
     const struct Shapes* shapes = nullptr;  // set when the index has shapes.bin (index/shapes.hpp)
 
-    void open(const std::string& d, bool ram, bool text_only = switches().text_only) {
+    SumsFile logical_doff{}, logical_moff{};
+    const SumsFile* identity(const char* file) const {
+        if (!sums)
+            return nullptr;
+        if (!strcmp(file, "text.bin"))
+            return text_id();
+        if (!strcmp(file, "doff.bin") && logical_doff.size)
+            return &logical_doff;
+        if (!strcmp(file, "moff.bin") && logical_moff.size)
+            return &logical_moff;
+        return sums->find(file);
+    }
+    void read_docs(bool ram, bool whole = true) {
+        logical_doff =
+            OffsetView::read(dir + "/doff.bin", doff, h.ndocs, h.n > 1 ? h.n - 2 : 0, ram, whole, nullptr, true);
+        doc_start = (const u64*)doff.p;
+    }
+    void read_meta(bool ram) {
+        logical_moff = OffsetView::read(dir + "/moff.bin", moff, h.ndocs + 1, meta.end(), ram, false, &meta_start);
+    }
+    void open(const std::string& d, bool ram, bool text_only = switches().text_only, bool packed = false) {
         dir = d;
         if (!text_only)  // else it is being built
             sums = check_folder(d);
         read_header(d);
         if (text_only) {
+            read_docs(ram, !access((d + "/text.eix").c_str(), F_OK));
             open_text(ram);
-            doff.open_file(d + "/doff.bin", ram);
-            moff.open_file(d + "/moff.bin", ram);
+            read_meta(ram);
             hint_pages(doff.p, doff.n);
-            doc_start = (const u64*)doff.p;
-            meta_start = (const u64*)moff.p;
             make_doc_hint();
             return;
         }
         wt.open_file(d + "/wt.bin", ram);
         samp.open_file(d + "/samp.bin", ram);
-        open_text(ram);
-        doff.open_whole(d + "/doff.bin", ram);
-        moff.open_file(d + "/moff.bin", ram);
+        read_docs(ram);
+        open_text(ram, packed);
+        read_meta(ram);
         if (h.rl_marks) {
         } else if (access((d + "/mk8.bin").c_str(), F_OK) == 0) {
             marks.open_file(d + "/mk8.bin", ram);
@@ -114,12 +139,10 @@ struct Shard {
         bwt.marks = h.rl_marks == 1;
         if (bwt.marks && bwt.block_rows != 1024)
             throw std::runtime_error("marks need blocks of 1024 rows " + d);
-        doc_start = (const u64*)doff.p;
         if (!shelf) {
             hint_pages(doff.p, doff.n);  // read whole when an index is opened without open.bin
             make_doc_hint();
         }
-        meta_start = (const u64*)moff.p;
         row_events.bind(bwt, h.C);
         if (!switches().no_rows)
             row_events.open(d + "/rows.bin", ram, h.n, h.ndocs);
@@ -177,11 +200,21 @@ struct Shard {
     }
 
     // Text and metadata: zstd blocks (text.zix, meta.zix), or the prepared parts that parts.txt names, or one file each
-    void open_text(bool ram) {
+    void open_text(bool ram, bool packed = false) {
         const std::string& d = dir;
         FILE* pf = fopen((d + "/parts.txt").c_str(), "r");
-        const bool zt = access((d + "/text.zix").c_str(), F_OK) == 0, zm = access((d + "/meta.zix").c_str(), F_OK) == 0;
-        if (zt)
+        const bool event = access((d + "/text.eix").c_str(), F_OK) == 0;
+        const bool zt = event || access((d + "/text.zix").c_str(), F_OK) == 0;
+        const bool zm = access((d + "/meta.zix").c_str(), F_OK) == 0;
+        if (event) {
+            if (!access((d + "/text.bin").c_str(), F_OK) || !access((d + "/text.zix").c_str(), F_OK) ||
+                doff.n != h.ndocs * 8 || !h.n ||
+                (sums && (!sums->find("text.eix") || !sums->find("text.ev") || sums->find("text.zix") ||
+                          sums->find("text.bin"))))
+                throw std::runtime_error("ambiguous event text");
+            logical.size = h.n - 1;
+            logical.all = (u32)text.add_events(d + "/text", ram, (const u64*)doff.p, h.ndocs, logical.size, packed);
+        } else if (zt)
             text.add_z(d + "/text", ram);
         if (zm)
             meta.add_z(d + "/meta", ram);
@@ -228,10 +261,7 @@ struct Shard {
         if (hi >> bwt.block_shift != lo >> bwt.block_shift)
             bwt.fetch_block(hi);
     }
-    inline void count_step(u8 c, u64& lo, u64& hi) const {
-        lo = bwt.rank(c, lo);
-        hi = bwt.rank(c, hi);
-    }
+    inline void count_step(u8 c, u64& lo, u64& hi) const { bwt.rank_pair(c, lo, hi); }
     // rows [lo, hi) of a string to those of c + string (none: lo = hi = 0)
     inline void bstep(u8 c, u64& lo, u64& hi) const {
         if (!occurs(c)) {
@@ -818,10 +848,7 @@ struct Shard {
         if (bwt.marks) {
             bwt.block_runs(i);  // (compares it, on a disk)
             const RunLengthBwt::Marks* m = (const RunLengthBwt::Marks*)bwt.block_start(i);
-            const uint32_t q = (uint32_t)(i & (bwt.block_rows - 1)) >> 8, f = q ? m->q[q - 1] : 0;
-            a = m->base + f;
-            n = m->q[q] - f;
-            return m->lo + f;
+            return m->find((i >> 8) & 3, a, n);
         }
         a = mark_count[i >> 8];
         n = mark_count[(i >> 8) + 1] - a;
@@ -941,7 +968,7 @@ struct Shard {
                 const uint32_t bo = (uint32_t)(g.row & (bwt.block_rows - 1));
                 auto put = [&](uint32_t f, u64 part, u8 c, u64 in) {
                     ch.push_back({g.row + f, part, in, g.base + f, g.k, c});
-                    hint(bwt.supers + ((g.row + f) / RSB) * 256 + c);
+                    bwt.ask_prefix(g.row + f, c);
                 };
                 if (nr == 0xFFFF) {
                     while (g.mask) {
@@ -1039,7 +1066,7 @@ struct Shard {
                     a.phase = BLOCK_FETCHED;
                 } else if (a.phase == BLOCK_FETCHED) {
                     a.c = bwt.sym_in(a.row, a.in);
-                    hint(bwt.supers + (a.row / RSB) * 256 + a.c);
+                    bwt.ask_prefix(a.row, a.c);
                     a.phase = COUNTS_FETCHED;
                 } else {
                     a.row = h.C[a.c] + bwt.head(a.c, a.row) + a.in;
@@ -1151,8 +1178,8 @@ struct Shard {
     // them. Exact: the pattern equals the text at the node's position, and its length lies in the node's span, both
     // checked whatever the hashes say. Null: not found (fewer than T occurrences, too deep, or a hash collision),
     // nothing known.
-    const HtSlot* ht_find(const u8* q, size_t m, u64& cnt, u64& pos) const {
-        return text.z ? nullptr : tree.find(q, m, cnt, pos, [&](u64 at) {
+    HeavyTree::Hit ht_find(const u8* q, size_t m, u64& cnt, u64& pos) const {
+        return text.z && !text.z->events ? nullptr : tree.find(q, m, cnt, pos, [&](u64 at) {
             if (g_on_disk)
                 text.fetch(at);
             return text.eq(at, q, m);
@@ -1168,7 +1195,7 @@ struct Shard {
         }
         u64 pos;
         u32 record;
-        if (tree.record_of && tree.deep.cap && !text.z && tree.deep.bytes == h.n &&
+        if (tree.record_of && tree.deep.cap && (!text.z || text.z->events) && tree.deep.bytes == h.n &&
             tree.deep.find(q, m, cnt, record, [&](u64 at) {
                 if (at > text.end() || m > text.end() - at)
                     return false;
@@ -1177,8 +1204,8 @@ struct Shard {
                 return text.eq(at, q, m);
             }))
             return record;
-        const HtSlot* const z = tree.record_of ? ht_find(q, m, cnt, pos) : nullptr;
-        return z ? tree.record_of[z - tree.slots] : Listing::NO_RECORD;
+        const auto z = tree.record_of ? ht_find(q, m, cnt, pos) : nullptr;
+        return z ? tree.record_of[z.index] : Listing::NO_RECORD;
     }
     // The records of n strings whose numbers of rows are known, side by side: one with few rows has none.
     // string(i): (its text, its rows); put(i, number) for those with a record
@@ -1270,9 +1297,9 @@ struct Shard {
             of[k++] = i;
         }
     }
-    const EvRec* ht_events(const u8* q, size_t m, u64& cnt) const {
+    const EvRec* ht_events(const u8* q, size_t m, u64& cnt, EvRec& local) const {
         const u32 r = record_of(q, m, cnt);
-        return r == Listing::NO_RECORD ? nullptr : tree.at(r);
+        return r == Listing::NO_RECORD ? nullptr : tree.at(r, local);
     }
     // one place of q, which is listed
     u64 place(const u8* q, size_t m, const Listing::Hit& x) const {
@@ -1290,7 +1317,7 @@ struct Shard {
     // Not for a string with the end of the last event (0xFA): this byte is not in the text that the table was made
     // from, and so neither are the anchors with it. The backward search finds it
     bool an_fits(const u8* q, size_t m) const {
-        return anchors && !text.z && m >= anchors.min_length() && q[m - 1] != 0xFA;
+        return anchors && (!text.z || text.z->events) && m >= anchors.min_length() && q[m - 1] != 0xFA;
     }
     // all occurrences of a long pattern whose rarest anchor has few entries
     bool an_rare(const u8* q, size_t m, std::vector<u64>& pos) const {
@@ -1318,8 +1345,11 @@ struct Shard {
             if (r1.first >= r1.off && r1.first - r1.off + m <= text.end()) {
                 g_params.last_candidates = 1;
                 const u64 p = r1.first - r1.off;
-                for (size_t y = 0; y < std::min<size_t>(m, 2048); y += 64)
-                    hint(text.addr(p) + y);
+                if (text.z)
+                    text.ask(p, m);
+                else
+                    for (size_t y = 0; y < std::min<size_t>(m, 2048); y += 64)
+                        hint(text.addr(p) + y);
                 if (text.eq(p, q, m))
                     pos.push_back(p);
             }
@@ -1354,6 +1384,10 @@ struct Shard {
         size_t x = 0;
         const auto more = [&](size_t e) {
             for (; x < std::min(c.size(), e); x++) {
+                if (text.z) {
+                    text.ask(c[x], m);
+                    continue;
+                }
                 const u8* p = text.addr(c[x]);
                 for (size_t y = 0; y < len; y += 64)
                     hint(p + y);
@@ -1526,9 +1560,10 @@ struct Shard {
     Snip snippet(u64 row, u64 qlen, u64 ctx) const { return snippet_at(locate(row), qlen, ctx); }
     // where the metadata of event d start and end
     std::pair<u64, u64> meta_of(u64 d) const {
-        also_read(meta_start + d);
-        also_read(meta_start + d + 1);
-        return {meta_start[d], meta_start[d + 1]};
+        const u64 a = meta_start[d], b = meta_start[d + 1];
+        if (a > b || b > meta.end())
+            throw std::runtime_error("invalid metadata extent");
+        return {a, b};
     }
     Snip snippet_at(u64 pos, u64 qlen, u64 ctx) const {
         Snip s;

@@ -12,10 +12,14 @@
 #include "core/files.hpp"
 
 namespace ilogs_search {
-constexpr u64 RT_MAGIC = 0x3373776f72676c69ULL;  // "ilgrows3"
+constexpr u64 RT_MAGIC = 0x3973776f72676c69ULL;  // "ilgrows9"
 struct RtHeader {
     u64 magic = RT_MAGIC, n = 0, ndocs = 0, ne = 0, np = 0, w = 0, lines = 0, over = 0;
-    u64 packed_size = 0, reserved[7] = {};
+    // With dict_slots != 0, event_bytes includes an eight-ID dictionary,
+    // raw_ids packed IDs (including all piece targets), then inline lines.
+    // Nonzero palette_bytes puts a descriptor per 64 IDs between the
+    // dictionary and the compressed raw data. Piece addresses remain ordinals.
+    u64 packed_size = 0, dict_slots = 0, event_bytes = 0, raw_ids = 0, palette_bytes = 0, reserved[3] = {};
 };  // then the lines, the bitmaps of the lines with too many stretches, pw bits per piece, w bits per entry
 constexpr u32 RT_LR = 384, RT_LW = RT_LR / 64, RT_K = 47;
 struct RtLine {
@@ -94,17 +98,194 @@ struct RowTab {
         return v & M40;
     }
     static u64 at_p(const RtHeader& h) { return at_maps(h) + (h.over * sizeof(RtBits) + 63) / 64 * 64; }
-    static u64 at_e(const RtHeader& h) { return at_p(h) + ((h.np * bits(h.ne) + 7) / 8 + 8 + 63) / 64 * 64; }
-    static u64 bytes(const RtHeader& h) { return at_e(h) + (h.ne * h.w + 7) / 8 + 64; }
+    static u64 at_e(const RtHeader& h) {
+        return at_p(h) + ((h.np * bits(h.dict_slots ? h.raw_ids : h.ne) + 7) / 8 + 8 + 63) / 64 * 64;
+    }
+    static u64 bytes(const RtHeader& h) { return at_e(h) + (h.dict_slots ? h.event_bytes : (h.ne * h.w + 7) / 8) + 64; }
+    // A raw line stores the ordinal of its first ID. An inline line
+    // stores a byte offset with the top bit set in its five-byte field.
+    // In a Seg shift this by nine to leave room for an ordinal up to 383.
+    static constexpr u64 COLD = 1ull << 39, INLINE = COLD << 9;
+    const u32* dict = nullptr;
+    u32 split = 0, cw = 0;
+    // The final HOT tuples hold the most frequent codes, including
+    // literals expanded to eight copies. Use a subindex modulo eight
+    // to cover literal runs up to 16 without a second dictionary load.
+    static constexpr u32 HW = 10, HOT = 1u << HW;
+    u32 frequent_base = 0;
+    const u64* palette = nullptr;
+    u64 inline_shift = 0;
+    static u64 directory_bytes(const RtHeader& h) { return h.palette_bytes ? ((h.raw_ids + 63) / 64 + 1) * 8 : 0; }
+    static u64 dictionary_bytes(const RtHeader& h) { return h.dict_slots * 32 + (h.dict_slots ? HOT * 32 : 0); }
+    static u64 data_at(const RtHeader& h) { return dictionary_bytes(h) + directory_bytes(h); }
+    static u64 raw_bytes(const RtHeader& h) { return h.palette_bytes ? h.palette_bytes : (h.raw_ids * h.w + 7) / 8; }
+    // Each descriptor holds byte offset, packed width, low bits and high-prefix
+    // count. Zero prefixes means literal IDs. Segments need not respect blocks.
+    inline void packet_copy(u64 ref, u32 pos, u32 size, u32* out) const {
+        const u8* high = E + (ref & M40);
+        const u32 width = (u8)(ref >> 40), low = (u8)(ref >> 48), count = (u8)(ref >> 56);
+        const u8* p = high + 2 * count;
+        if (size == 1) {
+            u64 word;
+            const u32 offset = width * pos;
+            memcpy(&word, p + (offset >> 3), 8);
+            u32 code = (u32)_bzhi_u64(word >> (offset & 7), width);
+            if (count) {
+                uint16_t top;
+                memcpy(&top, high + 2 * (code >> low), 2);
+                code = (u32)top << low | _bzhi_u32(code, low);
+            }
+            *out = code;
+        } else if (count) {
+            const auto prefixes =
+                _mm512_slli_epi32(_mm512_cvtepu16_epi32(_mm256_loadu_si256((const __m256i*)high)), low);
+            const auto mask = _mm512_set1_epi32((1u << low) - 1);
+            for (u32 i = 0; i < size; i += 16) {
+                const auto packed = unpack16(p, (i + pos) * width, width);
+                const auto head = _mm512_permutexvar_epi32(_mm512_srli_epi32(packed, low), prefixes);
+                const auto result = _mm512_or_si512(head, _mm512_and_si512(mask, packed));
+                _mm512_mask_storeu_epi32(out + i, (1u << std::min(16u, size - i)) - 1, result);
+            }
+        } else {
+            for (u32 i = 0; i < size; i += 16)
+                _mm512_mask_storeu_epi32(out + i, (1u << std::min(16u, size - i)) - 1,
+                                         unpack16(p, (pos + i) * width, width));
+        }
+    }
+    [[gnu::noinline]] void copy_palette(u64 e, u32 n, u32* out) const {
+        while (n) {
+            const u32 pos = e & 63, size = std::min(n, 64 - pos);
+            packet_copy(palette[e >> 6], pos, size, out);
+            e += size;
+            n -= size;
+            out += size;
+        }
+    }
+    void set_slots(const u8* p) {
+        split = h->ndocs;
+        cw = bits(h->ndocs + h->dict_slots);
+        dict = (const u32*)p;
+        frequent_base = split + h->dict_slots;
+        if (h->palette_bytes) {
+            palette = (const u64*)(p + dictionary_bytes(*h));
+            inline_shift = (h->raw_ids * h->w + 7) / 8 - h->palette_bytes;
+        }
+    }
+    static u64 start(u64 base) { return base & COLD ? base << 9 : base; }
+    static u64 address(u64 e) { return (e >> 9) & (COLD - 1); }
+    void event_range(u64 e, u32 n, const u8*& a, const u8*& z) const {
+        if (e & INLINE) {
+            const u64 at = address(e) - inline_shift, max = h->event_bytes - data_at(*h);
+            a = E + at;
+            z = E + std::min(max, at + 14 + ((e & 511) + n + 63) / 64 * (8 + 8 * cw));
+        } else if (palette) {
+            const u64 x = palette[e >> 6], y = palette[(e + n - 1) >> 6];
+            a = E + (x & M40) + 2 * (u8)(x >> 56) + ((e & 63) * (u8)(x >> 40) >> 3);
+            z = E + (y & M40) + 2 * (u8)(y >> 56) + (((1 + ((e + n - 1) & 63)) * (u8)(y >> 40)) >> 3);
+            hint(E + (x & M40));
+            if (g_on_disk)
+                a = E + (x & M40);
+        } else {
+            a = E + (e * w >> 3);
+            z = E + ((e + n) * w >> 3);
+        }
+    }
+    // Each packet begins with the mask of code starts. The preceding
+    // starts count codes, and distance from the last start is the offset
+    // within a tuple. A literal code repeats until the next start.
+    // A tuple has at most eight IDs, a repeat at most sixteen. Thus 31
+    // mask bits always cover a result vector and its preceding start.
+    [[gnu::noinline]] void copy_slots(u64 e, u32 n, u32* out) const {
+        const auto low = _mm512_set1_epi32(split);
+        const auto lane = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+        const u8* line = E + (address(e) - inline_shift);
+        while (n) {
+            const u32 j = e & 63;
+            uint16_t loc;
+            memcpy(&loc, line + 2 * ((e >> 6) & 7), 2);
+            const u8* p = line + (loc & 0x7fff);
+            u64 starts;
+            memcpy(&starts, p, 8);
+            p += 8;
+            const u64 preceding = _bzhi_u64(starts, j + 1);
+            const u32 pos = 63 - __builtin_clzll(preceding);
+            const u32 b = __builtin_popcountll(preceding) - 1;
+            const u8* cold = p;
+            u64 hotmask = 0;
+            // The high bit of the packet offset signals a bit per
+            // code, followed by two packed streams. Counts of one and
+            // zero bits before an ordinal locate its value.
+            if (loc & 0x8000) {
+                const u32 count = __builtin_popcountll(starts);
+                memcpy(&hotmask, p, 8);
+                hotmask = _bzhi_u64(hotmask, count);
+                p += (count + 7) / 8;
+                cold = p + (__builtin_popcountll(hotmask) * HW + 7) / 8;
+            }
+            if (n == 1) {
+                const u32 nh = __builtin_popcountll(_bzhi_u64(hotmask, b));
+                const bool frequent = (hotmask >> b) & 1;
+                const u32 at = frequent ? nh * HW : (b - nh) * cw;
+                u64 x;
+                memcpy(&x, (frequent ? p : cold) + (at >> 3), 8);
+                u32 code = _bzhi_u64(x >> (at & 7), frequent ? HW : cw);
+                if (frequent)
+                    code += frequent_base;
+                *out = code < split ? code : dict[8 * (code - split) + ((j - pos) & 7)];
+                return;
+            }
+            const u32 k = std::min(n, 64 - j);
+            const u64 bits = starts >> pos;
+            for (u32 q = 0; q < k; q += 16) {
+                const u32 m = std::min(16u, k - q), x = q + j - pos;
+                const __mmask16 on = (1u << m) - 1;
+                const u64 before = _bzhi_u64(bits, x + 1);
+                const u32 t = 63 - __builtin_clzll(before);
+                const u32 at = b + __builtin_popcountll(before) - 1;
+                const __m512i offset = _mm512_add_epi32(lane, _mm512_set1_epi32(x - t));
+                const __m512i prefix = _mm512_sllv_epi32(_mm512_set1_epi32(-2), offset);
+                const __m512i masks = _mm512_andnot_si512(prefix, _mm512_set1_epi32((u32)(bits >> t)));
+                const __m512i ranks = _mm512_sub_epi32(_mm512_popcnt_epi32(masks), _mm512_set1_epi32(1));
+                const __m512i sub =
+                    _mm512_sub_epi32(_mm512_add_epi32(offset, _mm512_lzcnt_epi32(masks)), _mm512_set1_epi32(31));
+                auto next = [&] {
+                    if (!hotmask)
+                        return unpack16(cold, at * cw, cw);
+                    const u32 nh = __builtin_popcountll(_bzhi_u64(hotmask, at));
+                    const __mmask16 hot = hotmask >> at;
+                    const auto hcodes = unpack16(p, nh * HW, HW);
+                    const auto values = _mm512_add_epi32(hcodes, _mm512_set1_epi32(frequent_base));
+                    const auto rare = unpack16(cold, (at - nh) * cw, cw);
+                    return _mm512_mask_expand_epi32(_mm512_maskz_expand_epi32(hot, values), ~hot, rare);
+                };
+                const auto codes = _mm512_permutexvar_epi32(ranks, next());
+
+                const __m512i index = _mm512_add_epi32(_mm512_slli_epi32(_mm512_sub_epi32(codes, low), 3),
+                                                       _mm512_and_si512(sub, _mm512_set1_epi32(7)));
+                const __mmask16 ref = on & _mm512_cmpge_epu32_mask(codes, low);
+                const __m512i values = _mm512_mask_i32gather_epi32(codes, ref, index, dict, 4);
+                _mm512_mask_storeu_epi32(out + q, on, values);
+            }
+            out += k;
+            n -= k;
+            e += k;
+        }
+    }
     void set(const u8* p) {
+        palette = nullptr;
+        inline_shift = 0;
         h = (const RtHeader*)p;
         positions = (const u64*)(p + sizeof(RtHeader));
         packed = p + at_lines(*h);
         O = (const RtBits*)(p + at_maps(*h));
         P = p + at_p(*h);
         E = p + at_e(*h);
+        if (h->dict_slots) {
+            set_slots(E);
+            E += data_at(*h);
+        }
         w = (u32)h->w;
-        pw = bits(h->ne);
+        pw = bits(h->dict_slots ? h->raw_ids : h->ne);
         pm = (1ULL << pw) - 1;
     }
     void open(const std::string& f, bool ram, u64 n, u64 ndocs) {
@@ -114,8 +295,14 @@ struct RowTab {
         const RtHeader* x = (const RtHeader*)r.p;
         if (r.n < sizeof(RtHeader) || x->magic != RT_MAGIC || x->n != n || x->ndocs != ndocs || r.n < bytes(*x))
             throw std::runtime_error(Region::unfit(f));
+        if (x->ne > n || x->w != bits(ndocs) || x->dict_slots > (1ull << 22) || x->raw_ids > x->ne ||
+            (x->dict_slots && (x->w > 30 || x->event_bytes >= COLD || x->palette_bytes > (x->raw_ids * x->w + 7) / 8 ||
+                               x->event_bytes < data_at(*x) + raw_bytes(*x))))
+            throw std::runtime_error(Region::unfit(f));
         set(r.p);
         h = (const RtHeader*)r.held(0, sizeof(RtHeader));
+        if (h->dict_slots)
+            set_slots(r.held(at_e(*h), data_at(*h)));
         positions = (const u64*)r.held(sizeof(RtHeader), (h->lines / 8 + 1) * 8);
     }
     explicit operator bool() const { return h; }
@@ -125,27 +312,38 @@ struct RowTab {
         return v >> (i * pw & 7) & pm;
     }
     void pf(u64 e, u32 n) const {
-        const u8 *a = E + (e * w >> 3), *z = E + ((e + n) * w >> 3);
+        const u8 *a, *z;
+        event_range(e, n, a, z);
         if (g_on_disk)
             hint_pages(a, z - a + 64);  // copy reads whole vectors
         for (; a < z; a += 64)
             hint(a);
         hint(z);
     }
-    // entries [e, e + n) to o (which has room for 7 more)
-    static inline __m512i unpack16(const u8* base, u64 b, u32 w) {
-        // The 16 packed fields touch at most 51 source bytes when w<=25.
+    // Sixteen 1..31-bit IDs fit in a 64-byte load even at bit 7.
+    // Widths over 25 may need a fifth byte for an unaligned ID.
+    static inline __m512i unpack16(const u8* base, u64 b, u32 w, u64 valid = ~0ull) {
         const __m512i lanes = _mm512_set_epi32(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
         const __m512i pos = _mm512_add_epi32(_mm512_mullo_epi32(lanes, _mm512_set1_epi32(w)), _mm512_set1_epi32(b & 7));
         const __m512i permute = _mm512_add_epi8(
             _mm512_shuffle_epi8(_mm512_srli_epi32(pos, 3), _mm512_set4_epi32(0x0c0c0c0c, 0x08080808, 0x04040404, 0)),
             _mm512_set1_epi32(0x03020100));
-        const __m512i source = _mm512_loadu_si512(base + (b >> 3));
+        const __m512i source = _mm512_maskz_loadu_epi8(valid, base + (b >> 3));
         const __m512i shifted =
             _mm512_srlv_epi32(_mm512_permutexvar_epi8(permute, source), _mm512_and_si512(pos, _mm512_set1_epi32(7)));
-        return _mm512_and_si512(shifted, _mm512_set1_epi32((1u << w) - 1));
+        if (w <= 25)
+            return _mm512_and_si512(shifted, _mm512_set1_epi32((1u << w) - 1));
+        const auto high = _mm512_permutexvar_epi8(_mm512_add_epi8(permute, _mm512_set1_epi8(4)), source);
+        const auto left = _mm512_sub_epi32(_mm512_set1_epi32(32), _mm512_and_si512(pos, _mm512_set1_epi32(7)));
+        const auto word = _mm512_or_si512(shifted, _mm512_sllv_epi32(high, left));
+        return _mm512_and_si512(word, _mm512_set1_epi32((1u << w) - 1));
     }
+    // entries [e, e + n) to o (which has room for 7 more)
     void copy(u64 e, u32 n, u32* o) const {
+        if (e & INLINE)
+            return copy_slots(e, n, o);
+        if (palette)
+            return copy_palette(e, n, o);
         if (n == 1) {
             u64 bits;
             memcpy(&bits, E + ((e * w) >> 3), 8);
@@ -184,9 +382,9 @@ struct RowTab {
     // << 40)
     size_t segs(const RtLine& x, u32 a, u32 b, Seg* s) const {
         if (x.k == 255)
-            return segs(O[get5(x.at)], get5(x.e), get5(x.p), a, b, s);
+            return segs(O[get5(x.at)], start(get5(x.e)), get5(x.p), a, b, s);
         size_t n = 0;
-        u64 e = get5(x.e), p = get5(x.p), own = 0;
+        u64 e = start(get5(x.e)), p = get5(x.p), own = 0;
         memcpy(&own, (const u8*)&x + 11 + x.k, 6);
         u32 from = 0;
         for (u32 i = 0; from < b; i++, own >>= 1) {
@@ -419,8 +617,12 @@ struct RowTab {
                     for (size_t y = k0; y < k; y++)
                         if (s[y].own == 2)
                             continue;
-                        else if (s[y].own)
-                            pf(s[y].at, s[y].n);
+                        else if (s[y].own) {
+                            if (palette && !(s[y].at & INLINE))
+                                hint(palette + (s[y].at >> 6));
+                            else
+                                pf(s[y].at, s[y].n);
+                        }
                         else
                             hint(P + ((s[y].at & M40) * pw >> 3));
                 }
@@ -436,7 +638,31 @@ struct RowTab {
                     also_read(P + ((s[y].at & M40) * pw >> 3));
                     also_read(P + ((s[y].at & M40) * pw >> 3) + 7);
                     s[y].at = piece(s[y].at & M40) + (s[y].at >> 40);
-                    pf(s[y].at, s[y].n);
+                    if (palette)
+                        hint(palette + (s[y].at >> 6));
+                    else
+                        pf(s[y].at, s[y].n);
+                }
+            // Within a single packet, retain its descriptor and offset
+            // in the segment until all data requests have been issued.
+            if (palette)
+                for (size_t y = 0; y < k; y++) {
+                    auto& x = s[y];
+                    if (x.own == 2 || (x.at & INLINE))
+                        continue;
+                    const u32 pos = x.at & 63;
+                    if (pos + x.n > 64) {
+                        pf(x.at, x.n);
+                        continue;
+                    }
+                    x.own = 4 + pos;
+                    x.at = palette[x.at >> 6];
+                    const u8* const p = E + (x.at & M40);
+                    const u32 bytes = 2 * (u8)(x.at >> 56) + ((pos + x.n) * (u8)(x.at >> 40) >> 3);
+                    if (g_on_disk)
+                        hint_pages(p, bytes + 64);
+                    hint(p);
+                    hint(p + bytes);
                 }
             all_asked();
             for (size_t y = 0; y < k; y++) {
@@ -445,9 +671,23 @@ struct RowTab {
                     out += s[y].n;
                     continue;
                 }
+                if (s[y].own >= 4) {
+                    const u32 pos = s[y].own - 4;
+                    const u64 ref = s[y].at;
+                    if (G > 16) {
+                        const u8* const p = E + (ref & M40);
+                        also_read(p);
+                        also_read(p + 2 * (u8)(ref >> 56) + ((pos + s[y].n) * (u8)(ref >> 40) >> 3));
+                    }
+                    packet_copy(ref, pos, s[y].n, out);
+                    out += s[y].n;
+                    continue;
+                }
                 if (G > 16 && s[y].n) {  // the numbers of events that are not there would be used as places
-                    also_read(E + (s[y].at * w >> 3));
-                    also_read(E + ((s[y].at + s[y].n) * w >> 3));
+                    const u8 *a, *z;
+                    event_range(s[y].at, s[y].n, a, z);
+                    also_read(a);
+                    also_read(z);
                 }
                 copy(s[y].at, s[y].n, out);
                 out += s[y].n;
@@ -527,14 +767,7 @@ struct RowTab {
         u32 after[256] = {};
         if (z < hi)
             scan(z, hi, after);
-        const u64* A = bw.supers + (a / RSB) * 256;
-        const u64* B = bw.supers + (z / RSB) * 256;
-        also_read(A);
-        also_read(A + 255);
-        if (A != B) {
-            also_read(B);
-            also_read(B + 255);
-        }
+        const auto A = bw.all_prefixes(a), B = bw.all_prefixes(z);
         const u8* left = bw.block_runs(a);
         const u8* right = bw.block_runs(z);
         const auto prefix = [](const u8* p, u64 descriptor) {

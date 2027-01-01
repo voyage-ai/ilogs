@@ -17,9 +17,8 @@ struct EventText {
     explicit EventText(const std::string& dir) {
         shard.dir = dir;
         shard.read_header(dir);
+        shard.read_docs(false, false);
         shard.open_text(false);
-        shard.doff.open_file(dir + "/doff.bin", false);
-        shard.doc_start = (const u64*)shard.doff.p;
         events = shard.h.ndocs;
     }
     // own: where the text is copied to if it is stored compressed
@@ -51,7 +50,10 @@ struct SessionColumn {
                 continue;
             if (strcmp(type, "uint32") || n != events)
                 throw std::runtime_error("patterns: the session column is not one uint32 per event");
-            file.open_file(dir + "/cols.bin", false);
+            if (ColumnFile::packed(dir + "/cols"))
+                ColumnFile::read(dir + "/cols", file, false);
+            else
+                file.open_file(dir + "/cols.bin", false);
             code = (const u32*)(file.p + offset);
             values = count;
         }

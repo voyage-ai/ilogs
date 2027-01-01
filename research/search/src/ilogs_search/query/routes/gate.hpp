@@ -34,6 +34,8 @@ struct Gate {
     std::vector<Str> none;
     double strings = 0;
     bool on = false, proved = false, rest = false;
+    u64 rank_width = 0;
+    u64 part() const { return rank_width ? rank_width : G->h->part; }
     const u64* st = nullptr;
     RxGate rx;  // rest: a condition that is not in the lists; st: parts of this zone that start an event
     static Str make(const Shard& s, const Grams& G, const std::string& x, size_t most) {
@@ -177,7 +179,7 @@ struct Gate {
     bool fuzzy_in(const u8* p, u64 len, u32 u, u32 z) const {
         u32 n;
         u64 step;
-        gparts(len, G->h->part, n, step);
+        gparts(len, part(), n, step);
         for (u32 v = u; v < z && v < u + n; v++)
             if (fm[v >> 6] >> (v & 63) & 1) {
                 const u64 a = (v - u) * step, e = v - u + 1 == n ? len : std::min(len, a + step + OVER);
@@ -448,7 +450,7 @@ struct Gate {
             return (s.m[u >> 6] >> (u & 63) & 1) && (hint_pages(p, len), s.nd.in(p, len));
         u32 n;
         u64 step;
-        gparts(len, G->h->part, n, step);
+        gparts(len, part(), n, step);
         const u64 x = s.x.size() > OVER ? s.x.size() : 0;
         for (u32 v = u; v < z && v < u + n; v++)
             if (s.m[v >> 6] >> (v & 63) & 1) {
@@ -477,8 +479,9 @@ struct Gate {
         const u64 nz = G->h->nz;
         for (Str* x : v) {
             u64 c;
+            EvRec local;
             const EvRec* r =
-                x->plain && x->x.size() >= 3 ? s.ht_events((const u8*)x->x.data(), x->x.size(), c) : nullptr;
+                x->plain && x->x.size() >= 3 ? s.ht_events((const u8*)x->x.data(), x->x.size(), c, local) : nullptr;
             std::atomic<u64> got{0};
             std::atomic<u64> nx{0};
             parallel(T, [&](int) {
@@ -522,6 +525,9 @@ struct BestOf {
 };
 struct Best {
     Grams g;
+    // A logical rank keeps its score and event. Only its first physical
+    // part within the containing zone can be shared with another rank.
+    const u16* slot = nullptr;
     std::vector<BestOf> of;
     static std::vector<u32> events(const Cols& C, std::vector<BestOf>& of) {
         std::vector<u32> v;
@@ -544,6 +550,8 @@ struct Best {
         g.open(dir, ram, N, "/best.bin");
         const u64* x = (const u64*)(g.r.p + g.h->x);
         of.assign((const BestOf*)(x + 2), (const BestOf*)(x + 2) + x[1]);
+        if (g.h->magic == GR_RANKED)
+            slot = (const u16*)g.r.held(g.h->x + 16 + of.size() * sizeof(BestOf), N * sizeof(u16));
         bool same = x[0] == n && of.size() == w.size();
         for (size_t i = 0; same && i < w.size(); i++)
             same = !strcmp(of[i].name, w[i].name) && of[i].hash == w[i].hash;

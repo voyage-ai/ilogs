@@ -497,7 +497,7 @@ static void sort_text(Stage1& st, u64 S, int threads) {
             room[t] = std::make_unique<RowBlocks::Thread>(rows);
         of[t].push_back({first, {}});
         return [&st, &rows, every, S, stored = &of[t].back().second, to = RowBlocks::Writer(rows, *room[t], first)](
-                   u64 row, u64 k, const Phrases::Occurrence* o, int before, u32 l, u64 text) mutable {
+                   u64 row, auto k, const Phrases::Occurrence* o, int before, u32 l, u64 text) mutable {
             for (u64 j = 0; j < k; j++)
                 if (const u64 p = o[j].end() - l; !(p & every)) {
                     mark(st, row + j);

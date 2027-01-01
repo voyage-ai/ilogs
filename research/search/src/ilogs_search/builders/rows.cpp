@@ -48,7 +48,7 @@ static std::vector<uint32_t> row_docs(const Shard& s, int T) {
                 for (int i = 0; i < k; i++)
                     if (on[i]) {
                         ch[i] = s.bwt.sym(row[i]);
-                        __builtin_prefetch(s.bwt.supers + (row[i] / RSB) * 256 + ch[i]);
+                        s.bwt.ask_prefix(row[i], ch[i]);
                     }
                 for (int i = 0; i < k; i++)
                     if (on[i]) {

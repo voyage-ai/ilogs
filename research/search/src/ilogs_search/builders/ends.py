@@ -49,11 +49,16 @@ def add_ends(index, procs=16):
         if not os.path.exists(sums):  # stopped before the last step
             finish([index], procs)
         return False
-    if os.path.exists(sums) and subprocess.run([os.path.join(H, BIN, "ilogs_check"), index, str(procs)]).returncode == 1:
+    if (
+        os.path.exists(sums)
+        and subprocess.run([os.path.join(H, BIN, "ilogs_check"), index, str(procs)]).returncode == 1
+    ):
         raise ValueError(f"{index} is damaged: nothing was changed")
     with open(index + "/cols.json") as f:
         col = json.load(f)["cols"]["session"]
-    session = np.array(np.memmap(index + "/cols.bin", col["type"], "r", col["offset"], (col["n"],)))
+    from archived import column_data
+
+    session = np.frombuffer(column_data(index), col["type"], col["n"], offset=col["offset"]).copy()
     base = list(range(0, len(session), EVENTS))
     with processes.Pool(min(procs, max(1, len(base)))) as pool:
         got = pool.later(_read, [(index, a, min(a + EVENTS, len(session))) for a in base])()
@@ -65,10 +70,14 @@ def add_ends(index, procs=16):
     new = calls.arrays(len(session))
     for name in ("event", "hash", "result", "failed", "more_event", "more_hash", "more_result", "more_failed"):
         if not np.array_equal(new[name], old[name]):
-            raise ValueError(f"{index} was built with other rules for calls: build the index again. Nothing was changed")
+            raise ValueError(
+                f"{index} was built with other rules for calls: build the index again. Nothing was changed"
+            )
     if os.path.exists(sums):  # without checksums a segment opens, with wrong ones it does not
         os.remove(sums)
-    arrays.write(path, {**new, **{k: v for k, v in old.items() if k not in new}}, len(session), arrays.stamp_of(session))
+    arrays.write(
+        path, {**new, **{k: v for k, v in old.items() if k not in new}}, len(session), arrays.stamp_of(session)
+    )
     finish([index], procs)
     return True
 

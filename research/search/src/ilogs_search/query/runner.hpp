@@ -103,16 +103,23 @@ struct Runner {
         if (!g_on_disk)
             return;
         e = std::min(e, v.size());
-        const bool texts = !s.text.z && s.text.parts.size() == 1 && reads_text(skip);
+        const bool texts = ((s.text.z && s.text.z->events) || s.text.parts.size() == 1) && reads_text(skip);
         for (size_t j = i; j < e; j++) {
             if (sure.empty() || !std::binary_search(sure.begin(), sure.end(), (u32)v[j]))
                 q.f.ask(v[j]);
-            if (texts)
+            if (texts) {
                 hint(s.doc_start + v[j]);
+                if (s.text.z)
+                    hint(s.text.z->events->off + v[j]);
+            }
         }
         for (size_t j = i; texts && j < e; j++)
-            if (v[j] >= q.f.d0 && v[j] < q.f.d1 && passes(v[j], sure))
-                hint_pages(s.text.addr(s.doc_start[v[j]]), std::min<u64>(LONG_READ, length(v[j])));
+            if (v[j] >= q.f.d0 && v[j] < q.f.d1 && passes(v[j], sure)) {
+                if (s.text.z)
+                    s.text.z->events->ask_event(v[j], LONG_READ);
+                else
+                    s.text.ask(s.doc_start[v[j]], std::min<u64>(LONG_READ, length(v[j])));
+            }
     }
     static constexpr u64 LONG_READ = 1 << 18;  // bytes of a long text that are asked for at once
     bool reads_text(int skip) const {
@@ -701,7 +708,7 @@ inline bool Runner::matches(u64 d, const u8* p, u64 len, Th& t, const Gate* g, u
     if (!g || !g->rx.on)
         return rx_run(*t.dfa, d, p, 0, len, len, len, t.seen);
     u64 to;
-    g->rx.spans(d, u, g->end(u), len, g->G->h->part, p, t.at, &to);
+    g->rx.spans(d, u, g->end(u), len, g->part(), p, t.at, &to);
     return rx_spans(*t.dfa, d, p, t.at, len, to, t.seen);
 }
 
@@ -722,6 +729,14 @@ inline const u8* Runner::text(u64 d, u64& len, Th& t) const {
         hint_pages(s.text.addr(a), std::min<u64>(len, 64 * LONG_READ));
     if (!s.text.z && e <= s.text.base[s.text.part_of(a) + 1])
         return s.text.addr(a);
+    if (s.text.z && s.text.z->events) {
+        const auto& x = *s.text.z->events;
+        const auto at = x.place(d);
+        const u8* p = x.event(d, at) + 1;
+        if (!at.coded())
+            hint_pages(p, len);
+        return p;
+    }
     t.own.clear();
     s.text.copy(a, len, t.own);
     return (const u8*)t.own.data();
@@ -803,8 +818,8 @@ inline void Runner::pick() {
         par((int)std::min<size_t>(v.size(), 16), v.size(), [&](size_t i, int) {
             One y;
             find_one(s, (const u8*)v[i]->data(), v[i]->size(), y);
-            if (const EvRec* r = more ? y.record(s) : nullptr)
-                hint(r);
+            if (more && y.common())
+                s.tree.ask_record(y.number);
         });
     }  // their pages are in memory for what follows
     for (int c = 0; c < (int)q.all.size(); c++) {
