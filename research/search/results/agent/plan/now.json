@@ -1,13 +1,6 @@
 {
- "as_of": "2027-01-01 16:51",
+ "as_of": "2027-01-01 17:00",
  "running": [
-  {
-   "id": "rows19",
-   "work": "Smaller map from rows to events (Claude)",
-   "about": "rows.bin takes 567 GB per TB, the lookup tables beside it somewhat more. Which rows are ever read, longer references between rows, and a smaller table for strings of 24 bytes and more.",
-   "files": "index/rows.hpp, anchors.hpp, rows_table.hpp, anchor.cpp",
-   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
-  },
   {
    "id": "text19",
    "work": "Smaller text, and repeats across segments (Claude)",
@@ -71,6 +64,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Jan 1, 17:10",
+   "finding": "<b>No large saving in the map from rows to events.</b> Rows that other files cover would save about 1% of the index (calculated). Rows in another order, for suffixes that are equal to the end of their event, save 0.1 to 0.7%. What holds: longest.bin without runs below 8 bytes, and a smaller slot for the second key of a string in ht.bin. The index of segment 3 is 1.31% smaller, that of segment 0 0.20%. 51,200 paired searches gave equal answers. The median of cold searches for strings of 48 to 1000 bytes rose by 3.8%.",
+   "then": "Three patches (format 8) wait for v19, in exp/keep_notes/r9/rows. Calculated for 50 TB: 1.4 TB less. Dropped because searches slow down: anchors with keys of 12 bytes (1.84% smaller, strings of 47 to 1000 bytes take 1.4 to 2.2 times as long) and rounded numbers in near.bin (0.2 to 0.6% smaller, newest ten with a filter 1.2 to 1.6 times as long)."
+  },
   {
    "when": "Jan 1, 16:55",
    "finding": "<b>A shorter wall time for the sort, with about the same CPU time.</b> In a 50 GB build fewer than 20 of 88 threads were busy for about 90 s of the program build2. With these waits removed, build2 takes 8 to 14% less time on segments 0, 2, 3 and 5, and the whole build of segment 0 takes 327 instead of 357 s (two builds each). CPU time of the whole build is 1% lower, within the noise. Peak memory and index size stay. An invented log of runs of one byte takes 2% longer.",
