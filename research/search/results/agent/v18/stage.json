@@ -1,0 +1,76 @@
+[
+  {
+    "segments": 6,
+    "events": 1098696428,
+    "source": 280796967450,
+    "expanded": 494742583325,
+    "inputs": 511,
+    "checked_files": 8007,
+    "stats": {
+      "disk": {
+        "wall_s": 309.5037500089966,
+        "cpu_s": 2888.3144819999998,
+        "median_ratio_to_disk": 1.0,
+        "faster": 0,
+        "peak_bytes": 109087866880,
+        "max_expanded_bytes": 95851946343,
+        "stage_s": 190.65155109786429
+      },
+      "ram": {
+        "wall_s": 156.321948914323,
+        "cpu_s": 2751.6966839999995,
+        "median_ratio_to_disk": 0.5823555631484841,
+        "faster": 6,
+        "peak_bytes": 205010731008,
+        "max_expanded_bytes": 95851946343,
+        "stage_s": 38.26652758801356
+      },
+      "overlap": {
+        "wall_s": 161.94032960524783,
+        "cpu_s": 2642.06059,
+        "median_ratio_to_disk": 0.7015772810116906,
+        "faster": 6,
+        "peak_bytes": 116623753216,
+        "max_expanded_bytes": 47999007589,
+        "stage_s": null
+      }
+    }
+  },
+  {
+    "segments": 6,
+    "events": 1098696428,
+    "source": 280796967450,
+    "expanded": 494742583325,
+    "inputs": 511,
+    "checked_files": 8007,
+    "stats": {
+      "disk": {
+        "wall_s": 215.90725108888,
+        "cpu_s": 2759.0795379999995,
+        "median_ratio_to_disk": 1.0,
+        "faster": 0,
+        "peak_bytes": 108885708800,
+        "max_expanded_bytes": 95851946343,
+        "stage_s": 105.69072138285264
+      },
+      "ram": {
+        "wall_s": 149.02598005835898,
+        "cpu_s": 2712.623213,
+        "median_ratio_to_disk": 0.7035379400854188,
+        "faster": 6,
+        "peak_bytes": 204952363008,
+        "max_expanded_bytes": 95851946343,
+        "stage_s": 34.20319165755063
+      },
+      "overlap": {
+        "wall_s": 138.05145695107058,
+        "cpu_s": 3043.1443719999997,
+        "median_ratio_to_disk": 0.6426597602856938,
+        "faster": 6,
+        "peak_bytes": 123067645952,
+        "max_expanded_bytes": 47999911396,
+        "stage_s": null
+      }
+    }
+  }
+]

@@ -7,7 +7,7 @@ import html, json, os, re, subprocess, sys
 from datetime import datetime
 from dual_summary import socket_trials
 from paired_release import network_release
-from release18 import paired18, network18, cold18, archive18, archive_transfer18, flat18, words18
+from release18 import dual18, stage18, paired18, network18, cold18, archive18, archive_transfer18, flat18, words18
 from release_summary import comparison, heldout
 from paired_release import paired_release, standard
 from large_data import infini_trial, build_trials, distributed_search, scale_trial, archive_trial, dictionary, pilots, reference_runs, snapshot, terabyte
@@ -572,6 +572,8 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 <h2 id=sec-4>4. Larger data</h2>
 {paired18(jl(f"{AG}/v18/tb.json"), jl(f"{AG}/v18/audit.json"))}
 {network18(jl(f"{AG}/v17/network.json"), jl(f"{AG}/v18/network.json"))}
+{dual18(jl(f"{AG}/v18/dual.json"))}
+{stage18(jl(f"{AG}/v18/stage.json"))}
 {flat18(jl(f"{AG}/v18/flat.json"))}
 {words18(jl(f"{AG}/v18/words.json"))}
 {archive18(jl(f"{AG}/v18/archive.json"))}
@@ -653,6 +655,8 @@ v11: scripts/old/run_v11.sbatch with OLD_CODE= a checkout of v10 (commit 222a615
 v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old/run_v12.sbatch: builds and all searches of both versions in turns (first round in the tables). round8.json: tests of single changes. short_events.json: a second segment of other logs.
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
 v18 at b0efd617 uses src/scripts/run_v18.sbatch with 128 CPUs, v17 at 71d8e465, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v18.py RAW DEST to check both rounds and src/scripts/results_cold18.py RAW for the cold search families. Each paired comparison has its own fresh controls.
+Use scripts/results_schedules18.py PARALLEL_FIRST SERIAL_FIRST TRANSFER_SERIAL_FIRST to check the three comparisons with 112 logical CPUs.
+For expansion and preparation on six complete segments, use scripts/results_stage18.py ROOT stage19 stage19b. It checks all six orders, file digests, event totals and memory samples.
 Separate development tests use scripts/results_flat18.py FOLDER for the temporary array, scripts/results_words18.py ROOT JOB_A JOB_B REVERSE for the word index and scripts/results_archive18.py ROOT for the compressed text layouts. Add --full for the two complete segments with batched reads. These read the paired trial outputs and export aggregates.
 v17 uses src/scripts/run_v17.sbatch with 128 CPUs, v16 at 8587513c, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v17.py RAW DEST to check and aggregate both rounds. The v16 row in Table 1 is historical. The v17 comparison uses fresh v16 builds.
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.

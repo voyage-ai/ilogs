@@ -409,3 +409,104 @@ in the 1 TB comparison, including counts and the ordered newest ten. All other p
 answers agreed, with no change in optional counts. Warm searches used four rounds of the
 same requests as the 1 TB comparison. Cold searches used two rounds of a separate sample
 with eviction before each request. Neither segment was part of the four smaller pilots.</p></details>"""
+
+
+def stage18(data):
+    a, b = data
+    assert a["source"] == b["source"] and a["segments"] == b["segments"] == 6
+    assert a["checked_files"] == b["checked_files"] == 8007
+    assert all(r["stats"][key]["faster"] == 6 for r in data for key in ("ram", "overlap"))
+    d, m, q = [b["stats"][k] for k in ("disk", "ram", "overlap")]
+
+    def result(label, entry, key):
+        x = entry["stats"][key]
+        return row(label, f'{x["wall_s"]:.1f}', f'{x["wall_s"]/entry["stats"]["disk"]["wall_s"]-1:+.1%}',
+                   f'{x["median_ratio_to_disk"]-1:+.1%}', f'{x["cpu_s"]:,.0f}', f'{x["peak_bytes"]/1e9:.1f}')
+
+    costs = table(
+        "stage-v18", "<b>Expansion + preparation, six segments.</b> Elapsed and CPU times sum the six runs. The median compares times within each segment. The last column is the largest sampled peak across builds, excluding the filesystem cache.",
+        ["Where JSONL goes", "Elapsed (s)", "vs. disk", "Median change", "CPU (s)", "Peak GB"],
+        [result(label, trial, key) for trial, labels in zip(data, [
+            ["Disk", "RAM", "RAM, up to 12 files in flight"],
+            ["Disk, reversed order", "RAM, reversed order", "RAM, up to 44 files in flight"],
+        ], strict=True) for label, key in zip(labels, ("disk", "ram", "overlap"), strict=True)],
+    )
+    return f"""<h3 id=tb18-ingest>Can we skip writing the expanded logs to disk?</h3>
+<p>On {b["source"]/1e9:.1f} GB of text, the input expanded to {b["expanded"]/1e9:.1f} GB of JSONL.
+We tried keeping each file in memory just until the parser finished with it. With up to 44 files
+in flight, expansion and preparation together took <b>{1-q["wall_s"]/d["wall_s"]:.1%} less time</b>
+than staging to disk, using {q["cpu_s"]/d["cpu_s"]-1:.1%} more CPU time. These timings end before indexing.</p>
+{costs}
+<p>In the second trial, keeping the entire expanded segment in memory cut expansion time from
+{d["stage_s"]:.1f} to {m["stage_s"]:.1f} seconds. Parsing itself took
+{d["wall_s"]-d["stage_s"]:.1f} and {m["wall_s"]-m["stage_s"]:.1f} seconds.
+Overlapping expansion with parsing saved a further {1-q["wall_s"]/m["wall_s"]:.1%} of elapsed
+time and avoided keeping the entire input in memory. It beat the RAM control on five of six
+segments, with most of that advantage coming from two. With just 12 files in flight in the first
+trial, overlapping the two steps was slower than keeping the full segment in RAM.</p>
+<details><summary>How we isolated input preparation</summary>
+<p>Each trial used all six orders of the three methods, one order per segment. We reversed
+each segment’s order for the second trial and increased the number of files allowed in flight.
+We also used different allocations. The two slowest disk runs in the first trial were also the two that ran disk last,
+both on one host. We cannot separate the effects of host and order. Both in-memory methods beat their paired disk control on every segment
+in both trials. One second-trial run failed during cleanup and was rerun in full.</p>
+<p>All methods used 32 logical CPUs, up to 12 concurrent Zstandard decoders, warm local compressed
+files and memory-backed output for the prepared data. The two pipelines capped the expanded
+files in flight at 48 GB. This cap excludes the prepared output. Peak memory includes anonymous
+and shared pages sampled every half second. Timing excludes copying and warming the compressed
+input, output verification and cleanup after the step. The pipelines remove files as they go.</p>
+<p>The {b["inputs"]} input files contained well-formed JSONL. Across all six runs of each segment,
+the sizes and SHA-256 hashes of all {b["checked_files"]:,} prepared files, including metadata
+and completion records, matched. The text lengths and event counts also matched v18.</p></details>"""
+
+
+def dual18(data):
+    assert data["execution_order"] == [["parallel", "serial"], ["serial", "parallel"]]
+    groups = [("Development", data)]
+    if "transfer" in data:
+        other = data["transfer"]
+        assert other["execution_order"] == [["serial", "parallel"]]
+        groups.append(("Other segments", other))
+
+    def schedule(label, trial, r):
+        assert trial["logical_cpus"] == 112 and trial["matching_searches_per_schedule_per_round"] == 4000
+        s = trial["schedules"]
+        a, b = s["serial"], s["parallel"]
+        assert a["threads_per_worker"] == 112 and b["threads_per_worker"] == 56
+        def values(key, digits):
+            return pair([x[key][r] for x in (a, b)], digits=digits)
+        w = [x["wall_s"][r] for x in (a, b)]
+        order = "2 × 56" if trial["execution_order"][r][0] == "parallel" else "1 × 112"
+        return row(label, order, values("wall_s", 1), delta(w),
+                   pair([3600 * trial["source_GB"] / t for t in w], digits=0),
+                   values("builder_cpu_s", 0), values("peak_anon_shared_GB", 0))
+
+    trials = table(
+        "dual-v18", "<b>One worker with 112 CPUs → two with 56 each.</b> Each row times both schedules on two segments. Peak memory includes anonymous and shared memory, sampled every half second, and excludes the disk cache.",
+        ["Pair", "Ran first", "Build (s)", "Time", "GB/h", "CPU (s)", "Peak GB"],
+        [schedule(label, trial, i) for label, trial in groups for i in range(trial["runs_per_schedule"])],
+    )
+    assert all(d["parallel_workers_spanning_numa_nodes"] == 1 for _, d in groups)
+    sizes = [d["source_GB"] for _, d in groups]
+    other_text = ""
+    if len(groups) == 2:
+        other_text = f""" On a different machine with two other segments ({sizes[1]:.1f} GB),
+two workers finished {other["parallel_wall_reduction_pct"]:.1f}% sooner in a single trial."""
+    s = data["schedules"]
+    rates = [s[x]["source_GB_per_hour"] for x in ("serial", "parallel")]
+    memory = [max(s[x]["peak_anon_shared_GB"]) for x in ("serial", "parallel")]
+    return f"""<h3 id=tb18-scheduling>Building two segments at once</h3>
+<p>On {sizes[0]:.1f} GB, dividing the same 112 logical CPUs between two builders
+cut mean elapsed time by <b>{data["parallel_wall_reduction_pct"]:.1f}%</b> across both orders.
+Throughput rose from {rates[0]:.0f} to {rates[1]:.0f} GB/h, and peak memory rose from
+{memory[0]:.0f} to {memory[1]:.0f} GB.{other_text}</p>
+{trials}
+<details><summary>What the clock measures</summary>
+<p>The serial schedule builds one segment at a time. Both schedules start with warm local
+JSONL and use the same driver. Times include startup, final writes, checksums and removal
+of temporary inputs. They exclude initial staging and validation. With two workers the
+CPU sets are disjoint. One worker used CPUs from both sockets on each pair.</p>
+<p>In every row, each schedule matched all 4,000 occurrence counts, event counts and ordered
+lists of the ten newest IDs from six earlier runs across v16–v18. All file names and sizes
+matched v18. We did not compare the file contents byte for byte. The 100 TB estimate uses
+the 21 separate builds on 88 CPUs. It does not apply the speedup from these pairs.</p></details>"""

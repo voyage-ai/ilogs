@@ -1,0 +1,123 @@
+{
+  "source_GB": 101.0022,
+  "index_GB": 337.0621,
+  "segments": 2,
+  "logical_cpus": 112,
+  "runs_per_schedule": 2,
+  "execution_order": [
+    [
+      "parallel",
+      "serial"
+    ],
+    [
+      "serial",
+      "parallel"
+    ]
+  ],
+  "parallel_workers_spanning_numa_nodes": 1,
+  "schedules": {
+    "parallel": {
+      "workers": 2,
+      "threads_per_worker": 56,
+      "wall_s": [
+        491.726,
+        475.895
+      ],
+      "mean_wall_s": 483.811,
+      "source_GB_per_hour": 751.55,
+      "builder_cpu_s": [
+        38610,
+        37714
+      ],
+      "peak_anon_shared_GB": [
+        557.94,
+        552.5
+      ]
+    },
+    "serial": {
+      "workers": 1,
+      "threads_per_worker": 112,
+      "wall_s": [
+        602.218,
+        597.728
+      ],
+      "mean_wall_s": 599.973,
+      "source_GB_per_hour": 606.04,
+      "builder_cpu_s": [
+        41900,
+        41913
+      ],
+      "peak_anon_shared_GB": [
+        361.56,
+        360.8
+      ]
+    }
+  },
+  "parallel_wall_reduction_by_round_pct": [
+    18.35,
+    20.38
+  ],
+  "parallel_wall_reduction_pct": 19.36,
+  "parallel_throughput_gain_pct": 24.01,
+  "matching_searches_per_schedule_per_round": 4000,
+  "matching_searches_per_schedule_including_repeats": 8000,
+  "checks": "Occurrence counts, distinct events and ordered newest ten matched two prior runs each of v16, v17 and v18. All names and file sizes matched the v18 standalone builds. File contents were not compared byte for byte.",
+  "method": "Same two development segments and machine, both orders. Both schedules used the same driver with warm local JSONL. Timing includes startup, checksums, final writes and temporary input cleanup. Staging and validation are excluded. Throughput uses source bytes divided by mean elapsed time.",
+  "memory": "Peak anonymous plus shared memory sampled across the allocation at half-second intervals, excluding disk cache.",
+  "transfer": {
+    "source_GB": 92.8568,
+    "index_GB": 314.6032,
+    "segments": 2,
+    "logical_cpus": 112,
+    "runs_per_schedule": 1,
+    "execution_order": [
+      [
+        "serial",
+        "parallel"
+      ]
+    ],
+    "parallel_workers_spanning_numa_nodes": 1,
+    "schedules": {
+      "parallel": {
+        "workers": 2,
+        "threads_per_worker": 56,
+        "wall_s": [
+          456.96
+        ],
+        "mean_wall_s": 456.96,
+        "source_GB_per_hour": 731.54,
+        "builder_cpu_s": [
+          36230
+        ],
+        "peak_anon_shared_GB": [
+          512.89
+        ]
+      },
+      "serial": {
+        "workers": 1,
+        "threads_per_worker": 112,
+        "wall_s": [
+          591.888
+        ],
+        "mean_wall_s": 591.888,
+        "source_GB_per_hour": 564.78,
+        "builder_cpu_s": [
+          40321
+        ],
+        "peak_anon_shared_GB": [
+          298.6
+        ]
+      }
+    },
+    "parallel_wall_reduction_by_round_pct": [
+      22.8
+    ],
+    "parallel_wall_reduction_pct": 22.8,
+    "parallel_throughput_gain_pct": 29.53,
+    "matching_searches_per_schedule_per_round": 4000,
+    "matching_searches_per_schedule_including_repeats": 4000,
+    "checks": "Occurrence counts, distinct events and ordered newest ten matched two prior runs each of v16, v17 and v18. All names and file sizes matched the v18 standalone builds. File contents were not compared byte for byte.",
+    "method": "A separate pair on a different machine, serial first. Both schedules used the same driver with warm local JSONL. Timing includes startup, checksums, final writes and temporary input cleanup. Staging and validation are excluded. Throughput uses source bytes divided by mean elapsed time.",
+    "memory": "Peak anonymous plus shared memory sampled across the allocation at half-second intervals, excluding disk cache."
+  }
+}
