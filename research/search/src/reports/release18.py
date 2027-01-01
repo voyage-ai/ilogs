@@ -365,3 +365,47 @@ order on two samples. We verified byte-for-byte recovery, all 8,000 literal resu
 and boundary requests. For each reader, warm disk results cover 9,890 mixed requests with four
 timed rounds. We asked the OS to evict index pages before each of 1,408 cold requests in two rounds.
 Times use the median per request. The total sums these medians. Read bytes cover both cold rounds.</p></details>"""
+
+
+def archive_transfer18(d):
+    assert d["segments"] == 2 and d["literal_pairs"] == 4000 and d["optional_count_changes"] == 0
+    assert [p["first"] for p in d["per_pair"]] == ["v18", "archive"]
+    x = d["timing"]
+    families = [
+        ("Mixed, RAM", "mix_ram", 3360),
+        ("Mixed, warm disk", "mix_disk", 3360),
+        ("Near frequency thresholds, warm disk", "paired_disk", 7680),
+        ("Varying limits, warm disk", "dev_disk", 720),
+        ("Cold disk", "cold_disk", 704),
+        ("Short ranked prefixes, cold subset", "rank_popular", 32),
+    ]
+
+    def timing(label, key, n):
+        a = x[key]
+        assert a["n"] == n
+        return row(label, f"{n:,}", pair(a["median_us"]), delta(a["median_us"]),
+                   pair(a["p99_us"]), delta(a["p99_us"]), delta(a["total_s"]))
+
+    rates = table(
+        "archive-full-v18", "<b>Raw v18 → shared passages on two complete segments.</b> Latencies in µs. Total time sums each request’s median. The last row is part of the cold sample.",
+        ["Search", "Requests", "Median", "Change", "p99", "Change", "Total"],
+        [timing(*f) for f in families],
+    )
+    space = d["index_bytes"]
+    a, b = [delta(p["build_s"]) for p in d["per_pair"]]
+    return f"""<details><summary>How well did shared passages transfer to full segments?</summary>
+<p>We took the third reader from the first archive table and tested it on {d["text"]/1e9:.1f} GB
+from two other segments. It batches reads for candidate events, then fetches the passages
+they point to. The index shrank from {space[0]/1e9:.1f} to {space[1]/1e9:.1f} GB
+(<b>{1-space[1]/space[0]:.1%} smaller</b>). The median mixed search on warm disk was faster,
+but p99 rose {delta(x["mix_disk"]["p99_us"]).lstrip("+")}. Cold searches read
+{1-d["read_bytes"][1]/d["read_bytes"][0]:.1%} fewer bytes, but p99 rose {delta(x["cold_disk"]["p99_us"]).lstrip("+")}. We kept the raw text.</p>
+{rates}
+<p>On 72 CPUs, the change in build time was {a} with v18 first and {b} with the archive first.
+Summed time was {pair(d["build_s"])} s ({delta(d["build_s"])}). CPU time changed by
+{delta(d["cpu_s"])} and peak memory went from {d["peak_bytes"][0]/1e9:.1f} to {d["peak_bytes"][1]/1e9:.1f} GB.</p>
+<p>We restored every byte of text. All 4,000 literal results agreed with both versions
+in the 1 TB comparison, including counts and the ordered newest ten. All other paired
+answers agreed, with no change in optional counts. Warm searches used four rounds of the
+same requests as the 1 TB comparison. Cold searches used two rounds of a separate sample
+with eviction before each request. Neither segment was part of the four smaller pilots.</p></details>"""

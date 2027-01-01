@@ -1,9 +1,10 @@
 """Recheck archive trials and export aggregate cost and correctness measurements.
 
-Run results_archive18.py ROOT [VARIANT ...] in the environment holding
+Run results_archive18.py ROOT [VARIANT ...] or results_archive18.py ROOT --full in the environment holding
 the individual trial outputs. Only aggregate values go to stdout.
 """
 import argparse
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -23,18 +24,22 @@ def measure(times):
                 total_s=[sum(a)/1e6, sum(b)/1e6])
 
 
-def validate(root, name, known):
-    base = root / name
+def validate(root, name, known, full=False):
+    base = root / ("fullg19" if full else name)
+    if full:
+        assert name == "gather19"
+        assert (base / "rc18.manifest").read_bytes() == (root / "tb18/frozen/rc18.manifest").read_bytes()
     parts = {}
     for marker in base.glob("*/done"):
         p = marker.parent
         k = int((p / "segment").read_text())
         assert k not in parts and marker.read_text().strip() == "done"
         parts[k] = p
-    assert set(parts) == {0, 1, 3, 8}, name
+    assert set(parts) == ({14, 19} if full else {0, 1, 3, 8}), name
     times = defaultdict(lambda: [[], []])
     reads = [0, 0]
     builds = []
+    changes = 0
     for k, p in sorted(parts.items()):
         tag = ("rc18", name)
         logs = list(base.glob("test_*_" + str(k) + ".log"))
@@ -43,7 +48,18 @@ def validate(root, name, known):
         reference, variant = pair = [read(p / f"build_{v}.json") for v in tag]
         for key in ("host", "events", "text", "threads"):
             assert reference[key] == variant[key]
-        assert variant["threads"] == 32
+        assert variant["threads"] == (72 if full else 32)
+        if full:
+            prior = root / "tb18/rc18" / str(k)
+            assert (prior / "done").is_file()
+            assert (p / "q.sha").read_text().strip() == (prior / "q.sha").read_text().strip()
+            assert (p / "order").read_text().split() == list(tag if k % 2 == 0 else tag[::-1])
+            control = read(prior / "build_rc18.json")
+            for key in ("files", "text", "events", "size"):
+                assert reference[key] == control[key]
+            for v in tag:
+                manifest = (base / (v + ".manifest")).read_bytes()
+                assert hashlib.sha256(manifest).hexdigest() == (p / (v + ".sha")).read_text().strip()
         assert reference["files"]["text.bin"] == variant["text"]
         if name in {"solo19", "dict19", "sub19", "sub19x", "combo19", "combo19x"}:
             dictionaries = 0 if name == "solo19" else min(511, math.ceil(variant["text"] / (1 << 26)))
@@ -65,9 +81,15 @@ def validate(root, name, known):
                 trial.append((row["occ"], row["events"], ids))
             identity.append(trial)
         assert identity[0] == identity[1]
+        if full:
+            for engine in ("rc17", "rc18"):
+                for repeat in (1, 2):
+                    rows = read(prior / f"{engine}_{repeat}.json")["rows"]
+                    assert [(r["occ"], r["events"], r["top"]) for r in rows] == identity[0]
         fingerprint = [reference["events"], reference["text"], reference["files"], identity[0]]
         builds.append(pair)
-        for label, seed in (("mix", 53271), ("dev", 516941), ("paired", 32619), ("cold", 235397)):
+        seeds = {"mix": 39173 if full else 53271, "dev": 516941, "paired": 32619, "cold": 623751 if full else 235397}
+        for label, seed in seeds.items():
             data = read(p / (label + ".json"))
             cold = label == "cold"
             assert data["seed"] == seed and data["host"] == reference["host"]
@@ -87,6 +109,7 @@ def validate(root, name, known):
                 if cold:
                     assert n == 352 and not group["optional_count_changes"]
                 else:
+                    changes += len(group["optional_count_changes"])
                     for i, epoch, arm, x, y in group["optional_count_changes"]:
                         assert {x, y} == {-1, group["requested_counts"][str(group["clusters"][i])]}
                 seen.append((a["query_fingerprint"], group["answer_fingerprint"], group.get("requested_counts")))
@@ -102,13 +125,27 @@ def validate(root, name, known):
                         assert len(sample) == n and all(len(t) == 2 and min(t) >= 0 for t in sample)
                         reads[j] += sum(map(sum, sample))
             assert seen[0] == seen[-1]
+            if full and not cold:
+                check = "guard" if label == "dev" else label
+                previous = read(prior / f"{check}.json")
+                for group in previous["modes"].values():
+                    assert seen[0] == (group["reference"]["query_fingerprint"], group["answer_fingerprint"],
+                                       group.get("requested_counts"))
             fingerprint.append(seen[0])
         assert known.setdefault(k, fingerprint) == fingerprint, (name, k)
 
     def total(f):
         return [sum(f(pair[i]) for pair in builds) for i in range(2)]
 
-    return dict(segments=len(parts), literal_pairs=2000*len(parts), text=total(lambda b:b["text"])[0],
+    extra = {}
+    if full:
+        peaks = [[b["step_peak_bytes"] for b in pair] for pair in builds]
+        assert all(0 < n <= 605 * (1 << 30) for values in peaks for n in values)
+        extra = dict(peak_bytes=[max(v) for v in zip(*peaks)], optional_count_changes=changes,
+                     per_pair=[dict(first="v18" if not k % 2 else "archive", source=pair[0]["text"],
+                                    index_bytes=[b["size"] for b in pair], build_s=[b["seconds"]["all"] for b in pair])
+                               for k, pair in zip(sorted(parts), builds)])
+    return dict(**extra, segments=len(parts), literal_pairs=2000*len(parts), text=total(lambda b:b["text"])[0],
                 index_bytes=total(lambda b:b["size"]), build_s=total(lambda b:b["seconds"]["all"]),
                 cpu_s=total(lambda b:b["cpu"]), read_bytes=reads,
                 timing={k:measure(v) for k,v in sorted(times.items())})
@@ -120,7 +157,11 @@ if __name__ == "__main__":
     parser.add_argument("variants", nargs="*", default=[
         "arc19s", "batch19", "gather19", "gather19q", "gather19ql", "solo19", "dict19", "sub19", "sub19x", "combo19", "combo19x"
     ])
+    parser.add_argument("--full", action="store_true", help="Check the two complete segments with batched templates")
     args = parser.parse_args()
     checks = {}
-    results = {key:validate(args.root, key, checks) for key in args.variants}
+    if args.full:
+        results = validate(args.root, "gather19", checks, True)
+    else:
+        results = {key:validate(args.root, key, checks) for key in args.variants}
     print(json.dumps(results, indent=2, allow_nan=False))
