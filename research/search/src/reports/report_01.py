@@ -6,6 +6,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 import html, json, os, re, subprocess, sys
 from datetime import datetime
 from dual_summary import socket_trials
+import development
 from paired_release import network_release
 from release18 import full_ingest18, dual18, stage18, paired18, network18, cold18, archive18, archive_transfer18, flat18, words18
 from release_summary import comparison, heldout
@@ -473,6 +474,7 @@ def render():
 #tab-1{{font-size:.755rem;width:100%}} #tab-1 td, #tab-1 th{{padding-left:5px;padding-right:5px}} #tab-1 .dd{{font-size:.63rem}} #tab-1 .op{{font-size:.63rem}} table td, table th{{white-space:nowrap}} td.l, th.l{{text-align:left}} th.c{{text-align:center;border-bottom:1px solid var(--border)}} tr.sec td{{font-weight:600;padding-top:12px;border-bottom:2px solid var(--border);background:none}}
 tr.best td{{font-weight:600}} tr.best .dd, tr.best .op{{font-weight:400}} table.q{{font-size:.755rem}} table.q td{{white-space:normal;vertical-align:top;padding:3px 7px}} table.q td:nth-child(3), table.q td:nth-child(4){{white-space:nowrap}} #tab-3 td:nth-child(3){{white-space:normal}} #tab-3 td:nth-child(2){{white-space:nowrap}} pre{{white-space:pre-wrap;overflow-wrap:anywhere}}
 @media(max-width:1100px){{body{{overflow-wrap:anywhere}} #tab-1, #tab-2, #tab-3{{display:block;max-width:100%;overflow-x:auto}} table caption{{white-space:normal;text-align:left}}}}</style>
+{development.STYLE}
 <script>function openTo(h){{const el=h&&document.getElementById(h.slice(1));if(!el)return;for(let d=el.closest("details");d;d=d.parentElement.closest("details"))d.open=true;el.scrollIntoView();}}
 addEventListener("hashchange",()=>openTo(location.hash));addEventListener("DOMContentLoaded",()=>openTo(location.hash));</script></head><body>
 <nav class=topnav><a href="../../compress/reports/index.html">&larr; All reports</a></nav>
@@ -488,6 +490,7 @@ Counts: 1,000 test strings; events: 1,000 searches that agents ran (100 of both 
 <li><b>Hardware:</b> one node with two Intel Xeon Platinum 8468V (88 physical cores; 128 of 176 hardware threads for the main 50 GB comparison), 944 GB RAM, local NVMe; no GPU.</li>
 </ul>
 
+<p>For the full list of experiments, including changes we dropped, <a href="#sec-7">search the development results</a>.</p>
 <h2 id=sec-1>1. Data</h2>
 <p>{c["bytes"] / 1e9:.1f} GB of text: {c["docs"] / 1e6:.0f} million events in {c["sessions"]:,} sessions, one document per event, with its source, session and line as metadata. Sessions with a detected credential were left out. The searches come from the logs themselves:
 the agents ran grep, rg and search tools {g["patterns"]:,} times in a 12 GB sample. Their median length is {g["median_length"]} bytes, {g["share"]["alternation"] * 100:.0f}% are alternatives such as a|b|c, and {w["pieces"]["one whole word"] * 100:.0f}% of the pieces are one whole word. The strings are not in the repository because they quote the logs.</p>
@@ -635,20 +638,21 @@ Each server passes on up to about 4,000 searches per second; beyond that, one pr
 <h2 id=sec-6>6. Next steps</h2>
 <ul><li>Repeat the <a href="#tb18-network">four-host comparison</a> under concurrent client load. The current 1 TB measurements used one request at a time.</li><li>Fewer reads from disk for searches with a filter, two strings or a rare string: at 1 PB nearly the whole index lies on disk. In a simulation where every read takes 30 ms, a count takes {s13["delay30"]["count"][1]} ms instead of {s13["delay30"]["count"][0]}, but the newest events of a tool still {s13["delay30"]["newest, tool"][1]} ms instead of {s13["delay30"]["newest, tool"][0]:,} (means). Real object storage is untested.</li><li>Slow regular expressions: with searches for one of several strings, they take almost all CPU time of the counts that agents ask for.</li><li>Memory of builds: logs that consist mostly of long runs of one character can need more than a node has.</li><li>The table of counts built in steps: for three segments it needed 651 GB of memory.</li><li>Known faults that are left: an index file that was cut short can crash a search, and a build with a full disk only warns when the classifier scores are missing.</li><li>A smaller index at the same speed. Details and order in <a href="00_plan.html">report 00</a>.</li></ul>
 
+{development.section(lambda key: jl(f"{AG}/v18/{key}.json"))}
 <details id=sec-cost><summary>Computational cost</summary>
-<p>{len(jobs)} Slurm jobs in the earlier agent-log accounting snapshot, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU. This excludes the later 1 TB campaigns.</p></details>
+<p>{len(jobs)} Slurm jobs in the earlier agent-log accounting snapshot, {sum(j["hours"] for j in jobs):.1f} node-hours, one node each, no GPU. This excludes the later 1 TB campaigns. The paired development records list CPU seconds for the builders. Complete allocation costs for all early prototypes were not recorded.</p></details>
 <details id=sec-repro><summary>Reproducibility</summary>
 <pre>{E(REPRO)}</pre></details>
 </body></html>"""
 
 
-REPRO = """In ~/misc/ilogs/research/search (data_root -> /data20/chandan.singh/fast-search, .venv -> data_root/.venv), compare engines for exact search on 50 GB of agent logs, CPU only.
+REPRO = """In $HOME/misc/ilogs/research/search/src (data_root -> /data20/chandan.singh/fast-search, .venv -> data_root/.venv), compare engines for exact search on 50 GB of agent logs, CPU only.
 1. Corpus and strings: scripts/run_agent.sbatch (scripts/agent_corpus.py, agent_queries.py --seed 2); searches of agents: scripts/agent_greps.py --queries.
 2. ilogs (folder ilogs_search): make -C ilogs_search B=build_r6 (and build_r7 for results after the 10th); scripts/old/run_f3.sbatch builds v6 from scratch as six segments and one index and times counts, events, cold counts and throughput;
    scripts/old/dev_pages3.sbatch times the newest 100 and 1,000. Earlier versions: run_agent, dev_run, dev_htree, run_f1, run_f2 (.sbatch).
 3. Baselines: scripts/run_agent_igm.sbatch (infini-gram mini build), run_infinigram.sbatch (infini-gram), run_base.sbatch (trigram index, scan, suffix array: ilogs_search/builders/base.cpp), run_grep.sbatch, run_rg.sbatch, run_duckdb.sbatch, run_base2.sbatch (infini-gram mini events,
    cold runs, tantivy, size of DuckDB). All use the 2,000 strings of scripts/bench_base.py queries.
-4. scripts/job_costs.py, scripts/bench_base.py index, then .venv/bin/python report_01.py.
+4. scripts/job_costs.py, scripts/bench_base.py index, then .venv/bin/python reports/report_01.py.
 v7: ilogs_search/builders/fields.py, ilogs_search/builders/words.cpp, ilogs_search/builders/scores.py, ilogs_search/builders/evunique.cpp on the index of v6, times in scripts/old/run_v7.sbatch; query types: scripts/old/dev_types.sbatch, search.py.
 v8: scripts/old/run_v8.sbatch builds the whole index with ilogs_search/builders/add.py from the log files and measures everything in the tables, query types included.
 v9: scripts/old/run_v9.sbatch does the same, then times v8 on the same node.
@@ -658,6 +662,7 @@ v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
 v18 at b0efd617 uses src/scripts/run_v18.sbatch with 128 CPUs, v17 at 71d8e465, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v18.py RAW DEST to check both rounds and src/scripts/results_cold18.py RAW for the cold search families. Each paired comparison has its own fresh controls.
 Use scripts/results_schedules18.py PARALLEL_FIRST SERIAL_FIRST TRANSFER_SERIAL_FIRST to check the three comparisons with 112 logical CPUs.
+The development appendix is generated by src/reports/development.py from results/agent/v18/development.json and trials_{rows,tables,sort,system}.json. Rebuild the report from these files with the same report_01.py command. The four trial files summarize measured experiments, estimates and validation notes. Recheck the comparisons against the private measurements, if available, from research/search with python3 src/scripts/results_development.py src/data_root/exp/build12-results/.build12. Compare stdout with results/agent/v18/development.json. The raw measurements include private queries and are excluded from Git.
 For expansion and preparation on six complete segments, use scripts/results_stage18.py ROOT stage19 stage19b. It checks all six orders, file digests, event totals and memory samples. Use scripts/results_stagefull18.py ROOT for the two 88-CPU pairs that timed expansion and the complete build.
 Separate development tests use scripts/results_flat18.py FOLDER for the temporary array, scripts/results_words18.py ROOT JOB_A JOB_B REVERSE for the word index and scripts/results_archive18.py ROOT for the compressed text layouts. Add --full for the two complete segments with batched reads. These read the paired trial outputs and export aggregates.
 v17 uses src/scripts/run_v17.sbatch with 128 CPUs, v16 at 8587513c, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v17.py RAW DEST to check and aggregate both rounds. The v16 row in Table 1 is historical. The v17 comparison uses fresh v16 builds.

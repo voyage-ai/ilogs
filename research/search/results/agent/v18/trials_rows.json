@@ -1,0 +1,560 @@
+[
+  {
+    "trial": "Sprint, full builds",
+    "scope": "v18 control, 50.6 and 50.63 GB development segments, opposite build orders, 64 logical CPUs",
+    "result": "Row construction fell 97.77 to 77.72 s in total. Combined indexes saved 682.61 MB of 340.76 GB. Overall wall rose 807.87 to 811.32 s and CPU rose 9.2%.",
+    "decision": "Keep experimental. Faster packing did not shorten the full build."
+  },
+  {
+    "trial": "Sprint, first segment",
+    "scope": "50.6 GB, candidate first, matched v18 control",
+    "result": "Packing fell 45.51 to 37.98 s and tree time 75.4 to 64.1 s. Earlier work took 18.53 s longer. Wall rose 378.77 to 383.42 s, CPU 17,255 to 19,538 s. Saved 298.08 MB.",
+    "decision": "Separate the stage gain from earlier timing drift."
+  },
+  {
+    "trial": "Sprint, reverse order",
+    "scope": "50.63 GB, v18 first, shared machine for part of the trial",
+    "result": "Packing fell 52.26 to 39.74 s but tree time rose 80.8 to 89.1 s. Wall fell 429.10 to 427.90 s. CPU rose 5.7% and peak memory 294.3 to 315.1 GB. Saved 384.53 MB.",
+    "decision": "Do not enable extra tree workers by default."
+  },
+  {
+    "trial": "Sprint, query audit",
+    "scope": "Both full v18 pairs, four measured rounds per request",
+    "result": "Mixed RAM and warm disk totals relative to control were 1.103× and 0.994× on the first segment, 1.023× and 1.007× on the second. Boundary totals were 0.998× and 0.966×, then 1.037× and 0.986×.",
+    "decision": "First mixed RAM round cost 1.359× and last 0.984×. The cause remains uncertain."
+  },
+  {
+    "trial": "Sprintpack, physical cores",
+    "scope": "50.6 GB v18 repeat with only the row encoder changed",
+    "result": "Packing fell 47.21 to 44.27 s. Earlier stages rose 13.14 s. Wall rose 363.34 to 382.45 s and CPU 16,986 to 17,709 s. Peak fell 252.3 to 251.8 GB. Saved 298.08 MB.",
+    "decision": "No full-build speed gain. Keep as a size experiment."
+  },
+  {
+    "trial": "Sprintpack, memory placement",
+    "scope": "Same 50.6 GB pair, loading confined to one NUMA node",
+    "result": "Mixed RAM and warm disk totals were 1.049× and 1.034×, p99 1.011× and 1.012×. Boundary totals were 1.008× and 0.985×, p99 1.001× and 0.994×.",
+    "decision": "Constraining loading did not remove the mixed RAM difference."
+  },
+  {
+    "trial": "Full row verification",
+    "scope": "Two Sprint pairs and one Sprintpack pair against fresh and frozen v18 controls",
+    "result": "Each pair passed ten byte comparisons, full disk readback, 2,000 replies and 1,680 mixed plus 3,840 boundary requests in both RAM and warm disk. No optional count changes.",
+    "decision": "Correctness passed for these development workloads."
+  },
+  {
+    "trial": "Sprint, small repeat",
+    "scope": "5.11 GB, 32 CPUs, control then two candidates then control",
+    "result": "Wall was 48.65, 46.23, 51.13 and 55.20 s. Total size fell 14,234.59 to 14,202.14 MB. A separate slice gave identical row bytes with Sprintpack and 351 vs 330 CPU s.",
+    "decision": "Control drift exceeded the apparent time saving."
+  },
+  {
+    "trial": "Sprint, encoder checks",
+    "scope": "Independent scalar packet prices and unchanged reader, address and undefined behavior sanitizers",
+    "result": "All 86,317 packets reached the minimum legal price. Verified 104,661,799 IDs, widths 1–31 and all 16 prefix lengths and palette sizes. The integrated test passed 73,147,388 rows.",
+    "decision": "Keep the independent checks."
+  },
+  {
+    "trial": "Sprint, isolated stages",
+    "scope": "Development slices, 16 CPUs for the tree pass",
+    "result": "Sharing event facts across 16 workers with 64-row prefetch cut 7.21 and 7.02 s controls to 5.51 s. A pipeline took about 7 s. Vector tuple coding cut 0.36 to 0.25 s with identical bytes.",
+    "decision": "The worker win failed to transfer consistently at full scale."
+  },
+  {
+    "trial": "Variable palette headers",
+    "scope": "v18 development sample, 9.13 GB index",
+    "result": "One, two or four bytes per high prefix saved 49.2 MB against 19.05 MB from sorting alone. A fused palette stage and revised pair cut had no reliable benefit.",
+    "decision": "Keep the compatible encoder."
+  },
+  {
+    "trial": "Cold access ablation",
+    "scope": "v18, 9.13 GB index, 150 cold requests per family",
+    "result": "Removing lowercase triple omissions cost 30.81 MB and reduced median two-string newest and count times to 0.881× and 0.893×. Removing inverse aliases cost 185.04 MB for 0.990× and 0.903×. Removing both cost 232.54 MB for 0.782× and 0.849×.",
+    "decision": "The ablations passed. The optional repeated control did not run."
+  },
+  {
+    "trial": "Cold metadata residency",
+    "scope": "v18, 120 cold requests per family",
+    "result": "Keeping headers, bitmaps and piece pointers resident gave median two-string newest and count ratios of 0.846× and 0.907×. Alternatives counts were 1.009×. Earlier alias prefetch and removing read-ahead did little.",
+    "decision": "Full residency costs memory. Test selective omission instead."
+  },
+  {
+    "trial": "Sprintcap, eight predecessors",
+    "scope": "Cold development sweep, 9,125.95 MB v18 index",
+    "result": "Capping predecessor symbols at eight for lowercase triples added 0.05 MB. Two-string newest and count median times fell to 0.874× and 0.932×, but medians of paired ratios were 0.991× and 0.987×. A cap of 16 saved 14.54 MB with less benefit.",
+    "decision": "Keep the eight-symbol cap for a second sample."
+  },
+  {
+    "trial": "Sprintcap, repeat",
+    "scope": "Separate development slice and query seed, 220 cold cases per family, two candidate builds",
+    "result": "Total fell 7,760.21 to 7,754.44 MB, vs 7,740.96 MB for Sprint. Two-string counts read 5% fewer pages in both builds. Ratios of median times were 0.929× and 0.932×. Median paired ratios were 0.986× and 0.994×.",
+    "decision": "Small population benefit. Verify on full cold workloads."
+  },
+  {
+    "trial": "Sprintcap, affected requests",
+    "scope": "Retrospective subgroup where a separate no-triples build cut page reads by over 10%",
+    "result": "On 57 of 220 two-string counts, median paired time was 0.798× and 0.794×, pooled pages 0.738×. On 30 alternatives counts, time was 0.849× and 0.830×. On 54 newest pairs it was 0.897× and 0.892×.",
+    "decision": "The subgroup requires an ablation to identify. Do not extrapolate to all requests."
+  },
+  {
+    "trial": "Sprintcap, verification",
+    "scope": "Repeated development builds and independent optimized and sanitized fixtures",
+    "result": "Requested answers and repeated row digests matched. Checked 73,147,388 rows, 90,111,368 sliced or unordered IDs and 60,740 direct handles, plus 26,785 contiguous, 488 gapped and 261 split aliases.",
+    "decision": "Correct on tested inputs. Remote latency remains unmeasured."
+  },
+  {
+    "trial": "Packed copy",
+    "scope": "Early 44-way merge, 1.05 GB",
+    "result": "SIMD copy cut layout from 0.298 to 0.226 s and wall from 20.44 to 20.40 s.",
+    "decision": "Retain for local throughput."
+  },
+  {
+    "trial": "Direct anchors",
+    "scope": "Early merge, 1.05 GB",
+    "result": "Marking fell from 0.259 to 0.004 s but piece generation rose from 0.306 to 0.379 s. Thinning grew rows from 1,077 to 1,140 MB.",
+    "decision": "Reject thinning."
+  },
+  {
+    "trial": "Fused BWT emission",
+    "scope": "Early merge, 1.05 GB",
+    "result": "Baseline, fused and snapshot builds took 20.79, 20.87 and 21.07 s with identical output.",
+    "decision": "No wall gain."
+  },
+  {
+    "trial": "Narrow BWT counters",
+    "scope": "Early merge, 1.05 and 4.73 GB",
+    "result": "Index fell 1.19% and 1.13%. Passed 11,432,379 symbol and rank checks.",
+    "decision": "Carry forward."
+  },
+  {
+    "trial": "Lowercase LF recovery",
+    "scope": "Early merge, 4.73 GB",
+    "result": "One backward step cut rows from 5,042.89 to 4,347.42 MB and index by 2.95%. Hash selection saved slightly more but cost 5.5% on disk.",
+    "decision": "Prefer lowercase."
+  },
+  {
+    "trial": "Adaptive cuts",
+    "scope": "Eight rules, 1.05 GB",
+    "result": "Byte pair frequency reduced total from 6,428.99 to 6,241.33 MB.",
+    "decision": "Combine with narrow counters."
+  },
+  {
+    "trial": "Integrated checksum",
+    "scope": "16,055 blocks",
+    "result": "Caught a changed ID. No wall saving.",
+    "decision": "Keep the validation guarantee."
+  },
+  {
+    "trial": "Counters and pair cuts",
+    "scope": "4.80 GB",
+    "result": "Index fell from 24.47 to 23.17 GB. RAM p95 rose 10.6%.",
+    "decision": "Tune query cost."
+  },
+  {
+    "trial": "Variable row headers",
+    "scope": "Early directory prototype",
+    "result": "Added 70–87 MB and a packed directory of 8.22 MB.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Deeper LF recovery",
+    "scope": "4.73 GB, two and four steps",
+    "result": "Index fell 8.69% and 10.79%. Four steps cost 13.9% in RAM and 15.9% on disk.",
+    "decision": "Favor two steps."
+  },
+  {
+    "trial": "Anchor thresholds",
+    "scope": "16 threshold combinations",
+    "result": "Changing 8/32 to 8/64 moved size by only 0.94 MB.",
+    "decision": "Low priority."
+  },
+  {
+    "trial": "Pruned fourth FM step",
+    "scope": "Deep recovery component",
+    "result": "Time fell from 192 to 35 ms.",
+    "decision": "Keep pruning when recovering deeply."
+  },
+  {
+    "trial": "Early row staging",
+    "scope": "1.05 GB",
+    "result": "Added 4.21 GB of staging. Wall rose from 20.25 to 21.26 s.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Tree concurrency",
+    "scope": "16 vs 32 workers",
+    "result": "Tree fell from 8.63 to 7.16 s and wall 1.9%. CPU rose 5%.",
+    "decision": "Check at scale."
+  },
+  {
+    "trial": "Bulk omitted frames",
+    "scope": "Recovery microbenchmark",
+    "result": "Decoding fell from 5.44 to 4.46 s. Narrow and run-ordered layouts still cost about 1.5× on singletons and 2.5× on 384 rows.",
+    "decision": "Keep bulk decoding."
+  },
+  {
+    "trial": "Multiset LF",
+    "scope": "4.73 GB, two steps vs direct rows",
+    "result": "RAM ratio improved from 1.157× to 1.006× and disk from 1.111× to 1.026×. Newest tail remained 1.497× on 2,003 alternatives.",
+    "decision": "Improve newest retrieval."
+  },
+  {
+    "trial": "Direct top k",
+    "scope": "Newest alternatives",
+    "result": "Time ratio fell from 1.120× to 1.069× and to 1.049× with a spread limit.",
+    "decision": "Retain bounded selection."
+  },
+  {
+    "trial": "Deferred maxima",
+    "scope": "Newest alternatives",
+    "result": "Deferred and runner-up bounds reduced 1.158× to 1.143× and 1.145× at up to 74 MB extra.",
+    "decision": "Too costly."
+  },
+  {
+    "trial": "Event prefetch",
+    "scope": "Stretch pass",
+    "result": "A lead of 64–96 rows took 1.77 s against 1.90–2.06 s.",
+    "decision": "Keep as tuning option."
+  },
+  {
+    "trial": "Syncmer and state cuts",
+    "scope": "Widths 5–8 and seven-state selection",
+    "result": "Syncmers lost. Seven states reduced rows to 603 MB but slowed queries.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Stacked cuts",
+    "scope": "Three simultaneous cuts",
+    "result": "Size fell 11.58% but newest alternatives took 1.312×.",
+    "decision": "Avoid aggressive stacking."
+  },
+  {
+    "trial": "Delegated pointers",
+    "scope": "Row directory",
+    "result": "Saved 2.07 MB at a cost of 4 s.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Protected prefixes",
+    "scope": "Letter pairs and whole words",
+    "result": "Index savings were 8.08% and 6.23%. Newest cost 1.057× and 1.031×.",
+    "decision": "Favor whole words for latency."
+  },
+  {
+    "trial": "Breadth-first prefetch",
+    "scope": "384-row LF recovery",
+    "result": "Slowdown fell from 2.56× to 1.92×.",
+    "decision": "Partial mitigation only."
+  },
+  {
+    "trial": "Event pipeline",
+    "scope": "Ring staging and vector duplicate checks",
+    "result": "Wall rose from 58.12 to 58.42 s. SIMD duplicate checks gave no clear win.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Partial bounds and coalescing",
+    "scope": "4.80 GB",
+    "result": "Total fell 8.33% with newest time 0.974×.",
+    "decision": "Carry forward."
+  },
+  {
+    "trial": "Sparse and four-bit lengths",
+    "scope": "BWT length streams",
+    "result": "Adaptive lengths saved 70.46 MB of 433.59 MB and 235 MB at 4.73 GB.",
+    "decision": "Carry forward."
+  },
+  {
+    "trial": "Monotone counters",
+    "scope": "BWT stream",
+    "result": "Reduced 363.13 to 342.29 MB with a small slowdown.",
+    "decision": "Secondary option."
+  },
+  {
+    "trial": "Combined compact rows",
+    "scope": "Pre-v15 stack",
+    "result": "Saved 9.08% but newest tail rose to 1.212×.",
+    "decision": "Retune on newer control."
+  },
+  {
+    "trial": "Transferred row stack",
+    "scope": "v15",
+    "result": "Additional savings of 3.33–3.74% cost 7.7–12.6% in the tail.",
+    "decision": "Separate the components."
+  },
+  {
+    "trial": "Quick pruning and packed positions",
+    "scope": "v15",
+    "result": "Size fell from 5,752.94 to 5,744.55 MB.",
+    "decision": "Small gain."
+  },
+  {
+    "trial": "Balancing tree work",
+    "scope": "v15, 4.8 GB, node, hidden-line and ID weights",
+    "result": "Wall fell 3.9% with 5.5% more CPU. Topological caching took 15.83 and 15.93 s against 15.48 s.",
+    "decision": "Skip caching."
+  },
+  {
+    "trial": "ID dictionaries",
+    "scope": "v15, 8–14 bits",
+    "result": "Saved 16.57–45.52 MB. Counts cost 7–9% more. Sixteen-wide decoding reached 0.985× in RAM.",
+    "decision": "Retest vector decoding."
+  },
+  {
+    "trial": "Compact vs speed stack",
+    "scope": "Pristine v15",
+    "result": "Compact saved 9.1–9.3% but newest tails rose 16.5–28.5%. Physical worker caps cut CPU from 266 to 243 s with 6.75% size savings from rows and events.",
+    "decision": "Prefer the speed stack."
+  },
+  {
+    "trial": "Byte lengths and alphabetic cuts",
+    "scope": "v15",
+    "result": "Plain BWT lengths cost 235 MB for lower tails. Alphabetic-only cuts cost 134 MB and improved newest from 1.137× to 1.057×.",
+    "decision": "Reserve for latency-sensitive use."
+  },
+  {
+    "trial": "Paired rank endpoints",
+    "scope": "v15 SIMD",
+    "result": "Ratio improved from 1.051× to 1.013× but disk tails were 1.107×.",
+    "decision": "Partial win."
+  },
+  {
+    "trial": "Zone serialization",
+    "scope": "v15 SIMD",
+    "result": "CPU fell from 16.83 to 7.68 s.",
+    "decision": "Keep."
+  },
+  {
+    "trial": "Maxima and two-byte IDs",
+    "scope": "v15",
+    "result": "Width selection saved 73.92 MB. Two-byte codes saved 170 MB but counts cost 18% more. A newest block bound cut tail ratio from 1.105× to 1.071×.",
+    "decision": "Prefer width selection and bounds."
+  },
+  {
+    "trial": "Suffix dispatch",
+    "scope": "v16 candidate",
+    "result": "Singletons cut CPU from 244.8 to 213 s. Pairs, vector sampling and LCP ceilings gave no gain.",
+    "decision": "Keep singletons."
+  },
+  {
+    "trial": "ID distribution",
+    "scope": "2.36 GB, 620 million IDs, estimate",
+    "result": "Entropy was 16.21 bits vs 21 stored.",
+    "decision": "Explore local codes."
+  },
+  {
+    "trial": "Multi-ID words",
+    "scope": "v16 candidate, two to four IDs",
+    "result": "Size fell from 12,058 to 11,698 MB. Alternative counts rose 24%, still 14% with raw letters protected.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Joint headers",
+    "scope": "v16 candidate, 12,058 MB control",
+    "result": "Six-bit head and two-bit length gave 11,919 MB. Mixed singletons and doubles gave 11,840 MB. At 4.8 GB the BWT fell from 1,945 to 1,531 MB.",
+    "decision": "Keep the mixed format for comparison."
+  },
+  {
+    "trial": "Repeated pieces",
+    "scope": "v16 candidate",
+    "result": "Estimated saving 169 MB, measured 74 MB. Counts rose 4–5%.",
+    "decision": "Prefer measured savings."
+  },
+  {
+    "trial": "Coarse temporary directory",
+    "scope": "Stretch pass",
+    "result": "CPU fell from 18.76 to 17.14 s. Ordinal hints increased 11.48 to 15.51 s. Anchor register staging did little.",
+    "decision": "Drop ordinal hints."
+  },
+  {
+    "trial": "Grouped directory",
+    "scope": "Eight buckets and byte tags",
+    "result": "Reduced 1,078 to 1,010 MB with seven extra fallbacks per three million. Large pools unsupported.",
+    "decision": "Resolve range before rollout."
+  },
+  {
+    "trial": "Approximate newest bounds",
+    "scope": "One vs two bytes",
+    "result": "Saved 220 and 147 MB. One byte raised newest tail 15%.",
+    "decision": "Prefer two bytes."
+  },
+  {
+    "trial": "High-ID changes",
+    "scope": "v16 candidate",
+    "result": "Saved 202 MB but counts rose 15%.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Inline tuples",
+    "scope": "Unreferenced lines and replicas",
+    "result": "Saved 160 MB at 1.4% higher count cost. Replicas reduced 12,058 to 11,829 MB. Thresholds 10–12 worked best.",
+    "decision": "Explore inline repeats."
+  },
+  {
+    "trial": "Odd lowercase omission",
+    "scope": "v16 candidate",
+    "result": "Counts cost 4.5% more.",
+    "decision": "Avoid."
+  },
+  {
+    "trial": "Singleton bitsets",
+    "scope": "Dispatch component",
+    "result": "CPU fell from 144.6 to 127.3 and 127.5 s in two variants.",
+    "decision": "Carry forward."
+  },
+  {
+    "trial": "Typo transitions",
+    "scope": "Eight and six bytes",
+    "result": "Eight-byte entries cut 525.9 to 429.6 MB. Parallel histogram checks fell from 3.06 to 1.47 s. Six bytes saved another 32 MB with 1.062× tail.",
+    "decision": "Prefer eight bytes."
+  },
+  {
+    "trial": "Typo filter density",
+    "scope": "Thresholds 0.28, 0.22 and 0.18",
+    "result": "RAM times rose 13%, 24% and 43%.",
+    "decision": "Reject tighter filters."
+  },
+  {
+    "trial": "Split sampling",
+    "scope": "Suffix construction",
+    "result": "CPU fell from 4.6 to 3.6 s.",
+    "decision": "Keep."
+  },
+  {
+    "trial": "Typo, maxima and singleton stack",
+    "scope": "Two build samples",
+    "result": "Size fell from 21,633 to 21,390 MB and 8,269 to 8,153 MB.",
+    "decision": "Use for further tests."
+  },
+  {
+    "trial": "Pending prefetch",
+    "scope": "Eight pending and 64 masked entries",
+    "result": "Producer CPU fell from 131 to 122 s and reader from 116 to 109 s.",
+    "decision": "Keep for comparison."
+  },
+  {
+    "trial": "Inline repeat coding",
+    "scope": "11,928 MB control",
+    "result": "Repeat, wider, fitted and optimal gave 11,626, 11,613, 11,587 and 11,585 MB. In-place output matched. Clean builds fell from 21,633 to 21,244 MB and 9,177 to 8,870 MB across 5,942 requests.",
+    "decision": "Prefer fitted coding."
+  },
+  {
+    "trial": "LCP clipping and wide keys",
+    "scope": "v17 suffix construction",
+    "result": "Corrected clipping cut 183.5 to 182 CPU s. Twenty-four-byte keys cut emission from 51 to 42.6 CPU s but added 8.1 CPU s sorting.",
+    "decision": "Skip wider keys."
+  },
+  {
+    "trial": "In-place suffix keys",
+    "scope": "v17 vector LCP and full stores",
+    "result": "Sorting fell from 141 to 127 CPU s. Direct sorting and singleton batching were slower.",
+    "decision": "Keep in-place keys."
+  },
+  {
+    "trial": "Piece cuts and secondary vocabulary",
+    "scope": "v17",
+    "result": "Minimum length three yielded 11,027 MB. Nonlowercase pair cuts saved 33.13 MB and a ten-bit secondary vocabulary 65.64 MB. Combined stack reduced 21,244 to 21,041 MB.",
+    "decision": "Carry forward."
+  },
+  {
+    "trial": "Target deduplication",
+    "scope": "v17 estimate",
+    "result": "At most 21.74 MB recoverable.",
+    "decision": "Low ceiling."
+  },
+  {
+    "trial": "Learned boundaries",
+    "scope": "v17",
+    "result": "Pieces fell from 73 to 48 million but suffix work rose from 830 to 892 million. Denser selection reached 762 million at similar CPU.",
+    "decision": "No build gain."
+  },
+  {
+    "trial": "Triple cuts and ID parity",
+    "scope": "v17",
+    "result": "Triples saved 119 MB but raised counts 10.5%. Parity saved 105 MB.",
+    "decision": "Constrain triple recovery."
+  },
+  {
+    "trial": "SIMD shelf partition",
+    "scope": "v17, 49.74 GB transfer",
+    "result": "Local CPU fell from 9.66 to 5.15 s and hierarchy from 28 to 15 s. Full build rose from 310 to 326 s. Stack bitmap, alternating sorts and batched typo updates gave no win.",
+    "decision": "Do not infer wall gains from CPU."
+  },
+  {
+    "trial": "Event archive",
+    "scope": "v17, 10,508 MB control",
+    "result": "Stock copies gave 10,023 MB at 1.5× long-read time. Tiles of 64, 128 and 256 gave 9,747, 9,807 and 9,868 MB at 1.53×, 1.39× and 1.26× warm disk.",
+    "decision": "Reduce scattered reads."
+  },
+  {
+    "trial": "Event archive routing",
+    "scope": "v17",
+    "result": "Larger windows and literals gave 9,763 MB at 1.39× long-read time. Routing at 512 bytes reached 1.21× and minimum copy 192 reached 1.046×. Scatter cap four reached 0.985× on disk. Clustering grew 9,764 to 9,865 MB.",
+    "decision": "Prefer bounded scatter."
+  },
+  {
+    "trial": "Dynamic tuple batches",
+    "scope": "v17, 1,024 lines",
+    "result": "Sample fell from 2.12 to 0.85 s. Full table fell from 46.79 to 43.71 s but wall rose from 360 to 405 s. Private queues, packed offsets, inverse links and fused maxima showed no clear gain.",
+    "decision": "No end-to-end win."
+  },
+  {
+    "trial": "Longer suffix lists",
+    "scope": "v17",
+    "result": "Passes fell from 12 to four but peak rose from 25 to 37 GB.",
+    "decision": "Avoid extra memory."
+  },
+  {
+    "trial": "Streaming checksums",
+    "scope": "v17, 150 GB and 20 GB",
+    "result": "Final tail fell from 4.98 to 1.76 s but wall rose from 315 to 319 s. Caching 108 manifests cut 0.607 to 0.364 s at 4.3 to 6.34 CPU s.",
+    "decision": "No clear wall improvement."
+  },
+  {
+    "trial": "Tree memory release",
+    "scope": "v17",
+    "result": "Two variants cut peak from 16.16 to 14.98 and 15.43 GB. Fixed a race with atomic updates.",
+    "decision": "Retain correctness fix."
+  },
+  {
+    "trial": "Palette verification",
+    "scope": "v17 independent checks",
+    "result": "Covered 70.8 million synthetic rows, 87.77 million slices and nine palette cases.",
+    "decision": "Keep regression coverage."
+  },
+  {
+    "trial": "Inverse LF gaps",
+    "scope": "v17 candidate replay, estimated savings",
+    "result": "Spans of 384, 512, 1,024 and 2,048 saved 109, 147, 174 and 188 MB. Eight-byte handles reached 209 MB and flexible targets 215 MB. Reverse added just 0.56 MB.",
+    "decision": "Explore flexible targets."
+  },
+  {
+    "trial": "Triple anchor floor",
+    "scope": "v18 development against v17 candidate",
+    "result": "A floor of 96 cut 7,844 to 7,603 MB. No floor saved 3.4% at 1.066× alternatives time. A floor of 192 saved 2.92% at 1.021×.",
+    "decision": "Balance coverage and read cost."
+  },
+  {
+    "trial": "Thresholds and line widths",
+    "scope": "v18 development",
+    "result": "Threshold pairs 10/32, 14/64 and 20/64 saved 2.64%, 2.69% and 2.47%. Compared widths of 256, 384 and 512 lines.",
+    "decision": "Retain 384 lines."
+  },
+  {
+    "trial": "Hints and tile dictionaries",
+    "scope": "v18 development",
+    "result": "Suppressing warm hints yielded 0.99–1.00× mixed time. Dictionaries saved 10–13 MB vs a packet estimate of 57.31 MB.",
+    "decision": "Pursue packet encoding."
+  },
+  {
+    "trial": "Second LF step",
+    "scope": "v18 development",
+    "result": "Saved 3.78% with 29% higher p99.",
+    "decision": "Reject."
+  },
+  {
+    "trial": "Direct 14/64",
+    "scope": "Two v18 development samples",
+    "result": "Cut 6,328.82 to 6,148.73 MB and 7,843.83 to 7,583.30 MB. Optimized sanitizer tests checked 73.15 million rows and 90.11 million sliced IDs.",
+    "decision": "Use as comparison point."
+  }
+]

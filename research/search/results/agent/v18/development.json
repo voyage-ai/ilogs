@@ -1,0 +1,5697 @@
+{
+  "backtest17": {
+    "trial": "Backward references in event sets",
+    "reference": "pre16",
+    "candidate": "back17",
+    "pairs": 2,
+    "threads": 40,
+    "text": 14466718124,
+    "index_bytes": [
+      67331000263,
+      66647855084
+    ],
+    "build_s": [
+      169.37,
+      168.99
+    ],
+    "cpu_s": [
+      4671,
+      4674
+    ],
+    "literal_pairs": 0,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 7680,
+        "median_us": [
+          21.07675,
+          21.10375
+        ],
+        "p99_us": [
+          305.0495,
+          306.1555
+        ],
+        "total_s": [
+          0.35820329549999974,
+          0.3583160155000012
+        ]
+      },
+      "paired_disk": {
+        "n": 7680,
+        "median_us": [
+          67.9565,
+          69.4655
+        ],
+        "p99_us": [
+          2869.571,
+          2899.686
+        ],
+        "total_s": [
+          1.6886550384999965,
+          1.724150911000003
+        ]
+      }
+    }
+  },
+  "comb17": {
+    "trial": "Combined event sets and row codecs",
+    "reference": "pre16",
+    "candidate": "dev17b",
+    "pairs": 3,
+    "threads": 40,
+    "text": 22693079787,
+    "index_bytes": [
+      103486851274,
+      99812232315
+    ],
+    "build_s": [
+      270.90000000000003,
+      267.89
+    ],
+    "cpu_s": [
+      8305,
+      8240
+    ],
+    "literal_pairs": 0,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 11520,
+        "median_us": [
+          29.58575,
+          28.9075
+        ],
+        "p99_us": [
+          315.159,
+          314.8765
+        ],
+        "total_s": [
+          0.6987415854999997,
+          0.6925925824999997
+        ]
+      },
+      "paired_disk": {
+        "n": 11520,
+        "median_us": [
+          97.14075,
+          93.14224999999999
+        ],
+        "p99_us": [
+          1318.8945,
+          1270.8645
+        ],
+        "total_s": [
+          2.2729578185000032,
+          2.213727257999996
+        ]
+      }
+    }
+  },
+  "comb17c": {
+    "trial": "Add ranked tiers and vectorized columns",
+    "reference": "pre16",
+    "candidate": "dev17c",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      135256258081
+    ],
+    "build_s": [
+      442.81,
+      432.81
+    ],
+    "cpu_s": [
+      11596,
+      11150
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.9275,
+          21.3985
+        ],
+        "p99_us": [
+          344.675,
+          342.794
+        ],
+        "total_s": [
+          0.7995974509999983,
+          0.7877872699999999
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          71.29050000000001,
+          69.07175000000001
+        ],
+        "p99_us": [
+          3784.0285,
+          3802.805
+        ],
+        "total_s": [
+          3.959078459499994,
+          3.9672552724999997
+        ]
+      }
+    }
+  },
+  "comb17d": {
+    "trial": "Add compact word tables and shape partitions",
+    "reference": "pre16",
+    "candidate": "dev17d",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      133792150812
+    ],
+    "build_s": [
+      419.31999999999994,
+      427.22999999999996
+    ],
+    "cpu_s": [
+      10946,
+      10742
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          18.34125,
+          18.51775
+        ],
+        "p99_us": [
+          290.5275,
+          291.774
+        ],
+        "total_s": [
+          0.665928671000001,
+          0.672252988000001
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          57.705749999999995,
+          57.32625
+        ],
+        "p99_us": [
+          3019.156,
+          2996.88
+        ],
+        "total_s": [
+          3.246512140999991,
+          3.2553236719999976
+        ]
+      }
+    }
+  },
+  "comb17rev": {
+    "trial": "Same combination, reversed order",
+    "reference": "pre16",
+    "candidate": "dev17d",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      133792150812
+    ],
+    "build_s": [
+      421.66,
+      417.45
+    ],
+    "cpu_s": [
+      10887,
+      10681
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.325499999999998,
+          20.16275
+        ],
+        "p99_us": [
+          315.8,
+          317.9445
+        ],
+        "total_s": [
+          0.6794327634999983,
+          0.6787519390000015
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          52.508,
+          54.073
+        ],
+        "p99_us": [
+          1377.9415,
+          1387.5985
+        ],
+        "total_s": [
+          2.4123989595,
+          2.401946410500002
+        ]
+      }
+    }
+  },
+  "tierkey17": {
+    "trial": "Narrow counts and accumulator",
+    "reference": "dev17d",
+    "candidate": "tierkey17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 18745816742,
+    "index_bytes": [
+      82605061387,
+      82442923703
+    ],
+    "build_s": [
+      241.2,
+      240.82
+    ],
+    "cpu_s": [
+      6096,
+      6044
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          22.435000000000002,
+          22.3375
+        ],
+        "p99_us": [
+          210.77,
+          208.2895
+        ],
+        "total_s": [
+          0.6274272535000001,
+          0.623618756999998
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          75.32650000000001,
+          77.106
+        ],
+        "p99_us": [
+          863.697,
+          876.2085
+        ],
+        "total_s": [
+          2.0391408249999956,
+          2.0734142935000053
+        ]
+      }
+    }
+  },
+  "shortdir17": {
+    "trial": "Shorter offset directory",
+    "reference": "dev17d",
+    "candidate": "shortdir17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 18745816742,
+    "index_bytes": [
+      82605061387,
+      82049561611
+    ],
+    "build_s": [
+      252.39000000000001,
+      252.08
+    ],
+    "cpu_s": [
+      6393,
+      6372
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          24.0575,
+          24.66125
+        ],
+        "p99_us": [
+          224.825,
+          230.0865
+        ],
+        "total_s": [
+          0.6825224060000009,
+          0.7014490855000022
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          85.25375,
+          86.01474999999999
+        ],
+        "p99_us": [
+          998.6435,
+          964.7725
+        ],
+        "total_s": [
+          2.2788686314999973,
+          2.2650910319999955
+        ]
+      }
+    }
+  },
+  "comb17e": {
+    "trial": "Extra row and table changes",
+    "reference": "dev17d",
+    "candidate": "dev17e",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      133792150812,
+      133257664265
+    ],
+    "build_s": [
+      426.16,
+      430.72
+    ],
+    "cpu_s": [
+      10868,
+      10816
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.477,
+          21.0905
+        ],
+        "p99_us": [
+          340.047,
+          362.354
+        ],
+        "total_s": [
+          0.7176230504999973,
+          0.7357198654999992
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.01825,
+          63.980000000000004
+        ],
+        "p99_us": [
+          3610.2805,
+          3609.4975
+        ],
+        "total_s": [
+          3.5544504984999996,
+          3.566730482499995
+        ]
+      }
+    }
+  },
+  "comb17f": {
+    "trial": "Streaming rows and smaller anchors",
+    "reference": "pre16",
+    "candidate": "dev17f",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      131278055378
+    ],
+    "build_s": [
+      489.66,
+      485.34000000000003
+    ],
+    "cpu_s": [
+      12239,
+      11646
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          26.225749999999998,
+          26.49975
+        ],
+        "p99_us": [
+          376.2,
+          371.3775
+        ],
+        "total_s": [
+          0.8815375905000006,
+          0.886903390500002
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          77.23025000000001,
+          75.86275
+        ],
+        "p99_us": [
+          3903.3175,
+          3809.323
+        ],
+        "total_s": [
+          4.083211423499997,
+          4.02565018000001
+        ]
+      }
+    }
+  },
+  "comb17fr": {
+    "trial": "Same streaming combination, reversed order",
+    "reference": "pre16",
+    "candidate": "dev17f",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      131278055378
+    ],
+    "build_s": [
+      462.23,
+      445.15
+    ],
+    "cpu_s": [
+      12048,
+      11151
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          24.08975,
+          24.07075
+        ],
+        "p99_us": [
+          381.6805,
+          381.8925
+        ],
+        "total_s": [
+          0.801454702,
+          0.7967463570000015
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          61.28274999999999,
+          63.02375
+        ],
+        "p99_us": [
+          1684.083,
+          1655.3355
+        ],
+        "total_s": [
+          2.9143461849999976,
+          2.8785476095000027
+        ]
+      }
+    }
+  },
+  "comb17g": {
+    "trial": "Additional shared lists",
+    "reference": "dev17f",
+    "candidate": "dev17g",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      131278055378,
+      129423902376
+    ],
+    "build_s": [
+      464.82,
+      458.56
+    ],
+    "cpu_s": [
+      11598,
+      11364
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          24.593249999999998,
+          24.38125
+        ],
+        "p99_us": [
+          362.525,
+          354.821
+        ],
+        "total_s": [
+          0.8699863645000008,
+          0.8548481604999983
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          73.45400000000001,
+          72.51525000000001
+        ],
+        "p99_us": [
+          3726.4205,
+          3726.2155
+        ],
+        "total_s": [
+          3.9762565354999992,
+          4.002657574000005
+        ]
+      }
+    }
+  },
+  "arc17f": {
+    "trial": "Map compressed events",
+    "reference": "raw17f",
+    "candidate": "mapped17f",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      131278055378,
+      127308360952
+    ],
+    "build_s": [
+      465.63,
+      463.22999999999996
+    ],
+    "cpu_s": [
+      11634,
+      11490
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          22.0965,
+          22.01375
+        ],
+        "p99_us": [
+          340.2415,
+          338.194
+        ],
+        "total_s": [
+          0.7586294495000024,
+          0.7574172654999988
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          70.72999999999999,
+          69.77425
+        ],
+        "p99_us": [
+          3779.424,
+          3844.4385
+        ],
+        "total_s": [
+          3.8026875979999932,
+          3.767875524999997
+        ]
+      }
+    }
+  },
+  "pieces17": {
+    "trial": "Copy several passages per event",
+    "reference": "raw17f",
+    "candidate": "multi17f",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      131278055378,
+      123531036702
+    ],
+    "build_s": [
+      435.66,
+      442.93
+    ],
+    "cpu_s": [
+      10970,
+      11150
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          22.2785,
+          22.68575
+        ],
+        "p99_us": [
+          322.9945,
+          324.9375
+        ],
+        "total_s": [
+          0.7829145949999996,
+          0.7871350565000006
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.7025,
+          64.0465
+        ],
+        "p99_us": [
+          3047.6195,
+          3779.159
+        ],
+        "total_s": [
+          3.5327198780000004,
+          3.9351346049999942
+        ]
+      }
+    }
+  },
+  "mixed17": {
+    "trial": "Passages, mixed request sample",
+    "reference": "raw17f",
+    "candidate": "multi17f",
+    "pairs": 4,
+    "threads": 32,
+    "text": 16834206054,
+    "index_bytes": [
+      72855496843,
+      68785564459
+    ],
+    "build_s": [
+      251.76999999999998,
+      258.47
+    ],
+    "cpu_s": [
+      6106,
+      6264
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 5678,
+        "median_us": [
+          21.488,
+          23.57125
+        ],
+        "p99_us": [
+          5186.2055,
+          5157.3245
+        ],
+        "total_s": [
+          1.9080442959999986,
+          2.018369999000001
+        ]
+      },
+      "paired_disk": {
+        "n": 5678,
+        "median_us": [
+          49.225,
+          41.41425
+        ],
+        "p99_us": [
+          6629.948,
+          6432.89
+        ],
+        "total_s": [
+          2.783621403000001,
+          2.7870484785
+        ]
+      }
+    }
+  },
+  "comb17h": {
+    "trial": "Compressed events with shared tables",
+    "reference": "pre16",
+    "candidate": "dev17h",
+    "pairs": 4,
+    "threads": 32,
+    "text": 15650348215,
+    "index_bytes": [
+      74038648992,
+      63621814011
+    ],
+    "build_s": [
+      206.95999999999998,
+      207.95999999999998
+    ],
+    "cpu_s": [
+      5248,
+      5110
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          15.243500000000001,
+          15.850249999999999
+        ],
+        "p99_us": [
+          191.661,
+          193.5595
+        ],
+        "total_s": [
+          0.5130375994999993,
+          0.5244886419999997
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          42.75125,
+          44.04175
+        ],
+        "p99_us": [
+          1829.343,
+          1975.139
+        ],
+        "total_s": [
+          2.2513203919999984,
+          2.3099357670000056
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.579,
+          15.82225
+        ],
+        "p99_us": [
+          4364.3975,
+          4336.522
+        ],
+        "total_s": [
+          1.7032749505000007,
+          1.8403257185000004
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          32.2085,
+          28.36425
+        ],
+        "p99_us": [
+          5539.0305,
+          5047.5685
+        ],
+        "total_s": [
+          2.283254532000001,
+          2.3269261184999985
+        ]
+      }
+    }
+  },
+  "cold17h": {
+    "trial": "Same candidate on separate cold inputs",
+    "reference": "pre16",
+    "candidate": "dev17h",
+    "pairs": 4,
+    "threads": 32,
+    "text": 16834206054,
+    "index_bytes": [
+      78908055013,
+      67607617284
+    ],
+    "build_s": [
+      224.07999999999998,
+      217.12
+    ],
+    "cpu_s": [
+      5618,
+      5356
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "cold_disk": {
+        "n": 1366,
+        "median_us": [
+          738.981,
+          1006.0975000000001
+        ],
+        "p99_us": [
+          68664.823,
+          56858.2295
+        ],
+        "total_s": [
+          4.5389718845,
+          7.2619141109999985
+        ]
+      }
+    }
+  },
+  "xor17": {
+    "trial": "Fold three key bits by XOR",
+    "reference": "dev17g",
+    "candidate": "xor17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      129423902376,
+      126473886700
+    ],
+    "build_s": [
+      440.2,
+      434.36
+    ],
+    "cpu_s": [
+      11032,
+      11026
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 6,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          19.387,
+          19.92225
+        ],
+        "p99_us": [
+          298.3715,
+          326.631
+        ],
+        "total_s": [
+          0.6901177784999999,
+          0.7140446090000006
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          55.60025,
+          55.831
+        ],
+        "p99_us": [
+          3284.897,
+          3136.191
+        ],
+        "total_s": [
+          3.2655082714999955,
+          3.3683456309999973
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.52025,
+          13.54
+        ],
+        "p99_us": [
+          4169.177,
+          4294.912
+        ],
+        "total_s": [
+          2.0830370374999996,
+          2.1287931465
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          33.25575,
+          33.91625
+        ],
+        "p99_us": [
+          5111.756,
+          5442.8475
+        ],
+        "total_s": [
+          2.8933894325000002,
+          2.937267746
+        ]
+      }
+    }
+  },
+  "side17": {
+    "trial": "Drop three key bits",
+    "reference": "dev17g",
+    "candidate": "side17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      129423902376,
+      124613724764
+    ],
+    "build_s": [
+      446.67999999999995,
+      461.22
+    ],
+    "cpu_s": [
+      11114,
+      11136
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 7,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          17.7515,
+          17.544249999999998
+        ],
+        "p99_us": [
+          269.8,
+          268.867
+        ],
+        "total_s": [
+          0.6320817275000014,
+          0.6287287895000023
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          59.9135,
+          59.80025
+        ],
+        "p99_us": [
+          2835.986,
+          3351.8305
+        ],
+        "total_s": [
+          3.1482574749999936,
+          3.558641631500007
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.798,
+          14.2185
+        ],
+        "p99_us": [
+          4451.3855,
+          4997.5205
+        ],
+        "total_s": [
+          2.1092997915,
+          2.2923650310000006
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          34.810500000000005,
+          34.697
+        ],
+        "p99_us": [
+          5336.9945,
+          6150.8625
+        ],
+        "total_s": [
+          2.9727169739999995,
+          3.1848248824999996
+        ]
+      }
+    }
+  },
+  "shelf17": {
+    "trial": "Fold keys only beyond rank 8,192",
+    "reference": "dev17g",
+    "candidate": "shelf17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      129423902376,
+      128432740420
+    ],
+    "build_s": [
+      406.92,
+      413.17999999999995
+    ],
+    "cpu_s": [
+      10303,
+      10417
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 6,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.82675,
+          20.769
+        ],
+        "p99_us": [
+          310.266,
+          309.778
+        ],
+        "total_s": [
+          0.7359041099999979,
+          0.7367383984999984
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.66749999999999,
+          64.84325
+        ],
+        "p99_us": [
+          2868.2195,
+          3113.2805
+        ],
+        "total_s": [
+          3.3576513239999968,
+          3.452941213500001
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          14.78875,
+          14.964
+        ],
+        "p99_us": [
+          4404.737,
+          4530.4785
+        ],
+        "total_s": [
+          2.216307171,
+          2.2599499199999995
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          37.037,
+          38.041
+        ],
+        "p99_us": [
+          5771.1935,
+          5952.7495
+        ],
+        "total_s": [
+          3.108933830000001,
+          3.1944111835
+        ]
+      }
+    }
+  },
+  "hotdir17": {
+    "trial": "Resident event directory",
+    "reference": "pre16",
+    "candidate": "hotdir17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 16834206054,
+    "index_bytes": [
+      78908055013,
+      67607617284
+    ],
+    "build_s": [
+      230.45000000000002,
+      223.20999999999998
+    ],
+    "cpu_s": [
+      5861,
+      5526
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.17875,
+          21.3575
+        ],
+        "p99_us": [
+          191.1575,
+          189.2255
+        ],
+        "total_s": [
+          0.604169281499999,
+          0.6065727744999997
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          77.25075,
+          76.705
+        ],
+        "p99_us": [
+          815.746,
+          813.967
+        ],
+        "total_s": [
+          2.1762233134999933,
+          2.1379796460000025
+        ]
+      },
+      "mix_ram": {
+        "n": 5678,
+        "median_us": [
+          19.475,
+          20.445999999999998
+        ],
+        "p99_us": [
+          5031.29,
+          4954.504
+        ],
+        "total_s": [
+          1.745944485,
+          1.8866062219999993
+        ]
+      },
+      "mix_disk": {
+        "n": 5678,
+        "median_us": [
+          47.294,
+          37.74625
+        ],
+        "p99_us": [
+          6544.1405,
+          6288.0715
+        ],
+        "total_s": [
+          2.6285849234999987,
+          2.6019393595
+        ]
+      },
+      "cold_disk": {
+        "n": 1366,
+        "median_us": [
+          780.63175,
+          993.139
+        ],
+        "p99_us": [
+          66805.672,
+          70418.3485
+        ],
+        "total_s": [
+          5.0238747980000005,
+          7.1949535634999995
+        ]
+      }
+    }
+  },
+  "direct17i": {
+    "trial": "Revised archive access",
+    "reference": "pre16",
+    "candidate": "direct17i",
+    "pairs": 4,
+    "threads": 32,
+    "text": 16834206054,
+    "index_bytes": [
+      78908055013,
+      67185752473
+    ],
+    "build_s": [
+      226.41,
+      222.57000000000002
+    ],
+    "cpu_s": [
+      5777,
+      5381
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          18.125500000000002,
+          18.30475
+        ],
+        "p99_us": [
+          173.2635,
+          174.2915
+        ],
+        "total_s": [
+          0.5256296270000012,
+          0.5305244370000004
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          69.17925,
+          68.76875
+        ],
+        "p99_us": [
+          734.183,
+          732.9025
+        ],
+        "total_s": [
+          1.8990259515000028,
+          1.845010415500002
+        ]
+      },
+      "mix_ram": {
+        "n": 5678,
+        "median_us": [
+          18.07175,
+          19.39275
+        ],
+        "p99_us": [
+          4022.757,
+          4038.344
+        ],
+        "total_s": [
+          1.622141466500001,
+          1.765819690000001
+        ]
+      },
+      "mix_disk": {
+        "n": 5678,
+        "median_us": [
+          42.65025,
+          45.064750000000004
+        ],
+        "p99_us": [
+          6060.6565,
+          5929.142
+        ],
+        "total_s": [
+          2.3886640889999997,
+          2.523534070000001
+        ]
+      },
+      "cold_disk": {
+        "n": 1366,
+        "median_us": [
+          888.52875,
+          963.1212499999999
+        ],
+        "p99_us": [
+          66326.5515,
+          64583.2545
+        ],
+        "total_s": [
+          5.1986470165,
+          6.956989601499998
+        ]
+      }
+    }
+  },
+  "raw17i": {
+    "trial": "Keep plain text with revised tables",
+    "reference": "pre16",
+    "candidate": "raw17i",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      128531269718
+    ],
+    "build_s": [
+      421.73,
+      408.26
+    ],
+    "cpu_s": [
+      10920,
+      10227
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 6,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.682000000000002,
+          20.45975
+        ],
+        "p99_us": [
+          323.251,
+          307.721
+        ],
+        "total_s": [
+          0.7544966610000012,
+          0.7321001879999972
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.146,
+          66.39025000000001
+        ],
+        "p99_us": [
+          2949.3515,
+          2991.8985
+        ],
+        "total_s": [
+          3.3598576910000006,
+          3.3818854029999974
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          14.734,
+          14.828
+        ],
+        "p99_us": [
+          4574.8725,
+          4485.3615
+        ],
+        "total_s": [
+          2.2228840874999998,
+          2.2444567049999997
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          36.218999999999994,
+          36.3455
+        ],
+        "p99_us": [
+          5679.0385,
+          5556.4825
+        ],
+        "total_s": [
+          3.1912251645000005,
+          3.0928566189999995
+        ]
+      }
+    }
+  },
+  "scale17i": {
+    "trial": "Archive on complete segments",
+    "reference": "pre16",
+    "candidate": "dev17i",
+    "pairs": 2,
+    "threads": 88,
+    "text": 85820188654,
+    "index_bytes": [
+      381823498681,
+      329440374382
+    ],
+    "build_s": [
+      717.79,
+      697.75
+    ],
+    "cpu_s": [
+      38050,
+      37066
+    ],
+    "literal_pairs": 4000,
+    "optional_count_changes": 4,
+    "without_explicit_count": 4,
+    "times": {
+      "paired_ram": {
+        "n": 7680,
+        "median_us": [
+          33.75575,
+          33.9905
+        ],
+        "p99_us": [
+          1467.0565,
+          1478.9195
+        ],
+        "total_s": [
+          1.4566387394999984,
+          1.4639395369999981
+        ]
+      },
+      "paired_disk": {
+        "n": 7680,
+        "median_us": [
+          121.78675,
+          121.936
+        ],
+        "p99_us": [
+          4221.3015,
+          4280.348
+        ],
+        "total_s": [
+          4.156145015500009,
+          4.232832733000004
+        ]
+      },
+      "mix_ram": {
+        "n": 3360,
+        "median_us": [
+          16.4985,
+          18.082
+        ],
+        "p99_us": [
+          8163.641,
+          8198.5585
+        ],
+        "total_s": [
+          3.4111048635000008,
+          4.2203185130000005
+        ]
+      },
+      "mix_disk": {
+        "n": 3360,
+        "median_us": [
+          40.469,
+          35.9995
+        ],
+        "p99_us": [
+          11765.592,
+          11230.468
+        ],
+        "total_s": [
+          6.074080660499999,
+          6.5650507650000005
+        ]
+      }
+    }
+  },
+  "raw17j": {
+    "trial": "List aliases and packed offsets",
+    "reference": "pre16",
+    "candidate": "raw17j",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      141283159806,
+      127241809254
+    ],
+    "build_s": [
+      432.31,
+      408.7
+    ],
+    "cpu_s": [
+      11270,
+      10585
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 6,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          17.65525,
+          17.92
+        ],
+        "p99_us": [
+          272.3795,
+          274.952
+        ],
+        "total_s": [
+          0.6523709345000015,
+          0.6580120985000004
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          56.529250000000005,
+          55.758250000000004
+        ],
+        "p99_us": [
+          2808.237,
+          2703.069
+        ],
+        "total_s": [
+          3.0997497250000037,
+          3.035924498999999
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.3925,
+          13.521249999999998
+        ],
+        "p99_us": [
+          4098.248,
+          4166.78
+        ],
+        "total_s": [
+          2.0230255525000005,
+          2.0502574625
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          32.97475,
+          33.479
+        ],
+        "p99_us": [
+          5332.1455,
+          5335.87
+        ],
+        "total_s": [
+          2.836773081500001,
+          2.860709998000002
+        ]
+      }
+    }
+  },
+  "scale17j": {
+    "trial": "Plain text on complete segments",
+    "reference": "pre16",
+    "candidate": "dev17j",
+    "pairs": 2,
+    "threads": 88,
+    "text": 85820188654,
+    "index_bytes": [
+      381823498681,
+      346018823059
+    ],
+    "build_s": [
+      674.63,
+      653.25
+    ],
+    "cpu_s": [
+      37579,
+      35342
+    ],
+    "literal_pairs": 4000,
+    "optional_count_changes": 2,
+    "without_explicit_count": 2,
+    "times": {
+      "paired_ram": {
+        "n": 7680,
+        "median_us": [
+          33.52525,
+          33.072500000000005
+        ],
+        "p99_us": [
+          1470.573,
+          1470.101
+        ],
+        "total_s": [
+          1.4573246104999995,
+          1.4518835029999988
+        ]
+      },
+      "paired_disk": {
+        "n": 7680,
+        "median_us": [
+          122.9395,
+          116.49324999999999
+        ],
+        "p99_us": [
+          4030.7445,
+          4084.8155
+        ],
+        "total_s": [
+          4.1634785165,
+          4.191215506500001
+        ]
+      },
+      "mix_ram": {
+        "n": 3360,
+        "median_us": [
+          16.36475,
+          16.073500000000003
+        ],
+        "p99_us": [
+          8737.4185,
+          7855.8025
+        ],
+        "total_s": [
+          3.6130504704999997,
+          3.4355898265
+        ]
+      },
+      "mix_disk": {
+        "n": 3360,
+        "median_us": [
+          40.6925,
+          40.47625
+        ],
+        "p99_us": [
+          12476.8375,
+          11278.24
+        ],
+        "total_s": [
+          5.643486350000002,
+          5.3899389275
+        ]
+      },
+      "cold_disk": {
+        "n": 704,
+        "median_us": [
+          683.4527499999999,
+          681.665
+        ],
+        "p99_us": [
+          155196.05,
+          161975.2465
+        ],
+        "total_s": [
+          7.726001711,
+          7.201618129
+        ]
+      }
+    }
+  },
+  "repeat17j": {
+    "trial": "Cold repeat with new requests",
+    "reference": "pre16",
+    "candidate": "dev17j",
+    "pairs": 1,
+    "threads": 88,
+    "text": 36079447409,
+    "index_bytes": [
+      169879277189,
+      150064040770
+    ],
+    "build_s": [
+      394.03,
+      369.93
+    ],
+    "cpu_s": [
+      18241,
+      16773
+    ],
+    "literal_pairs": 2000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "cold_disk": {
+        "n": 352,
+        "median_us": [
+          647.79475,
+          671.77875
+        ],
+        "p99_us": [
+          27120.8375,
+          25789.5135
+        ],
+        "total_s": [
+          0.8993184714999999,
+          0.8568317195
+        ]
+      }
+    }
+  },
+  "exact17j": {
+    "trial": "Cold repeat with the original requests",
+    "reference": "pre16",
+    "candidate": "dev17j",
+    "pairs": 1,
+    "threads": 88,
+    "text": 36079447409,
+    "index_bytes": [
+      169879277189,
+      150064040770
+    ],
+    "build_s": [
+      387.51,
+      324.45
+    ],
+    "cpu_s": [
+      17319,
+      16671
+    ],
+    "literal_pairs": 2000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "cold_disk": {
+        "n": 352,
+        "median_us": [
+          687.05,
+          667.581
+        ],
+        "p99_us": [
+          278988.1865,
+          254319.2375
+        ],
+        "total_s": [
+          4.339521114,
+          4.316227498000001
+        ]
+      }
+    }
+  },
+  "thin17": {
+    "trial": "Inline sparse ranking entries",
+    "reference": "dev17j",
+    "candidate": "thin17",
+    "pairs": 4,
+    "threads": 32,
+    "text": 15650348215,
+    "index_bytes": [
+      66346480828,
+      66259518356
+    ],
+    "build_s": [
+      219.19,
+      221.83
+    ],
+    "cpu_s": [
+      5392,
+      5351
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          16.268749999999997,
+          16.32875
+        ],
+        "p99_us": [
+          167.0045,
+          168.3625
+        ],
+        "total_s": [
+          0.5132783470000016,
+          0.5102228025000002
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          44.209500000000006,
+          44.328
+        ],
+        "p99_us": [
+          2052.9165,
+          2054.785
+        ],
+        "total_s": [
+          2.1909504254999996,
+          2.1919826120000043
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.76425,
+          13.76975
+        ],
+        "p99_us": [
+          4721.968,
+          4796.369
+        ],
+        "total_s": [
+          1.794361769,
+          1.802438810000001
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          33.208749999999995,
+          33.203500000000005
+        ],
+        "p99_us": [
+          6263.157,
+          6165.436
+        ],
+        "total_s": [
+          2.3710696934999977,
+          2.3833224434999996
+        ]
+      }
+    }
+  },
+  "raw17k": {
+    "trial": "Directory aliases for event sets",
+    "reference": "dev17j",
+    "candidate": "raw17k",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      127241809254,
+      125560026030
+    ],
+    "build_s": [
+      428.40000000000003,
+      428.62
+    ],
+    "cpu_s": [
+      10882,
+      10755
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 6,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.3235,
+          20.649
+        ],
+        "p99_us": [
+          300.7295,
+          297.8785
+        ],
+        "total_s": [
+          0.7459179884999986,
+          0.7295007370000011
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          66.0085,
+          61.28874999999999
+        ],
+        "p99_us": [
+          2922.126,
+          2958.706
+        ],
+        "total_s": [
+          3.3163389799999985,
+          3.150505814999998
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          14.93675,
+          14.545
+        ],
+        "p99_us": [
+          5232.6785,
+          4794.004
+        ],
+        "total_s": [
+          2.4256366304999992,
+          2.3517014779999994
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          35.73775,
+          35.796499999999995
+        ],
+        "p99_us": [
+          6057.022,
+          5782.2225
+        ],
+        "total_s": [
+          3.239121777,
+          3.1176051614999984
+        ]
+      }
+    }
+  },
+  "raw17l": {
+    "trial": "Alternative set references",
+    "reference": "dev17k",
+    "candidate": "raw17l",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      125560026030,
+      124918585164
+    ],
+    "build_s": [
+      379.42999999999995,
+      374.7
+    ],
+    "cpu_s": [
+      9850,
+      9641
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 6,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          18.2265,
+          18.016750000000002
+        ],
+        "p99_us": [
+          329.8115,
+          328.5015
+        ],
+        "total_s": [
+          0.6666519855000009,
+          0.6636116510000006
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          55.32425,
+          55.350750000000005
+        ],
+        "p99_us": [
+          3231.239,
+          3228.5525
+        ],
+        "total_s": [
+          3.117106116500003,
+          3.094946358999998
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.38525,
+          13.24375
+        ],
+        "p99_us": [
+          4286.196,
+          4256.5795
+        ],
+        "total_s": [
+          2.137121217,
+          2.1153327050000006
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          33.67175,
+          33.4695
+        ],
+        "p99_us": [
+          5412.7095,
+          5453.4365
+        ],
+        "total_s": [
+          3.152360920500001,
+          3.0491955910000006
+        ]
+      }
+    }
+  },
+  "raw17n": {
+    "trial": "Dynamic row scheduling",
+    "reference": "dev17m",
+    "candidate": "raw17n",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31153411632,
+    "index_bytes": [
+      124918585164,
+      124918585164
+    ],
+    "build_s": [
+      404.89,
+      401.90999999999997
+    ],
+    "cpu_s": [
+      10038,
+      11223
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.0345,
+          21.349
+        ],
+        "p99_us": [
+          327.2765,
+          331.467
+        ],
+        "total_s": [
+          0.7647497125000005,
+          0.7709146249999997
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          56.30225,
+          56.97325
+        ],
+        "p99_us": [
+          3071.4335,
+          3233.631
+        ],
+        "total_s": [
+          3.341012877500001,
+          3.4468850699999996
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          15.32975,
+          15.1685
+        ],
+        "p99_us": [
+          4882.36,
+          5191.101
+        ],
+        "total_s": [
+          2.3388714080000006,
+          2.431726659500001
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          37.244,
+          38.91675
+        ],
+        "p99_us": [
+          6564.621,
+          6887.065
+        ],
+        "total_s": [
+          3.3574780980000005,
+          3.426012047500002
+        ]
+      }
+    }
+  },
+  "cols17": {
+    "trial": "Compress columns and scores",
+    "reference": "dev17p",
+    "candidate": "dev17q",
+    "pairs": 4,
+    "threads": 32,
+    "text": 18745816742,
+    "index_bytes": [
+      76946645970,
+      75571430919
+    ],
+    "build_s": [
+      237.70999999999998,
+      242.49
+    ],
+    "cpu_s": [
+      6034,
+      6253
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 8,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          23.964750000000002,
+          23.846249999999998
+        ],
+        "p99_us": [
+          217.7925,
+          218.8655
+        ],
+        "total_s": [
+          0.6641787830000007,
+          0.6662448654999992
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          72.10675,
+          72.5275
+        ],
+        "p99_us": [
+          904.752,
+          919.493
+        ],
+        "total_s": [
+          1.988335113000004,
+          1.9929406714999915
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          14.01125,
+          14.087
+        ],
+        "p99_us": [
+          4530.3045,
+          4647.5525
+        ],
+        "total_s": [
+          1.8418812945000003,
+          1.8597798164999997
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          34.47825,
+          34.772
+        ],
+        "p99_us": [
+          5393.037,
+          5509.835
+        ],
+        "total_s": [
+          2.402281284999999,
+          2.426278998000001
+        ]
+      }
+    }
+  },
+  "tile18-10": {
+    "trial": "1 KiB tiles on aligned pages",
+    "reference": "rc17",
+    "candidate": "tile18",
+    "pairs": 2,
+    "threads": 32,
+    "text": 7210288537,
+    "index_bytes": [
+      30421526734,
+      28203493189
+    ],
+    "build_s": [
+      98.75999999999999,
+      99.0
+    ],
+    "cpu_s": [
+      2504,
+      2529
+    ],
+    "literal_pairs": 4000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 7680,
+        "median_us": [
+          18.981,
+          19.06275
+        ],
+        "p99_us": [
+          145.2475,
+          146.547
+        ],
+        "total_s": [
+          0.2420868169999996,
+          0.24218944049999971
+        ]
+      },
+      "paired_disk": {
+        "n": 7680,
+        "median_us": [
+          54.0245,
+          56.62625
+        ],
+        "p99_us": [
+          692.6655,
+          2236.1575
+        ],
+        "total_s": [
+          0.8055555820000019,
+          1.4076907995000008
+        ]
+      },
+      "mix_ram": {
+        "n": 3360,
+        "median_us": [
+          14.01325,
+          14.15775
+        ],
+        "p99_us": [
+          4538.7425,
+          4499.4315
+        ],
+        "total_s": [
+          0.8166233615000003,
+          0.8292989270000001
+        ]
+      },
+      "mix_disk": {
+        "n": 3360,
+        "median_us": [
+          33.94799999999999,
+          36.55525
+        ],
+        "p99_us": [
+          5208.934,
+          22733.125
+        ],
+        "total_s": [
+          1.1055187485000002,
+          4.3247335675
+        ]
+      },
+      "cold_disk": {
+        "n": 704,
+        "median_us": [
+          831.0165,
+          1257.9575
+        ],
+        "p99_us": [
+          63766.6415,
+          151510.0065
+        ],
+        "total_s": [
+          2.4985681995,
+          6.0433485695
+        ]
+      }
+    }
+  },
+  "tile18-11": {
+    "trial": "2 KiB tiles on aligned pages",
+    "reference": "rc17",
+    "candidate": "tile18",
+    "pairs": 2,
+    "threads": 32,
+    "text": 7210288537,
+    "index_bytes": [
+      30421526734,
+      27828768497
+    ],
+    "build_s": [
+      86.57,
+      87.78999999999999
+    ],
+    "cpu_s": [
+      2176,
+      2216
+    ],
+    "literal_pairs": 4000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 7680,
+        "median_us": [
+          16.529249999999998,
+          16.5225
+        ],
+        "p99_us": [
+          123.917,
+          123.572
+        ],
+        "total_s": [
+          0.2126738489999999,
+          0.21126823199999983
+        ]
+      },
+      "paired_disk": {
+        "n": 7680,
+        "median_us": [
+          48.87325,
+          50.791
+        ],
+        "p99_us": [
+          585.273,
+          2011.274
+        ],
+        "total_s": [
+          0.7130166915000004,
+          1.2496569499999988
+        ]
+      },
+      "mix_ram": {
+        "n": 3360,
+        "median_us": [
+          12.789,
+          12.8
+        ],
+        "p99_us": [
+          3507.2675,
+          3672.9205
+        ],
+        "total_s": [
+          0.7100329334999997,
+          0.7188185860000001
+        ]
+      },
+      "mix_disk": {
+        "n": 3360,
+        "median_us": [
+          34.23075,
+          34.786
+        ],
+        "p99_us": [
+          5182.5825,
+          20986.5405
+        ],
+        "total_s": [
+          1.0714738215000001,
+          4.031325379999999
+        ]
+      },
+      "cold_disk": {
+        "n": 704,
+        "median_us": [
+          605.755,
+          849.87625
+        ],
+        "p99_us": [
+          50239.218,
+          123957.098
+        ],
+        "total_s": [
+          1.905733704,
+          4.9541924045
+        ]
+      }
+    }
+  },
+  "few18": {
+    "trial": "Raise listing threshold to 96",
+    "reference": "rc17",
+    "candidate": "few18",
+    "pairs": 4,
+    "threads": 32,
+    "text": 18745816742,
+    "index_bytes": [
+      74512368849,
+      71739283673
+    ],
+    "build_s": [
+      259.1,
+      233.47
+    ],
+    "cpu_s": [
+      6526,
+      5941
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 28800,
+        "median_us": [
+          15.316749999999999,
+          16.6
+        ],
+        "p99_us": [
+          848.519,
+          779.9225
+        ],
+        "total_s": [
+          1.471373646500001,
+          1.418419558000002
+        ]
+      },
+      "paired_disk": {
+        "n": 28800,
+        "median_us": [
+          34.33725,
+          56.233999999999995
+        ],
+        "p99_us": [
+          1960.8745,
+          1828.4095
+        ],
+        "total_s": [
+          3.1685038939999997,
+          4.394056865000019
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          14.684750000000001,
+          14.9565
+        ],
+        "p99_us": [
+          4765.0785,
+          4881.7265
+        ],
+        "total_s": [
+          1.9381087184999994,
+          1.923841971499999
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          35.6645,
+          39.49425
+        ],
+        "p99_us": [
+          5666.8345,
+          5727.8565
+        ],
+        "total_s": [
+          2.5363742934999998,
+          2.6368147055
+        ]
+      }
+    }
+  },
+  "few18b": {
+    "trial": "Probe suffixes after pruning",
+    "reference": "rc17",
+    "candidate": "few18b",
+    "pairs": 4,
+    "threads": 32,
+    "text": 18745816742,
+    "index_bytes": [
+      74512368849,
+      71739283673
+    ],
+    "build_s": [
+      234.99,
+      227.14
+    ],
+    "cpu_s": [
+      6113,
+      5871
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 1,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 28800,
+        "median_us": [
+          13.6075,
+          15.043
+        ],
+        "p99_us": [
+          698.4215,
+          700.3145
+        ],
+        "total_s": [
+          1.254730944999998,
+          1.2895180904999997
+        ]
+      },
+      "paired_disk": {
+        "n": 28800,
+        "median_us": [
+          31.460250000000002,
+          29.295
+        ],
+        "p99_us": [
+          1607.091,
+          1601.872
+        ],
+        "total_s": [
+          2.7918604544999943,
+          2.516890562000002
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.11575,
+          13.3845
+        ],
+        "p99_us": [
+          4300.921,
+          4180.3565
+        ],
+        "total_s": [
+          1.7674369829999996,
+          1.760989393499999
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          34.197500000000005,
+          31.85575
+        ],
+        "p99_us": [
+          5379.673,
+          5312.483
+        ],
+        "total_s": [
+          2.446403952499999,
+          2.302840318
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          627.51875,
+          711.24325
+        ],
+        "p99_us": [
+          44913.084,
+          41828.8975
+        ],
+        "total_s": [
+          4.301460855,
+          4.353495755999997
+        ]
+      }
+    }
+  },
+  "few18c": {
+    "trial": "Keep threshold 32 up to depth 10, then use 96",
+    "reference": "rc17",
+    "candidate": "few18c",
+    "pairs": 4,
+    "threads": 32,
+    "text": 18745816742,
+    "index_bytes": [
+      74512368849,
+      72427621529
+    ],
+    "build_s": [
+      230.25,
+      231.55999999999997
+    ],
+    "cpu_s": [
+      5982,
+      5907
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 28800,
+        "median_us": [
+          13.406500000000001,
+          14.32875
+        ],
+        "p99_us": [
+          710.2015,
+          735.3165
+        ],
+        "total_s": [
+          1.2611911625,
+          1.3058372959999984
+        ]
+      },
+      "paired_disk": {
+        "n": 28800,
+        "median_us": [
+          31.5055,
+          30.166
+        ],
+        "p99_us": [
+          1718.673,
+          1752.287
+        ],
+        "total_s": [
+          2.874429166500006,
+          2.687317713000001
+        ]
+      },
+      "mix_ram": {
+        "n": 6620,
+        "median_us": [
+          13.956,
+          14.617999999999999
+        ],
+        "p99_us": [
+          4546.368,
+          4947.8265
+        ],
+        "total_s": [
+          1.8254279635000001,
+          1.9622680570000006
+        ]
+      },
+      "mix_disk": {
+        "n": 6620,
+        "median_us": [
+          33.686,
+          30.536749999999998
+        ],
+        "p99_us": [
+          5408.235,
+          5383.199
+        ],
+        "total_s": [
+          2.392931045500001,
+          2.309137576499999
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          597.3805,
+          645.97975
+        ],
+        "p99_us": [
+          41429.556,
+          47046.3485
+        ],
+        "total_s": [
+          4.118818580500002,
+          4.1728298609999985
+        ]
+      }
+    }
+  },
+  "dev18a": {
+    "trial": "One-hop suffix sharing and query limits",
+    "reference": "rc17",
+    "candidate": "dev18a",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      119963908783,
+      116236248424
+    ],
+    "build_s": [
+      388.77,
+      384.08000000000004
+    ],
+    "cpu_s": [
+      10141,
+      9975
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          22.237,
+          20.32275
+        ],
+        "p99_us": [
+          267.6985,
+          263.4235
+        ],
+        "total_s": [
+          0.7243763430000011,
+          0.7130350469999999
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          83.32249999999999,
+          67.86275
+        ],
+        "p99_us": [
+          1479.2665,
+          1455.923
+        ],
+        "total_s": [
+          2.554604720499996,
+          2.4692347370000025
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          21.90025,
+          22.015500000000003
+        ],
+        "p99_us": [
+          4856.6735,
+          4779.8615
+        ],
+        "total_s": [
+          3.1177055649999987,
+          3.108428284500003
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          51.63825,
+          51.7015
+        ],
+        "p99_us": [
+          10004.286,
+          9929.6505
+        ],
+        "total_s": [
+          5.619515169499997,
+          5.591460207999998
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          693.55925,
+          705.5335
+        ],
+        "p99_us": [
+          97869.3995,
+          96128.385
+        ],
+        "total_s": [
+          6.748876824500001,
+          6.8801759319999976
+        ]
+      }
+    }
+  },
+  "dev18b": {
+    "trial": "Combined row and trigram changes",
+    "reference": "rc17",
+    "candidate": "dev18b",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      119963908783,
+      115404282068
+    ],
+    "build_s": [
+      368.68,
+      370.29
+    ],
+    "cpu_s": [
+      9605,
+      9660
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 4,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          23.269,
+          20.789250000000003
+        ],
+        "p99_us": [
+          291.476,
+          287.0705
+        ],
+        "total_s": [
+          0.7777863190000016,
+          0.7621241139999998
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          85.584,
+          70.64425
+        ],
+        "p99_us": [
+          1626.317,
+          1806.6425
+        ],
+        "total_s": [
+          2.733511023000001,
+          2.692962035
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.81325,
+          22.64575
+        ],
+        "p99_us": [
+          5292.947,
+          5332.09
+        ],
+        "total_s": [
+          3.234682745499999,
+          3.256508021500002
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          56.30925,
+          56.556
+        ],
+        "p99_us": [
+          9744.9665,
+          10118.6615
+        ],
+        "total_s": [
+          5.798262685500002,
+          5.906261964000003
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          664.8595,
+          693.185
+        ],
+        "p99_us": [
+          87074.5435,
+          85703.4565
+        ],
+        "total_s": [
+          6.463457198500005,
+          6.6323582765
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          26.716,
+          27.107999999999997
+        ],
+        "p99_us": [
+          5204.6965,
+          4661.7515
+        ],
+        "total_s": [
+          0.3171796614999999,
+          0.305955178
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          64.91175,
+          64.68825
+        ],
+        "p99_us": [
+          5922.941,
+          6086.786
+        ],
+        "total_s": [
+          0.4493275124999999,
+          0.44992793850000007
+        ]
+      }
+    }
+  },
+  "ahead18": {
+    "trial": "Earlier parallel work",
+    "reference": "rc17",
+    "candidate": "ahead18",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      119963908783,
+      119963908783
+    ],
+    "build_s": [
+      375.75,
+      373.38
+    ],
+    "cpu_s": [
+      9905,
+      10264
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 4,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          22.4565,
+          22.51275
+        ],
+        "p99_us": [
+          291.8455,
+          289.856
+        ],
+        "total_s": [
+          0.7630516174999984,
+          0.7640131785000005
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          85.084,
+          85.37875
+        ],
+        "p99_us": [
+          1599.777,
+          1631.6455
+        ],
+        "total_s": [
+          2.7290717929999917,
+          2.7178608345000046
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.820500000000003,
+          22.76075
+        ],
+        "p99_us": [
+          5231.0765,
+          5205.38
+        ],
+        "total_s": [
+          3.229511893000002,
+          3.2345445630000023
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          55.04075,
+          55.071
+        ],
+        "p99_us": [
+          10075.7685,
+          10298.3695
+        ],
+        "total_s": [
+          5.7159651734999954,
+          5.704539129500001
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          657.10725,
+          649.7262499999999
+        ],
+        "p99_us": [
+          83849.343,
+          83945.103
+        ],
+        "total_s": [
+          6.385079183499999,
+          6.3771488905
+        ]
+      }
+    }
+  },
+  "raw18": {
+    "trial": "Unchanged control after stale compilation",
+    "reference": "rc17",
+    "candidate": "raw18",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      119963908783,
+      119963908783
+    ],
+    "build_s": [
+      416.24,
+      415.21
+    ],
+    "cpu_s": [
+      10661,
+      10623
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          25.771,
+          25.8615
+        ],
+        "p99_us": [
+          333.2875,
+          334.2165
+        ],
+        "total_s": [
+          0.8531951025000011,
+          0.8579002099999996
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          97.79225,
+          97.8205
+        ],
+        "p99_us": [
+          1630.3895,
+          1660.9225
+        ],
+        "total_s": [
+          2.8774282434999994,
+          2.9006234940000035
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          25.67325,
+          25.5425
+        ],
+        "p99_us": [
+          5725.988,
+          5751.6345
+        ],
+        "total_s": [
+          3.624243446,
+          3.6557909215000035
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          59.4315,
+          59.93275
+        ],
+        "p99_us": [
+          11992.9085,
+          10901.157
+        ],
+        "total_s": [
+          6.507314426,
+          6.462651798000003
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          697.92425,
+          696.4960000000001
+        ],
+        "p99_us": [
+          93081.9415,
+          90315.658
+        ],
+        "total_s": [
+          7.075226393500002,
+          7.138911410500004
+        ]
+      }
+    }
+  },
+  "raw18a": {
+    "trial": "Enable sharing for raw event sets",
+    "reference": "rc17",
+    "candidate": "raw18a",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      119963908783,
+      119949127368
+    ],
+    "build_s": [
+      379.01,
+      378.26
+    ],
+    "cpu_s": [
+      10025,
+      9899
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          22.417,
+          22.4255
+        ],
+        "p99_us": [
+          288.3155,
+          288.583
+        ],
+        "total_s": [
+          0.7606877389999988,
+          0.7637833030000002
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          84.86449999999999,
+          84.38725
+        ],
+        "p99_us": [
+          1622.308,
+          1610.144
+        ],
+        "total_s": [
+          2.719620921999994,
+          2.7109427685000034
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.192999999999998,
+          22.223750000000003
+        ],
+        "p99_us": [
+          5111.4635,
+          5115.7025
+        ],
+        "total_s": [
+          3.167505295999997,
+          3.168863861499999
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          53.741,
+          52.87375
+        ],
+        "p99_us": [
+          10222.5055,
+          9766.349
+        ],
+        "total_s": [
+          5.586081947499999,
+          5.5483091275
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          660.63225,
+          656.36925
+        ],
+        "p99_us": [
+          86241.8065,
+          82858.437
+        ],
+        "total_s": [
+          6.351170122499998,
+          6.3562234790000005
+        ]
+      }
+    }
+  },
+  "alias19": {
+    "trial": "Exact event copies, resident directory",
+    "reference": "rc18",
+    "candidate": "alias19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      113093264114
+    ],
+    "build_s": [
+      394.69000000000005,
+      409.56
+    ],
+    "cpu_s": [
+      10220,
+      10593
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          19.553,
+          19.8405
+        ],
+        "p99_us": [
+          272.3715,
+          272.321
+        ],
+        "total_s": [
+          0.7073526689999978,
+          0.7123905210000013
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.79775000000001,
+          64.9265
+        ],
+        "p99_us": [
+          1650.6145,
+          1631.619
+        ],
+        "total_s": [
+          2.4772570190000014,
+          2.446033211999991
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.6435,
+          22.77375
+        ],
+        "p99_us": [
+          5168.7325,
+          5257.8955
+        ],
+        "total_s": [
+          3.2474271219999995,
+          3.2819940725000016
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          51.92175,
+          39.038250000000005
+        ],
+        "p99_us": [
+          9394.872,
+          9437.0365
+        ],
+        "total_s": [
+          5.364687314500004,
+          5.121110927000002
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          754.82275,
+          1231.15375
+        ],
+        "p99_us": [
+          91613.3095,
+          114970.502
+        ],
+        "total_s": [
+          7.544235300999998,
+          12.568831738500005
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          25.333750000000002,
+          25.207
+        ],
+        "p99_us": [
+          4502.684,
+          4498.709
+        ],
+        "total_s": [
+          0.27711664399999997,
+          0.2808988615000001
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          59.00475,
+          37.670249999999996
+        ],
+        "p99_us": [
+          5764.5785,
+          5788.0235
+        ],
+        "total_s": [
+          0.4093220339999999,
+          0.38505165150000004
+        ]
+      }
+    }
+  },
+  "arc19x": {
+    "trial": "Exact event copies, mapped directory",
+    "reference": "rc18",
+    "candidate": "arc19x",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      113093264114
+    ],
+    "build_s": [
+      396.47999999999996,
+      397.65
+    ],
+    "cpu_s": [
+      10160,
+      10367
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          18.93525,
+          18.92425
+        ],
+        "p99_us": [
+          263.0505,
+          265.639
+        ],
+        "total_s": [
+          0.6894435825000003,
+          0.6875080839999991
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          62.751,
+          63.387249999999995
+        ],
+        "p99_us": [
+          1538.7245,
+          1437.9455
+        ],
+        "total_s": [
+          2.3802787760000053,
+          2.3293489199999993
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.4845,
+          22.6345
+        ],
+        "p99_us": [
+          4858.6715,
+          4820.7715
+        ],
+        "total_s": [
+          3.1993427329999977,
+          3.172040913000001
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          57.50325,
+          42.96775
+        ],
+        "p99_us": [
+          10462.84,
+          10565.4325
+        ],
+        "total_s": [
+          5.844073538999997,
+          5.450918227
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          714.23275,
+          788.78025
+        ],
+        "p99_us": [
+          91355.9545,
+          112705.665
+        ],
+        "total_s": [
+          7.196903382499999,
+          11.142515401499997
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          28.9535,
+          28.717750000000002
+        ],
+        "p99_us": [
+          4541.046,
+          4492.4785
+        ],
+        "total_s": [
+          0.30231338650000006,
+          0.29993319449999994
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          63.0105,
+          44.4705
+        ],
+        "p99_us": [
+          5844.4275,
+          5801.4005
+        ],
+        "total_s": [
+          0.445559216,
+          0.4184143134999999
+        ]
+      }
+    }
+  },
+  "arc19b": {
+    "trial": "Templates within 1,536 bytes",
+    "reference": "rc18",
+    "candidate": "arc19b",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      112157355643
+    ],
+    "build_s": [
+      368.25,
+      365.52
+    ],
+    "cpu_s": [
+      9359,
+      9682
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          18.83475,
+          18.7105
+        ],
+        "p99_us": [
+          262.837,
+          261.4595
+        ],
+        "total_s": [
+          0.6807664350000022,
+          0.6768030525000005
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.094,
+          63.2475
+        ],
+        "p99_us": [
+          1476.2425,
+          1412.3125
+        ],
+        "total_s": [
+          2.3810851120000067,
+          2.3135954970000014
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.012999999999998,
+          21.9455
+        ],
+        "p99_us": [
+          4904.27,
+          4907.5
+        ],
+        "total_s": [
+          3.1647889275000005,
+          3.1136408065000047
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          52.1375,
+          39.181
+        ],
+        "p99_us": [
+          9617.437,
+          10169.5905
+        ],
+        "total_s": [
+          5.366639406500001,
+          5.225061381000003
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          705.8615,
+          793.8895
+        ],
+        "p99_us": [
+          89195.5575,
+          109904.7295
+        ],
+        "total_s": [
+          7.018042166000002,
+          10.880120776000004
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          25.2225,
+          25.052500000000002
+        ],
+        "p99_us": [
+          4531.7005,
+          4507.9475
+        ],
+        "total_s": [
+          0.2843596530000001,
+          0.27836585550000004
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          54.864999999999995,
+          36.36475
+        ],
+        "p99_us": [
+          5763.128,
+          5689.214
+        ],
+        "total_s": [
+          0.3981400304999999,
+          0.3778373195000001
+        ]
+      }
+    }
+  },
+  "arc19s": {
+    "trial": "Full template search",
+    "reference": "rc18",
+    "candidate": "arc19s",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108517441152
+    ],
+    "build_s": [
+      396.94000000000005,
+      408.65
+    ],
+    "cpu_s": [
+      10397,
+      10614
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.784750000000003,
+          20.8825
+        ],
+        "p99_us": [
+          286.318,
+          283.2985
+        ],
+        "total_s": [
+          0.7381503885000001,
+          0.7384940480000022
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          64.11625000000001,
+          63.8565
+        ],
+        "p99_us": [
+          1489.787,
+          1494.9975
+        ],
+        "total_s": [
+          2.4387017669999995,
+          2.41071345950001
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.395,
+          22.38225
+        ],
+        "p99_us": [
+          4765.9955,
+          4953.6985
+        ],
+        "total_s": [
+          3.1566484454999992,
+          3.1973547314999973
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          55.67475,
+          41.952749999999995
+        ],
+        "p99_us": [
+          10196.2515,
+          10709.0685
+        ],
+        "total_s": [
+          5.676781262499999,
+          5.956462978499999
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          782.9935,
+          924.76475
+        ],
+        "p99_us": [
+          103831.3495,
+          121563.1
+        ],
+        "total_s": [
+          7.428949819999999,
+          15.4251723075
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          25.522750000000002,
+          25.3315
+        ],
+        "p99_us": [
+          4483.869,
+          4438.3475
+        ],
+        "total_s": [
+          0.27926164250000013,
+          0.27766263599999985
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          56.39775,
+          42.08475
+        ],
+        "p99_us": [
+          5779.694,
+          5846.7675
+        ],
+        "total_s": [
+          0.4053079744999998,
+          0.43979829049999974
+        ]
+      }
+    }
+  },
+  "batch19": {
+    "trial": "Batch expression candidates",
+    "reference": "rc18",
+    "candidate": "batch19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108517441152
+    ],
+    "build_s": [
+      412.09,
+      401.65
+    ],
+    "cpu_s": [
+      10620,
+      10404
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 5,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          23.73725,
+          23.767000000000003
+        ],
+        "p99_us": [
+          311.322,
+          316.8835
+        ],
+        "total_s": [
+          0.8415727729999996,
+          0.8451635970000003
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          72.71225,
+          72.37375
+        ],
+        "p99_us": [
+          1930.806,
+          1892.234
+        ],
+        "total_s": [
+          2.764971109999991,
+          2.6809860304999957
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          24.52175,
+          24.62
+        ],
+        "p99_us": [
+          5904.379,
+          5727.6575
+        ],
+        "total_s": [
+          3.5966189329999985,
+          3.5178942899999996
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          61.595749999999995,
+          47.917
+        ],
+        "p99_us": [
+          10163.9555,
+          10804.708
+        ],
+        "total_s": [
+          6.331042455000004,
+          6.7378303329999945
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          752.6187500000001,
+          878.8815
+        ],
+        "p99_us": [
+          102945.2775,
+          123967.3145
+        ],
+        "total_s": [
+          8.0487145255,
+          10.317321892999999
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          32.64725,
+          32.423500000000004
+        ],
+        "p99_us": [
+          6138.4405,
+          6080.397
+        ],
+        "total_s": [
+          0.350868494,
+          0.35235480850000017
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          72.706,
+          53.43725
+        ],
+        "p99_us": [
+          7182.7535,
+          7828.295
+        ],
+        "total_s": [
+          0.5011358790000001,
+          0.5409800770000002
+        ]
+      }
+    }
+  },
+  "batch19x": {
+    "trial": "Batch candidates, exact copies only",
+    "reference": "rc18",
+    "candidate": "batch19x",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      113093264114
+    ],
+    "build_s": [
+      378.47,
+      377.24
+    ],
+    "cpu_s": [
+      9489,
+      9640
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          18.47425,
+          18.4155
+        ],
+        "p99_us": [
+          257.946,
+          261.384
+        ],
+        "total_s": [
+          0.6649555329999984,
+          0.672774490499999
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          61.91375,
+          61.270250000000004
+        ],
+        "p99_us": [
+          1490.707,
+          1441.1165
+        ],
+        "total_s": [
+          2.3401228110000023,
+          2.2891752585000003
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.175,
+          21.7345
+        ],
+        "p99_us": [
+          4774.3125,
+          4689.605
+        ],
+        "total_s": [
+          3.178775528000001,
+          3.094198760000001
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          51.2215,
+          39.1075
+        ],
+        "p99_us": [
+          9660.7825,
+          10569.9625
+        ],
+        "total_s": [
+          5.429232243000006,
+          5.285437175499999
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          674.6120000000001,
+          736.10325
+        ],
+        "p99_us": [
+          92923.431,
+          99527.5795
+        ],
+        "total_s": [
+          6.7951684985,
+          7.155922154499999
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          24.02925,
+          23.9085
+        ],
+        "p99_us": [
+          4601.904,
+          5100.9645
+        ],
+        "total_s": [
+          0.28470938100000004,
+          0.283165371
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          54.0315,
+          35.095
+        ],
+        "p99_us": [
+          5717.576,
+          5721.97
+        ],
+        "total_s": [
+          0.3927029955,
+          0.373290719
+        ]
+      }
+    }
+  },
+  "batch19l": {
+    "trial": "Add event-list lookups",
+    "reference": "rc18",
+    "candidate": "batch19l",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108517441152
+    ],
+    "build_s": [
+      379.36,
+      390.95000000000005
+    ],
+    "cpu_s": [
+      9801,
+      10058
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 4,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.113,
+          20.1175
+        ],
+        "p99_us": [
+          277.266,
+          277.134
+        ],
+        "total_s": [
+          0.7329917684999995,
+          0.7352258789999989
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          66.87375,
+          66.5495
+        ],
+        "p99_us": [
+          1513.239,
+          1555.4125
+        ],
+        "total_s": [
+          2.442506734,
+          2.438927590999999
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.658749999999998,
+          22.821
+        ],
+        "p99_us": [
+          4987.225,
+          4971.8855
+        ],
+        "total_s": [
+          3.229052281000001,
+          3.215527467999998
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          53.89925,
+          58.707
+        ],
+        "p99_us": [
+          10305.721,
+          11247.9195
+        ],
+        "total_s": [
+          5.6805813055000005,
+          6.2797244539999975
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          755.42275,
+          833.7049999999999
+        ],
+        "p99_us": [
+          103454.2115,
+          101887.722
+        ],
+        "total_s": [
+          7.740644595500001,
+          10.1750159775
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          25.37325,
+          25.438
+        ],
+        "p99_us": [
+          4518.893,
+          4545.63
+        ],
+        "total_s": [
+          0.28133652649999996,
+          0.2824266074999999
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          58.683,
+          66.05275
+        ],
+        "p99_us": [
+          5817.7595,
+          5980.115
+        ],
+        "total_s": [
+          0.4208494569999998,
+          0.47168333799999956
+        ]
+      }
+    }
+  },
+  "gather19": {
+    "trial": "Batch template dependencies",
+    "reference": "rc18",
+    "candidate": "gather19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108517441152
+    ],
+    "build_s": [
+      407.84999999999997,
+      407.25
+    ],
+    "cpu_s": [
+      10875,
+      10702
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          19.70225,
+          19.707
+        ],
+        "p99_us": [
+          262.248,
+          259.7245
+        ],
+        "total_s": [
+          0.699352828499999,
+          0.699872895
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          63.9785,
+          62.92375
+        ],
+        "p99_us": [
+          1521.9055,
+          1510.6045
+        ],
+        "total_s": [
+          2.381593399499997,
+          2.315498831000003
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.7575,
+          22.9125
+        ],
+        "p99_us": [
+          5011.206,
+          4986.155
+        ],
+        "total_s": [
+          3.1863636435000022,
+          3.183842061999999
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          55.836,
+          43.17725
+        ],
+        "p99_us": [
+          10336.564,
+          10915.3525
+        ],
+        "total_s": [
+          5.853130436,
+          6.127301144999998
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          808.1044999999999,
+          955.889
+        ],
+        "p99_us": [
+          110381.8635,
+          106204.313
+        ],
+        "total_s": [
+          7.694661837500004,
+          8.254885094499999
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          34.3755,
+          34.544
+        ],
+        "p99_us": [
+          4583.519,
+          4526.15
+        ],
+        "total_s": [
+          0.31451703000000003,
+          0.3126299159999999
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          75.10175000000001,
+          54.14625
+        ],
+        "p99_us": [
+          5756.8665,
+          5822.5775
+        ],
+        "total_s": [
+          0.45347506599999965,
+          0.4929764195
+        ]
+      }
+    }
+  },
+  "gather19p": {
+    "trial": "Restrict copies to longer passages",
+    "reference": "rc18",
+    "candidate": "gather19p",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      109740062167
+    ],
+    "build_s": [
+      415.97,
+      383.24
+    ],
+    "cpu_s": [
+      10597,
+      10041
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.981749999999998,
+          22.06075
+        ],
+        "p99_us": [
+          276.0035,
+          273.3345
+        ],
+        "total_s": [
+          0.7531354544999995,
+          0.7523046110000019
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          71.8075,
+          70.378
+        ],
+        "p99_us": [
+          1604.1265,
+          1592.6435
+        ],
+        "total_s": [
+          2.5281933344999965,
+          2.4648061599999966
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          24.00025,
+          24.397750000000002
+        ],
+        "p99_us": [
+          5217.6845,
+          5193.707
+        ],
+        "total_s": [
+          3.366704748500002,
+          3.353267773000001
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          59.22175,
+          47.863749999999996
+        ],
+        "p99_us": [
+          10852.4045,
+          11566.867
+        ],
+        "total_s": [
+          6.0828916200000025,
+          6.348822621999996
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          726.5527500000001,
+          788.6885
+        ],
+        "p99_us": [
+          89410.699,
+          94706.045
+        ],
+        "total_s": [
+          7.365861466999999,
+          7.878657014500002
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          30.48125,
+          30.7545
+        ],
+        "p99_us": [
+          5342.367,
+          6195.9285
+        ],
+        "total_s": [
+          0.3452504005000001,
+          0.34778302200000016
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          69.30225,
+          51.59225
+        ],
+        "p99_us": [
+          7532.0395,
+          7187.815
+        ],
+        "total_s": [
+          0.4973365195,
+          0.5161550815
+        ]
+      }
+    }
+  },
+  "gather19t": {
+    "trial": "Prefer nearby templates",
+    "reference": "rc18",
+    "candidate": "gather19t",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      109977063119
+    ],
+    "build_s": [
+      391.28999999999996,
+      399.13
+    ],
+    "cpu_s": [
+      10181,
+      10500
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.866,
+          22.012
+        ],
+        "p99_us": [
+          329.328,
+          328.634
+        ],
+        "total_s": [
+          0.7662957650000017,
+          0.7643002199999998
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          68.837,
+          68.6165
+        ],
+        "p99_us": [
+          1664.5255,
+          1595.149
+        ],
+        "total_s": [
+          2.5863561164999953,
+          2.5419834854999985
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          24.0275,
+          23.8145
+        ],
+        "p99_us": [
+          5616.36,
+          5587.2585
+        ],
+        "total_s": [
+          3.5057625729999966,
+          3.4943251825000017
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          57.82175,
+          44.6265
+        ],
+        "p99_us": [
+          10777.2035,
+          11863.947
+        ],
+        "total_s": [
+          6.105691068,
+          6.196132584499997
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          711.3217500000001,
+          838.9535000000001
+        ],
+        "p99_us": [
+          89415.5285,
+          103416.752
+        ],
+        "total_s": [
+          7.628932174499999,
+          8.035419169500003
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          27.3585,
+          27.32725
+        ],
+        "p99_us": [
+          5608.646,
+          5652.0045
+        ],
+        "total_s": [
+          0.3417164060000002,
+          0.3391700354999998
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          58.90675,
+          43.18425
+        ],
+        "p99_us": [
+          7036.439,
+          7249.408
+        ],
+        "total_s": [
+          0.4655664039999999,
+          0.48143841200000004
+        ]
+      }
+    }
+  },
+  "gather19q": {
+    "trial": "Limit literal reads",
+    "reference": "rc18",
+    "candidate": "gather19q",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108517441152
+    ],
+    "build_s": [
+      368.48,
+      382.0
+    ],
+    "cpu_s": [
+      9624,
+      10006
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          23.25525,
+          23.48725
+        ],
+        "p99_us": [
+          311.5325,
+          313.282
+        ],
+        "total_s": [
+          0.8228906390000035,
+          0.8256318954999998
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          68.99175,
+          68.67750000000001
+        ],
+        "p99_us": [
+          1822.457,
+          1854.5485
+        ],
+        "total_s": [
+          2.758503117499999,
+          2.7213787395000053
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          25.6585,
+          25.73525
+        ],
+        "p99_us": [
+          5724.379,
+          5712.771
+        ],
+        "total_s": [
+          3.5332479845000018,
+          3.5384724599999973
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          62.864000000000004,
+          48.75575
+        ],
+        "p99_us": [
+          10381.4795,
+          11993.3125
+        ],
+        "total_s": [
+          6.171248792499995,
+          6.650992832500004
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          796.32725,
+          925.738
+        ],
+        "p99_us": [
+          84675.917,
+          113092.933
+        ],
+        "total_s": [
+          7.8750096825,
+          7.947231328999997
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          32.448750000000004,
+          32.51275
+        ],
+        "p99_us": [
+          4491.2475,
+          4495.0185
+        ],
+        "total_s": [
+          0.3103736054999998,
+          0.30930608150000005
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          74.503,
+          57.014250000000004
+        ],
+        "p99_us": [
+          5759.7435,
+          5817.8925
+        ],
+        "total_s": [
+          0.4599381105,
+          0.51303256
+        ]
+      }
+    }
+  },
+  "gather19ql": {
+    "trial": "Also allow list search",
+    "reference": "rc18",
+    "candidate": "gather19ql",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108517441152
+    ],
+    "build_s": [
+      378.03000000000003,
+      381.1
+    ],
+    "cpu_s": [
+      9686,
+      9922
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          19.4305,
+          19.404249999999998
+        ],
+        "p99_us": [
+          287.073,
+          288.6165
+        ],
+        "total_s": [
+          0.7259621675000003,
+          0.7269535679999988
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          63.0395,
+          62.72525
+        ],
+        "p99_us": [
+          1728.0965,
+          1717.551
+        ],
+        "total_s": [
+          2.526842184500002,
+          2.5121317524999944
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.5785,
+          22.721249999999998
+        ],
+        "p99_us": [
+          5227.6345,
+          5222.391
+        ],
+        "total_s": [
+          3.3089913649999967,
+          3.2972397625000007
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          54.93925,
+          61.409
+        ],
+        "p99_us": [
+          9447.358,
+          10633.025
+        ],
+        "total_s": [
+          5.601141609999997,
+          6.338367721500004
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          683.683,
+          772.9659999999999
+        ],
+        "p99_us": [
+          104350.589,
+          100817.307
+        ],
+        "total_s": [
+          7.110699149999998,
+          7.111944949
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          26.11,
+          26.447
+        ],
+        "p99_us": [
+          4696.436,
+          5132.1945
+        ],
+        "total_s": [
+          0.30230383350000006,
+          0.30816663
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          63.55275,
+          73.06049999999999
+        ],
+        "p99_us": [
+          6556.7065,
+          6292.451
+        ],
+        "total_s": [
+          0.45342380800000004,
+          0.4907408280000001
+        ]
+      }
+    }
+  },
+  "fullg19": {
+    "trial": "Template batching on complete segments",
+    "reference": "rc18",
+    "candidate": "gather19",
+    "pairs": 2,
+    "threads": 72,
+    "text": 86646748304,
+    "index_bytes": [
+      290137282933,
+      267600608355
+    ],
+    "build_s": [
+      672.7,
+      684.8499999999999
+    ],
+    "cpu_s": [
+      33480,
+      33954
+    ],
+    "literal_pairs": 4000,
+    "optional_count_changes": 0,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 7680,
+        "median_us": [
+          25.97125,
+          26.578
+        ],
+        "p99_us": [
+          1156.0015,
+          1163.934
+        ],
+        "total_s": [
+          0.8583977315000002,
+          0.8647690829999993
+        ]
+      },
+      "paired_disk": {
+        "n": 7680,
+        "median_us": [
+          72.34100000000001,
+          72.286
+        ],
+        "p99_us": [
+          6668.1545,
+          6320.1975
+        ],
+        "total_s": [
+          3.384847044999999,
+          3.2621031345000024
+        ]
+      },
+      "mix_ram": {
+        "n": 3360,
+        "median_us": [
+          18.32475,
+          18.146749999999997
+        ],
+        "p99_us": [
+          16951.3405,
+          20309.776
+        ],
+        "total_s": [
+          3.5650837974999994,
+          3.540689235500001
+        ]
+      },
+      "mix_disk": {
+        "n": 3360,
+        "median_us": [
+          48.664500000000004,
+          41.18275
+        ],
+        "p99_us": [
+          26454.978,
+          35023.5295
+        ],
+        "total_s": [
+          5.339812983500001,
+          5.586814219500003
+        ]
+      },
+      "cold_disk": {
+        "n": 704,
+        "median_us": [
+          687.1785,
+          743.7895000000001
+        ],
+        "p99_us": [
+          235924.4395,
+          308713.0445
+        ],
+        "total_s": [
+          10.308482517499998,
+          10.240217822
+        ]
+      },
+      "dev_ram": {
+        "n": 720,
+        "median_us": [
+          30.05575,
+          29.50425
+        ],
+        "p99_us": [
+          23882.374,
+          25071.857
+        ],
+        "total_s": [
+          0.4057352025000001,
+          0.4167747475
+        ]
+      },
+      "dev_disk": {
+        "n": 720,
+        "median_us": [
+          56.25475,
+          45.90575
+        ],
+        "p99_us": [
+          29224.4515,
+          29489.702
+        ],
+        "total_s": [
+          0.514777326,
+          0.5557787395
+        ]
+      }
+    }
+  },
+  "solo19": {
+    "trial": "LZ4 per event",
+    "reference": "rc18",
+    "candidate": "solo19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      106217129572
+    ],
+    "build_s": [
+      419.90999999999997,
+      424.06
+    ],
+    "cpu_s": [
+      10740,
+      10812
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 4,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          23.5155,
+          23.667
+        ],
+        "p99_us": [
+          332.0555,
+          331.0945
+        ],
+        "total_s": [
+          0.8294422869999989,
+          0.8311738589999982
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          76.13425,
+          78.07575
+        ],
+        "p99_us": [
+          1740.7655,
+          2055.491
+        ],
+        "total_s": [
+          2.7311347625000026,
+          2.8766062090000113
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          25.487000000000002,
+          26.29925
+        ],
+        "p99_us": [
+          6010.076,
+          5687.9415
+        ],
+        "total_s": [
+          3.7902398050000006,
+          3.7026350535000003
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          64.82525,
+          56.348749999999995
+        ],
+        "p99_us": [
+          11852.103,
+          12823.417
+        ],
+        "total_s": [
+          6.796814286499998,
+          9.619264705000003
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          712.18925,
+          815.92975
+        ],
+        "p99_us": [
+          108024.042,
+          103310.239
+        ],
+        "total_s": [
+          7.810463203500003,
+          7.816041995000002
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          29.08875,
+          28.853499999999997
+        ],
+        "p99_us": [
+          6253.4165,
+          6204.998
+        ],
+        "total_s": [
+          0.3586578255000001,
+          0.3568799814999999
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          64.50475,
+          76.9515
+        ],
+        "p99_us": [
+          7545.618,
+          8782.565
+        ],
+        "total_s": [
+          0.4989525195000001,
+          0.9448339559999995
+        ]
+      }
+    }
+  },
+  "dict19": {
+    "trial": "Add local dictionaries",
+    "reference": "rc18",
+    "candidate": "dict19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      104172149299
+    ],
+    "build_s": [
+      431.84,
+      414.67
+    ],
+    "cpu_s": [
+      11283,
+      10803
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.33325,
+          20.333750000000002
+        ],
+        "p99_us": [
+          270.1425,
+          270.365
+        ],
+        "total_s": [
+          0.7330636880000011,
+          0.7327991014999985
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          66.1,
+          66.88725
+        ],
+        "p99_us": [
+          1531.248,
+          1802.96
+        ],
+        "total_s": [
+          2.4063268194999945,
+          2.5752163814999993
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          23.0445,
+          22.9835
+        ],
+        "p99_us": [
+          5261.505,
+          5181.284
+        ],
+        "total_s": [
+          3.2602540659999995,
+          3.2192209494999973
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          59.013,
+          50.67274999999999
+        ],
+        "p99_us": [
+          10410.826,
+          12431.1865
+        ],
+        "total_s": [
+          5.963730781000005,
+          9.360176417000005
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          754.9549999999999,
+          834.7927500000001
+        ],
+        "p99_us": [
+          91642.442,
+          90068.1965
+        ],
+        "total_s": [
+          7.573229403499997,
+          7.487576921999997
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          29.43575,
+          29.0265
+        ],
+        "p99_us": [
+          4504.9775,
+          4448.38
+        ],
+        "total_s": [
+          0.2974447179999999,
+          0.29228225199999996
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          66.74175,
+          74.23
+        ],
+        "p99_us": [
+          5780.878,
+          8217.119
+        ],
+        "total_s": [
+          0.433087971,
+          0.9500681659999995
+        ]
+      }
+    }
+  },
+  "sub19": {
+    "trial": "Cap compressed event length",
+    "reference": "rc18",
+    "candidate": "sub19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      111008595498
+    ],
+    "build_s": [
+      362.58000000000004,
+      360.74
+    ],
+    "cpu_s": [
+      9262,
+      9414
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          19.27425,
+          19.37575
+        ],
+        "p99_us": [
+          266.466,
+          266.797
+        ],
+        "total_s": [
+          0.6941471200000011,
+          0.6981398000000008
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          63.573499999999996,
+          63.281499999999994
+        ],
+        "p99_us": [
+          1578.468,
+          1509.755
+        ],
+        "total_s": [
+          2.393492787,
+          2.351809574499997
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          23.378,
+          23.57325
+        ],
+        "p99_us": [
+          4992.814,
+          4964.5095
+        ],
+        "total_s": [
+          3.3688356335000003,
+          3.317455513499995
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          53.423,
+          41.6605
+        ],
+        "p99_us": [
+          9661.9145,
+          10781.3295
+        ],
+        "total_s": [
+          5.514116775499997,
+          6.304874428499993
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          693.35675,
+          777.457
+        ],
+        "p99_us": [
+          99974.091,
+          91666.2185
+        ],
+        "total_s": [
+          7.171879067499998,
+          6.971796141500001
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          25.47475,
+          25.250500000000002
+        ],
+        "p99_us": [
+          5066.443,
+          5063.265
+        ],
+        "total_s": [
+          0.3025698255,
+          0.30080404600000016
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          55.27375,
+          40.905
+        ],
+        "p99_us": [
+          5750.7785,
+          5700.099
+        ],
+        "total_s": [
+          0.41454218750000016,
+          0.41729795099999994
+        ]
+      }
+    }
+  },
+  "sub19x": {
+    "trial": "Cap copy count and require space savings",
+    "reference": "rc18",
+    "candidate": "sub19x",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      112780336838
+    ],
+    "build_s": [
+      398.71,
+      394.21
+    ],
+    "cpu_s": [
+      10252,
+      10302
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 6,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          20.743499999999997,
+          21.036
+        ],
+        "p99_us": [
+          295.3675,
+          296.804
+        ],
+        "total_s": [
+          0.7534920055000017,
+          0.7536778020000003
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          66.19200000000001,
+          67.5745
+        ],
+        "p99_us": [
+          1788.3595,
+          1657.2795
+        ],
+        "total_s": [
+          2.5937181624999956,
+          2.5723118804999983
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          23.22,
+          23.60875
+        ],
+        "p99_us": [
+          5567.873,
+          5426.285
+        ],
+        "total_s": [
+          3.4332658655,
+          3.4329188555
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          55.775,
+          43.908
+        ],
+        "p99_us": [
+          9822.2015,
+          10616.721
+        ],
+        "total_s": [
+          5.7292729684999975,
+          5.711140786499998
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          681.92525,
+          756.2012500000001
+        ],
+        "p99_us": [
+          104938.015,
+          102847.544
+        ],
+        "total_s": [
+          7.123163903000001,
+          6.968484482500002
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          26.633000000000003,
+          26.338
+        ],
+        "p99_us": [
+          4702.9505,
+          5100.573
+        ],
+        "total_s": [
+          0.30185060500000005,
+          0.30857104050000006
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          60.92225,
+          41.201750000000004
+        ],
+        "p99_us": [
+          6002.3085,
+          5757.686
+        ],
+        "total_s": [
+          0.4226012364999998,
+          0.41543685249999995
+        ]
+      }
+    }
+  },
+  "combo19": {
+    "trial": "Templates and LZ4 up to 2 KiB",
+    "reference": "rc18",
+    "candidate": "combo19",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      107901256168
+    ],
+    "build_s": [
+      407.12,
+      415.91999999999996
+    ],
+    "cpu_s": [
+      10460,
+      10688
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 8,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          21.8705,
+          21.723
+        ],
+        "p99_us": [
+          321.363,
+          321.8045
+        ],
+        "total_s": [
+          0.8033564249999997,
+          0.8055562090000004
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          67.57225,
+          66.74925
+        ],
+        "p99_us": [
+          1729.403,
+          1785.162
+        ],
+        "total_s": [
+          2.684696246000003,
+          2.6789178604999933
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          24.98375,
+          25.089750000000002
+        ],
+        "p99_us": [
+          5627.39,
+          5683.361
+        ],
+        "total_s": [
+          3.6360603865,
+          3.6732723624999983
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          60.119,
+          49.18575
+        ],
+        "p99_us": [
+          10297.7345,
+          12037.1565
+        ],
+        "total_s": [
+          6.2326907035,
+          7.358159580000006
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          693.41625,
+          821.11425
+        ],
+        "p99_us": [
+          107697.514,
+          107491.198
+        ],
+        "total_s": [
+          7.3674508145000015,
+          7.432929470499999
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          27.661749999999998,
+          27.8015
+        ],
+        "p99_us": [
+          5165.8175,
+          4583.412
+        ],
+        "total_s": [
+          0.309940693,
+          0.30508864400000013
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          63.098,
+          48.968
+        ],
+        "p99_us": [
+          5770.413,
+          5814.9475
+        ],
+        "total_s": [
+          0.43763932249999987,
+          0.4858670629999998
+        ]
+      }
+    }
+  },
+  "combo19x": {
+    "trial": "Templates and LZ4 up to 640 bytes",
+    "reference": "rc18",
+    "candidate": "combo19x",
+    "pairs": 4,
+    "threads": 32,
+    "text": 31308346657,
+    "index_bytes": [
+      115347801413,
+      108409401688
+    ],
+    "build_s": [
+      395.56999999999994,
+      404.03000000000003
+    ],
+    "cpu_s": [
+      10140,
+      10441
+    ],
+    "literal_pairs": 8000,
+    "optional_count_changes": 7,
+    "without_explicit_count": 0,
+    "times": {
+      "paired_ram": {
+        "n": 15360,
+        "median_us": [
+          19.84975,
+          20.0305
+        ],
+        "p99_us": [
+          266.581,
+          270.2425
+        ],
+        "total_s": [
+          0.7073095310000017,
+          0.7087065705000003
+        ]
+      },
+      "paired_disk": {
+        "n": 15360,
+        "median_us": [
+          63.8505,
+          63.901250000000005
+        ],
+        "p99_us": [
+          1547.6145,
+          1614.982
+        ],
+        "total_s": [
+          2.4087871310000026,
+          2.392118402000003
+        ]
+      },
+      "mix_ram": {
+        "n": 9890,
+        "median_us": [
+          22.731250000000003,
+          23.2085
+        ],
+        "p99_us": [
+          5009.6535,
+          5015.3725
+        ],
+        "total_s": [
+          3.247130945000001,
+          3.2693183155000023
+        ]
+      },
+      "mix_disk": {
+        "n": 9890,
+        "median_us": [
+          53.44425,
+          43.01525
+        ],
+        "p99_us": [
+          10082.677,
+          11580.7975
+        ],
+        "total_s": [
+          5.505221539499997,
+          6.202009443999998
+        ]
+      },
+      "cold_disk": {
+        "n": 1408,
+        "median_us": [
+          671.39225,
+          786.347
+        ],
+        "p99_us": [
+          97261.6265,
+          89324.293
+        ],
+        "total_s": [
+          7.017446935499997,
+          7.0990135275
+        ]
+      },
+      "dev_ram": {
+        "n": 1440,
+        "median_us": [
+          25.064500000000002,
+          26.9705
+        ],
+        "p99_us": [
+          5010.7195,
+          4559.885
+        ],
+        "total_s": [
+          0.29768462999999995,
+          0.30053590099999977
+        ]
+      },
+      "dev_disk": {
+        "n": 1440,
+        "median_us": [
+          55.15175000000001,
+          43.00175
+        ],
+        "p99_us": [
+          5822.508,
+          5756.3055
+        ],
+        "total_s": [
+          0.41045177700000013,
+          0.4485904454999998
+        ]
+      }
+    }
+  }
+}

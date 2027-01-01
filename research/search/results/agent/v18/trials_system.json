@@ -1,0 +1,98 @@
+[
+  {
+    "trial": "Combine the first v16 changes",
+    "scope": "Four 50 GB builds, two per version against v15",
+    "result": "Builds took 281 and 286 s versus 305 and 304 s. Index size fell from 230.7 to 213.2 GB. Maximum sampled memory fell from 315.5 to 291.2 GB.",
+    "decision": "This was an early candidate. RAM count p99 rose from 27.9 to 31.1 µs."
+  },
+  {
+    "trial": "Cap workers for dense inputs",
+    "scope": "Short-event sample, early v16",
+    "result": "Elapsed time fell from 21.5–21.8 to 18.9 s. Sampled peak memory fell from 20 to 19 GB.",
+    "decision": "The effect depended on event density."
+  },
+  {
+    "trial": "Repeated appends",
+    "scope": "Separate v16 validation with 60 files",
+    "result": "After the appends, p99 for text counts with 16 threads rose from 0.43 to 0.62 ms on 60 requests.",
+    "decision": "Too few observations for a stable tail estimate."
+  },
+  {
+    "trial": "Shallower event-set references",
+    "scope": "Targeted exclusions, v16 development",
+    "result": "The index shrank by 0.065% while common exclusions on disk took about 10% longer. Tighter references grew the index 0.23% and raised some times by up to 19%.",
+    "decision": "Retain the prior references."
+  },
+  {
+    "trial": "Map temporary event sets",
+    "scope": "Four paired v16 development builds",
+    "result": "All four builds slowed down. Three were 7–13% slower and system CPU time roughly doubled.",
+    "decision": "The smaller memory figure excluded file-backed pages."
+  },
+  {
+    "trial": "Shared event attributes",
+    "scope": "Profile of three development samples",
+    "result": "Groups of 256 events had identical kind and group values 37%, 96% and 87% of the time.",
+    "decision": "The opportunity varies substantially by input."
+  },
+  {
+    "trial": "Separate patterns from other events",
+    "scope": "3.63 GB and 25.2 million events, split-index pilot",
+    "result": "Including the event map, indexes fell from 18.28 to 15.91 GB. The Python search over both took 10.0 µs at the median versus 2.9 µs.",
+    "decision": "Keep the single search path."
+  },
+  {
+    "trial": "Compressed snapshots after construction",
+    "scope": "Two development samples, first compression level",
+    "result": "Size fell by 32.1% and 42.2%. On the second sample, packing took about 22 s after a 65 s build and unpacking about 16 s.",
+    "decision": "Keep snapshot storage separate from the live index."
+  },
+  {
+    "trial": "Load archived files into memory",
+    "scope": "Four development samples",
+    "result": "Restoring to memory took 2.19–2.85 s with an estimated 10–18 GB of extra peak memory.",
+    "decision": "Recovery latency and temporary memory matter for a live service."
+  },
+  {
+    "trial": "Score and column compression",
+    "scope": "Four paired trials against a v17 prototype",
+    "result": "The whole index shrank 1.8%. Median warm disk open time rose from 163 to 200 ms. Steady-state p99 changed by at most 3.7% in the slow direction.",
+    "decision": "Independent decompression and literal searches passed. Account for opening costs."
+  },
+  {
+    "trial": "Shorter lists at frequency 96",
+    "scope": "Four slices against v17, special checks at 32–95 matches",
+    "result": "Whole index size fell 3.7% and build time 9.9%. Some warm disk searches for one term slowed by 6–9×. Probing three suffix pages still left a slowdown over 2×.",
+    "decision": "Keep the lower cutoff. Mixed time alone hid this cost."
+  },
+  {
+    "trial": "Compute listings during the row pass",
+    "scope": "Two complete development segments, v17 control",
+    "result": "Builds changed from 345 to 370 s and 380 to 367 s. File sizes and 4,000 literal results matched. The event file differed byte for byte on both pairs.",
+    "decision": "The byte discrepancy was unresolved. No consistent time gain."
+  },
+  {
+    "trial": "Defer routing until rows are encoded",
+    "scope": "Four complete segments, v17 control",
+    "result": "Elapsed time totaled 1,443.8 s before and 1,445.5 s after. CPU time rose 2.34%. File and query checks passed.",
+    "decision": "No time saving."
+  },
+  {
+    "trial": "Raw set sharing",
+    "scope": "Four slices against v17",
+    "result": "The first trial accidentally reused the control binaries. After rebuilding, sharing raw set blocks saved only 0.012% of the index.",
+    "decision": "Use the rebuilt comparison. The first measures timing noise."
+  },
+  {
+    "trial": "Trigram alias cache",
+    "scope": "Cold reads with four policies, 960 requests each",
+    "result": "Caching 16 zones, 256 zones or all zones changed median time by about 0%, +0.1% and +1.5%. Median reads stayed at 27 pages.",
+    "decision": "No benefit from retaining the extra state."
+  },
+  {
+    "trial": "Try two workers on 176 CPUs",
+    "scope": "v18 scheduling",
+    "result": "The allocation expired before the first build. No elapsed time was recorded.",
+    "decision": "The measured fixed-budget v18 results use 112 logical CPUs."
+  }
+]

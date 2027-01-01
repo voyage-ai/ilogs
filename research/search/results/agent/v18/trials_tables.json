@@ -1,0 +1,452 @@
+[
+  {
+    "trial": "Shorter minimizers",
+    "scope": "v15, 701 MB, 47-byte coverage",
+    "result": "16-byte keys cut anchors from 150 to 110 MB and total from 3,766 to 3,726 MB. Median 64-byte count rose from 1.17 to 1.61 µs. 12-byte keys were slower and 20-byte keys took 128 MB.",
+    "decision": "All 2,176 queries and 432 directed cases agreed per variant. Retain longer keys."
+  },
+  {
+    "trial": "Sampled hash weights",
+    "scope": "v15, 1.2 GB, 16-byte keys",
+    "result": "Anchors used 204 MB plain, 225 MB weighted and 279 MB original. Weighting reduced 47-byte p95 from 6.99 to 5.80 µs but raised 1,000-byte p95 from 5.10 to 8.53 µs.",
+    "decision": "Reject the tradeoff."
+  },
+  {
+    "trial": "Modular minimizers",
+    "scope": "v15, 1 GB, 4-byte seeds",
+    "result": "26-byte keys cut anchors 241 → 211 MB. Median 64-byte count rose from ≈0.81 to 0.92 µs. Simple 20-byte keys saved 36 MB at similar latency.",
+    "decision": "432 directed checks agreed. Revisit vector selection."
+  },
+  {
+    "trial": "Trigram list references",
+    "scope": "v15, 701 MB, one-hop differences",
+    "result": "XOR alone cut total 3,766 → 3,751 MB. Adding subset bitmaps and outliers reached 3,733 MB at 3% extra build CPU and 5–6% slower filtered and regex ranking.",
+    "decision": "Over 919 million postings checked per run. Avoid the second read."
+  },
+  {
+    "trial": "Sparse word thresholds",
+    "scope": "v15, 1.35 GB screen and 1.05 GB balanced test",
+    "result": "Raising the threshold 4× or 12× cut words 227 → 206 or 198 MB. At 12× the affected band rose from ≈34 to 56 µs. Predicting single-hit scores took 206 MB and slowed common terms to 64.7 from ≈57 µs.",
+    "decision": "600 frequency-balanced probes agreed. Preserve zone directories."
+  },
+  {
+    "trial": "Inline short word lists",
+    "scope": "v15, 1.75 GB and separate 2.34 GB input",
+    "result": "Inline one or two hits cut words 391 → 374 MB but slowed affected terms 3–7%. Reusing slot maxima cut 486.3 → 469.1 MB and raised common-term medians to 67–71 µs from 63–66 µs.",
+    "decision": "2,776 checks per variant agreed. Savings below 0.2% overall."
+  },
+  {
+    "trial": "Set references and raw limits",
+    "scope": "v15, 1.2 GB",
+    "result": "Cheaper parent links and shallower search saved 1 of 339 MB. Larger raw limits saved another 7 MB but slowed Boolean counts 12–22%.",
+    "decision": "Reject after 18,000 synthetic zones, 600 row checks and 2,816 paired answers."
+  },
+  {
+    "trial": "Sorted strings",
+    "scope": "v15, 1.5 GB",
+    "result": "Vector prefix detection and word packing reproduced both files. Inferring count widths from bitmaps cut listed strings 270 → 259 MB, 0.14% overall.",
+    "decision": "3,136 checks agreed after correcting the nonmatch test. Prefer compatible packing."
+  },
+  {
+    "trial": "Field reader policy",
+    "scope": "v15, 2.4–3 GB inputs, extraction only",
+    "result": "406,000 of 1.39 million events entered Python. Static spans saved up to one third of CPU but finished later. On another input 139,000 checks were mandatory for new forms.",
+    "decision": "Learning only novel forms starved training. Learning everything saved little."
+  },
+  {
+    "trial": "Field worker scheduling",
+    "scope": "v15, 3–4.1 GB",
+    "result": "Quarter workers cut full build ≈36.7 → 35.1 s despite slower fields. Half took 35.9 s. Dynamic adjacent spans took 3.60 vs 3.98 s in isolation and 44.68 vs 45.45 s end to end on another input.",
+    "decision": "Metadata matched. Worker assignment changes which events are checked."
+  },
+  {
+    "trial": "Compiled joins and duplicate lookup",
+    "scope": "v15, 4.1–8.15 GB",
+    "result": "Joining calls once cut that step 0.89 → 0.75 s. With hash lookup and half the workers, fields fell 4.89 → 4.08 s and 90 → 45 CPU s. Full builds took 101–106 s vs controls 94–109 s.",
+    "decision": "1,000 randomized joins and 2,187 checks passed. No reliable full-build win."
+  },
+  {
+    "trial": "Trigram part widths",
+    "scope": "v15, 1.97 GB, ordinary and ranked lists",
+    "result": "From 4 KiB, 8–64 KiB cut total 9,582 → 9,306–8,933 MB. Role-filter median reached 2.97× at 64 KiB. Widening only ranked parts to 16 KiB took 9,213 MB at 1.75×.",
+    "decision": "2,912 checks agreed. Keep fine ranked parts."
+  },
+  {
+    "trial": "Ordinary part widths and tail merging",
+    "scope": "v15, 4.56 and 4.65 GB",
+    "result": "Ordinary 8 or 16 KiB saved 141 or 242 MB. Both at 8 KiB saved 491 MB but role filters cost 30% more. Merging short tails saved 134 MB at 3–31% extra RAM time. Doubling strides past 64 KiB saved 235 MB at ≈5% extra.",
+    "decision": "Boundary and ranked checks passed. Avoid broad coarsening."
+  },
+  {
+    "trial": "Posting extraction and reuse",
+    "scope": "v15, 2.12–2.48 GB, isolated",
+    "result": "Direct reads and packing changed little. Per-part 32 KiB sets slowed both writers. Grouping 64 parts cut CPU 22–25% but increased wall time even with largest groups first. A 2 GiB reuse cache avoided 2.53 GB of reads yet took 11.4 vs ≈5 s.",
+    "decision": "Identical files. Fix allocation before caching."
+  },
+  {
+    "trial": "Posting mask estimates",
+    "scope": "v15, 2.48 GB, cost models",
+    "result": "Seven extra codecs saved at most 5.27% ordinary and 3.79% ranked payload. Activity ordering suggested 34% and 26% before count costs but actual existing encodings saved only 6.9% and 1.6% before permutations.",
+    "decision": "No complete code or query timings. Separate groups added little."
+  },
+  {
+    "trial": "Parent masks",
+    "scope": "v15, 3.4 GB input, payload model",
+    "result": "Pair intersections saved 28% ordinary and 17.5% ranked. Parent masks cost 27.5% and 16.8% before directories. Hashed pairs or character masks saved at most 1.6% net.",
+    "decision": "Drop."
+  },
+  {
+    "trial": "Coarser trigram classes",
+    "scope": "v15, 1.64 GB",
+    "result": "Digit grouping raised numeric p95 4.9–23.6×. Punctuation alone raised short p95 1.6× and mixing both raised numeric p95 5.9×. Shared or pair keys saved up to 6.4% overall at 3.6–27.9× short p95.",
+    "decision": "All 262,144 class triples and 3,906 checks agreed. Reject on tail cost."
+  },
+  {
+    "trial": "Flat posting tiles",
+    "scope": "v15, 2.4–2.98 GB input, isolated",
+    "result": "Fixed 256 or 1,024-key bins cut ordinary wall from 5.54 s with growing vectors to ≈3 s. Original won at 16 workers. Vector packing with 1,024 keys cut ordinary and ranked CPU 26.17 → 16.50 and 44.90 → 28.98 s.",
+    "decision": "Files identical. Allow 160 MiB virtual space per worker per writer."
+  },
+  {
+    "trial": "Tile scale test",
+    "scope": "v15, 3.99–10.29 GB, complete builds",
+    "result": "At 32 and 48 workers, 256-key tiles cut 52.57 → 50.86 and 86.61 → 84.27 s. At 64 workers vectorized 1,024-key tiles took 89.31 vs 89.13 s. CPU fell 2.6–4.5%.",
+    "decision": "Both files and all answers matched. Wall benefit varied."
+  },
+  {
+    "trial": "Posting output layout",
+    "scope": "v15, 3.27–5.72 GB input, isolated",
+    "result": "Parallel offsets, reused buffers and 8 MiB ranges cut combined CPU 74.6 → 71.3 s. Mapped buffers and early codec decisions cut 55.2 → 50.6 CPU s but raised wall 8–26%.",
+    "decision": "Identical bytes across cardinalities 1–4,096. Skip mapped buffers."
+  },
+  {
+    "trial": "Sparse transpose",
+    "scope": "v15, 4.41–5.80 GB input, isolated",
+    "result": "Active bits, full scans and dirty lines reduced combined writer CPU from 133.2 to ≈68–72 s on the larger input. Split sparse ordinary and full ranked scans took 4.41 and 6.43 s vs 5.51 and 7.05 s.",
+    "decision": "Identical files. Vector scatter and early bit counts added little."
+  },
+  {
+    "trial": "Transpose in full builds",
+    "scope": "v15, 10.70 GB, 64 workers",
+    "result": "Active bits took 90.08 s and split scans 89.48 s vs 91.22 s. CPU fell 2.6–3%.",
+    "decision": "Both digests and 2,576 checks agreed. Small wall effect."
+  },
+  {
+    "trial": "SIMD anchor tags",
+    "scope": "v15, 1.27 GB",
+    "result": "16-lane tags with 24-byte keys cost 1 MB more but took 0.85–0.87× aggregate median lookup time. 20 and 16-byte tags took 0.91× and 1.01×.",
+    "decision": "Scalar ties and crossings agreed. Requires reader support."
+  },
+  {
+    "trial": "Anchor directory limits",
+    "scope": "v15, 2.08 GB",
+    "result": "Larger buckets saved 16–24 MB at 22–24% more lookup time. Capping positions at 256, 128 or 64 saved 18–43 MB. Two shortest caps raised worst p95 8–9× and changed 12 optional counts each.",
+    "decision": "Reject despite correct top IDs and requested counts."
+  },
+  {
+    "trial": "Direct anchor reads",
+    "scope": "v15, 3.67 GB input, isolated",
+    "result": "Direct reads, frequency caching and less duplicate suppression cut CPU 37.5 → 36.2 s and elapsed 2.64 → 2.58 s. Radix regrouping added little.",
+    "decision": "Ten exact files. Direct reads supplied most savings."
+  },
+  {
+    "trial": "Word shapes and longest runs",
+    "scope": "v15, 3.26–8.86 GB input, isolated",
+    "result": "Paired masks, direct reads and static spans cut CPU 29.00 → 22.94 s. At larger scale 24 workers cut wall 14.51 → 10.73 s but 48 took 13.82 vs 13.55 s.",
+    "decision": "Both files identical. Static spans risk imbalance."
+  },
+  {
+    "trial": "Pattern extraction",
+    "scope": "v15, 3.86 GB input, isolated",
+    "result": "512 hash groups cut sorting and counting 156 → 70 ms. Reused buffers and incremental hashing brought total 0.73 → 0.65 s at 32 threads and 0.76 → 0.68 s at 16.",
+    "decision": "Eight identical outputs."
+  },
+  {
+    "trial": "Compatible builder combination",
+    "scope": "v15, 6.96 and 13 GB",
+    "result": "Posting tiles, direct anchors, masks and patterns beat the fastest small control by 1.3–2.5 s. At 13 GB CPU fell 2.8% and wall only 0.3%. Halving shape and pattern workers was inconclusive.",
+    "decision": "Six files and 2,576 answers matched. Halving eligible set directories separately estimated at ≈0.25% overall."
+  },
+  {
+    "trial": "Central seed minimizers",
+    "scope": "v15, 119 orders screened on 43 MB, paired tests up to 9.98 GB",
+    "result": "18–24 byte keys cut 394 MB to 255–324 MB. At 9.98 GB central 24 saved 0.7% overall and 5.3% RAM time with warm disk near neutral. Central 22 saved 1.13% but slowed 47-byte RAM probes 7%.",
+    "decision": "3,840 paired requests agreed. Check short-pattern tails."
+  },
+  {
+    "trial": "Central seed shortcuts",
+    "scope": "v15, 2.21 and 10 GB",
+    "result": "Shared-window minimum shortcut was within noise. Wider 8-byte seeds saved 349 vs 321 MB for 4-byte seeds on 10 GB but slowed 47-byte RAM queries 7–13%. With 4-byte seeds RAM p99 rose 13–17%.",
+    "decision": "Optional counts agreed. Avoid wider seeds."
+  },
+  {
+    "trial": "Projected anchors",
+    "scope": "v15, 2.38 and 10.65 GB",
+    "result": "Across 4 or 8-byte seeds and 22–28 byte keys, 4-byte seeds projected to 26-byte keys took 0.92× RAM and 0.91× warm disk on the small slice. At scale saved 383 MB, 0.73% overall. RAM p99 rose 6–7%.",
+    "decision": "3,720 paired probes and 2,176 checks agreed at scale. Retain legacy reading."
+  },
+  {
+    "trial": "Routing prefix suppression",
+    "scope": "v15, 3.52–4.38 GB input, isolated",
+    "result": "Suppressing repeated prefixes barely changed CPU. Local caching raised it to 109–117 s from ≈104 s. Static spans took 11.61 vs 7.28–9.11 s. Dynamic ranges and half-size retries gave little.",
+    "decision": "All digests matched. Test fewer regions."
+  },
+  {
+    "trial": "Wider routing transfers",
+    "scope": "v15, 9.85 GB input isolated and 7 GB text integrated",
+    "result": "512 regions and 2,048-word transfers cut isolated wall ≈9.63 → 7.75 s with ≈1% CPU change. Combined builders saved 2% excluding preparation. Adding tiled output lost that advantage.",
+    "decision": "Seven identical files and 2,576 checks. Preparation varied 1.25–62 s."
+  },
+  {
+    "trial": "Word writer optimizations",
+    "scope": "v15, 2.45–5.42 GB input, isolated",
+    "result": "Paired boundaries and vocabulary estimates cut ≈2.69 → 2.54 s. 12-byte temporary posts cut ≈4.17 → 3.60 s. Keeping ranks, vector scores and reciprocal division cut CPU ≈54 → 48.5 s but raised wall ≈5.9 → 11.23 s.",
+    "decision": "Both files matched. Larger buffers, smaller buckets and parallel writes added little."
+  },
+  {
+    "trial": "Compact word directories",
+    "scope": "v15, 3.21–4.04 GB",
+    "result": "14-zone records saved 29 of 766 MB at 1.5–1.6% extra RAM time. Scaled offsets saved 39.4 vs 34.3 MB on the larger slice with paired costs within 1% of baseline.",
+    "decision": "1,960 requests matched. Recheck padding and large zone counts."
+  },
+  {
+    "trial": "Rare word sharing",
+    "scope": "v15, 4.48 GB input estimate and 2.37–9.45 GB text tests",
+    "result": "Estimated 39 MB savings on 224 MB of rare lists. One-hop sharing saved 25.3 of 571 MB. Combined compression saved 175 MB in 47.3 GB, but warm disk singleton queries slowed 19%.",
+    "decision": "Independent decoding passed. Extra cold reads unresolved."
+  },
+  {
+    "trial": "Combined table upgrade",
+    "scope": "v15 to v16 candidate, 2.42 and 9.78 GB",
+    "result": "Small builds fell 38.91 → 35.23 s. At 64 cores in both orders, 76.99 → 75.92 s, 3,781 → 3,623 CPU s and 47,662 → 47,339 MB.",
+    "decision": "Six unchanged files and 1,680 results matched. Old and new anchor oracles and 492 million postings passed."
+  },
+  {
+    "trial": "Verify once before forking",
+    "scope": "Pre-v16, 49.74 GB, 16 local processes, warm launch plus literal",
+    "result": "Median RAM fell 21.83 → 2.71 s and disk 1.836 → 0.900 s. Passive waits alone took 19.83 and 1.70 s. First regex instead took 2.95 and 1.24 s with sharing.",
+    "decision": "Only for fork-safe applications owning workers. Excludes interpreter startup and teardown."
+  },
+  {
+    "trial": "Bounded independent opening",
+    "scope": "Pre-v16, 2.95 and 49.74 GB, 16 processes",
+    "result": "Small RAM and disk launches fell 4.26 → 1.71 and 0.370 → 0.166 s. Full regex launch fell 22.58 → 21.81 and 1.92 → 1.66 s. Solo disk stayed 0.525 s.",
+    "decision": "8,392 forks and 494 damage cases passed. CPU fell more consistently than elapsed time."
+  },
+  {
+    "trial": "Persisted bounds and offsets",
+    "scope": "Pre-v16, 49.74 GB",
+    "result": "Scaled offsets saved only 138 of 11,945 MB after padding. Grouped deltas saved 389 MB. With stored bounds, 16 disk opens plus regex fell 1.593 → 1.163 s but paired ranking slowed 3.4% RAM and 2.8% disk.",
+    "decision": "1,960 queries matched. Keep bounds separately and finalize headers before rank identifiers."
+  },
+  {
+    "trial": "Optional BM25 bounds",
+    "scope": "Pre-v16, 49.74 GB",
+    "result": "14.5 MB of bounds avoided rescanning over 1 GB per open. Isolated writer fell 28.71 → 26.20 s and 16 disk openers plus regex 2.043 → 1.844 s.",
+    "decision": "Two independent checks covered 22,642 rows. Original postings identical and corruption rejected on smaller tests."
+  },
+  {
+    "trial": "Compressed opening arrays",
+    "scope": "Pre-v16, 49.74 GB",
+    "result": "Byte planes with zero-frame omission cut logical size 1,433 → 153 MB and allocated 591 → 153 MB. Disk memory fell ≈0.8 GB per worker. Combined with bounds, 16 disk opens plus regex fell 2.066 → 1.536 s.",
+    "decision": "225 arrays checked bytewise. Expanded RAM arrays become private."
+  },
+  {
+    "trial": "Opening compatibility and eviction",
+    "scope": "v16 candidate, 4.16 and 3.69 GB inputs",
+    "result": "After advisory eviction 16 disk opens plus regex fell 0.384 → 0.310 s for bounds, 0.392 → 0.379 s for packing and 0.381 → 0.279 s for both. Separate build took 33.30 vs 32.92 s.",
+    "decision": "Cross-version checks, malformed data, 7,432 forks and 494 damaged segments passed. No build speed claim."
+  },
+  {
+    "trial": "Combined open and cache ownership",
+    "scope": "v16 candidate, 49.74 GB and 9.15 GB follow-up",
+    "result": "16 disk opens plus regex fell 1.824 → 1.462 s while RAM rose 18.76 → 19.28 s. Ranking changed sign on repetition. Vector vs pointer ownership on identical files took 0.996× RAM and 0.999× warm disk.",
+    "decision": "Differences within 1% on follow-up. Retain pointers."
+  },
+  {
+    "trial": "Alternative anchor cover",
+    "scope": "v16 candidate, anchor component",
+    "result": "Greedy locations saved 6.4% at 4% extra RAM time. Graph cover estimated ≈9% potential with ≈3× the fallbacks.",
+    "decision": "Avoid more fallback work."
+  },
+  {
+    "trial": "Key aliases and bitmap alternatives",
+    "scope": "v16 candidate, posting components",
+    "result": "Merging middle digits saved ≈10% at 2% more RAM time. XOR folding saved 36% ordinary and 43% ranked at 22% RAM and 16% disk penalties. Learned aliases saved 6–7% at ≈5% cost.",
+    "decision": "Dictionary and temporal XOR models saved 2–5%, Elias–Fano under 1%. Activity ordering estimated 12% before permutation and scan costs."
+  },
+  {
+    "trial": "Rank caps and planning",
+    "scope": "v16 candidate, 12 GB, 1,320 requests",
+    "result": "Caps of 65,536, 32,768 and 16,384 saved 2.0%, 3.7% and 5.0% overall but increased ordinary rank time 10%, 31% and 71%. Separating planner estimates brought mixed costs to 0.95–1.03× with outliers above 100×.",
+    "decision": "Answers matched. Do not choose by aggregate latency alone."
+  },
+  {
+    "trial": "Full-segment cap transfer",
+    "scope": "v16 candidate, 170 and 218 GB indexes",
+    "result": "65,536 cap cut isolated writer 35.5 → 20.1 s and saved 4.45% overall on one segment. Another saved 6.72 GB but built 3.4% slower. Filtered ranking rose 78% RAM and 51% disk.",
+    "decision": "1,416 answers agreed on second segment. Reject. Adding coarse parts elsewhere still produced outliers above 34 ms."
+  },
+  {
+    "trial": "Ranked part widths",
+    "scope": "v16 candidate, 12 GB",
+    "result": "Uniform 8–128 KiB parts saved 23–69% of ranked postings at 4–40% more RAM time. Keeping 4,096 fine then 32 KiB saved 47.7% with one request over 5×. Keeping 32,768 fine then 128 KiB saved 31.9% with no doubling.",
+    "decision": "Cap plus coarse tail saved 4.5% overall at ≈10% extra latency. Keep every rank."
+  },
+  {
+    "trial": "Two versus three ranked tiers",
+    "scope": "v16 candidate, independent development slices",
+    "result": "4 KiB through rank 8,192 then 16 KiB saved 2.36–2.44% overall. A 57.81 GB index fell to 56.40 GB at 0.75% extra build time and 2.1–3.5% extra mixed latency. Three tiers saved 2.51% on another slice.",
+    "decision": "1,728 oracle checks and legacy reads passed. Prefer two tiers. Adaptive timeout and prefetch mixed."
+  },
+  {
+    "trial": "Singleton trigram proof",
+    "scope": "v16 candidate, 1,752 probes including 320 targeted cases",
+    "result": "Certified three-byte literals cut combined time to 0.879× RAM and 0.863× warm disk. Numeric single and conjunction costs fell to 0.477× and 0.444×.",
+    "decision": "2,088 oracle checks passed. Narrow benefit for ordinary traffic."
+  },
+  {
+    "trial": "Shared ranked tails",
+    "scope": "v16 and v17 candidates, isolated. v17 used 1.14 GB",
+    "result": "Initial union saved 42–81% of ranked postings at 7–23% more latency. Rank bands and aliases saved 1.59–2.11% overall with 8,192 fine ranks. Removing aliases saved 1.65% and 32,768 fine ranks erased savings.",
+    "decision": "14,550 model and 43,740 paired executions agreed. Only 5–11 requests per mode finished on shared path and those slowed 1.35–3.03×."
+  },
+  {
+    "trial": "Skip redundant columns",
+    "scope": "v16 candidate, 581 MB–1.26 GB, isolated",
+    "result": "Skipping query tables cut ranked build 1.861 → 1.709 s and routing 2.400 → 2.191 s. Vector score maxima plus skipped tables cut routing 4.421 → 3.767 s on short events and 4.876 → 4.702 s elsewhere.",
+    "decision": "Exact files. Reverse peak lists raised CPU 4.8%."
+  },
+  {
+    "trial": "Routing hash reuse",
+    "scope": "v16 candidate, isolated",
+    "result": "Larger local cache cut updates 1,575 → 1,435 million with flat CPU. Stretch sizes, shared cache sizing and grouped appends helped little. Compact fresh keys saved ≈2–3% CPU. Reusing 256-byte blocks plus column changes took 0.89× wall and 0.956× CPU.",
+    "decision": "Existing opening arrays also passed at 0.904× wall. Avoid attributing combined gains to hashing alone."
+  },
+  {
+    "trial": "Routing stores",
+    "scope": "v16 candidate, simulated large regions",
+    "result": "Prefetch 32 positions ahead cut 4.74 → 4.25 s and 33.60 → 30.34 CPU s. Second redistribution lost to direct stores.",
+    "decision": "Changing region count also changes contention. Small-input follow-up showed no extra gain."
+  },
+  {
+    "trial": "Weighted shape partitions",
+    "scope": "v16 candidate, isolated across four slices",
+    "result": "Text bytes plus 128 bytes per event took 0.685–0.986× wall. Equal events took 0.947× on one slice. 512-byte allowance did not transfer. Largest first plus vector runs reached 0.646–0.668× on one sample.",
+    "decision": "164,912 checks passed. Prefer generic weighted ranges. In-place reuse and repeat caching added little."
+  },
+  {
+    "trial": "Column and shape integration",
+    "scope": "v17 development, 8 cores, both orders",
+    "result": "1.14 GB build used 0.982× wall and 0.965× CPU. Separate 1.80 GB build also reusing hashes took 0.992× wall and 0.996× CPU with 5.2% higher peak.",
+    "decision": "Four identical files and full checks. Small effect. Different inputs prevent isolating hash reuse."
+  },
+  {
+    "trial": "Inverse aliases and fixed abort",
+    "scope": "v17 candidate, 12 GB",
+    "result": "Inverse map cost 10 MB and rare sums stayed 1.020× RAM and 0.995× warm disk. Permutes helped little. Aborting after 8,192 misses cut rare sums to 0.534× and 0.671× but 10 and 15 requests slowed over 5×.",
+    "decision": "Reject fixed cutoff."
+  },
+  {
+    "trial": "Ranked verification budget",
+    "scope": "v17 candidate, 12 GB, 1,452 queries",
+    "result": "Streamed rows plus fine recheck took 0.772× RAM and 0.858× warm disk on rare requests. Inside-zone deadline alone took 0.843× and 0.887×. Together 0.607× and 0.743×. Alias memoization mixed.",
+    "decision": "424 forced interruptions left no partial answers. 4,356 paired executions and 10,206 oracle checks agreed."
+  },
+  {
+    "trial": "Restrict fallback to small result sets",
+    "scope": "v17 candidate, 11.5 GB independent transfer",
+    "result": "Initial rare sums were 0.553× RAM and 0.684× disk but three deep disk requests doubled. Limiting deadline to byte scores and at most 64 results gave 0.527× and 0.678× rare and ≈1.01× deep.",
+    "decision": "34,560 paired checks and 11,808 oracle cases agreed. Narrow run omitted 304 exclusion controls."
+  },
+  {
+    "trial": "Impossible ranked literals",
+    "scope": "v17 candidate, 304 targeted exclusions",
+    "result": "139 contradictions dropped from 6,990 to 0.98 ms summed RAM and 7,542 to 2.02 ms warm disk. Other cases rose 0.7% and 6.5%.",
+    "decision": "37,600 paired checks passed. Later 1,024-pair guard passed 12,528 synthetic checks. Timings precede guard and overrepresent shared prefixes."
+  },
+  {
+    "trial": "Set payload reuse",
+    "scope": "v18 candidate, development slice, 841 MB of sets",
+    "result": "Larger sharing windows, raw references and grouping subtrees cut set size 840.85 → 836.85 MB, just 0.038% overall. Targeted latency ratios were 0.998 RAM and 1.006 warm disk.",
+    "decision": "All active zones, 900 row probes and 8,250 paired checks per mode agreed. Avoid larger buffers."
+  },
+  {
+    "trial": "Set depth and alias estimates",
+    "scope": "v18 candidate, bounded cost model before deduplication",
+    "result": "Removing depth limits reduced modeled residuals 706 → 514 MB. Trying 16 matching aliases per string reached 513 MB. With fixed levels aliases saved only 0.3 MB.",
+    "decision": "Depth mattered more than aliases. Unbounded references remain an estimate."
+  },
+  {
+    "trial": "Set subtree reassignment",
+    "scope": "v18 candidate, depth capped at three",
+    "result": "Moving whole subtrees saved 5.36% of sets and 0.426% overall. Common queries slowed 12.6% RAM and 6.2% warm disk. Higher depth penalties only partly helped.",
+    "decision": "Single-parent dynamic programming produced larger files without exchanges. Retain initialization."
+  },
+  {
+    "trial": "Protect frequent sets",
+    "scope": "v18 candidate, 4.21 GB, 1,650 paired requests",
+    "result": "Restricting reassignment to fewer than one quarter through one sixty-fourth of events saved 0.346–0.451% overall but added 3.4–5.7% query time. Caching after four views alone raised RAM 2.9% and with a stricter exchange raised it 7.5%.",
+    "decision": "87.5 million zones and 13.37 billion memberships checked per exchange arm. Avoid cache."
+  },
+  {
+    "trial": "Inherit equal membership counts",
+    "scope": "v18 candidate, 4.21 GB and separate slice",
+    "result": "Inheriting counts saved 0.327% overall and reconstructing modes reached 0.417%, cutting sets 1,449 → 1,382 MB. Paired totals within 0.5%. Count inheritance alone saved 0.242% on another slice.",
+    "decision": "Two decoding paths and 900 row checks agreed. Keep the graph unchanged."
+  },
+  {
+    "trial": "Inheritance with subtree changes",
+    "scope": "v18 candidate, 4.21 GB",
+    "result": "Also reassigning sets below 1/1,024 of events saved 0.502% overall at under 1% more time. Raising the threshold to 1/256 saved 0.684% at ≈2.9% higher costs.",
+    "decision": "Avoid the graph complexity for limited incremental savings."
+  },
+  {
+    "trial": "Exception-coded word gaps",
+    "scope": "v18 candidate, 5.10 GB, 1,680 ranked requests",
+    "result": "Exceptions alone cut words 1,091 → 1,045 MB. Scaled offsets reached 996 MB. Singleton and sparse slot codes reached 937 MB, saving 0.817% overall. Paired totals within 1%.",
+    "decision": "Independent checks covered 879,180 blocks. Sparse slot codes lost 4% throughput on another slice."
+  },
+  {
+    "trial": "Rare-list aliases with exceptions",
+    "scope": "v18 candidate, independent 5.21 GB slice",
+    "result": "Blocks and scaled offsets saved 0.553% overall. Aliasing lists of at least 24 bytes reached 0.622%, all profitable lists 0.711%, and adding sparse slots 1.021%. Paired RAM and warm disk ratios 0.98–1.01.",
+    "decision": "Keep simpler blocks. Cold alias reads remain unmeasured."
+  },
+  {
+    "trial": "Combined scaled word and inherited set layout",
+    "scope": "v18 candidate, 8.29 GB, bracketed full build",
+    "result": "Index fell 29.866 → 29.603 GB, saving 0.881%. Build took 118.8 s vs 115.0 and 118.3 s. Ranked totals 1.033× RAM and 0.958× warm disk. Boolean totals 1.004× and 0.984×.",
+    "decision": "All words and 148 million zones agreed. Scaled offsets revert to 32 bits on eight of nine full development segments."
+  },
+  {
+    "trial": "Grouped word offsets and gap exceptions",
+    "scope": "v18 candidate, two complete development segments, isolated writers",
+    "result": "14 local offsets per base cut 11.960 → 11.305 GB on 49.74 GB of text and 8.812 → 7.978 GB on 45.65 GB. Total 20.772 → 19.284 GB, down 7.16%. Directories saved 708 MB and gaps 780 MB.",
+    "decision": "Both orders reproduced exact sizes. Independent checks covered 82.8 million active zones, 17.2 million blocks, 128.7 million rare lists and 216 million singletons."
+  },
+  {
+    "trial": "Grouped writer timing replication",
+    "scope": "v18 candidate, 95.39 GB, 289 million events, isolated words and ranks",
+    "result": "Control first took 66.68 → 68.26 s summed. Candidate first took 82.04 → 76.95 s relative to its control. Mean 74.36 → 72.60 s with CPU rising 1,283 → 1,293 s.",
+    "decision": "Opposite signs across allocations. No reliable speed gain. Excludes staging, verification and queries."
+  },
+  {
+    "trial": "Grouped words plus inherited sets",
+    "scope": "v18 candidate, 6.42 GB, bracketed full build",
+    "result": "Index fell 24.092 → 23.884 GB, saving 208.4 MB or 0.865%. Words saved 113.9 MB, sets 94.3 MB and checksums 0.2 MB. Build took 76.31 s vs 73.70 and 76.04 s. Boolean ratios 1.003 RAM and 0.993 warm disk.",
+    "decision": "All words, 123.6 million zones, record mappings and 900 row probes matched. Experimental format needs versioning and migration."
+  },
+  {
+    "trial": "Grouped lookup replication",
+    "scope": "v18 candidate, 6.42 GB, three runs with 1,680 ranked requests",
+    "result": "14-zone ratios ranged 0.975–1.078 RAM and 0.952–1.091 warm disk. Unchanged repeats spanned 0.909–1.054 and 0.953–1.044. Aligned groups of 16 saved only another 1 MB at 1.057× and 1.069×.",
+    "decision": "Scores, order and frequencies agreed. Query impact unresolved. Full segments tested writer outputs only."
+  },
+  {
+    "trial": "Combined layout stress checks",
+    "scope": "v18 candidate, synthetic scaled and grouped layouts",
+    "result": "Each exercised 31,744 blocks including 15,503 partial exception blocks and 1,254,024 set zones. Grouped checks included 74,620 active records, ten maximum offsets, 29,232 objective changes and 944 ordered batches.",
+    "decision": "Address and undefined behavior checks passed with alignment and leak diagnostics disabled. No full-corpus projection."
+  }
+]
