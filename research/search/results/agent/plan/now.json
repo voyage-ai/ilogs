@@ -1,5 +1,5 @@
 {
- "as_of": "2027-01-01 16:34",
+ "as_of": "2027-01-01 16:51",
  "running": [
   {
    "id": "rows19",
@@ -13,13 +13,6 @@
    "work": "Smaller text, and repeats across segments (Claude)",
    "about": "Find what makes the slowest searches on shared text slow. Measure how the share of repeated passages grows from 50 to 432 GB of logs, and whether sessions should be placed so that repeats meet in one segment.",
    "files": "builders/archive.hpp, index/shelf.hpp, meta.zst",
-   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
-  },
-  {
-   "id": "sort19",
-   "work": "Less CPU time for sorting, rows and frequent strings (Claude)",
-   "about": "The program build2 takes 15,100 of the 22,400 CPU seconds of a 50 GB build. Profile it on long and on short repeated events, then save work on repeats.",
-   "files": "builders/build2.cpp, heavy.hpp, rows_table.hpp, row_pass.hpp",
    "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   },
   {
@@ -78,6 +71,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Jan 1, 16:55",
+   "finding": "<b>A shorter wall time for the sort, with about the same CPU time.</b> In a 50 GB build fewer than 20 of 88 threads were busy for about 90 s of the program build2. With these waits removed, build2 takes 8 to 14% less time on segments 0, 2, 3 and 5, and the whole build of segment 0 takes 327 instead of 357 s (two builds each). CPU time of the whole build is 1% lower, within the noise. Peak memory and index size stay. An invented log of runs of one byte takes 2% longer.",
+   "then": "Six patches wait for v19, in exp/keep_notes/r9/sort. The timings had up to three more changes in, which were dropped since, so the set is timed again together with the patches of the other steps. The goal, 25% less CPU or 20% less time, was missed."
+  },
   {
    "when": "Jan 1, 16:40",
    "finding": "<b>The build steps beside the sort take 13 to 21% less CPU time.</b> Segments 0, 3 and 5 of the 1 TB, one pair of builds each, 88 threads. The whole build takes 5 to 8% less CPU time, and its wall time changes by 1 to 3%. Most comes from the log reader (processes share what they learned about a form of event), the patterns, the scores and a lower compression level for metadata, which adds 0.01 to 0.04% to the index. 15,860 searches gave equal answers in memory and from disk. Two medians from disk rose by 3.8 and 4.5%. Two builds of the same code differed by up to 3.9%.",
