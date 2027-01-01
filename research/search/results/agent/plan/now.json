@@ -1,72 +1,50 @@
 {
- "as_of": "2026-12-30 18:58",
+ "as_of": "2027-01-01 12:51",
  "running": [
   {
-   "id": "v16",
-   "work": "Integrate and verify v16 (Codex)",
-   "about": "Combine the pending work with the released expression scheduler. Verify the cases that forced the last v15 repair. Test lower peak memory, faster builds, compact rows and overlap handling together.",
-   "files": "Main search code and tests. Separate CPU jobs for candidate builds, validation and fresh log samples.",
-   "state": "In progress through December 31, 2026 at 22:35 ET. Compare with released v15 on the same node, check answers independently and reserve new data for the final comparison."
+   "id": "lists19",
+   "work": "Event lists shared between files (Claude)",
+   "about": "sets, grams, words, listed, best, shapes and patterns take 1.1 of 3.5 TB per TB of logs. Measure how often a list of one file equals, or nearly equals, a list of another, and store it once.",
+   "files": "builders/sets.cpp, grams.cpp, words.cpp, listed_file.hpp and their readers",
+   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   },
   {
-   "id": "build12",
-   "work": "Build time and size of full segments (Codex)",
-   "about": "Full builds against merge44. Suffix order, row recovery, postings, text storage and frequent-string sets. Check search by length and frequency. Separately test a vector scan for counts of repeated byte classes on generated inputs and development logs.",
-   "files": "Main for v16. Isolated copies for comparisons against the released v15.",
-   "state": "Two complete builds per version on 49.74 GB. The v16 candidate averaged 289 s against 306 s, 212.9 against 230.7 GB. All requested answers agreed. Investigating the increase in peak memory and latency for alternatives."
+   "id": "rows19",
+   "work": "Smaller map from rows to events (Claude)",
+   "about": "rows.bin takes 567 GB per TB, the lookup tables beside it about as much. Which rows are ever read, longer references between rows, and a smaller table for strings of 24 bytes and more.",
+   "files": "index/rows.hpp, anchors.hpp, rows_table.hpp, anchor.cpp",
+   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   },
   {
-   "id": "overlap12",
-   "work": "Builds of logs with many overlapping passages (Codex)",
-   "about": "Time each stage on 8 and 12 MB of windows from one text, isolate the expensive operation and check how much overlap occurs in development logs.",
-   "files": "Private build12 worktree, synthetic inputs and development logs only",
-   "state": "Shared paths and event lists on 12 MB of overlapping windows cut 81 s to 2.1 s and 572 MB to 75 MB. No space savings on fixed duplicate passages. Exact checks passed on four generated inputs."
+   "id": "text19",
+   "work": "Smaller text, and repeats across segments (Claude)",
+   "about": "Find what makes the slowest searches on shared text slow. Measure how the share of repeated passages grows from 50 to 432 GB of logs, and whether sessions should be placed so that repeats meet in one segment.",
+   "files": "builders/archive.hpp, index/shelf.hpp, meta.zst",
+   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   },
   {
-   "id": "open16",
-   "work": "Open a segment from many processes",
-   "about": "Keep every checksum check. Compare passive waiting, fewer threads while opening, and one verified open before starting workers.",
-   "files": "Private tests based on the combined v15 repair and handoff",
-   "state": "16 workers on 49.74 GB. Coordinated startup looks promising. Check independent processes and the first search separately."
+   "id": "sort19",
+   "work": "Less CPU time for sorting, rows and frequent strings (Claude)",
+   "about": "The program build2 takes 15,100 of the 22,400 CPU seconds of a 50 GB build. Profile it on long and on short repeated events, then save work on repeats.",
+   "files": "builders/build2.cpp, heavy.hpp, rows_table.hpp, row_pass.hpp",
+   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
+  },
+  {
+   "id": "steps19",
+   "work": "Less CPU time for all other build steps (Claude)",
+   "about": "Routing, words, shapes, anchors, trigrams, scores and the log reader take 7,300 CPU seconds. Compute equal events once, and read the text less often.",
+   "files": "builders/route.cpp, words.cpp, shapes.cpp, scores.py, fields.py, prepare.py",
+   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
+  },
+  {
+   "id": "node19",
+   "work": "Most TB per node and hour (Claude)",
+   "about": "From compressed logs to checked index files: scaling of one build with threads, memory at the peak, a driver for many segments, and the right size of a segment.",
+   "files": "builders/segments.py, add.py, memory of build2",
+   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   }
  ],
- "waiting": [
-  {
-   "work": "Values and ids in the survey",
-   "why": "done, in exp/r8/next: ids are asked of the index before the survey says that one session alone states them; logs without times are judged where sessions overlap; the deep survey of 1.72 M events takes 18 instead of 33 to 37 s",
-   "files": "audit.py, audit_values.py"
-  },
-  {
-   "work": "Expressions with counted gaps",
-   "why": "done, in exp/r8/next: a[^x]{900}b on one event of 10 MB takes 4 ms instead of 26 s. It is a guard: usual expressions do not gain. Showing where such a match lies takes 13 ms instead of 31 s",
-   "files": "query/regex/gaps.hpp"
-  },
-  {
-   "work": "Table of counts: one segment after the other",
-   "why": "done, in exp/r8/next: 2.7 instead of 9.6 GB of memory for 6 segments, 30.5 instead of 26.7 s",
-   "files": "search.py"
-  },
-  {
-   "work": "Smaller index for small segments",
-   "why": "done, in exp/r8/next: 100 KB of logs take 1.3 MB instead of 5.4 MB, 1 MB takes 5.5 MB instead of 9.4 MB, and 300 small segments open in 0.16 s instead of 0.42 s",
-   "files": "grams.cpp, small segments only"
-  },
-  {
-   "work": "Sessions that go on in a later segment",
-   "why": "done, in exp/r8/next: near, read, sessions and the survey tie calls to results over segments",
-   "files": "audit.py, audit/near.hpp"
-  },
-  {
-   "work": "More than 5,000 open segments in one process",
-   "why": "done, in exp/r8/next: 5,000 segments open in 7.2 s from memory",
-   "files": "core/files.hpp"
-  },
-  {
-   "work": "Searches that go on while a merged segment is opened",
-   "why": "tested, but it changes much of how an index is opened",
-   "files": "search.py, python/"
-  }
- ],
+ "waiting": [],
  "free": [
   {
    "work": "5. The survey: first statements without times, and many small segments",
@@ -107,9 +85,33 @@
   {
    "work": "Better labels for the classifiers",
    "start": "people or an LLM judge 1,000 results"
+  },
+  {
+   "work": "Searches that go on while a merged segment is opened",
+   "start": "tested, but it changes much of how an index is opened. Files: search.py, python/"
   }
  ],
  "findings": [
+  {
+   "when": "Jan 1, 12:50",
+   "finding": "<b>Where the cost of 50 TB lies, from v18 on 1 TB.</b> The index takes 3.47 times the text: 29% is the text itself, 31% lists of events, 29% the map from rows to events and its lookup tables. Builds take 117 CPU hours per TB, two thirds of it in sorting, rows and frequent strings. Calculated in line with the size, 50 TB need 173 TB of disk and 5,900 CPU hours.",
+   "then": "The six steps in Table 20 each take one of these parts."
+  },
+  {
+   "when": "Dec 31, 23:48",
+   "finding": "<b>Two builds side by side on 112 CPUs give 24% more logs per hour than one after the other,</b> for 558 instead of 362 GB of memory. Keeping the unpacked logs in memory saves 36% of the reading step, but under 1% of a full build.",
+   "then": "Report 01 has the tables."
+  },
+  {
+   "when": "Dec 31, 23:35",
+   "finding": "<b>Sharing repeated passages of the text saves 7.8% of the index but makes the slowest searches slower:</b> p99 32% up on a warm disk and 31% up on a cold one.",
+   "then": "Not in v18. What makes them slow is looked into now."
+  },
+  {
+   "when": "Dec 31, 23:15",
+   "finding": "<b>v16, v17 and v18 are out (Codex).</b> On 50 GB the index went from 230.7 GB with v15 to 211.9, 192.8 and 185.4 GB, and builds from 301 to 281 s, in paired runs on different nodes. v18 on 1 TB: 3.52 TB, 4.5% less than v17, all answers equal. Cold searches with two strings or a filter take 26 to 29% longer than with v17.",
+   "then": "Report 01 has the tables. Older indexes must be built again."
+  },
   {
    "when": "Dec 30, 14:40",
    "finding": "<b>Opening the 50 GB index in 16 processes at once: 19 s each with v15, 5.7 s with v14.</b> With ram=False 6 to 8 s and 0.6 to 0.8. Files in memory, two and three rounds. One process alone: 1.7 s with v15, 2.8 and 5.9 with v14; with ram=False 0.34 to 0.78 and 0.18 to 0.58. Slow calls in the benchmark: 51 of 5,700 with v15, 8 of 1,900 with v14. Of the CPU time, 9 to 24 s per process are spent in the operating system and 3 in our code.",
@@ -299,11 +301,11 @@
  "handover": [
   {
    "what": "Where the code is",
-   "how": "Codex is integrating v16 on main. The staging copy at <code>/data20/chandan.singh/fast-search/exp/r8/next</code> predates the last v15 repair. It stays unchanged as a reference. Below, exp/ is short for <code>/data20/chandan.singh/fast-search/exp/</code>."
+   "how": "v18 is on main (Codex, Dec 31). <code>exp/r9/base</code> is a compiled copy of it, and each running step has its own copy beside it. <code>exp/r9/BRIEF.md</code> says what was tried and how results are judged. Below, exp/ is short for <code>/data20/chandan.singh/fast-search/exp/</code>."
   },
   {
    "what": "Add a change to it",
-   "how": "<code>tools/join.sh PATCH \"TEST ARGS\" ...</code> applies a patch to a copy, compiles it on a node, runs the tests named and only then changes <code>next</code>. Two patches that passed alone broke the survey together, so run the tests of both."
+   "how": "Old layout (<code>exp/r8/next</code>), kept as a reference only. Patches of round 9 are made against <code>exp/r9/base</code>."
   },
   {
    "what": "All tests",
@@ -319,7 +321,7 @@
   },
   {
    "what": "Patches not joined yet",
-   "how": "Builds with 188 instead of 319 GB of memory (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/halfmem</code>). Measured on a version before v15, which itself needs 305 to 316 GB. Of its ten patches 1, 2, 4 and 5 apply to v15, the others clash in places; nothing is compiled. An index that opens without reading its files (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/wall/open</code>, only one small log so far)."
+   "how": "Being ported to v18 by the last step of Table 20: builds with 188 instead of 319 GB of memory (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/halfmem</code>). Measured on a version before v15, which itself needs 305 to 316 GB. Of its ten patches 1, 2, 4 and 5 apply to v15, the others clash in places; nothing is compiled. An index that opens without reading its files (<code>/data20/chandan.singh/fast-search/exp/keep_notes/r8/wall/open</code>, only one small log so far)."
   },
   {
    "what": "What was deleted",
