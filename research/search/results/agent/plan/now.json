@@ -1,5 +1,5 @@
 {
- "as_of": "2027-01-01 13:32",
+ "as_of": "2027-01-01 16:34",
  "running": [
   {
    "id": "rows19",
@@ -20,13 +20,6 @@
    "work": "Less CPU time for sorting, rows and frequent strings (Claude)",
    "about": "The program build2 takes 15,100 of the 22,400 CPU seconds of a 50 GB build. Profile it on long and on short repeated events, then save work on repeats.",
    "files": "builders/build2.cpp, heavy.hpp, rows_table.hpp, row_pass.hpp",
-   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
-  },
-  {
-   "id": "steps19",
-   "work": "Less CPU time for all other build steps (Claude)",
-   "about": "Routing, words, shapes, anchors, trigrams, scores and the log reader take 7,300 CPU seconds. Compute equal events once, and read the text less often.",
-   "files": "builders/route.cpp, words.cpp, shapes.cpp, scores.py, fields.py, prepare.py",
    "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
   },
   {
@@ -85,6 +78,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Jan 1, 16:40",
+   "finding": "<b>The build steps beside the sort take 13 to 21% less CPU time.</b> Segments 0, 3 and 5 of the 1 TB, one pair of builds each, 88 threads. The whole build takes 5 to 8% less CPU time, and its wall time changes by 1 to 3%. Most comes from the log reader (processes share what they learned about a form of event), the patterns, the scores and a lower compression level for metadata, which adds 0.01 to 0.04% to the index. 15,860 searches gave equal answers in memory and from disk. Two medians from disk rose by 3.8 and 4.5%. Two builds of the same code differed by up to 3.9%.",
+   "then": "Six patches wait for v19, in exp/keep_notes/r9/steps. Calculated for 50 TB: 300 of 5,900 CPU hours. The goal was 30% of these steps. Equal events are only 3 to 16% of the bytes, so computing them once gains little."
+  },
   {
    "when": "Jan 1, 13:40",
    "finding": "<b>Sharing lists of events between files does not pay.</b> Measured on whole indexes of three segments, as a share of the index. Lists of words that equal a set of a frequent string: 0.01%. Trigram lists built from the stored sets: at most 1.4 to 2.1%, and reading one takes 4 to 11 times as long. Words as a difference to the nearest set: at most 0.9%. Better codes that know only how many events a zone has: at most 0.9%. The savings overlap.",
