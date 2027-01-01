@@ -6,7 +6,7 @@ results/agent/ (scripts/run_agent*.sbatch, run_f1/f2/f3.sbatch, run_base*.sbatch
 import html, json, os, re, subprocess, sys
 from datetime import datetime
 from release_summary import comparison, heldout
-from paired_release import paired_release
+from paired_release import paired_release, standard
 from large_data import infini_trial, build_trials, distributed_search, scale_trial, archive_trial, dictionary, pilots, reference_runs, snapshot, terabyte
 from zoneinfo import ZoneInfo
 
@@ -120,11 +120,12 @@ VERSIONS = [
     ("v14/report", "../v14/agents", "f3_1", "v14: two strings, typos, filters", "reads asked for together"),
     ("v15/report", "../v15/agents", "f3_1", "v15: faster build, smaller index", "checked files"),
     ("v16/report", "../v16/agents", "f3_1", "v16: compact rows and smaller tables", "format 5"),
+    ("v17/report", "../v17/agents", "f3_1", "v17: shared blocks and packed offsets", "format 6"),
     ("report_f3_6", "fsx_f3_6", "f3_6", "v6 in six segments", "built side by side, 6 threads"),
 ]
 
 
-NEW = "v16/report"
+NEW = "v17/report"
 
 
 def q(v, p):
@@ -204,7 +205,7 @@ def load():
     added = jl(f"{AG}/v7/fit_added.json")
     fits["v7/report"] = seg("f3_1") + sum(added.values())
     fits["v8/report"] = jl(f"{AG}/v8/fit.json")["all"]
-    for v in ("v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"):
+    for v in ("v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17"):
         fits[v + "/report"] = jl(f"{AG}/{v}/fit.json")["all"]
     for c, e, f, name, note in VERSIONS:
         d, b = jl(f"{AG}/{c}.json"), jl(f"{B}/{e}.json") if e else None
@@ -217,7 +218,7 @@ def load():
             name=name,
             note=note,
         )
-    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"):
+    for v in ("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17"):
         rows[v + "/report"]["size"] = sum(int(l.split()[1]) for l in open(f"{AG}/{v}/files.txt")) / tb
     return rows
 
@@ -477,9 +478,9 @@ Counts: 1,000 test strings; events: 1,000 searches that agents ran (100 of both 
 {query_table()}
 <p class=box><b>Summary.</b> {summary}</p>
 <ul class=lead>
-<li><b>Goal:</b> one index that finds any string in agent logs as fast as possible, on CPU. Speed comes first, size second.</li>
+<li><b>Goal:</b> find any string in agent logs on CPUs. For large collections we prioritize a smaller index and faster builds while tracking both median and tail search latency.</li>
 <li><b>Data:</b> logs of {len(c["per_source"])} agent sources (<a href="#sec-1">Sec. 1</a>).</li>
-<li><b>Hardware:</b> one node with two Intel Xeon Platinum 8468V (88 physical cores; jobs get 128 of the 176 hardware threads), 944 GB RAM, local NVMe; no GPU.</li>
+<li><b>Hardware:</b> one node with two Intel Xeon Platinum 8468V (88 physical cores; 128 of 176 hardware threads for the main 50 GB comparison), 944 GB RAM, local NVMe; no GPU.</li>
 </ul>
 
 <h2 id=sec-1>1. Data</h2>
@@ -492,7 +493,7 @@ the agents ran grep, rg and search tools {g["patterns"]:,} times in a 12 GB samp
 <li><b>Find the events.</b> The number of matching events and the newest 10, for 1,000 plain searches of agents. grep and ripgrep only count the events; the newest 10 would take them longer. Both infini-grams return matches one at a time and in no order of time, so all of them are fetched, for at most
 20 s per string. ilogs v1 to v3 only counted; v4 gave up on strings with more than a million matches, and the suffix array on more than 20 million; they count as slower than all others.</li>
 <li><b>Cold disk.</b> Files dropped from memory before every search, local NVMe: 600 strings for both infini-grams and ilogs, 100 for tantivy, 20 for ripgrep, 5 for grep. The other engines only work in memory.</li>
-<li><b>Fit time.</b> From the log files to a usable index on 128 threads, one build each. The same step can take 1.5 times as long on another node, so small differences mean nothing. Times of searches vary by about 10%.</li>
+<li><b>Fit time.</b> From the log files to a usable index on 128 threads. The v16 and v17 rows each average two builds. Paired comparisons below use fresh controls. The same step can take 1.5 times as long on another node, so small differences mean nothing. Times of searches vary by about 10%.</li>
 <li><b>Written here.</b> The trigram index follows the published design of Google Code Search and zoekt, on which turbopuffer's globs and regular expressions also rest; it stops at the tenth match in {t(q([y["newest_s"] for y, s in zip([json.loads(l) for l in open(f"{AG}/base/trigram.jsonl")], jl(f"{AG}/base/sets.json")) if s == "agent searches"], 0.5))} (median) when only the
 newest 10 are wanted. The suffix array takes 5 bytes per byte of text. Neither is as refined as a product would be. The suffix array and trigram index are timed inside C++, the others from Python or as a command, which adds about 1 &micro;s to ilogs and infini-gram mini.</li>
 <li><b>Same answers.</b> ilogs, the trigram index, the suffix array, the scan, ripgrep, grep and DuckDB found the same number of events for every string they finished. infini-gram mini counted the matches of all 2,000 strings alike,
@@ -549,6 +550,8 @@ All are fixed and have tests. On the final version, {s15["checks"]["referee"]["c
 <li><b>v16 stores fewer event IDs.</b> When one backward step in the text index recovers an event ID, the row can point to that answer. The builder checks all row blocks as it builds the prefix tree. Packing the lookup counters and sharing common prefixes also save space. The builder sorts bounded ranges and releases temporary copies earlier. Format 5 requires rebuilding older indexes. Its index includes the text, compact startup tables and cached word scores.
 {comparison(lambda key: jl(f"{AG}/v16/{key}.json"))}
 {heldout(jl(f"{AG}/v16/heldout.json"))}</li>
+<li><b>v17 shares more index entries.</b> Event IDs in the same block can share their high bits. Identical events can share entries in the ranked index. Unpacking the columns adds work when an index opens. Format 6 requires a rebuild.
+{standard(lambda key: jl(f"{AG}/v17/{key}.json"))}</li>
 <li><b>Six segments</b> (measured with v6) are built side by side in {fmt_t(seg["fit"])} instead of {fmt_t(R["report_f3_1"]["fit"])}, and new logs can be added as a new segment. A search has to ask all of them.</li>
 {qps}
 </ul>
@@ -634,6 +637,7 @@ v10: scripts/old/run_v10.sbatch, the same with v9. The build (KEEP=.., TIMES=0) 
 v11: scripts/old/run_v11.sbatch with OLD_CODE= a checkout of v10 (commit 222a6157) for the times. pair.json and fit.json: ilogs_search/builders/add.py of both versions in turns on 128 threads, after a fault was removed that made builds slow (the builders asked for pages that were in memory). round7.json: several segments on one node (ilogs_search/builders/segments.py), servers (serve.py) and regular expressions.
 v12: CODE=. OLD_CODE= a checkout of v11 (commit a14d2405) RESULTS=.. scripts/old/run_v12.sbatch: builds and all searches of both versions in turns (first round in the tables). round8.json: tests of single changes. short_events.json: a second segment of other logs.
 v13: the same with a checkout of v12 (commit 56944909) and scripts/run_v13.sbatch, which also runs scripts/bench_cold.py (12 kinds of searches with nothing in memory) and scripts/bench_rx.py (expressions). singles.json: tests of single changes. Cold times of versions before v13 use ILOGS_HT=2; v13 uses the default, as ILOGS_HT=2 does not use its new file.
+v17 uses src/scripts/run_v17.sbatch with 128 CPUs, v16 at 8587513c, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v17.py RAW DEST to check and aggregate both rounds. The v16 row in Table 1 is historical. The v17 comparison uses fresh v16 builds.
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.

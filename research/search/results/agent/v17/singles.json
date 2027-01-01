@@ -1,0 +1,196 @@
+{
+ "from": "Two rounds on one host with v16 controls. Opening times in seconds. Cold reads and regular expressions in milliseconds.",
+ "text": 49740741245,
+ "events": 39063737,
+ "size": {
+  "v16": 211944221492,
+  "v17": 192823215869
+ },
+ "checks": {
+  "checked": {
+   "report count": 12000,
+   "agents top": 4000,
+   "agents events": 4000,
+   "agents occ": 4000,
+   "type status": 11454,
+   "type events": 9474,
+   "regex number": 1900,
+   "regex events": 1900,
+   "report_cold count": 1200,
+   "cold identifier hashes": 7200,
+   "cold events": 5014
+  },
+  "different": {
+   "report count": 0,
+   "agents top": 0,
+   "agents events": 0,
+   "agents occ": 0,
+   "type status": 0,
+   "type events": 0,
+   "regex number": 0,
+   "regex events": 0,
+   "report_cold count": 0,
+   "cold identifier hashes": 0,
+   "cold events": 0
+  },
+  "unavailable": {
+   "types without both counts": 1980,
+   "cold without both counts": 2186
+  }
+ },
+ "cold": {
+  "from": "Median time and pages read",
+  "count": {
+   "v16": [
+    0.1314,
+    1.0
+   ],
+   "v17": [
+    0.1306,
+    1.0
+   ]
+  },
+  "newest": {
+   "v16": [
+    0.2319,
+    2.0
+   ],
+   "v17": [
+    0.2336,
+    2.0
+   ]
+  },
+  "newest, tool": {
+   "v16": [
+    0.4322,
+    16.5
+   ],
+   "v17": [
+    0.4015,
+    14.0
+   ]
+  },
+  "newest, error": {
+   "v16": [
+    0.4484,
+    16.0
+   ],
+   "v17": [
+    0.422,
+    14.0
+   ]
+  },
+  "newest, days": {
+   "v16": [
+    0.4863,
+    18.0
+   ],
+   "v17": [
+    0.4438,
+    17.0
+   ]
+  },
+  "count, tool": {
+   "v16": [
+    0.4572,
+    11.0
+   ],
+   "v17": [
+    0.3971,
+    11.5
+   ]
+  },
+  "newest, session": {
+   "v16": [
+    0.532,
+    16.0
+   ],
+   "v17": [
+    0.4882,
+    14.0
+   ]
+  },
+  "absent count": {
+   "v16": [
+    0.3135,
+    14.0
+   ],
+   "v17": [
+    0.306,
+    13.0
+   ]
+  },
+  "two": {
+   "v16": [
+    1.3881,
+    137.5
+   ],
+   "v17": [
+    1.2689,
+    129.5
+   ]
+  },
+  "two count": {
+   "v16": [
+    1.0591,
+    102.0
+   ],
+   "v17": [
+    1.0371,
+    96.5
+   ]
+  },
+  "any": {
+   "v16": [
+    0.4061,
+    10.0
+   ],
+   "v17": [
+    0.4375,
+    10.0
+   ]
+  },
+  "any count": {
+   "v16": [
+    4.0399,
+    526.5
+   ],
+   "v17": [
+    3.714,
+    448.5
+   ]
+  }
+ },
+ "regex": {
+  "from": "Mean of all regex timings in both rounds",
+  "v16": 23.252,
+  "v17": 23.291
+ },
+ "opening": {
+  "from": "Median wall, maximum wall, median CPU",
+  "v16": {
+   "cold": [
+    0.8959,
+    0.916,
+    6.7979
+   ],
+   "cached": [
+    0.4363,
+    0.4795,
+    3.3994
+   ]
+  },
+  "v17": {
+   "cold": [
+    1.4299,
+    1.4745,
+    10.66
+   ],
+   "cached": [
+    0.9537,
+    0.9812,
+    5.519
+   ]
+  }
+ }
+}
