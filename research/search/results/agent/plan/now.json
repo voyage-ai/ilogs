@@ -1,12 +1,12 @@
 {
- "as_of": "2027-01-01 20:09",
+ "as_of": "2027-01-01 20:26",
  "running": [
   {
-   "id": "node19",
-   "work": "Most TB per node and hour (Claude)",
-   "about": "From compressed logs to checked index files: scaling of one build with threads, memory at the peak, a driver for many segments, and the right size of a segment.",
-   "files": "builders/segments.py, add.py, memory of build2",
-   "state": "Started Jan 1, 12:55 ET, on copies of v18 under <code>exp/r9</code>. First the best case from real data, then a build"
+   "id": "merge19",
+   "work": "v19: the patches of round 9 in one version (Claude)",
+   "about": "Six patches for the steps beside the sort, six for the sort, three for lookup tables, one for metadata, five for memory and the program for many segments.",
+   "files": "<code>exp/r9/merge2</code>",
+   "state": "Paired builds on segments 0, 3 and 5 since Jan 1, 20:45 ET, then segments 9 to 20 once, with the code as it is then."
   }
  ],
  "waiting": [],
@@ -57,6 +57,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Jan 1, 20:40",
+   "finding": "<b>A full node turns compressed logs into indexes at 965 GB of text per hour.</b> Eight segments (388 GB) on 176 CPUs: 1,447 and 1,450 s from .zst files. v18 took 1,604 s (871 GB/h) from logs that were unpacked before, and the unpacking took 345 s more. One build gains a factor of 2.0 (segment 0) or 1.5 (segment 3) from 44 to 176 threads, so two builds side by side, one per socket, use a node best. Segments of 50 GB stay: 25 GB doubles the search work over 50 TB, 66 GB needs 27% more memory for a 1% smaller index.",
+   "then": "Five patches are in the next version, in exp/keep_notes/r9/node. Calculated for 50 TB: 52 node hours with unpacking, v18 70. The program for many segments now counts 15% more memory than its estimate, which was up to 10% too low. On average 112 of 176 CPUs are busy, and the idle time is inside a build."
+  },
   {
    "when": "Jan 1, 20:00",
    "finding": "<b>Metadata as runs makes the index 1.8% smaller, and searches stay as fast.</b> A metadata line is mostly the line before with its numbers one higher, so meta.zst keeps the first line of each run. Index of segments 3, 5 and 0: 3.5, 2.0 and 0.3% smaller. Build CPU time 3 to 7% lower. Reading ten random lines of segment 0 takes 21 instead of 9 to 11 us.",
