@@ -1,19 +1,12 @@
 {
- "as_of": "2027-01-01 23:30",
+ "as_of": "2027-01-02 04:11",
  "running": [
   {
    "id": "archive2",
    "work": "Smaller text without slower searches (Claude)",
    "about": "The archive of events saves 8.6% of the index, but makes counts by expression and searches for many hits slower. Find where that time goes and remove it, or take only the savings that cost no speed.",
    "files": "index/shelf.hpp, text.hpp, builders/archive.hpp, query/regex",
-   "state": "Started Jan 1, 21:30 ET, on copies of v19 (exp/r9/base19)."
-  },
-  {
-   "id": "idle2",
-   "work": "Use the idle CPUs of a build (Claude)",
-   "about": "On a full node 112 of 176 CPUs are busy on average. The pass over the rows of segment 3 takes about 95 s with any number of threads. A timeline of waiting threads first, then the largest waits.",
-   "files": "builders/build2.cpp, row_pass.hpp, rows_table.hpp, sets.cpp, add.py",
-   "state": "Started Jan 1, 21:30 ET, on copies of v19 (exp/r9/base19)."
+   "state": "Index 5.1% smaller on segments 0, 3 and 5. Rankings are slightly slower. The final code is timed against v19 since Jan 2, 03:55 ET (exp/r9/arch20)."
   }
  ],
  "waiting": [],
@@ -64,6 +57,11 @@
   }
  ],
  "findings": [
+  {
+   "when": "Jan 2, 04:10",
+   "finding": "<b>Little is left to gain from idle CPUs in a build.</b> Idle cores add up to 31 of the 298 s of a build of segment 0, in many short waits. On a full node the builds write 1.0 GB/s, and the local disk takes 1.2 GB/s, so at about 20% more logs per hour the disk sets the pace (calculated). Keeping dropped memory for the next arrays made segment 0 2.4% faster, but segments 3 and 5 only 0.3%, with 1.1% more CPU time (two builds per version each).",
+   "then": "Dropped, as 200 lines for no clear gain. Patches and four other tries in exp/keep_notes/r9/idle2. To go faster, a build has to do less work or write less."
+  },
   {
    "when": "Jan 1, 23:30",
    "finding": "<b>v19 builds in 12% less time and its index is 3.5% smaller than v18.</b> Measured on segments 9 to 20, which were not used while it was made, with 7.7% less CPU time and about the same search times. The saving of time was 10 or 15%, depending on which version was built first. A full node turns 1,062 GB of text per hour into an index, against 892 GB. Calculated for 50 TB: 167 TB of index and 47 node-hours, instead of 173 TB and 56 node-hours.",
