@@ -1,26 +1,19 @@
 {
- "as_of": "2027-01-01 22:39",
+ "as_of": "2027-01-01 23:30",
  "running": [
-  {
-   "id": "merge19",
-   "work": "v19: the patches of round 9 in one version (Claude)",
-   "about": "Six patches for the steps beside the sort, six for the sort, three for lookup tables, one for metadata, five for memory and the program for many segments.",
-   "files": "exp/r9/merge2",
-   "state": "Code frozen Jan 1, 21:20 ET. All tests, segments 9 to 20 and eight segments on a whole node are running."
-  },
   {
    "id": "archive2",
    "work": "Smaller text without slower searches (Claude)",
    "about": "The archive of events saves 8.6% of the index, but makes counts by expression and searches for many hits slower. Find where that time goes and remove it, or take only the savings that cost no speed.",
    "files": "index/shelf.hpp, text.hpp, builders/archive.hpp, query/regex",
-   "state": "Started Jan 1, 21:30 ET, on copies of the v19 candidate (exp/r9/base19)."
+   "state": "Started Jan 1, 21:30 ET, on copies of v19 (exp/r9/base19)."
   },
   {
    "id": "idle2",
    "work": "Use the idle CPUs of a build (Claude)",
    "about": "On a full node 112 of 176 CPUs are busy on average. The pass over the rows of segment 3 takes about 95 s with any number of threads. A timeline of waiting threads first, then the largest waits.",
    "files": "builders/build2.cpp, row_pass.hpp, rows_table.hpp, sets.cpp, add.py",
-   "state": "Started Jan 1, 21:30 ET, on copies of the v19 candidate (exp/r9/base19)."
+   "state": "Started Jan 1, 21:30 ET, on copies of v19 (exp/r9/base19)."
   }
  ],
  "waiting": [],
@@ -72,19 +65,24 @@
  ],
  "findings": [
   {
+   "when": "Jan 1, 23:30",
+   "finding": "<b>v19 builds in 12% less time and its index is 3.5% smaller than v18.</b> Measured on segments 9 to 20, which were not used while it was made, with 7.7% less CPU time and about the same search times. The saving of time was 10 or 15%, depending on which version was built first. A full node turns 1,062 GB of text per hour into an index, against 892 GB. Calculated for 50 TB: 167 TB of index and 47 node-hours, instead of 173 TB and 56 node-hours.",
+   "then": "On main as 57b3aeff, format 8: older indexes need a rebuild. Report 01 has the tables and what got worse."
+  },
+  {
    "when": "Jan 1, 21:15",
    "finding": "<b>A time limit that was checked too rarely made some ranked searches slow, in v18 too.</b> A search for the best events of a string first tries the lists of the best events, for about 2 ms, and then reads all rows, which takes 3.3 ms. For more than 64 hits the limit was only checked between large blocks. Two searches of segment 5 took 8.0 ms in v18 and 9.8 ms in the version for v19. With the limit checked inside a block they take 5.6 ms.",
-   "then": "In the version for v19. A steady difference in one kind of search can come from such a limit, with equal code and data."
+   "then": "In v19. A steady difference in one kind of search can come from such a limit, with equal code and data."
   },
   {
    "when": "Jan 1, 20:25",
    "finding": "<b>A full node turns compressed logs into indexes at 965 GB of text per hour.</b> Eight segments (388 GB) on 176 CPUs: 1,447 and 1,450 s from .zst files. v18 took 1,604 s (871 GB/h) from logs that were unpacked before, and the unpacking took 345 s more. One build gains a factor of 2.0 (segment 0) or 1.5 (segment 3) from 44 to 176 threads, so two builds side by side, one per socket, use a node best. Segments of 50 GB stay: 25 GB doubles the search work over 50 TB, 66 GB needs 27% more memory for a 1% smaller index.",
-   "then": "Five patches are in the next version, in exp/keep_notes/r9/node. Calculated for 50 TB: 52 node hours with unpacking, v18 70. The program for many segments now counts 15% more memory than its estimate, which was up to 10% too low. On average 112 of 176 CPUs are busy, and the idle time is inside a build."
+   "then": "Five patches are in v19, in exp/keep_notes/r9/node. Calculated for 50 TB: 52 node hours with unpacking, v18 70. The program for many segments now counts 15% more memory than its estimate, which was up to 10% too low. On average 112 of 176 CPUs are busy, and the idle time is inside a build."
   },
   {
    "when": "Jan 1, 19:40",
    "finding": "<b>Metadata as runs makes the index 1.8% smaller, and searches stay as fast.</b> A metadata line is mostly the line before with its numbers one higher, so meta.zst keeps the first line of each run. Index of segments 3, 5 and 0: 3.5, 2.0 and 0.3% smaller. Build CPU time 3 to 7% lower. Reading ten random lines of segment 0 takes 21 instead of 9 to 11 us.",
-   "then": "Patch 01 waits for v19, in exp/keep_notes/r9/text. Calculated for 50 TB: 4.3 TB less."
+   "then": "Patch 01 is in v19, in exp/keep_notes/r9/text. Calculated for 50 TB: 4.3 TB less."
   },
   {
    "when": "Jan 1, 19:39",
@@ -104,17 +102,17 @@
   {
    "when": "Jan 1, 17:10",
    "finding": "<b>No large saving in the map from rows to events.</b> Rows that other files cover would save about 1% of the index (calculated). Rows in another order, for suffixes that are equal to the end of their event, save 0.1 to 0.7%. What holds: longest.bin without runs below 8 bytes, and a smaller slot for the second key of a string in ht.bin. The index of segment 3 is 1.31% smaller, that of segment 0 0.20%. 51,200 paired searches gave equal answers. The median of cold searches for strings of 48 to 1000 bytes rose by 3.8%.",
-   "then": "Three patches (format 8) wait for v19, in exp/keep_notes/r9/rows. Calculated for 50 TB: 1.4 TB less. Dropped because searches slow down: anchors with keys of 12 bytes (1.84% smaller, strings of 47 to 1000 bytes take 1.4 to 2.2 times as long) and rounded numbers in near.bin (0.2 to 0.6% smaller, newest ten with a filter 1.2 to 1.6 times as long)."
+   "then": "Three patches (format 8) are in v19, in exp/keep_notes/r9/rows. Calculated for 50 TB: 1.4 TB less. Dropped because searches slow down: anchors with keys of 12 bytes (1.84% smaller, strings of 47 to 1000 bytes take 1.4 to 2.2 times as long) and rounded numbers in near.bin (0.2 to 0.6% smaller, newest ten with a filter 1.2 to 1.6 times as long)."
   },
   {
    "when": "Jan 1, 16:55",
    "finding": "<b>A shorter wall time for the sort, with about the same CPU time.</b> In a 50 GB build fewer than 20 of 88 threads were busy for about 90 s of the program build2. With these waits removed, build2 takes 8 to 14% less time on segments 0, 2, 3 and 5, and the whole build of segment 0 takes 327 instead of 357 s (two builds each). CPU time of the whole build is 1% lower, within the noise. Peak memory and index size stay. An invented log of runs of one byte takes 2% longer.",
-   "then": "Six patches wait for v19, in exp/keep_notes/r9/sort. The timings had up to three more changes in, which were dropped since, so the set is timed again together with the patches of the other steps. The goal, 25% less CPU or 20% less time, was missed."
+   "then": "Six patches are in v19, in exp/keep_notes/r9/sort. The timings had up to three more changes in, which were dropped since, so the set is timed again together with the patches of the other steps. The goal, 25% less CPU or 20% less time, was missed."
   },
   {
    "when": "Jan 1, 16:40",
    "finding": "<b>The build steps beside the sort take 13 to 21% less CPU time.</b> Segments 0, 3 and 5 of the 1 TB, one pair of builds each, 88 threads. The whole build takes 5 to 8% less CPU time, and its wall time changes by 1 to 3%. Most comes from the log reader (processes share what they learned about a form of event), the patterns, the scores and a lower compression level for metadata, which adds 0.01 to 0.04% to the index. 15,860 searches gave equal answers in memory and from disk. Two medians from disk rose by 3.8 and 4.5%. Two builds of the same code differed by up to 3.9%.",
-   "then": "Six patches wait for v19, in exp/keep_notes/r9/steps. Calculated for 50 TB: 300 of 5,900 CPU hours. The goal was 30% of these steps. Equal events are only 3 to 16% of the bytes, so computing them once gains little."
+   "then": "Six patches are in v19, in exp/keep_notes/r9/steps. Calculated for 50 TB: 300 of 5,900 CPU hours. The goal was 30% of these steps. Equal events are only 3 to 16% of the bytes, so computing them once gains little."
   },
   {
    "when": "Jan 1, 13:40",
@@ -330,11 +328,11 @@
  "handover": [
   {
    "what": "Where the code is",
-   "how": "v18 is on main (Codex, Dec 31). <code>exp/r9/base</code> is a compiled copy of it, and each running step has its own copy beside it. <code>exp/r9/BRIEF.md</code> says what was tried and how results are judged. Below, exp/ is short for <code>/data20/chandan.singh/fast-search/exp/</code>."
+   "how": "v19 is on main (57b3aeff, Jan 1, format 8). <code>exp/r9/base19</code> is a compiled copy of it, and each running step has its own copy beside it. <code>exp/r9/BRIEF.md</code> and <code>BRIEF2.md</code> say what was tried and how results are judged. Below, exp/ is short for <code>/data20/chandan.singh/fast-search/exp/</code>."
   },
   {
    "what": "Add a change to it",
-   "how": "Old layout (<code>exp/r8/next</code>), kept as a reference only. Patches of round 9 are made against <code>exp/r9/base</code>."
+   "how": "Old layout (<code>exp/r8/next</code>), kept as a reference only. New patches are made against <code>exp/r9/base19</code>."
   },
   {
    "what": "All tests",
