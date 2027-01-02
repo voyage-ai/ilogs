@@ -1,12 +1,26 @@
 {
- "as_of": "2027-01-01 20:26",
+ "as_of": "2027-01-01 22:39",
  "running": [
   {
    "id": "merge19",
    "work": "v19: the patches of round 9 in one version (Claude)",
    "about": "Six patches for the steps beside the sort, six for the sort, three for lookup tables, one for metadata, five for memory and the program for many segments.",
-   "files": "<code>exp/r9/merge2</code>",
-   "state": "Paired builds on segments 0, 3 and 5 since Jan 1, 20:45 ET, then segments 9 to 20 once, with the code as it is then."
+   "files": "exp/r9/merge2",
+   "state": "Code frozen Jan 1, 21:20 ET. All tests, segments 9 to 20 and eight segments on a whole node are running."
+  },
+  {
+   "id": "archive2",
+   "work": "Smaller text without slower searches (Claude)",
+   "about": "The archive of events saves 8.6% of the index, but makes counts by expression and searches for many hits slower. Find where that time goes and remove it, or take only the savings that cost no speed.",
+   "files": "index/shelf.hpp, text.hpp, builders/archive.hpp, query/regex",
+   "state": "Started Jan 1, 21:30 ET, on copies of the v19 candidate (exp/r9/base19)."
+  },
+  {
+   "id": "idle2",
+   "work": "Use the idle CPUs of a build (Claude)",
+   "about": "On a full node 112 of 176 CPUs are busy on average. The pass over the rows of segment 3 takes about 95 s with any number of threads. A timeline of waiting threads first, then the largest waits.",
+   "files": "builders/build2.cpp, row_pass.hpp, rows_table.hpp, sets.cpp, add.py",
+   "state": "Started Jan 1, 21:30 ET, on copies of the v19 candidate (exp/r9/base19)."
   }
  ],
  "waiting": [],
@@ -58,27 +72,32 @@
  ],
  "findings": [
   {
-   "when": "Jan 1, 20:40",
+   "when": "Jan 1, 21:15",
+   "finding": "<b>A time limit that was checked too rarely made some ranked searches slow, in v18 too.</b> A search for the best events of a string first tries the lists of the best events, for about 2 ms, and then reads all rows, which takes 3.3 ms. For more than 64 hits the limit was only checked between large blocks. Two searches of segment 5 took 8.0 ms in v18 and 9.8 ms in the version for v19. With the limit checked inside a block they take 5.6 ms.",
+   "then": "In the version for v19. A steady difference in one kind of search can come from such a limit, with equal code and data."
+  },
+  {
+   "when": "Jan 1, 20:25",
    "finding": "<b>A full node turns compressed logs into indexes at 965 GB of text per hour.</b> Eight segments (388 GB) on 176 CPUs: 1,447 and 1,450 s from .zst files. v18 took 1,604 s (871 GB/h) from logs that were unpacked before, and the unpacking took 345 s more. One build gains a factor of 2.0 (segment 0) or 1.5 (segment 3) from 44 to 176 threads, so two builds side by side, one per socket, use a node best. Segments of 50 GB stay: 25 GB doubles the search work over 50 TB, 66 GB needs 27% more memory for a 1% smaller index.",
    "then": "Five patches are in the next version, in exp/keep_notes/r9/node. Calculated for 50 TB: 52 node hours with unpacking, v18 70. The program for many segments now counts 15% more memory than its estimate, which was up to 10% too low. On average 112 of 176 CPUs are busy, and the idle time is inside a build."
   },
   {
-   "when": "Jan 1, 20:00",
+   "when": "Jan 1, 19:40",
    "finding": "<b>Metadata as runs makes the index 1.8% smaller, and searches stay as fast.</b> A metadata line is mostly the line before with its numbers one higher, so meta.zst keeps the first line of each run. Index of segments 3, 5 and 0: 3.5, 2.0 and 0.3% smaller. Build CPU time 3 to 7% lower. Reading ten random lines of segment 0 takes 21 instead of 9 to 11 us.",
    "then": "Patch 01 waits for v19, in exp/keep_notes/r9/text. Calculated for 50 TB: 4.3 TB less."
   },
   {
-   "when": "Jan 1, 19:59",
+   "when": "Jan 1, 19:39",
    "finding": "<b>Shared passages in the text save 8.6% of the index, but make the slowest searches slower.</b> A second form of the text archive, which puts a text together only as far as a search reads it. Index 7.4 to 10.1% smaller, build CPU time 1 to 3% higher. Median of searches from warm files 11% lower to 7% higher, p99 6% lower to 18% higher. Counts by regular expression take 14 to 25% longer, and counts of very wide classes up to 6 times as long (sample).",
    "then": "Not in use, as speed comes first. The patch is kept in exp/keep_notes/r9/text. A faster count on the archive would change this. Calculated for 50 TB: 15.4 TB less."
   },
   {
-   "when": "Jan 1, 19:58",
+   "when": "Jan 1, 19:38",
    "finding": "<b>Repeats between segments grow slowly.</b> Distinct passages of 256 bytes are 50.7% of the text within each of nine segments and 48.2% over all nine (434 GB). A store that segments share would save 1.7 to 2.9% of the text now and 8 to 10% at 50 TB (calculated).",
    "then": "Dropped: segments stay independent."
   },
   {
-   "when": "Jan 1, 19:57",
+   "when": "Jan 1, 19:37",
    "finding": "<b>Search times depend on where the index lies in memory.</b> The same code and index took 7.9 ms in one run and 10.6 ms in another for the same ranked search. With the pages spread evenly over both sockets, two runs of the same code agree within 1% in total on most sets.",
    "then": "All comparisons of searches use exp/r9/main/interleave.py from now on, each pair in both orders and with v18 against itself as a control. Differences under 10% from single earlier pairs are uncertain."
   },
