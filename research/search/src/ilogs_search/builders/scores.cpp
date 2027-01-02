@@ -3,6 +3,7 @@
 // with the values of all of them side by side: an n-gram is looked up once, not once per classifier. Every score has
 // the bits that ilogs/native/ngram.c gives; its words, windows, keys and sums are described there.
 #include "core/files.hpp"
+#include "again.hpp"
 #include <cmath>
 using namespace ilogs_search;
 
@@ -175,11 +176,18 @@ struct Scorer {
     std::vector<int16_t> own;
     std::vector<float> best;
     size_t n = 0;  // tokens
+    // the rows of the keys that came last, next to each other: most keys are some frequent ones
+    struct alignas(64) Recent {
+        u64 key = ~0ULL;
+        int16_t x[28];
+    };
+    static constexpr int RECENT = 13;  // bits: 512 KB
+    std::vector<Recent> recent;
 
     Scorer(const Joint& t, const u8* cls, u64 window, const float* scale, const float* konst)
         : t(t), cls(cls), window(window), M(t.M), scale(scale), konst(konst), vecs((2 * t.M + 15) / 16),
           h(8 * window + 16), m(8 * window + 16), keys(16 * window + 32), hit(16 * window + 64), sum(16 * vecs),
-          own(2 * t.M), best(t.M) {}
+          own(2 * t.M), best(t.M), recent(1 << RECENT) {}
 
     // the code point at p[i], and i after it; what is no UTF-8 is U+FFFD, as Python's "replace" makes it
     static u32 decode(const u8* p, u64 len, u64& i) {
@@ -252,16 +260,27 @@ struct Scorer {
         at = i;
     }
 
-    void add(const int16_t* row) {
-        for (size_t v = 0; v < vecs; v++) {
-            const __mmask16 in = v + 1 < vecs || M % 8 == 0 ? 0xFFFF : (1u << (2 * M % 16)) - 1;
-            const __m512i x = _mm512_cvtepi16_epi32(_mm256_maskz_loadu_epi16(in, row + 16 * v));
-            _mm512_storeu_si512(&sum[16 * v], _mm512_add_epi32(_mm512_loadu_si512(&sum[16 * v]), x));
+    // the sums of a window while it is added up: V vectors, held in registers
+    template <size_t V> struct Sums {
+        __m512i x[V];
+        const __mmask16 last;
+        explicit Sums(size_t M) : last(M % 8 == 0 ? 0xFFFF : (1u << (2 * M % 16)) - 1) {
+            for (auto& y : x)
+                y = _mm512_setzero_si512();
         }
-    }
+        void add(const int16_t* row) {
+            for (size_t v = 0; v < V; v++)
+                x[v] = _mm512_add_epi32(x[v], _mm512_cvtepi16_epi32(_mm256_maskz_loadu_epi16(
+                                                  v + 1 < V ? (__mmask16)0xFFFF : last, row + 16 * v)));
+        }
+    };
 
     // sums the values of all n-grams of the window
     void add_window() {
+        vecs == 1 ? add_window<1>() : vecs == 2 ? add_window<2>() : vecs == 3 ? add_window<3>() : add_window<26>();
+    }
+    template <size_t V> void add_window() {
+        static_assert(16 * 26 >= 2 * 200);  // as many as scores.py allows
         for (size_t i = 0; i < n; i++)
             m[i] = mix(h[i]);
         for (size_t i = 0; i < n; i++)
@@ -271,7 +290,8 @@ struct Scorer {
         const size_t nk = n ? 2 * n - 1 : 0;
         constexpr size_t AHEAD = 24;
         const int down = 32 - t.bits;
-        std::fill(sum.begin(), sum.end(), 0);
+        Sums<V> sums(M);
+        const bool keep = 2 * M <= std::size(Recent().x);
         const auto fetch = [&](size_t q) {
             __builtin_prefetch(&t.buckets[tag_of(keys[q]) >> down]);
         };
@@ -284,16 +304,26 @@ struct Scorer {
                 u64 key;
                 memcpy(&key, row, 8);
                 const u32 q = hit[2 * i + 1];
-                if (key == keys[q])
-                    add((const int16_t*)(row + 8));
-                else
-                    other(q);
+                if (key != keys[q]) {
+                    sums.add(other(q));
+                    continue;
+                }
+                sums.add((const int16_t*)(row + 8));
+                if (keep) {
+                    Recent& r = recent[key >> (48 - RECENT)];
+                    r.key = key;
+                    memcpy(r.x, row + 8, 4 * M);
+                }
             }
             hits = 0;
         };
         for (size_t q = 0; q < nk; q++) {
             if (q + AHEAD < nk)
                 fetch(q + AHEAD);
+            if (const Recent& r = recent[keys[q] >> (48 - RECENT)]; r.key == keys[q]) {
+                sums.add(r.x);
+                continue;
+            }
             const u32 tag = tag_of(keys[q]);
             u32 b = tag >> down;
             const __m256i want = _mm256_set1_epi32((int)tag);
@@ -302,7 +332,7 @@ struct Scorer {
                 const u32 eq = _mm256_cmpeq_epi32_mask(have, want);
                 if (eq) {
                     if (eq & (eq - 1)) {
-                        other((u32)q);
+                        sums.add(other((u32)q));
                         break;
                     }
                     const u32 row = t.buckets[b].row[__builtin_ctz(eq)];
@@ -318,11 +348,13 @@ struct Scorer {
             }
         }
         flush();
+        for (size_t v = 0; v < vecs; v++)
+            _mm512_storeu_si512(&sum[16 * v], sums.x[v]);
     }
     // a key whose tag another key has: rare (1 of 500 keys that no classifier has)
-    void other(u32 q) {
+    const int16_t* other(u32 q) {
         t.look_up(keys[q], own.data());
-        add(own.data());
+        return own.data();
     }
 
     // the raw score of every classifier for the text p[0, len) into best: that of its highest window
@@ -386,16 +418,26 @@ extern "C" void ilogs_scores(const Table* table, int threads, int parts, const u
 #pragma omp parallel num_threads(threads)
     {
         Scorer s(joint, cls, window, scale, konst);
+        std::vector<u8> one(M);
+        Again<std::array<u8, 16>> again;
 #pragma omp for schedule(dynamic, 1)
         for (size_t i = 0; i < todo.size(); i++) {
             const Stretch& x = todo[i];
             for (u64 d = x.from; d < x.to; d++) {
                 const u64 a = starts[x.part][d] + 1, e = d + 1 < counts[x.part] ? starts[x.part][d + 1] : sizes[x.part];
-                s.score(texts[x.part] + a, e - a);
-                for (int m = 0; m < M; m++) {
-                    const float y = (std::min(8.0f, std::max(-8.0f, s.best[m])) + 8.0f) * 255.0f / 16.0f;
-                    out[m * events + x.before + d] = (u8)std::min(255.0f, std::max(0.0f, std::nearbyintf(y)));
+                u8* to = one.data();
+                bool known = false;
+                if (e - a <= again.MOST && M <= 16)
+                    to = again.of(texts[x.part] + a, e - a, known).found.data();
+                if (!known) {
+                    s.score(texts[x.part] + a, e - a);
+                    for (int m = 0; m < M; m++) {
+                        const float y = (std::min(8.0f, std::max(-8.0f, s.best[m])) + 8.0f) * 255.0f / 16.0f;
+                        to[m] = (u8)std::min(255.0f, std::max(0.0f, std::nearbyintf(y)));
+                    }
                 }
+                for (int m = 0; m < M; m++)
+                    out[m * events + x.before + d] = to[m];
             }
         }
     }

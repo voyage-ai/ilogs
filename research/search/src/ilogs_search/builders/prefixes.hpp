@@ -249,7 +249,7 @@ struct Prefixes {
     std::vector<List<HeavyNode>> nodes;  // per thread
     std::vector<List<SmallNode>> few;    // per thread
     const u64 words;                     // of the filter
-    std::vector<u64> filter;             // of typos.bin, and then its table of splits
+    Zeros<u64> filter;                   // of typos.bin, and then its table of splits
     struct Bit {
         u64 word, bit;
     };
@@ -261,9 +261,10 @@ struct Prefixes {
 
     Prefixes(const u8* T, u64 n, int threads)
         : T(T), n(n), nodes(threads, List<HeavyNode>(memory)), few(threads, List<SmallNode>(memory)),
-          words(Typos::filter_words(n)), filter(words, 0) {
+          words(Typos::filter_words(n)) {
         const auto split = typo_splits(n, threads, [&](u64 a, u64, std::string&) { return T + a; });
-        filter.insert(filter.end(), split.begin(), split.end());
+        filter.make(words + split.size());
+        std::copy(split.begin(), split.end(), filter + words);
     }
 
     void set(Bit x) {
@@ -472,8 +473,8 @@ struct Prefixes {
         memory.clear();
     }
     void leave_filter() const {
-        const u64 k = filter.size();
-        leave_list(list_name("filter"), {n, k, 8, k}, {{filter.data(), k * 8}}, 1);
+        const u64 k = filter.n;
+        leave_list(list_name("filter"), {n, k, 8, k}, {{filter.p, k * 8}}, 1);
     }
     void leave(int threads) {
         const auto list = [&](const char* name, const auto& v, u64 least, u64 what) {

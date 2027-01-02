@@ -310,6 +310,13 @@ template <class T> static py::array_t<T> array_of(const std::vector<T>& v) {
     return py::array_t<T>(v.size(), v.data());
 }
 
+// the same without a copy
+template <class V> static py::array given(V&& v) {
+    V* const own = new V(std::move(v));
+    typedef std::conditional_t<sizeof(typename V::value_type) == 1, u8, typename V::value_type> T;
+    return py::array_t<T>(own->size(), (const T*)own->data(), py::capsule(own, [](void* p) { delete (V*)p; }));
+}
+
 // lines: whole lines of jsonl. Returns the text and the metadata of the events, each with the places where they start.
 // head: how a line of metadata begins, before its number; first: number of the first line. other(line): the text and
 // the metadata of an odd one, None if it is empty. Returns also the number of lines
@@ -368,7 +375,8 @@ static py::tuple cut(Text lines, Text head, const u64 first, const py::function&
         }
         meta += "}\n";
     }
-    return py::make_tuple(n, py::bytes(text), py::bytes(meta), array_of(text_at), array_of(meta_at));
+    return py::make_tuple(n, given(std::move(text)), given(std::move(meta)), given(std::move(text_at)),
+                          given(std::move(meta_at)));
 }
 
 // ---- what events say
@@ -591,12 +599,92 @@ struct Codes {
     }
 };
 
+// How often each form was read by its answer, in all processes of a step: a table in memory that they share, of the
+// upper half of the hash of a form and its number. All 0 at first
+class Together {
+public:
+    void in(void* p, size_t bytes) {
+        slots_ = (u64*)p;
+        while (2 * sizeof(u64) * n_ <= bytes)
+            n_ *= 2;
+    }
+    // adds n events of this form; returns how many there are now, 0: there is no table, or no place in it
+    u64 add(u64 hash, u32 n) {
+        const u64 tag = hash >> 32 ? hash >> 32 << 32 : 1ULL << 32;
+        for (size_t i = 0; slots_ && i < 16; i++) {
+            u64* const at = &slots_[(hash + i) & (n_ - 1)];
+            u64 x = __atomic_load_n(at, __ATOMIC_RELAXED);
+            if (!x && __atomic_compare_exchange_n(at, &x, tag, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+                x = tag;
+            if (x >> 32 == tag >> 32)
+                return (u32)__atomic_add_fetch(at, n, __ATOMIC_RELAXED);
+        }
+        return 0;
+    }
+
+private:
+    u64* slots_ = nullptr;
+    size_t n_ = 1;
+};
+// The answers for forms that a process of a step has learned, for the others: in memory that they share, all 0 at
+// first. An entry is written once, and seen when it is complete
+class Learned {
+public:
+    void in(void* p, size_t bytes) {
+        all_ = (char*)p;
+        bytes_ = bytes;
+        u64 none = 0;  // the first process that comes sets where the entries begin
+        __atomic_compare_exchange_n(end(), &none, (SLOTS + 1) * sizeof(u64), false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+    }
+    // the answer, empty: Python reads the events of this form. nullopt: nobody has learned it
+    std::optional<Text> find(u64 hash, Text form) const {
+        for (size_t i = 0; all_ && i < 16; i++) {
+            const u64 at = __atomic_load_n(slot(hash + i), __ATOMIC_ACQUIRE);
+            if (!at)
+                break;
+            const Entry& e = *(const Entry*)(all_ + at);
+            if (e.hash == hash && Text(all_ + at + sizeof e, e.form) == form)
+                return Text(all_ + at + sizeof e + e.form, e.answer);
+        }
+        return {};
+    }
+    void add(u64 hash, Text form, Text answer) {
+        const Entry e = {hash, (u32)form.size(), (u32)answer.size()};
+        const u64 size = (sizeof e + form.size() + answer.size() + 7) / 8 * 8;
+        // what finds no place is learned by each process
+        if (!all_ || __atomic_load_n(end(), __ATOMIC_RELAXED) + size > bytes_)
+            return;
+        const u64 at = __atomic_fetch_add(end(), size, __ATOMIC_RELAXED);
+        if (at + size > bytes_)
+            return;
+        memcpy(all_ + at, &e, sizeof e);
+        memcpy(all_ + at + sizeof e, form.data(), form.size());
+        memcpy(all_ + at + sizeof e + form.size(), answer.data(), answer.size());
+        for (size_t i = 0; i < 16; i++)
+            if (u64 x = 0; __atomic_compare_exchange_n(slot(hash + i), &x, at, false, __ATOMIC_RELEASE,
+                                                       __ATOMIC_RELAXED))
+                return;
+    }
+
+private:
+    struct Entry {
+        u64 hash;
+        u32 form, answer;  // bytes of each, which follow
+    };
+    static constexpr size_t SLOTS = 1 << 18;
+    u64* end() const { return (u64*)all_; }  // of the entries so far
+    u64* slot(u64 i) const { return (u64*)all_ + 1 + i % SLOTS; }
+    char* all_ = nullptr;
+    size_t bytes_ = 0;
+};
+
 class [[gnu::visibility("hidden")]] Reader {
 public:
     enum { STRING = 1, NUMBER = 2, WHOLE = 4, TIME = 8 };  // of a key, see forms.HOW
 
     // keys: the keys that Python asks for, and how their values count for the form. learn(text, metadata, leaves):
-    // (Answer, that of the form or None). hash(name, arguments): of a call. small: characters that a name can have
+    // (Answer, that of the form as bytes, b"": none). hash(name, arguments): of a call. small: characters that a name
+    // can have
     Reader(const std::map<std::string, int>& keys, int fields, int small, double free, py::function learn,
            py::function hash)
         : slots_(1 << 12, -1), fields_(fields), small_(small), free_(free), left_(free), learn_(std::move(learn)),
@@ -614,6 +702,14 @@ public:
             slots_[i] = (int)keys_.size();
             keys_.push_back({name, how});
         }
+    }
+
+    // memory: shared by all processes of the step, for Together and, most of it, Learned
+    void share(const py::buffer& memory) {
+        shared_ = memory.request(true);
+        const size_t all = (size_t)shared_.size * shared_.itemsize, counts = all / 32;
+        together_.in(shared_.ptr, counts);
+        learned_.in((char*)shared_.ptr + counts, all - counts);
     }
 
     // text: the text of the events, event d at [from[d], to[d]); meta: their lines of metadata, from meta_at[d] on.
@@ -670,10 +766,19 @@ private:
     struct Form {
         std::optional<Answer> answer;  // none: Python reads every event of it
         u64 seed, read = 0;            // read: events by this answer
+        u32 own = 0, later = 0;        // events of this process, and those that are not in the table yet
         // whether Python reads the next event as well: always the first SURE, then the n-th with chance 1 / 2n, and at
-        // least one of RARELY
-        bool drawn() {
-            if (++read <= SURE)
+        // least one of RARELY. They are counted over all processes: each has made the same answer from the same form
+        bool drawn(Together& all) {
+            read++;
+            if (own < SURE || later == LATER - 1) {  // not every event: the processes would wait for each other
+                own += own < SURE;
+                if (const u64 n = all.add(seed, later + 1))
+                    read = n;
+                later = 0;
+            } else
+                later++;
+            if (read <= SURE)
                 return true;
             u64 x = seed ^ read * 0x9E3779B97F4A7C15ULL;
             x = (x ^ x >> 32) * 0xD6E8FEB86659FD93ULL;
@@ -684,27 +789,38 @@ private:
     static constexpr size_t MOST = 1 << 26;  // bytes that the forms may take: then it starts anew
     std::unordered_map<size_t, u32> came_;   // how often each form came, by its hash
     // What reading by form costs and saves, in events read by Python. Without repeats it only costs: an event that no
-    // form serves WALK, a new form COST. It may cost SHARE of all events beyond what it has just saved; else Python
-    // reads on alone. At most free_ is kept for later, so that good logs do not pay for others after them
-    static constexpr double WALK = 0.2, COST = 8, SHARE = 0.05;
+    // form serves WALK, a new form COST, or LOAD if another process has learned it. It may cost SHARE of all events
+    // beyond what it has just saved; else Python reads on alone. At most free_ is kept for later, so that good logs do
+    // not pay for others after them
+    static constexpr double WALK = 0.2, LOAD = 0.5, COST = 8, SHARE = 0.05;
     static constexpr u64 SURE = 32, RARELY = 1000;
+    static constexpr u32 LATER = 256;  // events that a process counts alone
     static constexpr size_t SHORT = 80;  // as in forms.py
     size_t bytes_ = 0;
+    Together together_;
+    Learned learned_;
+    py::buffer_info shared_;
     std::string form_, room_;
     std::vector<Leaf> leaves_;
     struct Out;
     Rewriter rewriter_;
 
-    std::pair<Answer, std::optional<Answer>> ask(Text raw, Text line, const py::object& kinds) {
+    // the answer for a form, as forms.learn gives it; empty: none
+    static std::optional<Answer> answer_of(Text x) {
+        if (x.empty())
+            return {};
+        const py::object loads = py::module_::import("marshal").attr("loads");
+        return Answer(loads(py::bytes(x.data(), x.size())).cast<py::tuple>(), true);
+    }
+    std::pair<Answer, std::string> ask(Text raw, Text line, const py::object& kinds) {
         const auto [says, of_form] =
             learn_(py::bytes(raw.data(), raw.size()), py::bytes(line.data(), line.size()), kinds)
-                .cast<std::pair<py::tuple, py::object>>();
-        return {Answer(says, false),
-                of_form.is_none() ? std::nullopt : std::optional(Answer(of_form.cast<py::tuple>(), true))};
+                .cast<std::pair<py::tuple, std::string>>();
+        return {Answer(says, false), of_form};
     }
     // what event j says, by its form; false: Python has to read it
     bool by_form(Text raw, Text line, size_t j, Out& o, std::unordered_map<std::string, u64>& differ) {
-        const auto known = forms_.find(form_);
+        auto known = forms_.find(form_);
         if (known == forms_.end()) {
             if (bytes_ > MOST || came_.size() > MOST / 64) {
                 forms_.clear();
@@ -712,22 +828,31 @@ private:
                 bytes_ = 0;
             }
             const size_t hash = std::hash<std::string>()(form_);
-            if (!came_[hash]++)  // a form is learned when it comes again
+            const auto other = learned_.find(hash, form_);
+            if (!other && !came_[hash]++)  // a form is learned when it comes again
                 return false;
+            bytes_ += form_.size() + 1000;
+            if (other) {
+                left_ -= LOAD;
+                known = forms_.insert({form_, {answer_of(*other), hash}}).first;
+            }
+        }
+        if (known == forms_.end()) {
             std::string kinds;
             for (const Leaf& x : leaves_)
                 kinds += x.kind;
             const auto [says, of_form] = ask(raw, line, py::str(kinds));
             left_ -= COST;
-            bytes_ += form_.size() + 1000;
-            forms_.insert({form_, {of_form, hash}});
+            const size_t hash = std::hash<std::string>()(form_);
+            learned_.add(hash, form_, of_form);
+            forms_.insert({form_, {answer_of(of_form), hash}});
             put(says, j, raw, o);
             return true;
         }
         Form& form = known->second;
         if (!form.answer)
             return false;
-        if (!form.drawn()) {
+        if (!form.drawn(together_)) {
             left_ += 1;
             put(*form.answer, j, raw, o);
             return true;
@@ -1032,5 +1157,6 @@ PYBIND11_MODULE(ilogs_logs, m) {
     m.def("cut", &cut);
     py::class_<Reader>(m, "Reader")
         .def(py::init<const std::map<std::string, int>&, int, int, double, py::function, py::function>())
+        .def("share", &Reader::share)
         .def("read", &Reader::read);
 }

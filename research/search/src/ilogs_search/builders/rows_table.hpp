@@ -116,12 +116,14 @@ struct KeptEvents {
     const u32 w;
     std::vector<Block> blocks;
     std::vector<u64> check;
-    std::vector<u32> newest;  // mx.bin (tree.hpp) without its header: the newest event per 64 rows, then per 4096
+    Zeros<u32> newest;  // mx.bin (tree.hpp) without its header: the newest event per 64 rows, then per 4096
     Memory memory;
 
     KeptEvents(u64 n, u64 events)
         : n(n), w(64 - __builtin_clzll(std::max<u64>(events, 2) - 1)), blocks((n + BLOCK - 1) / BLOCK),
-          check(blocks.size(), 0), newest((n + 63) / 64 + (n + 4095) / 4096, 0) {}
+          check(blocks.size(), 0) {
+        newest.make((n + 63) / 64 + (n + 4095) / 4096);
+    }
 
     static u64 checksum(const u32* d, u64 m) {
         u64 a = m, b = ~m, i = 0, x;
@@ -372,7 +374,7 @@ struct RowsBuilder {
 
     enum State : u8 { STORED, BACKWARD, PAIR, TRIPLE, ALIAS, RETAINED, WHOLE };
     std::vector<u8> skipped;
-    std::vector<u64> handles;
+    Zeros<u64> handles;
 
     // LF maps rows [row,end) in one BWT run onto consecutive rows starting at 'to'.
     // The inverse map (psi) preserves their event IDs in order, except at event boundaries.
@@ -381,7 +383,7 @@ struct RowsBuilder {
         u64 row : 36, before : 9, after : 9, byte : 8;
     };
     static_assert(sizeof(Sample) == 8 && RT_LR < 512);
-    std::vector<Sample> psi, tail_psi;
+    Zeros<Sample> psi, tail_psi;
     void record_psi(u8 c, u64 row, u64 end, u64 to) {
         if (c >= 0xFA)
             return;
@@ -417,7 +419,7 @@ struct RowsBuilder {
     void choose_aliases() {
         constexpr u64 LR = RowTab::LR;
         const u64 full = n / LR;
-        handles.resize(skipped.size());
+        handles.make(skipped.size());
 #pragma omp parallel for schedule(dynamic, 4096)
         for (u64 i = 0; i < full; i++) {
             if (skipped[i])
@@ -438,7 +440,7 @@ struct RowsBuilder {
                 handles[i] = RowTab::alias_handle(x.row, gap, info);
             }
         }
-        std::vector<Sample>().swap(tail_psi);
+        tail_psi.drop();
 
         // Greedily reserve the target lines, contiguous ranges first. Targets may be
         // shared. No target can itself be omitted or turn into another alias.
@@ -480,7 +482,7 @@ struct RowsBuilder {
                 skipped[p / LR] = skipped[(p + LR - 1) / LR] = RETAINED;
             }
         }
-        std::vector<Sample>().swap(psi);
+        psi.drop();
         for (auto& x : skipped)
             if (x == RETAINED)
                 x = STORED;
@@ -638,8 +640,8 @@ struct RowsBuilder {
     // the events, where it leads to the event before; then the stretches of all other rows. After mark_chosen_strings
     void find_stretches() {
         choose_lines();
-        psi.resize(skipped.size());
-        tail_psi.resize(skipped.size());
+        psi.make(skipped.size());
+        tail_psi.make(skipped.size());
         fill(X, s.h.C[0xFA], n);
         struct Found {
             Off x;
@@ -1108,7 +1110,7 @@ struct RowsBuilder {
     // targets. After the prefix sums send_events compacts both streams.
     u8* staged = nullptr;
     u64 scratch = 0;
-    std::vector<u64> offsets, raw, original;
+    Items<u64> offsets, raw, original;
     using Tuple = std::array<u32, 8>;
     std::vector<Tuple> dict;
     std::array<u32, RowTab::HOT> aliases = {};
@@ -1248,11 +1250,14 @@ struct RowsBuilder {
         original[h.lines] = h.ne;
         offsets.resize(h.lines + 1);
         raw.resize(h.lines + 1);
-#pragma omp parallel for schedule(static)
+        offsets[0] = raw[0] = 0;
+// (the lines with many entries of their own lie together)
+#pragma omp parallel for schedule(dynamic, 1024)
         for (u64 l = 0; l < h.lines; l++) {
             const u64 a = L[l].e, next = l + 1 < h.lines ? L[l + 1].e : h.ne, n = next - a;
             original[l] = a;
             raw[l + 1] = n;
+            offsets[l + 1] = 0;
             if (skipped[l] || n < 32)
                 continue;
             u32 keep = 0;
@@ -1405,9 +1410,9 @@ struct RowsBuilder {
             big_drop(staged, scratch);
             staged = nullptr;
         }
-        std::vector<u64>().swap(original);
-        std::vector<u64>().swap(offsets);
-        std::vector<u64>().swap(raw);
+        Items<u64>().swap(original);
+        Items<u64>().swap(offsets);
+        Items<u64>().swap(raw);
         std::vector<Tuple>().swap(dict);
     }
     void lay_out() {
@@ -1509,7 +1514,7 @@ struct RowsBuilder {
             drop_stage();
         std::vector<std::vector<RtBits>>().swap(ov);
 
-        std::vector<u64>().swap(handles);
+        handles.drop();
         Z.drop();
         L.drop();
         of_chunks.clear();
@@ -1725,7 +1730,7 @@ struct RowsBuilder {
         m.n = n;
         m.n1 = (n + 63) / 64;
         m.n2 = (n + 4095) / 4096;
-        std::vector<u32>& newest = kept.newest;
+        Zeros<u32>& newest = kept.newest;
         m.last = s.h.ndocs ? (u32)(s.h.ndocs - 1) : 0;
         std::vector<MxCode> codes((m.second() - sizeof m) / sizeof(MxCode));
         const MxValues map{codes.data(), m.last};
@@ -1743,9 +1748,9 @@ struct RowsBuilder {
         const FilePieces f(dir + "/mx.bin", m.second() + m.n2 * 4);
         f.put(&m, sizeof m, 0);
         f.put(codes.data(), m.second() - sizeof m, sizeof m);
-        f.put(newest.data() + m.n1, m.n2 * 4, m.second());
+        f.put(newest + m.n1, m.n2 * 4, m.second());
         f.close();
-        std::vector<u32>().swap(newest);
+        newest.drop();
     }
 
     void drop() {

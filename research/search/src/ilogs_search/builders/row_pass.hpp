@@ -13,7 +13,9 @@
 #include "index/near.hpp"
 #include "query/event_classes.hpp"
 #include "zones.hpp"
+#include <fstream>
 #include <parallel/algorithm>
+#include <sched.h>
 
 namespace ilogs_search {
 
@@ -246,6 +248,35 @@ static inline int on_own_cores(int threads) {
     return std::min(threads, std::max(1, omp_get_num_procs() / (two ? 2 : 1)));
 }
 
+// The calling thread stays on the t-th core that the process may use (on either of its hardware threads) until this
+// ends. With half as many threads as hardware threads the system often leaves two on one core for seconds, while other
+// cores are idle: the pass took 12 to 16% more CPU time, and its slowest stretch 20% longer
+struct OnCore {
+    cpu_set_t before;
+    bool moved = false;
+    explicit OnCore(int t) {
+        if (sched_getaffinity(0, sizeof before, &before))
+            return;
+        std::map<std::pair<int, int>, cpu_set_t> cores;  // by socket and number there, so that neighbours share memory
+        for (int i = 0; i < CPU_SETSIZE; i++)
+            if (CPU_ISSET(i, &before)) {
+                const std::string dir = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/topology/";
+                std::pair<int, int> at;
+                if (!(std::ifstream(dir + "physical_package_id") >> at.first) ||
+                    !(std::ifstream(dir + "core_id") >> at.second))
+                    return;
+                CPU_SET(i, &cores.try_emplace(at, cpu_set_t{}).first->second);
+            }
+        if (t < (int)cores.size())
+            moved = !sched_setaffinity(0, sizeof before, &std::next(cores.begin(), t)->second);
+    }
+    OnCore(const OnCore&) = delete;
+    ~OnCore() {
+        if (moved)
+            sched_setaffinity(0, sizeof before, &before);
+    }
+};
+
 template <class Nodes> struct RowPass {
     std::function<void(u64, u32*, u64)> inspect;
     static constexpr u64 AT_ONCE = 1 << 16, FAR = 32, GROUP = Near::BL * Near::L2;
@@ -297,8 +328,10 @@ private:
         // next to the row, if there is room for it: both are read for every row
         step = sizeof(What) == sizeof(u32) && 2 * n >= K * N * 2 * sizeof(u32) ? 2 : 1;
 #pragma omp parallel for schedule(static, 1) num_threads(threads)
-        for (int c = 0; c < K; c++)
+        for (int c = 0; c < K; c++) {
+            const OnCore here(c);
             stretch<What>(c);
+        }
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
         for (int c = 1; c < K; c++)
             count_twice<What>(c);
@@ -467,7 +500,7 @@ private:
                 add_fresh();
                 if (++open.nset == open.set.size()) {
                     open.set.emplace_back();
-                    open.set.back().z.resize(zones);
+                    open.set.back().size(zones);
                     open.set_depth.push_back(0);
                 }
                 // A skipped set inherits its membership from a suffix.
@@ -770,7 +803,7 @@ private:
             ZonePool pool;
             Memory::Part mem(memory);
             ZoneSet set;
-            set.z.resize(zones);
+            set.size(zones);
             ClassCounts sum;
             sum.size(facts.classes);
             ClassList l;

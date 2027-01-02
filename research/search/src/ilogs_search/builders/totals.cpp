@@ -367,13 +367,11 @@ struct Builder {
         }
     }
 
-    // every node of a tree once: a node with two slots is taken at that of the shorter prefix. f(text, pd, d, slot)
+    // every node of a tree once (in totals.bin a node with two slots is taken at that of the shorter prefix). f(text, pd, d, slot)
     template <class F> void nodes(const HeavyTree& t, const u8* text, u64 bytes, int threads, F f) const {
         std::string error;
 #pragma omp parallel for schedule(dynamic, 1024) num_threads(threads)
         for (u64 i = 0; i < t.header->nslots; i++) {
-            if (t.slim && !(t.slim[i].ctrl & 4096))
-                continue;
             const HtSlot z = t.slim ? t.get(i).node : t.slots[i];
             if (!z.a)
                 continue;

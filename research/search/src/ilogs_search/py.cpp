@@ -502,8 +502,7 @@ static void bind_text(IndexClass& cls) {
                  const Shard& s = *x.shards[i];
                  d -= x.doc_base[i];
                  std::string m;
-                 const auto [a, e] = s.meta_of(d);
-                 s.meta.copy(a, e - a, m);
+                 s.meta_line(d, m);
                  return py::bytes(m);
              })
         .def("shard_n", [](const Index& x, size_t s) { return x.shards.at(s)->h.n; })

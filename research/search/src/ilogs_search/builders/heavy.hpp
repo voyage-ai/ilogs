@@ -73,9 +73,9 @@ static u32 above(const N& x, u8 listed) {
     return std::max<u32>(x.pd, listed);
 }
 
-// Every node, but for what listed.bin has, into the table under one or two prefixes of its string (the depths a query
-// looks up first), with a place of the string in the text. listed: listed_part; node_of: the node of every slot, if
-// wanted. Returns the nodes left out.
+// Every node, but for what listed.bin has, into the table under a prefix of its string, with a place of the string in
+// the text, and if a query may look for a second prefix, that into `child` (HtChild, not packed yet). listed:
+// listed_part; node_of: the node of every slot, if wanted. Returns the nodes left out.
 
 // A chain follows a single long extension of a frequent prefix.
 // Every entry names the same row interval for (previous depth, depth].
@@ -185,6 +185,7 @@ static inline void write_paths(const std::string& dir, const Shard& s, const Nod
 }
 
 static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& listed, HtSlim* HS, u64 ns,
+                      std::vector<u64>& child,
                       std::vector<HtSlot>& overflow, std::vector<uint32_t>& node_of, int threads) {
     const bool compress_paths = deep_paths(s, v);
     const bool events = !node_of.empty();
@@ -198,9 +199,9 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
                 deep.push_back((u32)i);
         // the text, the slots and their nodes are far apart in memory: each is asked for ahead, for all 64 nodes
         struct Key {
-            u64 h, slot;
+            u64 h, slot, h1;  // h1: of the second prefix, or 0
             uint32_t node;
-        } keys[128];
+        } keys[64];
         int nk = 0;
         if (!s.text.z)
             for (u32 i : deep)
@@ -216,22 +217,22 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
             }  // string runs into the terminator: left out, queries fall back
             tmp.clear();
             s.text.copy(x.pos, std::max(f1, f2), tmp);
-            for (int k = 0; k < (f1 == f2 ? 1 : 2); k++) {
-                const u64 h = ht_hash((const u8*)tmp.data(), k ? f2 : f1), y = reduce(h, ns);
-                keys[nk++] = {(u64)HtSlim::tag(h) | ((u64)(!k) << 16), y, deep[i]};
-                __builtin_prefetch(HS + y, 1);
-                if (events)
-                    __builtin_prefetch(&node_of[y], 1);
-            }
+            const u64 h = ht_hash((const u8*)tmp.data(), f2), y = reduce(h, ns);
+            const u64 h1 = f1 == f2 ? 0 : ht_hash((const u8*)tmp.data(), f1);
+            keys[nk++] = {h, y, h1, deep[i]};
+            __builtin_prefetch(HS + y, 1);
+            if (events)
+                __builtin_prefetch(&node_of[y], 1);
+            if (h1)
+                __builtin_prefetch(&child[reduce(h1, child.size())], 1);
         }
         for (int k = 0; k < nk; k++) {
             const u32 node = keys[k].node;
             const N& x = v[node];
             const u64 h = keys[k].h, cnt = x.hi - x.lo;
             const u32 pd = above(x, listed[node]);
-            // The assigned slot cannot have ctrl=0. Depth one always
-            // has only the shorter key and sets bit 12.
-            const u32 word = ((u32)(h & 65535) << 16) | ((u32)(h >> 16) << 12) | (x.d - 1);
+            // bit 12: the assigned slot cannot have ctrl=0
+            const u32 word = (HtSlim::tag(h) << 16) | (1u << 12) | (x.d - 1);
             u64 body = 0;
             if (cnt < 65536) {
                 body = x.pos | (cnt << 36) | ((u64)pd << 52);
@@ -271,6 +272,15 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
                     HS[y].hi = (u32)(body >> 32);
                     if (events)
                         node_of[y] = node;
+                    if (const u64 h1 = keys[k].h1) {
+                        const u64 entry = HtChild::tag(h1) | (y + 1);
+                        for (u64 z = reduce(h1, child.size());; z = z + 1 == child.size() ? 0 : z + 1) {
+                            u64 empty = 0;
+                            if (__atomic_compare_exchange_n(&child[z], &empty, entry, false, __ATOMIC_RELAXED,
+                                                            __ATOMIC_RELAXED))
+                                break;
+                        }
+                    }
                     break;
                 }
             }
@@ -280,11 +290,20 @@ static u64 fill_slots(const Shard& s, const Nodes& v, const std::vector<u8>& lis
 }
 
 static bool write_tree(const std::string& fn, const HtHeader& hd, const HtSlim* HS,
-                       const std::vector<HtSlot>& overflow) {
+                       const std::vector<HtSlot>& overflow, const std::vector<u64>& child) {
     FILE* g = fopen((fn + ".tmp").c_str(), "wb");
     bool ok = g && fwrite(&hd, sizeof(hd), 1, g) == 1 && fwrite(HS, sizeof(HtSlim), hd.nslots, g) == hd.nslots;
     if (!overflow.empty())
         ok = ok && fwrite(overflow.data(), sizeof(HtSlot), overflow.size(), g) == overflow.size();
+    std::vector<u8> packed;
+    constexpr size_t C = 1 << 20;
+    for (size_t i = 0; i < child.size() && ok; i += C) {
+        const size_t m = std::min(child.size() - i, C);
+        packed.resize(m * HtChild::BYTES);
+        for (size_t j = 0; j < m; j++)
+            memcpy(&packed[j * HtChild::BYTES], &child[i + j], HtChild::BYTES);
+        ok = fwrite(packed.data(), 1, packed.size(), g) == packed.size();
+    }
     ok = g && fclose(g) == 0 && ok;
     return ok && !rename((fn + ".tmp").c_str(), fn.c_str());
 }
@@ -333,7 +352,7 @@ static std::vector<uint32_t> doc_groups(const Shard& s, const Cols& cols, int T,
                 continue;
             }
             m.clear();
-            s.meta.copy(s.meta_start[d], s.meta_start[d + 1] - s.meta_start[d], m);
+            s.meta_line(d, m);
             size_t a = m.find(k);
             u64 v = d | 1ULL << 63;  // without the field: a group of its own
             if (a != std::string::npos && (a = m.find('"', m.find(':', a + k.size()))) != std::string::npos) {
@@ -463,7 +482,7 @@ struct ReusedSets {
 // every slot of the table; in_tree: how many nodes it has
 static void write_events_of_rows(const std::string& dir, const Shard& s, const Nodes& v,
                                  const std::vector<uint32_t>& par, std::vector<uint32_t> node_of, u64 in_tree,
-                                 const Fields& fields, const SortedFew& few, int threads, const Options& opt,
+                                 const Fields& fields, SortedFew& few, int threads, const Options& opt,
                                  const TreeCalls& call) {
     unlink((dir + "/listed.bin").c_str());
     unlink((dir + "/starts.bin").c_str());
@@ -496,6 +515,8 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     printf("{\"kinds\": %zu, \"classes\": %u, \"groups\": %lu, \"rows_s\": %.1f}\n", facts.kinds.size(), facts.classes,
            facts.groups, t1 - t0);
     fflush(stdout);
+    // next to counts.bin and ev.bin, whose steps leave most threads idle; listed.bin needs it
+    std::future<void> few_counted = std::async(std::launch::async, [&] { few.count(s.row_events, threads); });
     // the sets take as long to write as the other files together
     std::future<void> sets = std::async(std::launch::async, [&] {
         omp_set_num_threads(threads);
@@ -540,6 +561,7 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     std::future<bool> events =
         std::async(std::launch::async, [&] { return write_events(dir + "/ev.bin", in_tree, pool, node_of, about); });
     const double t2 = now();
+    few_counted.get();
     const auto events_of = [&](u32 x) {
         return x & HeavyTree::FULL ? ((const EvRec*)&packed.data[(u64)(x & ~HeavyTree::FULL) << packed.shift])->docs
                                    : pool.docs(x);
@@ -557,18 +579,20 @@ static void write_events_of_rows(const std::string& dir, const Shard& s, const N
     printf("\"then_waited_s\": %.1f}\n", now() - t3);
 }
 
-// slots of the table: a node has one or two keys, and six of seven slots are used. nodes: how many it has
-static u64 slots_for(const Nodes& v, const std::vector<u8>& listed, u64& nodes, int threads, bool paths) {
+// slots of the table: six of seven are used. nodes: how many it has; children: slots of the second table
+static u64 slots_for(const Nodes& v, const std::vector<u8>& listed, u64& nodes, u64& children, int threads,
+                     bool paths) {
     u64 keys = 0, n = 0;
 #pragma omp parallel for schedule(static) num_threads(threads) reduction(+ : keys, n)
     for (u64 i = 0; i < v.size(); i++)
         if (v[i].d > listed[i] && (!paths || v[i].pd < PathIndex::PREFIX)) {
             const u32 from = above(v[i], listed[i]);
-            keys += from + 1 == fattest(from, v[i].d) ? 1 : 2;
+            keys += from + 1 != fattest(from, v[i].d);
             n++;
         }
     nodes = n;
-    return std::max<u64>(1024, keys + keys / 6);
+    children = keys + keys / 3 + 1;
+    return std::max<u64>(1024, n + n / 6);
 }
 
 // ht.bin and, with opt.events, the files of write_events_of_rows, from the nodes v (in any order). s is as after
@@ -590,7 +614,9 @@ static void write_tree_files(const std::string& dir, Shard& s, Nodes v, Items<Sm
     const double t2 = now();
     HtHeader hd;
     std::vector<u8> listed = listed_part(s, v, threads);
-    const u64 ns = slots_for(v, listed, hd.nnodes, threads, deep_paths(s, v));
+    const u64 ns = slots_for(v, listed, hd.nnodes, hd.children, threads, deep_paths(s, v));
+    if (ns > HtChild::MOST)
+        throw std::runtime_error("too many frequent strings for ht.bin");
     hd.nslots = ns;
     hd.T = T;
     hd.maxd = MD;
@@ -598,18 +624,19 @@ static void write_tree_files(const std::string& dir, Shard& s, Nodes v, Items<Sm
     hd.above = Listing::LONG;
     BigArray<HtSlim> table(ns);
     std::vector<HtSlot> overflow;
+    std::vector<u64> child(hd.children);
     std::vector<u32> node_of(opt.events ? ns : 0, 0);
     unlink((dir + "/ev.bin").c_str());
-    const u64 bad = fill_slots(s, v, listed, &table[0], ns, overflow, node_of, threads);
+    const u64 bad = fill_slots(s, v, listed, &table[0], ns, child, overflow, node_of, threads);
     hd.pad = overflow.size();
     std::vector<u8>().swap(listed);
     const double t3 = now();
     std::future<bool> tree =
-        std::async(std::launch::async, [&] { return write_tree(dir + "/ht.bin", hd, &table[0], overflow); });
+        std::async(std::launch::async, [&] { return write_tree(dir + "/ht.bin", hd, &table[0], overflow, child); });
     double t4 = t3;
     if (opt.events) {
         const auto have = fields.get();
-        const SortedFew sorted(std::move(few), s.h.n, threads);
+        SortedFew sorted(std::move(few), s.h.n, threads);
         call.rows();
         t4 = now();
         const auto written = call.written;
@@ -624,7 +651,8 @@ static void write_tree_files(const std::string& dir, Shard& s, Nodes v, Items<Sm
     printf("{\"ht_nodes\": %llu, \"slots\": %llu, \"bytes\": %llu, \"left_out\": %llu, \"sort_parents_s\": %.1f, "
            "\"locate_hash_s\": %.1f, \"waited_s\": %.1f, \"write_s\": %.1f, \"seconds\": %.1f}\n",
            (unsigned long long)hd.nnodes, (unsigned long long)ns,
-           (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlim) + overflow.size() * sizeof(HtSlot)),
+           (unsigned long long)(sizeof(hd) + ns * sizeof(HtSlim) + overflow.size() * sizeof(HtSlot) +
+                                 child.size() * HtChild::BYTES),
            (unsigned long long)bad, t2 - t1, t3 - t2, t4 - t3, now() - t4, now() - t1);
 }
 

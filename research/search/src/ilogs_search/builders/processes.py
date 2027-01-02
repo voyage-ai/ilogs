@@ -21,6 +21,10 @@ class Pool:
     def __exit__(self, *error):
         self.pool.shutdown(cancel_futures=True)  # after an error nobody wants the rest
 
+    def start(self, f, *x):
+        """f(*x) in one of them; returns its Future"""
+        return self.pool.submit(f, *x)
+
     def later(self, f, tasks):
         """starts f(*task) for every task, one at a time per process; returns a function that waits for the results"""
         try:

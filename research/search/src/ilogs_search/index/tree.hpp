@@ -9,13 +9,15 @@ namespace ilogs_search {
 // ht.bin: every suffix-tree internal node with at least T rows (every string with >= T
 // occurrences has exactly one such node as its locus) that is longer than the strings of listed.bin (listed.hpp, up to
 // `above` bytes), found by hashing prefixes of the pattern. A node N spans the
-// lengths (pd, d]: strings of those lengths that are prefixes of N's string occur exactly cnt times. Two keys per node,
-// both prefixes in its span: length pd + 1 and the 2-fattest length.
+// lengths (pd, d]: strings of those lengths that are prefixes of N's string occur exactly cnt times. Its slot is found
+// by the prefix of the 2-fattest length in its span. The prefix of length pd + 1, if that is another one, is a key of
+// a second table (HtChild), which only says which slot.
 // HtSlim stores the per-segment table. The cross-segment totals file
 // still keeps unpacked HtSlots, also used during lookup here.
-constexpr u64 HT_MAGIC = 0x4465657274687366ULL;  // "fshtreeD"
+constexpr u64 HT_MAGIC = 0x4565657274687366ULL;  // "fshtreeE"
 struct HtHeader {
     u64 magic = HT_MAGIC, nslots = 0, nnodes = 0, T = 0, maxd = 0, any_size = 0, above = 0, pad = 0;
+    u64 children = 0, unused = 0;  // slots of the second table, which comes last
 };
 struct HtSlot {
     u64 a, b;
@@ -23,7 +25,7 @@ struct HtSlot {
 // A twelve-byte slot retains the text position and the exact depth
 // interval. It stores the count up to 65,535, with a full slot in a
 // side array for higher counts. HtHeader::pad counts the side slots.
-// ctrl = tag (16), home reach (3), shorter prefix key (1), depth minus one (12).
+// ctrl = tag (16), home reach (3), 1 (1), depth minus one (12).
 // hi:lo = parent depth after listing (12), count (16), text position (36).
 // A zero count in an occupied slot uses the position as a side-array index.
 struct HtSlim {
@@ -36,6 +38,18 @@ struct HtSlim {
     static u32 distance(u64 d) { return d ? std::min<u32>(7, 65 - __builtin_clzll(d)) : 1; }
 };
 static_assert(sizeof(HtSlim) == 12);
+// Five bytes of the second table: the number of a slot of the first plus one (30 bits; 0: empty), 10 bits of the hash.
+// A key goes to the first empty place from its own on. Three of four are used, so that a search ends after a few
+struct HtChild {
+    static constexpr u32 BYTES = 5, AT = 30;
+    static constexpr u64 MOST = (1ULL << AT) - 1;
+    static u64 tag(u64 h) { return (h >> 20 & 1023) << AT; }
+    static u64 get(const u8* p) {
+        u32 x;
+        memcpy(&x, p, 4);
+        return x | (u64)p[4] << 32;
+    }
+};
 // mx.bin stores upper bounds for the newest event of every 64 and 4096 rows.
 // A code is a rounded-down distance from the end, so a smaller code means a
 // newer event. A bound may prune a block, but only the unrounded tail may
@@ -372,6 +386,34 @@ struct HeavyTree {
         }
         return nullptr;
     }
+    const u8* child = nullptr;  // the second table
+    const u8* child_of(u64 h) const { return child + reduce(h, header->children) * HtChild::BYTES; }
+    // The slot of the node whose prefix of length pd + 1 = f has this hash, or null: also if that is its prefix of the
+    // 2-fattest length, which the caller has asked for
+    Hit probe_child(u64 h, u32 f) const {
+        if (!slim)
+            return probe(h);
+        if (header->children) {
+            const u8 *p = child_of(h), *const end = child + header->children * HtChild::BYTES;
+            for (;; p = p + HtChild::BYTES == end ? child : p + HtChild::BYTES) {
+                also_read(p);
+                also_read(p + HtChild::BYTES - 1);
+                const u64 x = HtChild::get(p), at = x & HtChild::MOST;
+                if (!at)
+                    break;
+                if (at > header->nslots)
+                    throw std::runtime_error("invalid ht.bin item");
+                if (x - at == HtChild::tag(h)) {
+                    if (g_on_disk)
+                        hint(slim + at - 1);
+                    const Hit z = get(at - 1);
+                    if (z && ((z->a >> 8) & 8191) + 1 == f)
+                        return z;
+                }
+            }
+        }
+        return nullptr;
+    }
     static constexpr uint32_t FULL = 1u << 31;  // of a record's number: it is in counts.bin
     Region file, events_file, full_file;
     const HtHeader* header = nullptr;
@@ -394,10 +436,12 @@ struct HeavyTree {
             header->maxd > HT_MAXD)
             throw std::runtime_error("invalid ht.bin sizes");
         const u64 used = sizeof(HtHeader) + header->nslots * sizeof(HtSlim);
-        if (file.n != used + header->pad * sizeof(HtSlot))
+        const u64 side = used + header->pad * sizeof(HtSlot);
+        if (file.n != side + header->children * HtChild::BYTES)
             throw std::runtime_error("invalid ht.bin layout");
         slim = (const HtSlim*)(file.p + sizeof(HtHeader));
         large = file.p + used;
+        child = file.p + side;
         if (access((dir + "/ev.bin").c_str(), F_OK) != 0)
             return;
         events_file.open_file(dir + "/ev.bin", ram);
@@ -480,7 +524,7 @@ struct HeavyTree {
         if (g_on_disk)
             for (uint32_t f = least + 1; f <= m; f++)
                 if (m <= 16 || f % 8 == 0 || f == least + 1)
-                    ask(H(f));
+                    ask(H(f), f == least + 1);
         // q[0, a) is a node's string, or as long as those that the table leaves out; no key found for the fattest
         // lengths above b
         uint32_t a = least, b = (uint32_t)m;
@@ -500,11 +544,13 @@ struct HeavyTree {
         }
         if (a >= m)
             return nullptr;
-        const Hit z = probe(H(a + 1));  // the child of q[0, a) that q enters
+        const Hit z = probe_child(H(a + 1), a + 1);  // the child of q[0, a) that q enters
         return z && check(z) ? z : nullptr;
     }
     // on a disk: the slot of a key, ahead of probe()
-    void ask(u64 h) const {
+    void ask(u64 h, bool first = false) const {
+        if (first && slim && header->children)
+            hint(child_of(h));
         if (slim)
             hint(slim + slot_of(h));
         else

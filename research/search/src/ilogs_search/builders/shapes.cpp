@@ -485,13 +485,16 @@ static u64 write_longest(const Shard& s, const std::string& file, int threads) {
     const std::vector<Longest::Kind> kinds = Longest::usual();
     const Longest::Counter count(kinds);
     const u64 n = s.h.ndocs, K = kinds.size();
-    LoHeader h = {LO_MAGIC, s.h.n, n, K, 4096, (n + Longest::ZONE - 1) / Longest::ZONE * Longest::ZONE};
-    std::vector<u8> all(K * h.step);
+    const u64 Z = (n + Longest::ZONE - 1) / Longest::ZONE;
+    const LoHeader h = {LO_MAGIC, s.h.n, n, K, Longest::data_at(K, Z), Z};
+    std::vector<std::string> zones(K * Z);
 #pragma omp parallel num_threads(threads)
     {
         std::string own;
 #pragma omp for schedule(dynamic, 1)
-        for (u64 z = 0; z < h.step / Longest::ZONE; z++)
+        for (u64 z = 0; z < Z; z++) {
+            u64 has[16][Longest::WORDS] = {};
+            std::string lengths[16];
             for (u64 d = z * Longest::ZONE; d < std::min(n, (z + 1) * Longest::ZONE); d++) {
                 const u64 a = s.doc_start[d] + 1,
                           e = d + 1 < n ? s.doc_start[d + 1] : s.text.end() - (s.text.end() == s.h.n ? 1 : 0);
@@ -510,17 +513,34 @@ static u64 write_longest(const Shard& s, const std::string& file, int threads) {
                 alignas(16) u8 most[16];
                 _mm_store_si128((__m128i*)most, count.longest(p, e - a));
                 for (u64 k = 0; k < K; k++)
-                    all[k * h.step + d] = most[k];
+                    if (most[k] >= Longest::LEAST) {
+                        has[k][d % Longest::ZONE / 64] |= 1ULL << (d % 64);
+                        lengths[k].push_back((char)most[k]);
+                    }
             }
+            for (u64 k = 0; k < K; k++)
+                if (!lengths[k].empty())
+                    zones[k * Z + z] = std::string((const char*)has[k], sizeof has[k]) + lengths[k];
+        }
     }
     std::string head((const char*)&h, sizeof h);
     head.append((const char*)kinds.data(), K * sizeof(Longest::Kind));
-    head.resize(h.at_data);
-    const FilePieces f(file, h.at_data + all.size());
+    std::vector<u64> starts(K * Z + 1, h.at_data);
+    for (u64 i = 0; i < K * Z; i++)
+        starts[i + 1] = starts[i] + zones[i].size();
+    head.append((const char*)starts.data(), starts.size() * 8);
+    const u64 end = starts.back(), C = 1 << 12;
+    const FilePieces f(file, end + 64);  // 64: a whole vector can be read
     f.put(head.data(), head.size(), 0);
-    f.put(all.data(), all.size(), h.at_data);
+    for (u64 i = 0; i < K * Z; i += C) {
+        std::string piece;
+        for (u64 j = i; j < std::min(K * Z, i + C); j++)
+            piece += zones[j];
+        f.put(piece.data(), piece.size(), starts[i]);
+    }
+    f.put(std::string(64, 0).data(), 64, end);
     f.close();
-    return h.at_data + all.size();
+    return end + 64;
 }
 
 int main(int argc, char** argv) {

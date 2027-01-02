@@ -165,10 +165,11 @@ int main(int argc, char** argv) {
         s.open(dir, false);
     bool doff = false;
     if (early || (argc == 4 && !strcmp(argv[3], "pack-offsets"))) {
-        if (s.logical_doff.size || s.logical_moff.size || !s.meta_start.plain || s.sums)
+        if (s.logical_doff.size || s.logical_moff.size || (!s.meta_runs && !s.meta_start.plain) || s.sums)
             throw std::runtime_error("offset packing needs unfinalized raw files");
         doff = pack_offsets(dir + "/doff.packed", s.doc_start, s.h.ndocs);
-        pack_offsets(dir + "/moff.packed", s.meta_start.plain, s.h.ndocs + 1);
+        if (!s.meta_runs)
+            pack_offsets(dir + "/moff.packed", s.meta_start.plain, s.h.ndocs + 1);
     }
     // The shelf must match the final bytes, after publication.
     const auto mark = [&](std::vector<const char*> files) {

@@ -6,6 +6,7 @@
 //              A read decompresses only the blocks it touches; each thread keeps its last 8 blocks.
 #pragma once
 #include "core/files.hpp"
+#include <sstream>
 #include "zstd.h"
 #include "event.hpp"
 
@@ -80,6 +81,62 @@ struct ZBlocks {
     }
 };
 
+// The text of a segment while text.bin is not whole yet: pieces of SIZE bytes in memory that a process (add.py) holds
+// open, "PID FD FD ..", so that all builders read one copy. In one file the threads that write it would wait for each
+// other. When text.bin is there the pieces are replaced by empty ones
+struct TextPieces {
+    static constexpr u64 SIZE = 1 << 28;
+    std::vector<int> fd;
+    u64 n = 0;
+    TextPieces() {}
+    TextPieces(const TextPieces&) = delete;
+    ~TextPieces() {
+        for (int f : fd)
+            ::close(f);
+    }
+    // false: these are not the pieces of `bytes` bytes (any more)
+    bool open(const char* name, u64 bytes, bool fresh) {
+        std::istringstream in(name);
+        std::string pid, x;
+        in >> pid;
+        n = bytes;
+        for (u64 a = 0; a < n; a += SIZE) {
+            const u64 size = std::min(SIZE, n - a);
+            struct stat s;
+            if (!(in >> x))
+                return false;
+            fd.push_back(::open(("/proc/" + pid + "/fd/" + x).c_str(), fresh ? O_RDWR : O_RDONLY));
+            if (fd.back() < 0 || (fresh && ftruncate(fd.back(), size)) || fstat(fd.back(), &s) ||
+                (u64)s.st_size != size)
+                return false;
+        }
+        return true;
+    }
+    bool write(const u8* p, u64 m, u64 at) const {
+        while (m) {
+            const ssize_t r = pwrite(fd[at / SIZE], p, std::min(m, SIZE - at % SIZE), at % SIZE);
+            if (r <= 0)
+                return false;
+            p += r;
+            at += r;
+            m -= r;
+        }
+        return true;
+    }
+    // the first `bytes` bytes, whole pages or all, follow each other at p
+    void map(u8* p, u64 bytes) const {
+        for (u64 a = 0; a < bytes; a += SIZE) {
+            const u64 k = std::min(SIZE, bytes - a);
+            if (mmap(p + a, k, PROT_READ, MAP_SHARED | MAP_FIXED, fd[a / SIZE], 0) == MAP_FAILED)
+                throw std::runtime_error("cannot map the text in memory");
+        }
+        constexpr u64 C = 1 << 24;
+#pragma omp parallel for schedule(dynamic, 1) num_threads(16)
+        for (u64 a = 0; a < bytes; a += C)
+            madvise(p + a, std::min(C, bytes - a), 22 /* MADV_POPULATE_READ */);
+    }
+};
+
 // pos is the offset in the whole text (or metadata); the parts follow each other
 struct TextStore {
     ZBlocks* z = nullptr;
@@ -118,6 +175,22 @@ struct TextStore {
             pread_all(v[i].second, r->p + (v[i].first - base[0]), file_size(v[i].second), 1);
         for (auto& x : v)
             paths.push_back(x.second);
+    }
+    bool add_pieces(const char* name, u64 bytes) {
+        TextPieces x;
+        if (!bytes || !x.open(name, bytes, false))
+            return false;
+        Region* r = new Region();
+        r->n = bytes;
+        r->p = (u8*)mmap(nullptr, bytes + Region::BEHIND, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (r->p == MAP_FAILED)
+            throw std::runtime_error("mmap text");
+        r->mapped = true;
+        x.map(r->p, bytes);
+        parts.push_back(r);
+        paths.push_back(name);
+        base = {0, bytes};
+        return true;
     }
     void add_z(const std::string& name, bool ram) {
         z = new ZBlocks();

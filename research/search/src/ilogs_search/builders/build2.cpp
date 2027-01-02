@@ -10,6 +10,8 @@
 // With TEXTREF the files that need no sorting (parts.txt, doff.bin, moff.bin and a first hdr.bin) are written as soon
 // as the text is read, and "[early] OUT_DIR" is printed: from then on the builders that read only the events can run
 // (ILOGS_TEXT_ONLY), while the suffixes are sorted.
+// ILOGS_TEXT (with TEXTREF; see TextPieces): the text goes to these pieces in memory, which the other builders read
+// too. ILOGS_TEXT_TAKE=1: the texts of the parts are made empty as soon as they are read.
 // ILOGS_TREE=1 (with TEXTREF and ILOGS_LISTS): it also does what ilogs_heavy does, from the lists,
 // rows.bin and the BWT that it has in memory while these are written; only the filter for ilogs_typos is left. It needs
 // cols.bin of fields.py and waits for it.
@@ -93,22 +95,52 @@ static void read_chunks(Stage1& st, int threads) {
         add(k, ".moff", st.Mo + db[k], dn[k] * 8);
     }
     std::atomic<bool> ok{true};
+    const char* const shared = g_textref ? getenv("ILOGS_TEXT") : nullptr;
+    const bool take = shared && getenv("ILOGS_TEXT_TAKE");
+    TextPieces pieces;
+    if (shared && !pieces.open(shared, st.n - 1, true))
+        throw std::runtime_error("cannot write the text to memory");
+    const auto is_text = [&](const Piece& x) { return !strcmp(x.what, ".text"); };
+    if (shared)  // threads that write to one piece wait for each other: they go through all side by side
+        std::stable_sort(all.begin(), all.end(), [&](const Piece& a, const Piece& b) {
+            const auto place = [&](const Piece& x) { return is_text(x) ? (x.to - st.T) % TextPieces::SIZE >> 24 : 0; };
+            return place(a) < place(b);
+        });
+    std::vector<std::atomic<u64>> left(K);  // bytes of each text that are not read yet
+    for (size_t k = 0; k < K; k++)
+        left[k] = tsz[k];
     by_few(all.size(), 2 * PAGE_THREADS, [&](u64 i) {
         const Piece& x = all[i];
         const int fd = open((*x.part + x.what).c_str(), O_RDONLY);
-        get_pages(x.to, x.n);
+        const bool passed = shared && is_text(x);  // in few bytes at a time, which stay in the cache
+        thread_local std::vector<u8> some;
+        if (passed)
+            some.resize(1 << 18);
+        else
+            get_pages(x.to, x.n);
         for (u64 a = 0; a < x.n;) {
-            const ssize_t r = fd < 0 ? -1 : pread(fd, x.to + a, x.n - a, x.at + a);
-            if (r <= 0) {
+            const u64 m = passed ? std::min<u64>(some.size(), x.n - a) : x.n - a;
+            const ssize_t r = fd < 0 ? -1 : pread(fd, passed ? some.data() : x.to + a, m, x.at + a);
+            if (r <= 0 || (passed && !pieces.write(some.data(), r, x.to - st.T + a))) {
                 ok = false;
                 break;
             }
             a += r;
         }
         close(fd);
+        const size_t k = x.part - pre.data();
+        if (passed && !(left[k] -= x.n) && take && truncate((pre[k] + ".text").c_str(), 0))
+            ok = false;
     });
     if (!ok)
         throw std::runtime_error("cannot read the parts");
+    if (shared && st.n > 1) {
+        const u64 text = st.n - 1, whole = text / 4096 * 4096;
+        pieces.map(st.T, whole);
+        if (whole < text && pread(pieces.fd.back(), st.T + whole, text - whole, whole % TextPieces::SIZE) !=
+                                (ssize_t)(text - whole))
+            throw std::runtime_error("cannot read the text from memory");
+    }
 #pragma omp parallel for schedule(dynamic, 1) num_threads(threads)
     for (size_t k = 0; k < K; k++)
         for (u64 j = 0; j < dn[k]; j++) {
@@ -342,7 +374,8 @@ static void write_tree_from(const Stage1& st, const Header& h, const u8* L, Node
     s.open_text(false);
     in_memory({s.text.parts.begin(), s.text.parts.end()}, threads);
     s.doc_start = st.D;
-    s.meta_start = st.Mo;
+    if (!s.read_runs(false))
+        s.meta_start = st.Mo;
     s.bwt.init(L, h.n, h.nlines);
     s.bwt.marks = true;
     call.rows = [&] {
@@ -360,19 +393,18 @@ static void finish(Stage1& st, std::vector<std::vector<uint32_t>>& part, RowBloc
     rows.end();
     stored_places(st, part, threads);
     const bool all = strings && g_textref && getenv("ILOGS_TREE");  // no list is left for ilogs_heavy
-    std::future<void> lists, index;
+    std::future<void> lists, index, freed;
     if (strings)
         strings->join(threads);  // (reads the text)
     if (g_textref) {
         st.text.get();
-        big_drop(st.T, st.n + PAD);
-        st.T = nullptr;
+        freed = std::async(std::launch::async, [p = std::exchange(st.T, nullptr), n = st.n] { big_drop(p, n + PAD); });
     }
     if (strings)
         lists = std::async(std::launch::async, [&st, &strings, all] {
             if (all) {
                 strings->leave_filter();
-                return std::vector<u64>().swap(strings->filter);
+                return strings->filter.drop();
             }
             strings->leave(4);
             strings->drop();
@@ -476,6 +508,7 @@ static void sort_text(Stage1& st, u64 S, int threads) {
     if ((n - 1) / S >> 32)
         throw std::runtime_error("over 2^32 stored positions");
     Phrases ph(st.T, n, threads);
+    std::future<void> freed;  // its memory goes back while the next steps run
     ph.stored = S;
     ph.sort();
     const bool more = getenv("ILOGS_LISTS");
@@ -516,6 +549,7 @@ static void sort_text(Stage1& st, u64 S, int threads) {
         };
     });
     tm.step("rows");
+    freed = std::async(std::launch::async, [&ph] { ph.drop(); });
     std::vector<Places*> all;
     for (auto& x : of)
         for (auto& y : x)

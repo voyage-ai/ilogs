@@ -10,6 +10,53 @@ ENTRY = np.dtype([("name", "S24"), ("width", "<u8"), ("offset", "<u8"), ("n", "<
 HEADER = 64
 
 
+class Texts:
+    """The texts of the prepared parts of a segment that is being built. index: its folder, or None for parts alone.
+    With ILOGS_TEXT (TextPieces in index/text.hpp) the parts lose their texts to pieces in memory, which go when text.bin
+    is there"""
+
+    PIECE = 1 << 28
+
+    def __init__(self, index=None):
+        self.pieces = os.environ.get("ILOGS_TEXT", "").split() if index else []
+        if not self.pieces:
+            return
+        self.pieces = [f"/proc/{self.pieces[0]}/fd/{x}" for x in self.pieces[1:]]
+        self.whole, self.place = index + "/text.bin", {}
+        rows = [line.split(None, 2) for line in open(index + "/parts.txt")]
+        size = lambda: sum(map(os.path.getsize, self.pieces))  # noqa: E731
+        end = size() if not os.path.exists(self.whole) else 0
+        end = os.path.getsize(self.whole) if os.path.exists(self.whole) else end
+        for (at, _, part), to in zip(rows, [int(x[0]) for x in rows[1:]] + [end]):
+            self.place[part.strip()] = int(at), to - int(at)
+
+    def size(self, part):
+        return self.place[part][1] if self.pieces else os.path.getsize(part + ".text")
+
+    def read(self, part, a, e):
+        """bytes [a, e) of the text of a part"""
+        a, e = int(a), int(e)
+        if not self.pieces:
+            return self._file(part + ".text", a, e)
+        a, e = a + self.place[part][0], e + self.place[part][0]
+        if a < e and not os.path.exists(self.whole):
+            size = self.PIECE
+            some = range(a // size, (e - 1) // size + 1)
+            x = [self._file(self.pieces[k], max(a - k * size, 0), min(e - k * size, size)) for k in some]
+            if not any(y is None for y in x):
+                return x[0] if len(x) == 1 else np.concatenate(x)
+        x = self._file(self.whole, a, e) if a < e else np.zeros(0, np.uint8)
+        if x is None:
+            raise OSError(f"{self.whole} is cut off")
+        return x
+
+    @staticmethod
+    def _file(path, a, e):
+        with open(path, "rb", buffering=0) as f:
+            x = np.fromfile(f, np.uint8, e - a, offset=a)
+        return x if len(x) == e - a else None
+
+
 def by_parts(f, n, step=1 << 22):
     """[f(a, b) for the stretches of up to `step` of n events], by several threads: numpy lets others run meanwhile"""
     with concurrent.futures.ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:

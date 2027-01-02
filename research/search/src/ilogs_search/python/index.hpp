@@ -505,7 +505,7 @@ struct Index {
         std::vector<std::string> v;
         for (auto* s : shards) {
             v.emplace_back();
-            for (const char* x : {"text.bin", "doff.bin", "moff.bin", "meta.zst"})
+            for (const char* x : {"text.bin", "doff.bin", "moff.bin", "meta.run", "meta.zst"})
                 if (const SumsFile* const f = s->identity(x))
                     v.back() += std::to_string(f->size) + "." + std::to_string(f->all) + " ";
         }
@@ -887,7 +887,8 @@ struct Index {
     std::vector<std::string> files() const {
         std::vector<std::string> f;
         for (auto* s : shards) {
-            for (const char* b : {"/hdr.bin", "/wt.bin", "/samp.bin", "/doff.bin", "/moff.bin"})
+            for (const char* b : {"/hdr.bin", "/wt.bin", "/samp.bin", "/doff.bin",
+                                  s->meta_runs ? MetaRuns::name() : "/moff.bin"})
                 f.push_back(s->dir + b);
             if (!s->h.rl_marks)
                 f.push_back(s->dir + (s->mark_count ? "/mk8.bin" : "/marks.bin"));

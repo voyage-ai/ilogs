@@ -40,7 +40,7 @@ static Nesting nest(const std::vector<SetString>& v) {
 struct SetBuilder {
     const Shard& s;
     const int threads;
-    const u64 n, N, nz;        // rows, events, zones of 4096 events
+    const u64 n, N, nz, nb;    // rows, events, zones of 4096 events, blocks of zones
     std::vector<SetString> v;  // the strings
     size_t m = 0;
     Nesting nesting;
@@ -51,7 +51,8 @@ struct SetBuilder {
     std::vector<int> ref;     // the string whose set its set is stored against, or -1
     std::vector<int> deep;    // steps from its set to one stored on its own
 
-    SetBuilder(const Shard& s, int threads) : s(s), threads(threads), n(s.h.n), N(s.h.ndocs), nz((N + 4095) / 4096) {}
+    SetBuilder(const Shard& s, int threads) : s(s), threads(threads), n(s.h.n), N(s.h.ndocs), nz((N + 4095) / 4096),
+          nb((nz + Block::SOME - 1) / Block::SOME) {}
 
     // strings with the same events share a set; the sets are numbered with the most events first
     void number_sets() {
@@ -65,7 +66,7 @@ struct SetBuilder {
         for (size_t i = 1; i < m; i++) {
             const Raw &x = *raw[k[i - 1].second], &y = *raw[k[i].second];
             same[i] = k[i].first == k[i - 1].first &&
-                      (&x == &y || (x.size == y.size && !memcmp(x.c, y.c, nz * 2) && !memcmp(x.d, y.d, x.size)));
+                      (&x == &y || !memcmp(x.b, y.b, nb * 8));
         }
         for (size_t i = 0; i < m; i++)
             to[k[i].second] = same[i] ? to[k[i - 1].second] : k[i].second;
@@ -78,31 +79,25 @@ struct SetBuilder {
             num[ord[i]] = (u32)i;
     }
 
-    // per zone the bytes of set i on its own
-    void bytes_alone(int i, std::vector<uint16_t>& own) const {
-        own.resize(nz);
-        for (u64 z = 0; z < nz; z += 16) {
-            const u32 mask = (1u << std::min<u64>(16, nz - z)) - 1;
-            const auto c = _mm256_maskz_loadu_epi16(mask, raw[i]->c + z);
-            _mm256_mask_storeu_epi16(own.data() + z, mask, Sets::sizes(c, _mm256_setzero_si256()));
-        }
-    }
-
-    // bytes of set i if it is stored against set t; own: from bytes_alone(i)
-    double bytes_against(int i, int t, const std::vector<uint16_t>& own) const {
+    // bytes of set i if it is stored against set t
+    double bytes_against(int i, int t) const {
         const auto all = [](int x) {
             return _mm512_set1_epi16((short)x);
         };
         auto acc = _mm512_setzero_si512();
-        for (u64 z = 0; z < nz; z += 32) {
-            const __mmask32 in = nz - z < 32 ? (1U << (nz - z)) - 1 : ~0U;
-            const __m512i c = _mm512_maskz_loadu_epi16(in, raw[i]->c + z),
-                          P = _mm512_maskz_loadu_epi16(in, raw[t]->c + z), r = _mm512_maskz_loadu_epi16(in, &own[z]);
+        for (u64 q = 0; q < nb; q++) {
+            const Block *const x = raw[i]->b[q], *const y = raw[t]->b[q];
+            if (!x || x == y)  // no byte
+                continue;
+            const __m512i c = _mm512_loadu_si512(x->c), P = y ? _mm512_loadu_si512(y->c) : _mm512_setzero_si512();
+            const __m256i none = _mm256_setzero_si256();
+            const __m512i r = _mm512_inserti64x4(_mm512_castsi256_si512(Sets::sizes(_mm512_castsi512_si256(c), none)),
+                                                 Sets::sizes(_mm512_extracti64x4_epi64(c, 1), none), 1);
             // as the places that go (3 bytes for two), and with a bit per event of the other
             const __m512i go = _mm512_sub_epi16(P, c), go3 = _mm512_add_epi16(go, _mm512_slli_epi16(go, 1)),
                           l = _mm512_srli_epi16(_mm512_add_epi16(go3, all(1)), 1),
-                          x = _mm512_srli_epi16(_mm512_add_epi16(P, all(7)), 3);
-            const __m512i e = _mm512_maskz_min_epu16(_mm512_test_epi16_mask(c, c), r, _mm512_min_epu16(l, x));
+                          bits = _mm512_srli_epi16(_mm512_add_epi16(P, all(7)), 3);
+            const __m512i e = _mm512_maskz_min_epu16(_mm512_test_epi16_mask(c, c), r, _mm512_min_epu16(l, bits));
             acc = _mm512_add_epi32(acc, _mm512_madd_epi16(e, all(1)));
         }
         return (double)(u32)_mm512_reduce_add_epi32(acc);
@@ -158,17 +153,14 @@ struct SetBuilder {
 #pragma omp parallel
         {
             std::vector<int> seen(m, -1), q, candidates;
-            std::vector<u16> own;
 #pragma omp for schedule(dynamic, 64)
             for (u32 j = 0; j < k; j++) {
                 const int i = ord[j];
                 auto& x = nodes[j];
                 x.own = (u32)raw[i]->size;
                 nearest_sets(i, MAX, [](int) { return true; }, seen, q, candidates);
-                if (!candidates.empty())
-                    bytes_alone(i, own);
                 for (int t : candidates) {
-                    const u32 b = (u32)bytes_against(i, t, own);
+                    const u32 b = (u32)bytes_against(i, t);
                     if (b < x.own)
                         x.e[x.n++] = {num[t], b};
                 }
@@ -271,11 +263,12 @@ struct SetBuilder {
             }
     }
 
-    // zone z of q, whose bytes start at `at`, as bits w
-    void zone_bits(const Raw& q, u64 at, u64 z, u64* w) const {
-        // Raw payloads are immutable with 64 bytes of extra space, more
-        // than the largest speculative vector load in Sets::raw.
-        Sets::raw(q.d + at, q.c[z], events_of(z, N), w);
+    // the numbers of the zones of entry q of set i, from zone q * PER on
+    __m256i counts(int i, u64 q) const {
+        static_assert(Sets::PER <= 16 && Block::SOME % Sets::PER == 0);
+        const Block* const x = raw[i]->b[q * Sets::PER / Block::SOME];
+        return x ? _mm256_maskz_loadu_epi16((1u << Sets::PER) - 1, x->c + q * Sets::PER % Block::SOME)
+                 : _mm256_setzero_si256();
     }
 
     // The events mx of a zone to b, stored as `kind` (LESS or BITS) in `size` bytes; my: the same zone of the set
@@ -312,8 +305,7 @@ struct SetBuilder {
 
     // the zones of entry q of set i have events
     bool any(int i, u64 q) const {
-        const uint16_t* c = raw[i]->c;
-        const auto active = _mm256_maskz_loadu_epi16((1u << Sets::PER) - 1, c + q * Sets::PER);
+        const auto active = counts(i, q);
         return _mm256_test_epi16_mask(active, active);
     }
 
@@ -359,8 +351,16 @@ struct SetBuilder {
         const int r = ref[i];
         const Raw &x = *raw[i], *y = r < 0 ? nullptr : raw[r].get();
         const size_t b0 = b.size();
-        u64 ax = 0, ay = 0, mx[64], my[64], bad = 0;
+        const u8 *ax = nullptr, *ay = nullptr;  // where the next zones of both are
+        const Block *bx = nullptr, *by = nullptr;
+        u64 mx[64], my[64], bad = 0;
         for (u64 z = 0; z < nz; z++) {
+            if (z % Block::SOME == 0) {
+                bx = x.b[z / Block::SOME];
+                by = y ? y->b[z / Block::SOME] : nullptr;
+                ax = bx ? bx->d : nullptr;
+                ay = by ? by->d : nullptr;
+            }
             if (const u64 q = z / Sets::PER; z % Sets::PER == 0) {
                 if (q % 64 == 0)
                     some[q / 64].at = (u32)(next - (StDir*)(d + Sets::some_bytes(nz)));
@@ -370,8 +370,8 @@ struct SetBuilder {
                     g->at = (u32)(b.size() - b0);
                 } else if (z + Sets::PER < nz) {
                     // Empty directory line. Account for the parent with one vector.
-                    if (y) {
-                        const auto v = _mm256_maskz_loadu_epi16((1u << Sets::PER) - 1, y->c + z);
+                    if (by) {
+                        const auto v = counts(r, q);
                         if (_mm256_test_epi16_mask(v, v)) {
                             const auto bytes = Sets::sizes(v, _mm256_setzero_si256());
                             const auto pairs = _mm256_madd_epi16(bytes, _mm256_set1_epi16(1));
@@ -382,15 +382,16 @@ struct SetBuilder {
                     continue;
                 }
             }
-            const u32 all = events_of(z, N), c = x.c[z], P = y ? y->c[z] : 0;
+            const u32 all = events_of(z, N), c = bx ? bx->c[z % Block::SOME] : 0,
+                      P = by ? by->c[z % Block::SOME] : 0;
             const u32 lx = Sets::raw_bytes(c, all), ly = Sets::raw_bytes(P, all);
-            const u64 px = ax, py = ay;
+            const u8 *const px = ax, *const py = ay;
             ax += lx;
             ay += ly;
             if (!c)
                 continue;
             if (P == c) {  // the same events, and so the same bytes
-                bad += lx && memcmp(&x.d[px], &y->d[py], lx) != 0;
+                bad += px != py && memcmp(px, py, lx) != 0;
                 g->e[z % Sets::PER] = (uint16_t)(c | Sets::SAME << 13);
                 continue;
             }
@@ -403,11 +404,12 @@ struct SetBuilder {
                     }
             g->e[z % Sets::PER] = (uint16_t)(c | kind << 13);
             if (kind == Sets::RAW) {
-                b.insert(b.end(), &x.d[px], &x.d[px + lx]);
+                b.insert(b.end(), px, px + lx);
                 continue;
             }
-            zone_bits(x, px, z, mx);
-            zone_bits(*y, py, z, my);
+            // blocks have 64 bytes of extra space, more than the largest speculative load here
+            Sets::raw(px, c, all, mx);
+            Sets::raw(py, P, all, my);
             const size_t before = b.size();
             bad += put_zone(kind, size, mx, my, all, b);
             if (b.size() == before + size)
@@ -420,11 +422,10 @@ struct SetBuilder {
 
     // The number of entries, their masks and the count widths are
     // known before encoding the residuals.
-    void layout(const u16* c, StSet& s) const {
+    void layout(int i, StSet& s) const {
         u64 len = Sets::mask_bytes(nz);
         for (u64 z = 0; z < nz; z += Sets::PER) {
-            const u32 valid = (1u << std::min<u64>(nz - z, Sets::PER)) - 1;
-            const auto v = _mm256_maskz_loadu_epi16(valid, c + z);
+            const auto v = counts(i, z / Sets::PER);
             const u32 n = __builtin_popcount(_mm256_test_epi16_mask(v, v));
             const bool tiny = !_mm256_cmpgt_epu16_mask(v, _mm256_set1_epi16(31));
             s.ndir += n != 0;
@@ -480,7 +481,7 @@ struct SetBuilder {
         std::vector<StSet> st(K, StSet{});
 #pragma omp parallel for schedule(dynamic, 64)
         for (size_t j = 0; j < K; j++)
-            layout(raw[ord[j]]->c, st[j]);
+            layout(ord[j], st[j]);
         u64 dirs = 0;
         for (auto& x : st) {
             x.dir = dirs;

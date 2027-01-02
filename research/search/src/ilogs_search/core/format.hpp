@@ -10,7 +10,7 @@
 namespace ilogs_search {
 
 // Formats 3 and 4 were used by development builds with different BWT and anchor layouts.
-constexpr u32 FORMAT = 7;
+constexpr u32 FORMAT = 8;
 
 // throws if what is at `path` has another number; 0: none, as before there was one
 static inline void same_format(const std::string& path, u32 format) {

@@ -99,6 +99,26 @@ static void store(const std::string& dir, const char* kind, const TextStore& src
 }
 
 #include "archive.hpp"
+#include "meta_runs.hpp"
+
+// meta.zix is written last: those who open the segment before read the prepared metadata
+static void store_meta(const std::string& dir, const Shard& s, int level, u64 B, u64 dict_kb, int threads) {
+    const double t = now();
+    TextStore runs;
+    std::string lines;
+    const bool less = meta_runs(dir, s, lines, threads);
+    if (less) {
+        auto* r = new Region();
+        r->p = (u8*)lines.data();
+        r->n = lines.size();
+        runs.parts = {r};
+        runs.base = {0, r->n};
+    }
+    printf("metadata runs %d secs %.3f\n", less, now() - t);
+    store(dir, "meta", less ? runs : s.meta, level, B, dict_kb, threads);
+    if (less)  // the bytes are of `lines`
+        runs.parts[0]->p = nullptr, runs.parts[0]->n = 0;
+}
 
 int main(int argc, char** argv) {
     if (argc == 4 && !strcmp(argv[1], "unpack")) {
@@ -163,6 +183,8 @@ int main(int argc, char** argv) {
                 continue;
             for (const char* ext : {".zix", ".zst", ".zdict"})
                 unlink((dir + "/" + k + ext).c_str());
+            if (!strcmp(k, "meta"))
+                unlink((dir + MetaRuns::name()).c_str());
         }
         Shard s;
         s.open(dir, false);
@@ -171,7 +193,7 @@ int main(int argc, char** argv) {
         else if (what == "both" || what == "text")
             store(dir, "text", s.text, level, B, dict_kb, inner);
         if (what == "both" || what == "meta")
-            store(dir, "meta", s.meta, level, B, dict_kb, inner);
+            store_meta(dir, s, level, B, dict_kb, inner);
     }
     return 0;
 }

@@ -1,6 +1,7 @@
-"""ilogs prepare: input files (jsonl with a "text" field, or parquet with a "text" column) -> OUT/<name>.text/.doff/.meta/.moff,
+"""ilogs prepare: input files (jsonl with a "text" field, also as .jsonl.zst or .jsonl.gz, or parquet with a "text" column) -> OUT/<name>.text/.doff/.meta/.moff,
 one process per input file. A file whose text exceeds --chunk_bytes is split into parts <name>_pNNNNN, and so is a jsonl
-file when there are fewer files than processes (PIECE bytes or more for each part).
+file when there are fewer files than processes (PIECE bytes or more for each part). Compressed files are unpacked to
+pieces in memory, of which AHEAD per process are there at a time, and never as a whole.
 
 .text = for each document 0xFF + UTF-8 text (as infini-gram mini's prepare), .doff = u64 offset of each document's 0xFF,
 .meta = one JSON line per document {"path", "linenum", "metadata"} (the same record infini-gram mini stores; linenum = line
@@ -12,13 +13,13 @@ refused.
 Usage: python ilogs_search/builders/prepare.py --data_dir DIR --out OUT [--procs N] [--chunk_bytes B]
 """
 
-import argparse, glob, json, os, resource, shutil, socket, sys, threading, time
+import argparse, concurrent.futures, glob, gzip, json, mmap, os, resource, shutil, socket, sys, threading, time
 import multiprocessing as mp
 import numpy as np
 import orjson
 
 import processes
-from add import others_can_open
+from add import memory_file, others_can_open, unpacked, unpacked_size
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.environ.get("ILOGS_BIN", "build"))
@@ -26,6 +27,8 @@ sys.path.insert(
 import ilogs_logs  # noqa: E402
 
 PIECE = 1 << 23  # bytes of a jsonl file that one process reads at a time
+UNPACKED = 1 << 26  # bytes of a compressed file, unpacked, that are one part
+AHEAD = 2  # such pieces in memory per process: one that it reads, one that waits for it
 
 
 class Odd:
@@ -287,6 +290,62 @@ def piece(path, rel, base, a, size, line):
     return odd
 
 
+def unpack(path, rel, out, start, most):
+    """The parts of a compressed file: it is unpacked piece by piece, each from line to line and in memory of its own,
+    which other processes read: start(f, *args) gives the work to one. At most `most` pieces at a time. Returns the Odd of
+    every part"""
+    name = os.path.join(out, os.path.basename(rel).rsplit(".", 1)[0])
+    clear(name)
+    odd, going, rest, line, number, more = [], [], b"", 0, 0, True
+
+    def finished(left):
+        """takes the pieces that are done from `going`, and waits until at most `left` are not"""
+        while True:
+            if len(going) > left:
+                concurrent.futures.wait([x[0] for x in going], return_when=concurrent.futures.FIRST_COMPLETED)
+            for x in [x for x in going if x[0].done()]:
+                going.remove(x)
+                os.close(x[1])
+                odd.append((x[2], x[0].result()))
+            if len(going) <= left:
+                return
+
+    try:
+        with unpacked(path) as f:
+            while more:
+                finished(most - 1)
+                size = max(UNPACKED, 2 * len(rest))  # twice: for a line that is longer than a piece
+                fd = memory_file()
+                going.append((concurrent.futures.Future(), fd, 0))  # so that it is closed after an error
+                os.ftruncate(fd, size)
+                with mmap.mmap(fd, size) as m, memoryview(m) as v:
+                    at = len(rest)
+                    v[:at] = rest
+                    while at < size and (k := f.readinto(v[at:])):
+                        at += k
+                    more = at == size
+                    end = m.rfind(b"\n", 0, at) + 1 if more else at
+                    rest = bytes(v[end:at])
+                    lines = sum(
+                        int(np.count_nonzero(np.frombuffer(v[a : min(end, a + PIECE)], np.uint8) == 10))
+                        for a in range(0, end, PIECE)
+                    )
+                os.ftruncate(fd, end)
+                going.pop()
+                if not end:
+                    os.close(fd)
+                    continue
+                place = f"/proc/{os.getpid()}/fd/{fd}"
+                going.append((start(piece, place, rel, f"{name}_p{number:05d}", 0, end, line), fd, number))
+                line, number = line + lines, number + 1
+            finished(0)
+    finally:
+        for x, fd, _ in going:
+            x.cancel()
+            os.close(fd)
+    return [x for _, x in sorted(odd, key=lambda x: x[0])]
+
+
 def by_lines(path, odd, name, chunk_bytes):
     """the parts of a jsonl file"""
     parts, line = [], 0
@@ -370,6 +429,9 @@ def main(argv=None):
         glob.glob(os.path.join(glob.escape(a.data_dir), "**", "*.jsonl"), recursive=True)
         + glob.glob(os.path.join(glob.escape(a.data_dir), "**", "*.parquet"), recursive=True)
     )
+    packed = sorted(f for x in (".jsonl.zst", ".jsonl.gz") for f in glob.glob(f"{glob.escape(a.data_dir)}/**/*{x}", recursive=True))
+    if packed and (a.delete_input or a.split_key or a.limit):
+        raise SystemExit("--delete_input, --split_key and --limit are not for compressed files")
     if a.limit:
         paths = paths[: a.limit]
     t = time.time()
@@ -386,15 +448,25 @@ def main(argv=None):
     tasks = len(whole) + sum(os.path.getsize(x) // size + 1 for x in large)
     # (at most so many parts)
     parts = tasks + sum(map(os.path.getsize, paths)) // a.chunk_bytes
+    parts += sum(unpacked_size(x) // UNPACKED + 2 for x in packed)
     descriptors = (4 if a.hold_bytes else 1) * parts
     Writer.hold = hold = Hold(a.hold_bytes) if a.hold and not a.split_key and can_hold(descriptors + 200) else None
-    if len(paths) == 1 and not large:
+    if len(paths) == 1 and not large and not packed:
         read = [one(*whole[0])]
     else:
-        with processes.Pool(min(a.procs, tasks)) as p:
+        few = max(1, min(len(packed), a.procs // 3, 16))  # files that are unpacked at a time
+        with (
+            processes.Pool(a.procs if packed else min(a.procs, tasks)) as p,
+            concurrent.futures.ThreadPoolExecutor(few) as threads,
+        ):
+            p.starmap(os.getpid, [()])  # its processes start before there are threads
             cut = pieces([(x, rel(x)) for x in large], size, a.out, p.starmap)
             done = p.later(piece, cut)
             read = p.starmap(one, sorted(whole, key=lambda x: -os.path.getsize(x[0]))) + done()
+            most = AHEAD * a.procs // few + 1
+            names = lambda x: (x, rel(x).rsplit(".", 1)[0], a.out, p.start, most)
+            found = [threads.submit(unpack, *names(x)) for x in sorted(packed, key=lambda x: -os.path.getsize(x))]
+            read += [odd for x in found for odd in x.result()]
     hold and hold.links(a.out)
     files = {}
     for odd in read:
@@ -406,7 +478,7 @@ def main(argv=None):
         json.dump({"lines": sum(x.number for x in odd), "first": first, "refused": refused}, f)
     if refused:
         raise SystemExit(": ".join(refused[0]))
-    print(f"[step] prepare: {time.time() - t:.3f} s ({len(paths)} files)")
+    print(f"[step] prepare: {time.time() - t:.3f} s ({len(paths) + len(packed)} files)")
 
 
 if __name__ == "__main__":

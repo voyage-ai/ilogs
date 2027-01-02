@@ -5,7 +5,7 @@ without extension), which merges them. This is the whole recipe of a segment: ev
 when the files it reads are there.
   python ilogs_search/builders/add.py OUT FILE..."""
 
-import atexit, contextlib, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time, warnings
+import atexit, contextlib, fcntl, glob, gzip, json, os, shutil, subprocess, sys, tempfile, threading, time, warnings, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 H = os.path.dirname(HERE)  # ilogs_search, with the programs in build/
@@ -15,11 +15,11 @@ BIN = os.environ.get("ILOGS_BIN", "build")
 # by 256 MB at once and keeps what is freed
 MALLOC = dict(MALLOC_TOP_PAD_=str(1 << 28), MALLOC_TRIM_THRESHOLD_=str(1 << 36), MALLOC_MMAP_THRESHOLD_=str(1 << 25))
 MOST = 1 << 36  # bytes of text of a segment: several files hold places in the text in 36 bits
-# Memory that a build needs at its peak, about. Either the sort of the text needs most (PER_BYTE), or, with many events,
-# the pass over the rows with its tables of all events (PER_BYTE_LATER, PER_EVENT). BESIDE: what other steps hold at the
-# same time; and every thread reads 4096 events at once. Measured with 12 to 10,000 bytes per event, 2.7 to 50 GB of
-# text, 48 and 112 threads, 13 builds: 1.00 to 1.33 times what was needed
-PER_BYTE, PER_BYTE_LATER, PER_EVENT, BESIDE, PER_THREAD = 6.5, 2, 700, 15e9, 1e4
+# Memory that a build needs at its peak, about: with few events for the sort of the text and the builders beside it
+# (PER_BYTE), with many for the pass over the rows with its tables of all events (PER_BYTE_LATER, PER_EVENT). BESIDE:
+# what other steps hold at the same time; and every thread reads 4096 events at once
+PER_BYTE, PER_BYTE_LATER, PER_EVENT, BESIDE, PER_THREAD = 4.9, 3.3, 420, 10e9, 1e4
+PER_BYTE_EARLY = 2.6  # the same while the prepared parts are in memory, besides these
 # bytes of text from which a segment gets all files; tests make small ones large
 LARGE = float(os.environ.get("ILOGS_LARGE", 5e8))
 
@@ -44,6 +44,41 @@ def memory():
                 most = min(most, int(open(f"/sys/fs/cgroup{group}/memory.max").read()))
             group = os.path.dirname(group)
     return most
+
+
+LOGS = (".jsonl", ".jsonl.zst", ".jsonl.gz")  # the files that prepare.py reads
+
+
+def unpacked(path):
+    """a file of LOGS to read the jsonl from"""
+    if path.endswith(".zst"):
+        import zstandard
+
+        return zstandard.ZstdDecompressor().stream_reader(open(path, "rb"), read_across_frames=True, closefd=True)
+    return (gzip.open if path.endswith(".gz") else open)(path, "rb")
+
+
+def unpacked_size(path):
+    """bytes of the jsonl of a file of LOGS; of a compressed one about, from its beginning"""
+    size = os.path.getsize(path)
+    if path.endswith(".jsonl"):
+        return size
+    raw = open(path, "rb")
+    some = raw.read(1 << 22)
+    raw.close()
+    if path.endswith(".zst"):
+        import zstandard
+
+        try:
+            whole = zstandard.frame_content_size(some)
+        except zstandard.ZstdError:
+            whole = -1
+        if whole > size:  # (-1: not known; less: of the first frame of several)
+            return whole
+        x = zstandard.ZstdDecompressor().decompressobj()
+    else:
+        x = zlib.decompressobj(31)
+    return max(size, int(size * len(x.decompress(some)) / max(1, len(some) - len(x.unused_data))))
 
 
 def environment(env):
@@ -176,6 +211,11 @@ def others_can_open():
         return False
 
 
+def memory_file():
+    """A new file in memory, without a name"""
+    return os.open("/dev/shm", os.O_RDWR | os.O_TMPFILE, 0o600)
+
+
 class InMemory:
     """Files of a build in memory (/dev/shm) without a name there: a process holds them open, others open them as
     /proc/PID/fd/N, and they are gone when it ends, however it does. With a name they could vanish during the build:
@@ -183,14 +223,29 @@ class InMemory:
     logind.conf). The process that prepared the texts of a segment holds them (prepare.py), this one holds the lists"""
 
     def __init__(self):
-        self.lists, self.texts = [], None
+        self.lists, self.pieces, self.texts = [], [], None
 
     def list(self, name):
         """NAME=FILE for ILOGS_LISTS; nothing if others can not open it: who wants the list makes it itself then"""
         if not others_can_open():
             return ""
-        self.lists.append(os.open("/dev/shm", os.O_RDWR | os.O_TMPFILE, 0o600))
+        self.lists.append(memory_file())
         return f"{name}=/proc/{os.getpid()}/fd/{self.lists[-1]}"
+
+    def text(self, size):
+        """ILOGS_TEXT for `size` bytes (TextPieces in index/text.hpp)"""
+        if not others_can_open():
+            return ""
+        self.pieces = [memory_file() for _ in range(0, size, 1 << 28)]
+        return " ".join(map(str, [os.getpid(), *self.pieces]))
+
+    def forget_pieces(self):
+        """text.bin is there. Who still reads the pieces keeps them; who opens them from now on finds empty ones"""
+        if self.pieces:
+            empty = memory_file()
+            for fd in self.pieces:
+                os.dup2(empty, fd)
+            os.close(empty)
 
     def forget_texts(self):
         if self.texts:
@@ -201,6 +256,8 @@ class InMemory:
         self.forget_texts()
         while self.lists:
             os.close(self.lists.pop())
+        while self.pieces:
+            os.close(self.pieces.pop())
 
 
 class Live(set):
@@ -269,7 +326,7 @@ def prepare(files, out, prep, held, threads, python, budget=0):
     shutil.rmtree(src, ignore_errors=True)
     os.makedirs(src)
     for i, f in enumerate(files):
-        os.symlink(os.path.abspath(f), f"{src}/{i:06d}.jsonl")
+        os.symlink(os.path.abspath(f), f"{src}/{i:06d}" + next(x for x in LOGS if f.endswith(x)))
     shutil.rmtree(prep, ignore_errors=True)  # of an earlier build, maybe of other files
     odd, name = {}, lambda x: files[int(x.split(".")[0])]
     try:
@@ -485,7 +542,7 @@ def whole(parts, threads):
                 todo = [f for f in todo if f not in bad]
 
 
-def build(files, out, threads=16, mean=0, scores=(), several=False, gone=(), again=False, last=True):
+def build(files, out, threads=16, mean=0, scores=(), several=False, gone=(), again=False, last=True, tell=None):
     """Returns the prepared parts of the segment and the seconds of each step.
 
     again: the prepared parts will be read again (by a merge), so they stay, in OUT.prep, and those made of jsonl files
@@ -499,6 +556,8 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=(), aga
     the highest score that each word can give in it; a search of one segment never reads them.
     gone: events of prepared parts to leave out (deleted ones, in a merge), as ascending numbers.
     last: False leaves the last step, finish([out]), to the caller. Before it nothing opens the segment.
+    tell: for several builds at a time (segments.py). tell("read", bytes) is called when the logs are read and says what
+    memory the rest takes; the build goes on when it returns. tell("late", bytes): it takes no more from now on.
 
     The steps overlap: a builder starts when the files it reads are there. Those that read only the events run while
     the suffixes are sorted; of the others, those that read the same finished files run side by side. Every builder
@@ -515,7 +574,7 @@ def build(files, out, threads=16, mean=0, scores=(), several=False, gone=(), aga
         )
     begun, held = [], InMemory()
     try:
-        return _build(files, out, threads, mean, scores, several, gone, again, last, begun, held)
+        return _build(files, out, threads, mean, scores, several, gone, again, last, tell, begun, held)
     except BaseException as e:
         if begun:  # else what is there is an earlier one
             mine = out + ".prep"
@@ -552,7 +611,7 @@ def release_parts(folder, held, room):
     held.forget_texts()
 
 
-def _build(files, out, threads, mean, scores, several, gone, again, last, begun, held):
+def _build(files, out, threads, mean, scores, several, gone, again, last, tell, begun, held):
     X = os.path.join(H, BIN)
     t0 = time.time()
     took = {}
@@ -571,9 +630,10 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     def after(needs, name, *a, **env):
         steps.after(needs, name, lambda: step(name, *a, **env))
 
-    size = sum(map(os.path.getsize, files if files[0].endswith(".jsonl") else [p + ".text" for p in files]))
+    logs = files[0].endswith(LOGS)
+    size = sum(map(unpacked_size, files) if logs else (os.path.getsize(p + ".text") for p in files))
     small = size < LARGE
-    if not files[0].endswith(".jsonl"):
+    if not logs:
         whole(files, threads)  # also: of this version
     begun.append(out)
     shutil.rmtree(out, ignore_errors=True)
@@ -581,8 +641,8 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     open(out + "/unfinished", "w").close()  # goes when sums.bin is there
     odd = (0,)
     prep = out + ".prep"
-    if prep_new := files[0].endswith(".jsonl"):
-        roomy = shutil.disk_usage("/dev/shm").free > 3 * size and memory() > 2 * PER_BYTE * size
+    if prep_new := logs:
+        roomy = shutil.disk_usage("/dev/shm").free > 3 * size and memory() > 13 * size
         budget = stage_budget(size) if not (again or small or roomy) else 0
         passing = not again and not small and (budget > 0 or roomy)
         parts, odd = prepare(files, out, prep, held if passing else None, threads, python, budget)
@@ -607,14 +667,21 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
                 f"and here are {there / 1e9:.0f} GB: split the logs, or build on a larger machine"
             )
         raise ValueError("no events in " + ", ".join(map(str, files[:3])))
-    if passing and budget:
+    if tell:
+        in_memory = sum(os.stat(p).st_size for p in glob.glob(glob.escape(prep) + "/*") if os.path.islink(p))
+        need = max(need, in_memory + PER_BYTE_EARLY * size)
+        tell("read", need)
+    elif passing and budget:
         release_parts(prep, held, int(0.9 * there - need))
     # On short events per-worker lists compete with the event tables. Limit the team
     # after preparation, only where the estimated table cost exceeds the text cost.
-    if PER_EVENT * events > PER_BYTE_LATER * size:
+    if 350 * events > size:
         threads = min(threads, max(64, int(1.25 * (size / 1e6) ** 0.5)))
     small = size < LARGE
-    TEXT = dict(ILOGS_TEXT_ONLY="1")  # for the builders that open the segment before its text index is there
+    # One text in memory that all builders read until text.bin is there; those of the parts go as it is made
+    pieces = "" if small else held.text(size)
+    ONE = dict(ILOGS_TEXT=pieces) if pieces else {}
+    TEXT = dict(ILOGS_TEXT_ONLY="1", **ONE)  # for the builders that open the segment before its text index is there
 
     LISTS = dict(ILOGS_LISTS=held.list("filter"))  # that ilogs_build2 leaves for ilogs_typos
 
@@ -632,10 +699,12 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
     def mark(line):
         if line.split(" ")[0] in marks:
             steps.done[marks[line.split(" ")[0]]].set()
+        if tell and line.startswith("[rows]"):  # what is left keeps few CPUs busy, and takes no more memory
+            tell("late", min(need, PER_BYTE_LATER * size + PER_EVENT * events))
 
     def text_index():
         step("index", X + "/ilogs_build2", "cpu", threads, 1024, 1, out + ".plan", 1, ILOGS_TREE="1", **LISTS,
-             on_line=mark)  # fmt: skip
+             **ONE, **(dict(ILOGS_TEXT_TAKE="1") if pieces and passing else {}), on_line=mark)  # fmt: skip
         os.remove(out + ".plan")
 
     steps.after("", "text_index", text_index, says=marks.values())
@@ -656,17 +725,17 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
 
     reader("events", "anchors", X + "/ilogs_anchor", out, threads, 26, 22, **LATER, **TEXT)
 
-    after("events", "metadata", X + "/ilogs_ztext", out, 9, 1024, 0 if small else 64, threads, "meta", **TEXT)
+    after("events", "metadata", X + "/ilogs_ztext", out, 5, 1024, 0 if small else 64, threads, "meta", **TEXT)
     fields = (sys.executable, "fields", out, "--procs", threads, *kept)
-    steps.after("metadata", "fields", lambda: python("fields", *fields))
+    steps.after("metadata", "fields", lambda: python("fields", *fields, **ONE))
     # the pattern of every event, for audits
     after("fields text", "patterns", X + "/ilogs_patterns", out, threads, **LAST)
-    reader("anchors_read", "words", X + "/ilogs_words", out, threads, **LATER, WD_MEAN=repr(mean),
+    reader("anchors", "words", X + "/ilogs_words", out, threads, **LATER, WD_MEAN=repr(mean),
            WD_RANKS=str(int(several)), **TEXT)  # fmt: skip
     # the events of the shapes of words
     # Read shapes from the published text. No prepared part needs to stay for this reader.
-    reader("words_read text metadata", "shapes", X + "/ilogs_shapes", out, threads, **LATER, **TEXT)
-    after("words shapes_read text", "pieces", X + "/ilogs_grams", out, threads, **LATER, **TEXT)
+    reader("words text metadata", "shapes", X + "/ilogs_shapes", out, threads, **LATER, **TEXT)
+    after("shapes text", "pieces", X + "/ilogs_grams", out, threads, **LATER, **TEXT)
 
     def score():
         try:
@@ -698,6 +767,8 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
             packed = out + "/" + name + ".packed"
             if os.path.isfile(packed):
                 os.replace(packed, out + "/" + name + ".bin")
+        if os.path.isfile(out + "/meta.run"):
+            forget(out + "/moff.bin")
         for name in ("cols", "scores"):
             base = os.path.join(out, name)
             if os.path.isfile(base + ".cstage"):
@@ -753,6 +824,7 @@ def _build(files, out, threads, mean, scores, several, gone, again, last, begun,
         shutil.rmtree(prep)
         held.forget_texts()
 
+    steps.after("text", "text in its file", held.forget_pieces)
     if passing:
         steps.after("text anchors_read words_read metadata", "parts read", parts_read)
 

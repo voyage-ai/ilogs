@@ -119,7 +119,7 @@ inline bool Runner::scored(Out& o, const Col& c, double most, BestAt* at) const 
             // A coarse zone can take longer to verify than the alternative
             // row plan. Honour that budget while checking the candidates.
             // Only a private, single-pass BestAt may be discarded here.
-            const bool bounded = !switches().plan_forced && !q.re && !q.fz && drv == 0 && c.w == 1 && q.k <= 64 &&
+            const bool bounded = !switches().plan_forced && !q.re && !q.fz && drv == 0 && c.w == 1 &&
                                  q.all.size() == 1 && q.none.empty() && q.f.k == Filt::ALL && !q.f.dead;
             // Check long candidates of a coarse rank zone against the finer
             // text index. Its postings localize a match to a small part.

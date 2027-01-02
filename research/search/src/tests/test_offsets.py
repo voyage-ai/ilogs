@@ -53,7 +53,7 @@ def check(path, n):
             # Large gaps inside a group need overflow storage. Gaps between groups do not.
             z = {3: 135000, 63: 147000, 167: 65536, 189: 65535}.get(i, 93)
             m = 143000 if i in (64, 127) else 49
-            print(json.dumps(dict(text=f"item-{i} " + "a" * z, metadata={"detail": "m" * m})), file=f)
+            print(json.dumps(dict(text=f"item-{i} " + "a" * z, metadata={"detail": "mn"[i % 2] * m})), file=f)
     parts, _ = add.build([str(src)], str(dst), 4, again=True)
     assert len(parts) == 1
     for name in ("doff", "moff"):

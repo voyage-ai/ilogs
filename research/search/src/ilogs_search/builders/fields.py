@@ -9,7 +9,7 @@ What the events of a prepared part say does not change when they come into a lar
 (PART.fields), so that a larger segment does not read the events again.
 """
 
-import argparse, collections, contextlib, functools, json, multiprocessing as mp, os, pickle, zlib, sys
+import argparse, collections, contextlib, functools, json, mmap, multiprocessing as mp, os, pickle, zlib, sys
 from datetime import datetime, timezone
 import numpy as np
 import orjson
@@ -134,10 +134,13 @@ def fields(d):
     return role, list(dict.fromkeys(tools)), err, model, t
 
 
+TEXTS = arrays.Texts()  # main() sets it before it starts processes
+
+
 def stretches(pre):
     """(part, first event, past the last) for about STRETCH bytes of text each"""
     off = np.fromfile(pre + ".doff", np.uint64)
-    cut = np.unique(np.searchsorted(off, np.arange(0, os.path.getsize(pre + ".text"), STRETCH, dtype=np.uint64)))
+    cut = np.unique(np.searchsorted(off, np.arange(0, TEXTS.size(pre), STRETCH, dtype=np.uint64)))
     return [(pre, int(lo), int(hi)) for lo, hi in zip(cut, np.append(cut[1:], len(off)))]
 
 
@@ -153,11 +156,11 @@ def small(entry):
 def look(by_python, a):
     """What the events of a stretch say, and {form: events that said something else by their form than by Python}"""
     pre, lo, hi = a
-    tx = np.memmap(pre + ".text", np.uint8, "r")
     at = lambda kind, size: np.append(np.fromfile(pre + kind, np.uint64, hi + 1 - lo, offset=8 * lo), np.uint64(size))[
         : hi + 1 - lo
     ].astype(np.int64)
-    off, moff = at(".doff", len(tx)), at(".moff", os.path.getsize(pre + ".meta"))
+    off, moff = at(".doff", TEXTS.size(pre)), at(".moff", os.path.getsize(pre + ".meta"))
+    tx, off = TEXTS.read(pre, off[0], off[-1]), off - off[0]
     with open(pre + ".meta", "rb") as f:
         f.seek(moff[0])
         meta = f.read(moff[-1] - moff[0])
@@ -178,8 +181,12 @@ def settled(todo, procs, whole=None):
     for by_python in (False, True):
         job = functools.partial(look, by_python)
         if len(todo) > 1:
-            with processes.Pool(min(procs, len(todo))) as pool:
-                found = pool.map(job, todo)
+            forms.shared = mmap.mmap(-1, 1 << 28)  # 0 for every build; only what is used takes memory
+            try:
+                with processes.Pool(min(procs, len(todo))) as pool:
+                    found = pool.map(job, todo)
+            finally:
+                forms.shared = None
         else:
             found = list(map(job, todo))
         differ = collections.Counter()
@@ -263,6 +270,8 @@ def main(argv=None):
     ap.add_argument("--procs", type=int, default=mp.cpu_count())
     ap.add_argument("--keep", type=int, default=0, help="1: keep next to every part what its events say")
     a = ap.parse_args(argv)
+    global TEXTS
+    TEXTS = arrays.Texts(a.index)
     res = events([l.split(None, 2)[2].strip() for l in open(a.index + "/parts.txt")], a.procs, a.keep)
     N = sum(r[0] for r in res)
     whole = {}

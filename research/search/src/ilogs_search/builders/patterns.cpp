@@ -5,6 +5,7 @@
 #include "index/pattern_text.hpp"
 #include "index/patterns.hpp"
 #include "builders.hpp"
+#include "again.hpp"
 #include <parallel/algorithm>
 using namespace ilogs_search;
 
@@ -231,11 +232,22 @@ int main(int argc, char** argv) {
         PatternMaker maker(options);
         EventPatterns made;
         std::string own;
+        typedef std::array<u64, PATTERN_LEVELS> Four;
+        Again<Four> again;
 #pragma omp for schedule(dynamic, 2048)
         for (u64 event = 0; event < events; event++) {
-            maker.make(text.of(event, own), made);
+            const std::string_view x = text.of(event, own);
+            bool known = false;
+            Four one, *four = &one;
+            if (x.size() <= again.MOST)
+                four = &again.of((const u8*)x.data(), x.size(), known).found;
+            if (!known) {
+                maker.make(x, made);
+                for (int level = 0; level < PATTERN_LEVELS; level++)
+                    (*four)[level] = made.hash[level];
+            }
             for (int level = 0; level < PATTERN_LEVELS; level++)
-                hashes[level][event] = made.hash[level];
+                hashes[level][event] = (*four)[level];
         }
     }
     timer.step("patterns of the events");

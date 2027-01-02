@@ -8,6 +8,7 @@ from datetime import datetime
 from dual_summary import socket_trials
 import development
 from paired_release import network_release
+from release19 import paired19
 from release18 import full_ingest18, dual18, stage18, paired18, network18, cold18, archive18, archive_transfer18, flat18, words18
 from release_summary import comparison, heldout
 from paired_release import paired_release, standard
@@ -438,10 +439,11 @@ def render():
         else ""
     )
     tb18_all = jl(f"{AG}/v18/tb.json")["all"]
+    h19 = jl(f"{AG}/v19/tb.json")["held"]
     summary = (
         f"ilogs search is an index for exact search in agent logs, on CPU. In {c['bytes'] / 1e9:.0f} GB of logs it finds the events of a typical search that agents ran, newest first, in {t(b['events'][0])}; 99% take less than {t(b['events'][1])}. "
         f"grep needs {t(R['grep']['events'][0])}, ripgrep on 128 threads {t(R['rg']['events'][0])}, and infini-gram mini {'more than 20 s' if gm['events'][0] == INF else t(gm['events'][0])}. Counting a string takes {t(b['count'][0])}, {x(gm['count'][0], b['count'][0])} faster than infini-gram mini. "
-        f'It pays with size: {b["size"]:.2f}x the text against {gm["size"]:.2f}x. Six other engines for exact strings confirm the answers (<a href="#tab-1">Table 1</a>). On <a href="#tb-v18">1 TB</a>, v18 used {tb18_all["bytes"]["total"][1]/1e12:.2f} TB, {1-tb18_all["bytes"]["total"][1]/tb18_all["bytes"]["total"][0]:.1%} less than v17, with no clear change in build time. Generated {now} ET.'
+        f'It pays with size: {b["size"]:.2f}x the text against {gm["size"]:.2f}x. Six other engines for exact strings confirm the answers (<a href="#tab-1">Table 1</a>). On <a href="#tb-v18">1 TB</a>, v18 used {tb18_all["bytes"]["total"][1]/1e12:.2f} TB, {1-tb18_all["bytes"]["total"][1]/tb18_all["bytes"]["total"][0]:.1%} less than v17, with no clear change in build time. The newest version, v19, builds in {1-h19["wall_s"][1]/h19["wall_s"][0]:.0%} less time than v18 and is {1-h19["bytes"][1]/h19["bytes"][0]:.1%} smaller on 12 segments that were not used to make it (<a href="#tb-v19">Sec. 4</a>). Table 1 and the 28.5 GB tables still show v18. Generated {now} ET.'
     )
     tree = jl(f"{AG}/htree_256.json")
     ci = jl(f"{AG}/base/count_index.json")
@@ -574,6 +576,7 @@ Building tables from the distinct words instead of the text: 1.1 times less work
 <li>Earlier versions were developed on web text (46 GB of FineWeb-Edu), where v1 counted 138 times faster than infini-gram mini; those runs are in the history of this file.</li></ul></details>
 
 <h2 id=sec-4>4. Larger data</h2>
+{paired19(jl(f"{AG}/v19/tb.json"))}
 {paired18(jl(f"{AG}/v18/tb.json"), jl(f"{AG}/v18/audit.json"))}
 {network18(jl(f"{AG}/v17/network.json"), jl(f"{AG}/v18/network.json"))}
 {dual18(jl(f"{AG}/v18/dual.json"))}
@@ -669,6 +672,7 @@ v17 uses src/scripts/run_v17.sbatch with 128 CPUs, v16 at 8587513c, ROUNDS=2 and
 v16 uses src/scripts/run_v16.sbatch and v15 at 3f5ffa97 with 128 CPUs, ROUNDS=2 and STEPS="build memory disk". Use src/scripts/results_v16.py RAW DEST to aggregate the two rounds. The v15 row in Table 1 is historical. The v16 comparison uses fresh v15 controls. For the separate validation on new logs, scripts/heldout16.py exports the aggregate results of two v15 builds and a v16 build on each sample.
 v15: the same with a checkout of v14 (commit cba7a984) and src/scripts/run_v15.sbatch, 2 or 3 rounds in turns, the medians in the tables.
 v14: the same with a checkout of v13 (commit 24678cf5) and src/scripts/run_v14.sbatch. The comparisons on the agents' own searches (kept apart from those used for development) need the searches themselves, which are not in the repository. singles.json: tests of single changes and the checks. Up to v13 all code was in the folder above src/.
+v19 against v18 (Sec. 4). Build each segment with src/scripts/build_watch.py of both versions on the same 88 CPUs, v18 first on even segments. Before each of the three search comparisons drop the files of both indexes from memory and read them again, once with v18 first and once with v19 first. For the whole node run src/ilogs_search/builders/segments.py on segments 0 to 5, 7 and 8 with v19, v18 and v19. Summarize with src/scripts/results_tb19.py OUT_DIR NODE_LOG AGAIN_DIR > results/agent/v19/tb.json. The raw measurements are not in Git.
 1 TB (Sec. 4), v18 against v17. Use the same schedule as for v17 below, with v18 first on even segments. Check all 21 pairs with scripts/results_tb18.py ROOT rc18. In addition to the mixed and frequency tests, use 40 strings per segment with nine result limits and four timed rounds in each mode. Use scripts/results_net18.py RUN_DIR rc18 for the four-host experiment.
 1 TB (Sec. 4), v17 against v16 at 8587513c. Use the same 21 segments as for v16. For each pair, run both versions on the same 88 CPUs, v17 first for even segment numbers and second for odd numbers. Compare the 2,000 strings twice per segment and version, reversing order in the second round. For the mixed searches and the searches near thresholds use alternating blocks of 32 and four measured rounds. Run scripts/results_tb17.py ROOT rc17 to check all 21 pairs. Use scripts/results_tiles.py TILE_DIR for the two compressed text trials. For the v17 four-host run, use scripts/results_net17.py RUN_DIR rc17 to check all three passes against the individual segment answers and the paired index sizes. For two concurrent builds use segments 1–2 and 3–4. Time the complete pair with segments.py on two sockets or build_watch.py sequentially with 128 threads. Run scripts/results_dual17.py from the benchmark directory to verify the three schedules.
 1 TB (Sec. 4), v16 against v15 at 3f5ffa97. Use the original 21 agent-log segments in numerical order. Include the extra newline event on segment zero and a one-byte separator per event in the physical byte counts. Use scripts/build_watch.py on each pair with 128 CPUs. Build v16 first on even-numbered segments, then reverse that order on odd segments. Use scripts/bench_base.py with the same 2,000 strings on every segment, once in build order and once in reverse. scripts/results_tb16.py summarizes the verified pairs.

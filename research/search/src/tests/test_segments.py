@@ -1,16 +1,24 @@
 """segments.py: a list of small segments built at once, and built with stops in the middle (SIGTERM, SIGKILL), gives the
-same files, and nothing else is left. python tests/test_segments.py CHUNK.jsonl FOLDER [SECONDS until the first stop:
+same files, also from compressed logs, and nothing else is left. The logs stay as they are. python tests/test_segments.py CHUNK.jsonl FOLDER [SECONDS until the first stop:
 a third of what a whole build takes]"""
 
-import glob, hashlib, os, shutil, signal, subprocess, sys, time
+import glob, gzip, hashlib, os, shutil, signal, subprocess, sys, time
+
+import zstandard
 
 H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # tables whose order depends on the threads: sizes
 FREE = ("counts.bin", "ev.bin", "ht.bin", "listed.bin", "q8.bin", "starts.bin", "sums.bin")
 
 
-def start(d, out):
-    return subprocess.Popen([sys.executable, H + "/ilogs_search/builders/segments.py", d + "/list", out])
+def start(d, out, names="list"):
+    return subprocess.Popen([sys.executable, H + "/ilogs_search/builders/segments.py", f"{d}/{names}", out])
+
+
+def logs(d):
+    """what the input files are: nothing may write, move or remove them"""
+    s = {f: os.stat(f) for f in sorted(glob.glob(d + "/c*.jsonl*"))}
+    return {f: (x.st_ino, x.st_size, x.st_mtime_ns, x.st_nlink, hashlib.sha1(read(f)).digest()) for f, x in s.items()}
 
 
 def under_way(p, out, n):
@@ -54,15 +62,26 @@ def main():
         for i in range(n):
             open(f"{d}/c{i}.jsonl", "w").writelines(lines[i * k : (i + 1) * k])
             names.write(f"s{i} {d}/c{i}.jsonl\n")
+    with open(d + "/list_packed", "w") as names:
+        for i in range(n):
+            f = f"{d}/c{i}.jsonl"
+            if i % 2:
+                with open(f + ".zst", "wb") as g:
+                    g.write(zstandard.compress(read(f)))
+            else:
+                with gzip.open(f + ".gz", "wb") as g:
+                    g.write(read(f))
+            names.write(f"s{i} {f}.*\n")
+    before = logs(d)
     t = time.time()
     assert start(d, d + "/whole").wait() == 0
     wait = float(sys.argv[3]) if len(sys.argv) > 3 else (time.time() - t) / 3
     whole, stops = files(d + "/whole"), 0
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        out = f"{d}/{sig.name}"
+    for sig, kind in ((signal.SIGTERM, "list"), (signal.SIGTERM, "list_packed"), (signal.SIGKILL, "list_packed")):
+        out = f"{d}/{sig.name}_{kind}"
         for done in (1, 3):
             for _ in range(20):
-                p = start(d, out)
+                p = start(d, out, kind)
                 if going := under_way(p, out, done):
                     break
                 p.wait()  # on a busy machine it can end before this process sees it build: some of it again
@@ -78,9 +97,10 @@ def main():
                 time.sleep(0.1)
             if sig == signal.SIGTERM:
                 assert not left(out), left(out)
-        assert start(d, out).wait() == 0
+        assert start(d, out, kind).wait() == 0
         assert not left(out), left(out)
-        assert files(out) == whole, sig.name
+        assert files(out) == whole, out
+    assert logs(d) == before
     shutil.rmtree(d)
     print(f"{n} segments, {len(whole)} files, {stops} stops: the same files, nothing left")
 

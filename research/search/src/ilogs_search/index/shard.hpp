@@ -19,6 +19,7 @@
 #include "index/header.hpp"
 #include "index/listed.hpp"
 #include "index/marks.hpp"
+#include "index/meta.hpp"
 #include "index/offsets.hpp"
 #include "index/rows.hpp"
 #include "index/shelf.hpp"
@@ -48,7 +49,8 @@ struct Shard {
         return logical.size ? &logical : sums->find("text.bin");
     }
     const u64* doc_start = nullptr;   // doff.bin: where each event starts in the text (its 0xFF byte)
-    OffsetView meta_start;            // moff.bin: ndocs + 1 offsets into the metadata
+    OffsetView meta_start;            // moff.bin: ndocs + 1 offsets into the metadata, where there are no runs
+    MetaRuns meta_runs;               // meta.run
     Array<uint32_t> doc_hint;  // [b] = first event that starts after byte b << 20 (made when the index is opened)
     // Which rows have their text position in samp.bin. A finished index keeps this inside the blocks of the BWT
     // (bwt.marks). While an index is built it is in mk8.bin (ilogs_compact) or, before that, in marks.bin
@@ -91,7 +93,16 @@ struct Shard {
             OffsetView::read(dir + "/doff.bin", doff, h.ndocs, h.n > 1 ? h.n - 2 : 0, ram, whole, nullptr, true);
         doc_start = (const u64*)doff.p;
     }
+    // false: the metadata has a line per event. (Before meta.zix is there, the prepared lines are read: also such)
+    bool read_runs(bool ram) {
+        if (!meta.z || access((dir + MetaRuns::name()).c_str(), F_OK))
+            return false;
+        meta_runs.open(dir, ram, h.ndocs, meta.end());
+        return true;
+    }
     void read_meta(bool ram) {
+        if (read_runs(ram))
+            return;
         logical_moff = OffsetView::read(dir + "/moff.bin", moff, h.ndocs + 1, meta.end(), ram, false, &meta_start);
     }
     void open(const std::string& d, bool ram, bool text_only = switches().text_only, bool packed = false) {
@@ -234,7 +245,10 @@ struct Shard {
             // text.bin: the texts of all parts in one file, which is mapped at once, where the parts would have to
             // be copied to follow each other in memory. It has its name once it is whole; the parts may be gone then
             const std::string one = d + "/text.bin";
-            if (!tx.empty() && access(one.c_str(), F_OK) == 0)
+            const char* const now = getenv("ILOGS_TEXT");  // the same in memory, until text.bin is there (TextPieces)
+            const auto whole = [&] { return !tx.empty() && access(one.c_str(), F_OK) == 0; };
+            if (!whole() && now && !tx.empty() && text.add_pieces(now, h.n - 1)) {
+            } else if (whole())
                 text.add(one, 0, ram);
             else
                 text.add_all(tx, ram);
@@ -1565,6 +1579,13 @@ struct Shard {
             throw std::runtime_error("invalid metadata extent");
         return {a, b};
     }
+    // the metadata line of event d with its line break, after what is in out
+    void meta_line(u64 d, std::string& out) const {
+        if (meta_runs)
+            return meta_runs.line(meta, d, out);
+        const auto [a, e] = meta_of(d);
+        meta.copy(a, e - a, out);
+    }
     Snip snippet_at(u64 pos, u64 qlen, u64 ctx) const {
         Snip s;
         s.pos = pos;
@@ -1574,9 +1595,9 @@ struct Shard {
         if (a < b)
             text.copy(a, b - a, s.text);
         s.needle_off = s.pos - a;
-        const auto [ms, me] = meta_of(s.doc);
-        if (me > ms)
-            meta.copy(ms, me - ms - 1, s.meta);  // drop the trailing newline
+        meta_line(s.doc, s.meta);
+        if (!s.meta.empty())
+            s.meta.pop_back();  // the line break
         return s;
     }
 };

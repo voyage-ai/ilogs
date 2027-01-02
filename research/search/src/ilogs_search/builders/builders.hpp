@@ -408,8 +408,8 @@ struct RunLengths {
 
     static constexpr u64 RBL = 1024;  // the marks of a block have four quarters of 256 rows
     const u64 n, ns, nb;
-    std::vector<u64> st;       // the super table
-    std::vector<uint32_t> sz;  // of every block, in 16 bytes
+    Zeros<u64> st;       // the super table
+    Zeros<uint32_t> sz;  // of every block, in 16 bytes
     struct Super {
         const u8* p = nullptr;
         u32 bytes = 0, marks = 0;
@@ -466,7 +466,9 @@ struct RunLengths {
     }
     ~RunLengths() { all_there = true; }  // (ends `writer`)
 
-    explicit RunLengths(u64 n) : n(n), ns(rl_supers(n)), nb(rl_blocks(n, RBL)), st(ns * 256, 0), sz(nb, 0), out(ns) {
+    explicit RunLengths(u64 n) : n(n), ns(rl_supers(n)), nb(rl_blocks(n, RBL)), out(ns) {
+        st.make(ns * 256);
+        sz.make(nb);
         for (u64 k = n / RSB * 256; k < ns * 256; k++)  // the last rows may have no block of their own
             st[k] = 255;
     }
@@ -754,8 +756,8 @@ struct RunLengths {
         memory.clear();
         // The packed BWT now owns every count, pointer and mark. write()
         // only needs the table sizes and the extent already written.
-        std::vector<u64>().swap(st);
-        std::vector<uint32_t>().swap(sz);
+        st.drop();
+        sz.drop();
         std::vector<Super>().swap(out);
         h.nlines = RBL;
         return p;

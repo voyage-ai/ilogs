@@ -7,7 +7,6 @@ namespace ilogs_search {
 
 // Y: events that match, M: those that may (none: null). false: runs do not tell, or leave most events
 inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
-    constexpr u32 LEAST = 8;  // shorter runs are in most events
     if (!s.shapes || !s.shapes->longest.h)
         return false;
     const Longest& R = s.shapes->longest;
@@ -20,12 +19,12 @@ inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
     }
     const RxTree& T = A.T;
     struct Run {
-        const u8* longest;
+        int kind;
         u8 least;
     };
     struct Way {
         std::vector<Run> all;       // every match has these
-        const u8* sure = nullptr;  // so long a run is a match
+        int sure = -1;         // so long a run of this kind is a match
         u8 least = 0;
     };
     std::vector<Way> ways;
@@ -35,7 +34,7 @@ inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
         return b;
     };
     const auto add = [&](Way& w, const RxTree::Node& x) {
-        if (x.k != RxTree::REP || x.lo < LEAST || T.t[x.v[0]].k != RxTree::SET)
+        if (x.k != RxTree::REP || x.lo < Longest::LEAST || T.t[x.v[0]].k != RxTree::SET)
             return;
         const BSet in = T.t[x.v[0]].s & T.P;
         int best = -1;  // the smallest kind that holds all of these bytes
@@ -43,7 +42,7 @@ inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
             if (in.in(kind(k)) && (best < 0 || kind(k).count() < kind(best).count()))
                 best = (int)k;
         if (best >= 0)
-            w.all.push_back({R.of(best), (u8)std::min(x.lo, Longest::MOST)});
+            w.all.push_back({best, (u8)std::min(x.lo, Longest::MOST)});
     };
     const auto way = [&](int n) {
         const RxTree::Node& x = T.t[n];
@@ -59,7 +58,7 @@ inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
                 if (kind(k).in(in) && (best < 0 || kind(k).count() > kind(best).count()))
                     best = (int)k;
             if (best >= 0) {
-                w.sure = R.of(best);
+                w.sure = best;
                 w.least = (u8)x.lo;
             }
         }
@@ -77,6 +76,13 @@ inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
     }
     if (ways.empty())
         return false;
+    u32 used = 0;  // kinds
+    for (const Way& w : ways) {
+        for (const Run& x : w.all)
+            used |= 1u << x.kind;
+        if (w.sure >= 0)
+            used |= 1u << w.sure;
+    }
     const double t0 = switches().trace ? now() : 0;
     Y = EvSet::get(n);
     M = EvSet::get(n);
@@ -87,17 +93,23 @@ inline bool Runner::rx_runs(EvSet::P& Y, EvSet::P& M) const {
             if ((z + 1) * EvSet::Z <= q.f.d0 || z * EvSet::Z >= q.f.d1)
                 continue;
             u64 any_y = 0, any_m = 0;
+            Longest::Zone from[16];
+            __m512i length[16];
+            for (u32 u = used; u; u &= u - 1)
+                from[__builtin_ctz(u)] = R.zone(__builtin_ctz(u), z);
             for (u64 j = z * 64; j < z * 64 + 64; j++) {
-                const auto longer = [&](const u8* p, u8 least) {
-                    return _mm512_cmpge_epu8_mask(_mm512_loadu_si512(p + 64 * j), _mm512_set1_epi8((char)least));
+                for (u32 u = used; u; u &= u - 1)
+                    length[__builtin_ctz(u)] = from[__builtin_ctz(u)].next();
+                const auto longer = [&](int kind, u8 least) {
+                    return _mm512_cmpge_epu8_mask(length[kind], _mm512_set1_epi8((char)least));
                 };
                 u64 y = 0, m = 0;
                 for (const Way& w : ways) {
                     u64 x = ~0ULL;
                     for (const Run& r : w.all)
-                        x &= longer(r.longest, r.least);
+                        x &= longer(r.kind, r.least);
                     m |= x;
-                    if (w.sure)
+                    if (w.sure >= 0)
                         y |= longer(w.sure, w.least);
                 }
                 any_y |= Y->w[j] = y;

@@ -13,7 +13,7 @@ values at every place of every format to find it; and in every build Python read
 share of the others as well, and all of them if one differs (fields.settled).
 """
 
-import ast, functools, os, re, sys, zlib
+import ast, functools, marshal, os, re, sys, zlib
 
 import orjson
 
@@ -268,8 +268,15 @@ def _value(what, leaf, values):
     return str(fields.when(x) if what == "\ue002" else x)
 
 
+def _plain(x):
+    """an answer without marks that are more than strings"""
+    if isinstance(x, str):
+        return "".join((x,))
+    return tuple(map(_plain, x)) if isinstance(x, (tuple, list)) else x
+
+
 def learn(raw, line, kinds):
-    """for logs.cpp: (what the event says, the answer for its form or None). kinds: of the values that logs.cpp
+    """for logs.cpp: (what the event says, the answer for its form as bytes, b"": none). kinds: of the values that logs.cpp
     has found, None: the event is odd"""
     meta = orjson.loads(line)["metadata"]
     try:
@@ -278,24 +285,30 @@ def learn(raw, line, kinds):
         d = None
     real = told(d, raw, meta)
     if kinds is None or re.search("[\ue000-\uf8ff]", raw.decode() + line.decode()):
-        return real, None
+        return real, b""
     marked = Marked()
     try:
         m = marked.of(meta)
         a = _answer(None if d is None else marked.of(d), m)
     except (Touched, TypeError, AttributeError):
-        return real, None
+        return real, b""
     hashes = [(agents.call_hash(c[0][0], marked.values[c[0][1]]), *c[1:]) if type(c[0]) is tuple else c for c in a[3]]
     seconds = fields.when(marked.values[-1 - a[2]]) if a[2] else 0
     same = _filled((*a[:2], seconds, hashes, *a[4:]), marked.values, raw) == real
-    return real, a if same and marked.kinds == kinds else None
+    return real, marshal.dumps(_plain(a)) if same and marked.kinds == kinds else b""
+
+
+shared = None  # memory of all processes of a step: how often each form came, and the answers (Together in logs.cpp)
 
 
 @functools.cache
 def reader():
-    return ilogs_logs.Reader(
+    r = ilogs_logs.Reader(
         keys(), len(agents.FIELDS), fields.LONG, FREE, learn, lambda name, x: agents.call_hash(name, orjson.loads(x))
     )
+    if shared is not None:
+        r.share(shared)
+    return r
 
 
 def shown(form):

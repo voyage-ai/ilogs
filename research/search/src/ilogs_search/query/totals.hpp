@@ -15,7 +15,7 @@
 
 namespace ilogs_search {
 
-constexpr u64 TT_MAGIC = 0x31736c61746f74ULL;  // "totals1"
+constexpr u64 TT_MAGIC = 0x32736c61746f74ULL;  // "totals2"
 struct TtHeader {
     u64 magic, rows, nseg, nclass, nextra, root, tmin, tmax;                 // root: the record of the empty string
     u64 at_seg, at_class, at_names, at_tree, at_text, at_rec, bytes, early;  // places in the file

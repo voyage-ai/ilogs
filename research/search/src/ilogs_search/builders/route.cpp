@@ -20,6 +20,7 @@ struct Bits {
     explicit Bits(u64 n) : rows(n), w((u64*)big_alloc(n / 8)) {}
     ~Bits() { big_free((u8*)w, rows / 8); }
     void set(u64 x) { w[(x & (rows - 1)) >> 6] |= 1ULL << (x & 63); }
+    void fetch(u64 x) const { __builtin_prefetch(&w[(x & (rows - 1)) >> 6]); }
     void set_shared(u64 x) {  // while other threads set bits too
         u64& y = w[(x & (rows - 1)) >> 6];
         const u64 bit = 1ULL << (x & 63);
@@ -37,9 +38,13 @@ struct Bits {
 
 // Sets the bits of many hashes from many threads. The table is far larger than the caches, and a bit at a time would
 // move a line of memory to and fro for each. So the table is cut into regions that a cache holds, the hashes are sorted
-// by them into lists, and the thread that makes a list long sets all its bits at once
+// by them into lists, and the thread that makes a list long sets all its bits at once.
+// All bits of a piece, also those with the values of the event, lie in one line of 512 (Pieces::more, Pieces::with): up
+// to four go as one record, so that the line is fetched once. A record: the place in the region and a bit that says
+// whether a second word follows, with three more places in the line
 struct Setter {
     static constexpr u32 LINE = 16, BLOCK = 2048, MANY = 640;  // hashes per line and block, blocks of a long list
+    static constexpr u32 AHEAD = 32;                           // words of a list whose lines are fetched early
     static constexpr int REGIONS = 9;                          // up to 512 regions of 16 MB for a text of 34 to 69 GB
     struct Block {
         u32 x[BLOCK];
@@ -49,13 +54,15 @@ struct Setter {
         std::vector<std::pair<Block*, u32>> full;  // blocks, and how many hashes are in each
     };
     Bits& table;
-    int bits = 0;  // of a place in a region
+    int bits = 0;  // of a place in a region: at most 27, as a text has less than 2^36 bytes
     std::vector<Region> regions;
     Memory memory;
 
-    explicit Setter(Bits& t) : table(t), regions(std::min<u64>(1 << REGIONS, t.rows >> 6)) {
+    explicit Setter(Bits& t) : table(t), regions(std::min<u64>(1 << REGIONS, t.rows >> 9)) {  // whole lines
         while (regions.size() << bits < t.rows)
             bits++;
+        if (bits > 31)
+            throw std::runtime_error("route: too much text for one segment");
     }
     struct Thread {
         Setter& s;
@@ -71,9 +78,21 @@ struct Setter {
             : s(s), part(s.memory), lines(s.regions.size()), block(s.regions.size()), n(s.regions.size(), 0) {}
         void add(u64 x) {
             x &= s.table.rows - 1;
+            put(x >> s.bits, (u32)(x & ((1ULL << s.bits) - 1)) << 1);
+        }
+        // the bit of x and those at three places in its line, 9 bits each
+        void add(u64 x, u32 more) {
+            x &= s.table.rows - 1;
             const u64 r = x >> s.bits;
+            const u32 at = (u32)(x & ((1ULL << s.bits) - 1)) << 1;
+            if (n[r] == BLOCK - 1)  // no room for both words: one bit alone is set twice
+                put(r, at);
+            put(r, at | 1);
+            put(r, more);
+        }
+        void put(u64 r, u32 x) {
             const u32 i = n[r]++;
-            lines[r].x[i % LINE] = (u32)(x & ((1ULL << s.bits) - 1));
+            lines[r].x[i % LINE] = x;
             if (i % LINE == LINE - 1)
                 line_full(r, i);
         }
@@ -109,9 +128,22 @@ struct Setter {
         void set(u64 r, const std::vector<std::pair<Block*, u32>>& todo) {
             std::lock_guard<std::mutex> l(s.regions[r].setting);
             u64* const w = s.table.w + ((r << s.bits) >> 6);
+            const auto one = [](u64* line, u32 at) {
+                line[at >> 6 & 7] |= 1ULL << (at & 63);
+            };
             for (auto& [b, k] : todo) {
-                for (u32 i = 0; i < k; i++)
-                    w[b->x[i] >> 6] |= 1ULL << (b->x[i] & 63);
+                for (u32 i = 0; i < k; i++) {
+                    __builtin_prefetch(&w[b->x[std::min(i + AHEAD, k - 1)] >> 10 << 3], 1);
+                    const u32 x = b->x[i], at = x >> 1;
+                    u64* const line = w + (at >> 9 << 3);
+                    one(line, at);
+                    if (x & 1) {
+                        const u32 more = b->x[++i];
+                        one(line, more);
+                        one(line, more >> 9);
+                        one(line, more >> 18);
+                    }
+                }
                 spare.push_back(b);
             }
         }
@@ -227,35 +259,49 @@ struct PieceReader {
         for (u64 i = 0; i < m; i++)
             f(out[i]);
     }
-    // The pieces of up to 5 bytes that start at p, with `left` bytes to the end; five: the hash of 5 with the values.
+    // the places at[0, n) in the line of x
+    template <class F> static void line(u64 x, const u32* at, size_t n, F f) {
+        for (size_t i = 0; i < n; i += 4) {
+            const auto place = [&](size_t j) {
+                return at[std::min(i + j, n - 1)];
+            };
+            const u64 y = (x & ~511ULL) | at[i];
+            n - i == 1 ? f(y) : f(y, place(1) | place(2) << 9 | place(3) << 18);
+        }
+    }
+    // The pieces of up to 5 bytes that start at p, with `left` bytes to the end.
     // Those of up to 4 are only noted in fours: they come again and again, and few are different (see all_fours)
-    template <class F>
-    void starts(const u8* p, u64 left, u64 five, const std::vector<u64>& values, Shared& shared, F f) {
-        if (left >= 5 && shared.fives.known(five))
-            return;
+    template <class F> void starts(const u8* p, u64 left, const std::vector<u64>& values, Shared& shared, F f) {
         const u64 v = first(p);
         const bool note = left >= 5 && shared.fours.rows > 64;
         for (int n = Pieces::SMALL; !note && n <= (int)std::min<u64>(4, left); n++)
             small(v, n, f);
         if (left < 5)
             return;
-        const u64 x = Pieces::small(v >> 24, 5);
-        small(v, 5, f);
         if (note)
             shared.fours.set_shared(v >> 32);
-        for (u64 y : values)
-            f(Pieces::with(x, y));
+        small(v, 5, f, values.data(), values.size());
     }
     static u64 first(const u8* p) {
         u64 v;
         memcpy(&v, p, 8);
         return __builtin_bswap64(v);
     }
-    // the first n bytes of v
-    template <class F> static void small(u64 v, int n, F f) {
+    // the first n bytes of v, also with these values
+    template <class F> static void small(u64 v, int n, F f, const u64* values = nullptr, size_t nv = 0) {
         const u64 x = Pieces::small(v >> (64 - 8 * n), n);
+        u32 at[16];
+        size_t k = 0;
         for (int b = 0; b < Pieces::BITS[n - Pieces::SMALL]; b++)
-            f(Pieces::more(x, b));
+            at[k++] = Pieces::more(x, b) & 511;
+        for (size_t i = 0; i < nv; i++) {
+            if (k == 16) {
+                line(x, at, k, f);
+                k = 0;
+            }
+            at[k++] = Pieces::with(x, values[i]) & 511;
+        }
+        line(x, at, k, f);
     }
     template <class F> static void all_fours(const Bits& fours, F f) {
         static_assert(Pieces::SMALL == 2);
@@ -385,7 +431,7 @@ private:
             const u64 n = std::min(BLOCK, to - a);
             for (u64 i = 0; i < n; i += 8)
                 _mm512_storeu_si512(h + i, mix(eight(p + a + i)));
-            u32 at[BLOCK + 1];
+            u32 at[BLOCK + 1], more[BLOCK + 8];
             u64 k = 0;
             for (u64 i = 0; i < n; i++) {
                 const u64 left = m - a - i, x = h[i] ^ all ^ (left < 8 ? left * 0x9E3779B97F4A7C15ULL : 0);
@@ -401,20 +447,41 @@ private:
                 l[eights] = h[at[i]];
                 eights += m - a - at[i] >= Pieces::SHORT;
             }
-            for (u64 i = 0; plain && i < eights; i++)
-                f(l[i]);
-            for (u64 y : values) {  // Pieces::with
+            // the hash itself and that with each value (Pieces::with), four of these in a record
+            const size_t all_of = plain + values.size();
+            for (size_t j = 0; j < all_of; j += 4) {
+                const size_t with = std::min<size_t>(4, all_of - j);
+                const __m512i low = _mm512_set1_epi64(511);
                 for (u64 i = 0; i < eights; i += 8) {
                     const __m512i x = _mm512_loadu_si512(l + i);
-                    _mm512_storeu_si512(h + i, _mm512_ternarylogic_epi64(
-                                                   _mm512_set1_epi64(511), x,
-                                                   mix(_mm512_xor_si512(x, _mm512_set1_epi64((long long)y))), 0xAC));
+                    const auto place = [&](size_t j) {
+                        const __m512i y =
+                            plain && !j ? x
+                                        : mix(_mm512_xor_si512(x, _mm512_set1_epi64((long long)values[j - plain])));
+                        return _mm512_and_si512(y, low);
+                    };
+                    const __m512i one = place(j), two = with > 1 ? place(j + 1) : one,
+                                  three = with > 2 ? place(j + 2) : two, four = with > 3 ? place(j + 3) : three;
+                    _mm512_storeu_si512(h + i, _mm512_or_si512(_mm512_andnot_si512(low, x), one));
+                    const __m512i rest = _mm512_or_si512(two, _mm512_slli_epi64(three, 9));
+                    _mm256_storeu_si256((__m256i*)(more + i), _mm512_cvtepi64_epi32(_mm512_or_si512(
+                                                                  rest, _mm512_slli_epi64(four, 18))));
                 }
-                for (u64 i = 0; i < eights; i++)
-                    f(h[i]);
+                if (with == 1)
+                    for (u64 i = 0; i < eights; i++)
+                        f(h[i]);
+                else
+                    for (u64 i = 0; i < eights; i++)
+                        f(h[i], more[i]);
             }
+            u64 fresh = 0;  // those whose pieces of 5 bytes did not come before
             for (u64 i = 0; i < k; i++)
-                starts(p + a + at[i], m - a - at[i], five[i], values, shared, f);
+                if (m - a - at[i] < 5 || !shared.fives.known(five[i])) {
+                    shared.fours.fetch(first(p + a + at[i]) >> 32);
+                    at[fresh++] = at[i];
+                }
+            for (u64 i = 0; i < fresh; i++)
+                starts(p + a + at[i], m - a - at[i], values, shared, f);
         }
         if (!plain)
             return;
@@ -681,8 +748,8 @@ static void segment(const std::string& dir, int T) {
             PieceReader r;
             Setter::Thread to(setter);
             std::vector<u64> values;
-            const auto add = [&](u64 x) {
-                to.add(x);
+            const auto add = [&](auto... x) {
+                to.add(x...);
             };
 #pragma omp for schedule(dynamic, 64)
             for (u64 d = 0; d < nd; d++) {

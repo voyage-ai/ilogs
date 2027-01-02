@@ -893,14 +893,11 @@ struct Phrases {
         from.assign(1, 0);
         range.assign(1, 0);
         split.clear();
-        u64 i = 0, in_range = 0, before = 0;
-        // Each range costs a pass over all phrases. Start smaller while the other builders still hold
-        // the original text, then allow larger lists until the BWT, events and strings need the room.
-        const auto most = [&] {
-            const double fraction = before || unit > 1 ? 1.8 - 1.2 * before / (some.size() + 1) : 0.75;
-            const double bytes = fraction * n - (double)d * sizeof(Source);
-            return std::max(bytes, 4e9) / sizeof(Listed) / every;
-        };
+        u64 i = 0, in_range = 0;
+        // Each range costs a pass over all phrases, and its list memory. Lists of more than LISTS bytes per byte of text
+        // are hardly faster, and take the memory that the BWT, events and strings need more and more of
+        constexpr double LISTS = 0.6;
+        const double most = std::max((unit > 1 ? 1.5 : LISTS) * n, 4e9) / sizeof(Listed) / every;
         std::vector<u64> size;  // of every bucket, in the sample
         for (u64 b = 0; b < PAIRS; b++) {
             split.push_back((Key)b << 112);
@@ -915,9 +912,8 @@ struct Phrases {
             size.push_back(i - last);
             from.push_back((u32)split.size());
             in_range += i - a;
-            if (b + 1 == PAIRS || in_range > most()) {
+            if (b + 1 == PAIRS || in_range > most) {
                 range.push_back((u32)b + 1);
-                before += in_range;
                 in_range = 0;
             }
         }
@@ -1047,10 +1043,13 @@ struct Phrases {
         void give_back() {  // what this range does not use
             by_few(all.size() - used, PAGE_THREADS / 2, [&](u64 i) { madvise(all[used + i], TAKE, MADV_DONTNEED); });
         }
-        ~Lists() {
+        void clear() {
             by_few(all.size(), PAGE_THREADS / 2, [&](u64 i) { big_free(all[i], TAKE); });
+            all.clear();
         }
+        ~Lists() { clear(); }
     };
+    Lists lists;  // of walk
     // The suffixes of the long phrases share much with each other (runs of one byte, short periods), so they are put in
     // order once: by their first 8 bytes, then by 24, 72 and so on, as what follows the first k bytes of one is another
     // of them, and so is what follows 2 k (prefix doubling). A phrase adds only the suffixes that the long one before
@@ -1730,9 +1729,8 @@ struct Phrases {
     }
 
     // All rows, by many threads: make(first row) gives a thread what takes rows that follow each other (see read). The
-    // distinct phrases are gone afterwards
+    // distinct phrases are gone afterwards, and only drop() may follow
     template <class Make> void walk(Prefixes* strings, Make make) {
-        Lists lists;
         std::vector<Lists::Thread> by(threads, Lists::Thread(lists));
         const Suffix s{T, *this};
         // what a thread needs for a shelf, and for a bucket
@@ -1864,6 +1862,9 @@ struct Phrases {
         }
         if (row != n / unit)
             throw std::runtime_error("phrases: rows lost");
+    }
+    void drop() {  // after walk
+        lists.clear();
         phrase.drop();
         common.drop();
         occ.drop();

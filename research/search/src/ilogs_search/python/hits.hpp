@@ -483,7 +483,7 @@ struct Shown {
     u64 d = 0;
     const Shard* s = nullptr;
     std::shared_ptr<Shard> own;
-    u64 id = 0;
+    u64 id = 0, at = 0;  // at: of its metadata
     const char *m = nullptr, *me = nullptr;
     std::string mb, tb;
     Meta meta;
@@ -495,22 +495,23 @@ struct Shown {
 static void show(std::vector<Shown>& v, Find* F, size_t width) {
     for (auto& x : v) {
         hint(x.s->doc_start + x.d);
-        hint(x.s->meta_start.address(x.d));
+        if (!x.s->meta_runs)
+            hint(x.s->meta_start.address(x.d));
     }
     for (auto& x : v) {
-        x.s->meta_of(x.d);
+        x.at = x.s->meta_runs ? x.s->meta_runs.at[x.s->meta_runs.run_of(x.d)] : x.s->meta_of(x.d).first;
         if (const ZBlocks* z = x.s->meta.z)
-            hint(z->off + x.s->meta_start[x.d] / z->B);
+            hint(z->off + x.at / z->B);
     }
     for (auto& x : v) {
         const Shard& s = *x.s;
         if (const ZBlocks* z = s.meta.z)
-            for (u64 b = s.meta_start[x.d] / z->B, a = z->off[b]; a < z->off[b + 1] && a < z->off[b] + 512; a += 64)
+            for (u64 b = x.at / z->B, a = z->off[b]; a < z->off[b + 1] && a < z->off[b] + 512; a += 64)
                 hint(z->data.p + a);
         if (!s.meta.z)
             for (u64 i = 0; i < 192; i += 64)
-                if (s.meta_start[x.d] + i < s.meta_start[x.d + 1])
-                    hint(s.meta.addr(s.meta_start[x.d] + i));
+                if (x.at + i < s.meta_start[x.d + 1])
+                    hint(s.meta.addr(x.at + i));
         if (g_on_disk && !s.text.z && s.text.parts.size() == 1)  // the texts are read as a rule, one after another
             hint_pages(s.text.addr(s.doc_start[x.d]),
                        std::min<u64>(1 << 16, (x.d + 1 < s.h.ndocs ? s.doc_start[x.d + 1] : s.h.n) - s.doc_start[x.d]));
@@ -522,15 +523,14 @@ static void show(std::vector<Shown>& v, Find* F, size_t width) {
     for (size_t j = 0; j < v.size(); j++) {
         Shown& x = v[j];
         const Shard& s = *x.s;
-        const auto [a, e] = s.meta_of(x.d);
-        const auto& B = s.meta.base;
-        if (!s.meta.z && e <= B[s.meta.part_of(a) + 1])
-            x.m = (const char*)s.meta.addr(a);
-        else {
-            s.meta.copy(a, e - a, x.mb);
+        if (const u64 e = s.meta.z ? 0 : s.meta_of(x.d).second; e && e <= s.meta.base[s.meta.part_of(x.at) + 1]) {
+            x.m = (const char*)s.meta.addr(x.at);
+            x.me = x.m + (e - x.at);
+        } else {
+            s.meta_line(x.d, x.mb);
             x.m = x.mb.data();
+            x.me = x.m + x.mb.size();
         }
-        x.me = x.m + (e - a);
         x.meta.read(x.m, x.me);
         if (!width)
             continue;
